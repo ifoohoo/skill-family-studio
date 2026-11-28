@@ -1296,7 +1296,8 @@ function triggerGuideAction(actionId) {
     trig?.setAttribute('aria-expanded', 'true');
     renderRepoPopover();
     document.getElementById('st-repo-search')?.focus();
-  } else if (actionId === 'go-tab-graph') switchTab('graph');
+  } else if (actionId === 'go-tab-lifecycle') switchTab('lifecycle');
+  else if (actionId === 'go-tab-graph') switchTab('graph');
   else if (actionId === 'go-tab-alignment') { state.reviewMode = 'alignment'; switchTab('review'); }
   else if (actionId === 'start-guided-review') startGuidedReview();
   else if (actionId === 'go-tab-cross-doc') {

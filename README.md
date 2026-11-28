@@ -1,6 +1,13 @@
 # Skill Family Studio
 
-`skill-family-studio` 是面向任意技能族与业务域套组的本地离线可视化控制台。它在单一回环端口（默认 `127.0.0.1:57630`）内统一承载三业务主页签（`审阅与对齐`、`制品图谱`、`运行监控`）与按需「手册」，提供 `artifact-graph` 固定坐标宽屏图谱与 `sandbox` 沙箱化的 Archify 业务图联动、4 列三层双向一致性体检与跨仓互跳、6 组手风琴折叠目录树四态审阅，以及双栏多级任务树与跨宿主智能体编队监控。
+> **在线文档站（快速上手、图文动线与命令参考）**：[https://ifoohoo.github.io/skill-family-studio-site/](https://ifoohoo.github.io/skill-family-studio-site/)
+
+`skill-family-studio` 是面向 AI 技能族与多仓研发项目的本地离线可视化控制台。它在同一个本机回环端口（默认 `127.0.0.1:57630`）里把原本分散在终端和文件夹里的四件事放进同一块屏幕：
+
+- **📝 审阅与对齐**：先看需求拆分去向与代码测试锁有没有漂移，再按“用户故事 → 需求 → 场景 → 架构设计”的推荐顺序逐篇阅读、批注并导出验收单；
+- **🕸️ 制品图谱**：在 `1440px`～`3440px` 宽屏上自动折行展示制品依赖图与沙箱隔离的 Archify 业务逻辑图，点击节点直接在右侧联动正文；
+- **🧭 全周期协同与 ✨ 模板新建**：可视化编辑多会话编排蓝图（自动检查防自审与人工确认门禁），并通过图形向导调用官方脚手架一键创建合规新项目；
+- **⚡ 运行监控与 🧪 最小样例试跑**：双栏查看长程任务推进树、跨宿主（Antigravity / Claude Code / Codex）智能体会话编队，以及在禁网临时沙箱里试跑最小任务样例并核验反伪造记录。
 
 ## 安装与本地写入边界
 
@@ -9,34 +16,34 @@ npm install -g skill-family-studio
 ```
 
 <!-- release-skill:external-write-boundary -->
-`skill-family-studio` 全程离线运行于本机回环地址（默认 `127.0.0.1:57630`），不会连接外部网络或修改任何远端仓库。`inspect-setup`、`doctor`、`snapshot` 以及 `--readonly` 预览模式均为纯只读检查；仅当你执行 `init-workspace` 初始化配置，或在默认可写模式下提交审阅结论与批注时，才会在本地写入 `.studio-workspace.json` 或 `.skill-family-studio/reviews.json`。
+`skill-family-studio` 全程离线运行在本机回环地址（默认 `127.0.0.1:57630`），不会连接外部网络，也不会修改任何远端仓库或受审兄弟仓库的受跟踪文件。`inspect-setup`、`doctor`、`snapshot` 以及 `--readonly` 预览模式均为纯只读检查；只有当你执行 `init-workspace` 生成工作区边界配置、在向导中确认创建新项目，或在可写模式下保存审阅批注与沙箱试跑记录时，才会在指定本地目录或 `.skill-family-studio/` 下写入文件。
 
 ## 三十秒零记忆启动（推荐：直接对 AI 助手说一句话）
 
-安装技能包后，**不需要背任何命令行参数**。只要你在项目目录里对 Codex / Claude Code / Kimi Code / Antigravity 说：
+安装技能包后，**不需要背任何命令行参数**。在你的项目目录里直接对 Codex、Claude Code、Kimi Code 或 Antigravity 说：
 
-> “打开工作台” / “帮我审阅这个项目的设计文档” / “看看任务推进和子智能体编队”
+> “打开工作台，带我看下这个项目的设计” / “帮我核对需求进展和代码锁对齐” / “看看长任务推进树和派出去的子会话”
 
-智能体会自动执行以下静默引导流程：
-1. 先调用内置 `inspect-setup` 探针识别当前目录角色：**独立单仓**默认以 `--scan-roots none` 纯净聚焦本仓，不再混入无关兄弟仓；
-2. 若检测到关联上下游仓或位于多仓工作区父目录且尚未配置，仅向你提出**一个中文三选一**问题（只看本仓 / 看关联业务套组 / 看全工作区）；
-3. 选定后代劳生成 `.studio-workspace.json`（若需要）、在已收录同一项目的前提下幂等复用现有服务并精准隔离冲突端口，最后直接输出可点击链接与当前角色的推荐阅读顺序。
+智能体会按以下顺序自动代劳：
+1. 先静默运行 `inspect-setup` 只读探针识别当前目录角色：如果是没有上下游绑定的**独立单仓**，默认加上 `--scan-roots none` 只聚焦当前仓库，不把父目录里无关项目塞进列表；
+2. 如果检测到当前仓库关联了上下游仓库，或处于多仓父目录且尚未配置 `.studio-workspace.json`，只用大白话问你一道**三选一**（只看本仓 / 自动纳入关联上下游仓 / 指定扫描目录）；
+3. 按你的选择生成配置（如需）、复用已收录同一项目的本地端口或自动分配新空闲端口，最后直接给出可点击链接和清晰的固定查看顺序。
 
-## 核心能力
+## 六项核心能力
 
-1. **多仓声明式发现、运行期管理与来源追溯**：单仓默认 `--scan-roots none` 干净聚焦当前仓库；多仓业务域可通过声明式 `.studio-workspace.json`（或 `artifact-graph.config.yaml` 的 `studio` 节）自定义 `scanRoots`、`groupLabels` 与扩展集合。控制台支持运行期「＋ 添加本地项目」、按 `package.json#description` / `README.md` 查看「✎ 说明与来源」并零侵入覆写名称说明或移出列表。
-2. **全站实体第一身份与统一表头 `ⓘ` 口径**：无论是高阶对齐表、子仓绑定、审阅目录、运行计划还是智能体编队，均将中文标题与正文第一句自然摘要放于首位，编号与文件路径退居辅助位置；高频列表头以单一 `ⓘ` 集中阐释列规则与状态字典，行内仅真正异常与漂移告警保留诊断 `ⓘ`。
-3. **折叠目录树、现代长文排版与草稿不丢失**：逐篇审阅左侧提供「① 用户故事 → ② 生命周期讲解 → ③ 需求总纲 → ④ 场景剧本 → ⑤ 领域模型与架构设计 → 附：机器数据契约 (.json/.yaml · 自动跳过)」手风琴折叠目录树，支持关键词穿透搜索；正文顶部呈现 Hero 摘要卡、GitHub Callout 与用户故事卡片；Archify 业务逻辑图通过 `&embed=1` 纯净内嵌，未提交批注与备注草稿自动暂存（「📝 草稿」）并支持 5 秒撤销，零侵入保存在 `.skill-family-studio/reviews.json`。
-4. **双栏主从运行监控（活跃 + 历史计划树 & 多宿主编队）**：「🌳 任务推进树」左侧聚合活跃运行计划与近期进行中/已完成历史计划、右侧展开多级树与进度条；「🛰️ 智能体会话编队」左侧以宿主过滤芯片和摘要卡片直选 Antigravity / Claude / Codex / 沙箱编队，右侧联动渲染网络拓扑、协作泳道与 Markdown 事件简报；「🩺 异常排障」实时汇报运行时排他写锁、事件哈希链与子进程看门狗。
-5. **全周期协同矩阵与受限枚举编排蓝图画布（`./blueprint-canvas`）**：「🧭 全周期协同」视图基于 `artifact-graph@1.2.3`（支持细粒度提示词与非代码资产锁）与 `skill-family-execution-driver@0.2.1` 实时核验三环泳道与里程碑机器探针，并内置受限枚举多会话编排蓝图编辑器，实时执行图连通性、独立复核防自审与外部副作用人工门禁（HITL）支配检查，一键导出规范化 `blueprintRef` SHA-256 摘要。
-6. **Web 化 Hub 模板建项向导（`./template-wizard`）与受控最小样例在线试跑**：点击顶栏「✨ 模板新建」或进入全周期协同向导页，即可选择 Hub 起步编排蓝图与开源/商业许可画像，先零落盘预演写集与 `planDigest` 摘要，确认后直接调用 Foundation 官方脚手架在空目录原子生成合规新仓并挂载至工作台；在「⚡ 运行监控 → 🧪 最小样例试跑」可在无网临时沙箱运行最小任务样例，同屏检视文件写集差分、退出码及 `SessionTraceBundle` 反伪造对账结论。
+1. **单仓纯净聚焦与多仓跨仓互跳**：单仓零配置即开。多仓套组通过 `.studio-workspace.json` 声明扫描范围与分组标签，支持运行期点击「＋ 添加本地项目」或「✎ 说明与来源」补充项目说明，并在高阶需求与下游实现之间一键互跳。
+2. **中文标题优先与表头统一说明**：所有表格、目录树、任务清单和会话卡片都把中文标题与正文首句摘要放在最显眼位置，编号与路径退居辅助位置。列口径与状态规则统一收拢在表头 `ⓘ` 气泡中，正文不再重复堆叠图例。
+3. **故事优先目录树与草稿自动保全**：审阅左栏按用户故事、生命周期讲解、需求总纲、场景剧本、架构设计与机器数据契约（自动跳过）分组折叠，支持关键词穿透搜索。未提交的批注和备注跨篇切换会自动暂存为「📝 草稿」，签收操作支持 5 秒撤销。
+4. **双栏任务推进树与跨宿主会话编队**：「🌳 任务推进树」左列筛选活跃与历史执行计划，右列展开多级任务进度。「🛰️ 智能体会话编队」按宿主筛选 Antigravity、Claude Code、Codex 与沙箱会话，联动展示拓扑、泳道与脱敏事件。平时看到「🩺 异常排障 (🟢 无卡死)」即可放心跳过底层锁检查。
+5. **全周期协同矩阵与多会话编排蓝图画布（`./blueprint-canvas`）**：实时探查仓库里程碑与锁状态，提供受限枚举的多会话编排蓝图画布。编辑时即时校验节点连通性、认知独立复核（防自审）与外部写操作人工确认门禁（HITL），并导出 `blueprintRef` 摘要。
+6. **图形化模板建项向导（`./template-wizard`）与最小样例沙箱试跑**：点击顶栏「✨ 模板新建」可选择起步蓝图与许可画像，先零写入预演拟写文件清单与 `planDigest`，确认后在空目录创建项目并自动挂载。切换到「⚡ 运行监控 → 🧪 最小样例试跑」，可在禁网临时沙箱运行样例输入，同屏核对写集差分、退出码与 `SessionTraceBundle` 反伪造对账结论。
 
 ## 环境要求
 
 - Node.js `>=22.22.2 <23`
 
 <details>
-<summary>高级与手动 CLI 命令参考（平时交由 AI 助手代劳即可，按需展开）</summary>
+<summary>高级与手动 CLI 命令参考（日常交由 AI 助手代劳即可，按需展开）</summary>
 
 <!-- release-skill:safe-first-command -->
 ```bash
@@ -45,43 +52,40 @@ npx skill-family-studio --help
 npx skill-family-studio doctor --root /absolute/project/path --scan-roots none
 
 # 只读探测当前目录角色与推荐启动参数（输出结构化 JSON）
-npx skill-family-studio inspect-setup --root /absolute/project/path
+npx skill-family-studio inspect-setup --root /absolute/project/path --json
 
-# 在工作区或单仓按选择安全生成 .studio-workspace.json
-npx skill-family-studio init-workspace --root /absolute/project/path --mode standalone
+# 按单仓或关联上下游模式安全生成 .studio-workspace.json（支持 single | related | custom）
+npx skill-family-studio init-workspace --root /absolute/project/path --mode single
 
-# 单仓纯净聚焦守护启动（推荐加 --scan-roots none，仅收录当前项目）
+# 单仓纯净聚焦守护启动（仅加载当前项目）
 npx skill-family-studio ensure --root /absolute/project/path --port 57630 --scan-roots none
 
 # 按项目 .studio-workspace.json 声明启动多仓套组控制台
 npx skill-family-studio ensure --root /absolute/project/path --port 57630
 
-# 前台启动并默认打开「📖 手册」页签
+# 前台启动并默认打开指定页签（guide | lifecycle | review | graph | runtime）
 npx skill-family-studio serve --root /absolute/project/path --port 57630 --scan-roots none --tab guide
 
-# 检查运行环境与离线资产完整性
-npx skill-family-studio doctor --root /absolute/project/path
-
-# 离线输出设计态 + 双向对齐 + 审阅汇总 + 运行态聚合快照
-npx skill-family-studio snapshot --root /absolute/project/path
+# 离线导出设计态图谱、双向对齐、审阅汇总与运行态 JSON 快照
+npx skill-family-studio snapshot --root /absolute/project/path --scan-roots none --json
 ```
 
 </details>
 
 ## 多宿主技能接入说明
 
-包内包含经 Foundation 构建核验的 `skills/skill-family-studio/SKILL.md` 及多宿主投影清单：
+包内包含经官方构建器核验的 `skills/skill-family-studio/SKILL.md` 及多宿主插件清单：
 
 - **Codex / Kimi Code / Qoder / CodeBuddy**：自动映射至 `.agents/skills/skill-family-studio/SKILL.md` 及对应 `.*-plugin/plugin.json`；
 - **Claude Code**：映射至 `.claude/skills/skill-family-studio/SKILL.md` 与 `.claude-plugin/plugin.json`；
-- **Antigravity**：提供严格遵守官方十键白名单的根级 `plugin.json`，支持按宿主规范挂载至项目 `.agents/skills`、`.agent/skills` 或 `.gemini/config/{skills,plugins}`。
+- **Google Antigravity**：提供符合官方白名单的根级 `plugin.json`，支持挂载至项目 `.agents/skills`、`.agent/skills` 或 `~/.gemini/config/{skills,plugins}`。
 
-完整逐页引导、角色动线与运行监控说明请参阅随附的 [USER-GUIDE.md](USER-GUIDE.md)。
+完整逐页引导、角色操作路线与在线演示说明请参阅在线文档站 [https://ifoohoo.github.io/skill-family-studio-site/](https://ifoohoo.github.io/skill-family-studio-site/) 或随包附带的 [USER-GUIDE.md](USER-GUIDE.md)。
 
 ## 常见故障处理
 
-- **启动或环境自检失败**：先运行 `npx skill-family-studio doctor --root . --scan-roots none --json` 核对当前 `node` 版本是否处于 `>=22.22.2 <23` 区间。
-- **默认端口冲突或混入其他目录**：改用 `npx skill-family-studio ensure --root . --port 0 --scan-roots none` 自动分配空闲回环端口并仅聚焦当前仓库。
+- **启动或环境自检失败**：先运行 `npx skill-family-studio doctor --root . --scan-roots none --json`，核对当前 `node` 版本是否处于 `>=22.22.2 <23` 区间。
+- **默认端口被其他项目占用**：运行 `npx skill-family-studio ensure --root . --port 0 --scan-roots none`，自动分配空闲回环端口并仅聚焦当前仓库。
 
 ## 开源许可与署名
 

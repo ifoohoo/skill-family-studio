@@ -1,10 +1,15 @@
 {
   "name": "skill-family-studio",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": false,
-  "description": "单端口统一承载 artifact-graph 宽屏制品图谱审阅与 Foundation 运行态监控的本地离线研发控制台。",
+  "description": "单端口统一承载制品图谱审阅、跨仓双向对齐、模板新建与智能体运行监控的本地离线研发控制台。",
   "author": "广州市风荷科技有限公司",
   "license": "Apache-2.0",
+  "homepage": "https://ifoohoo.github.io/skill-family-studio-site/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ifoohoo/skill-family-studio.git"
+  },
   "type": "module",
   "engines": {
     "node": ">=22.22.2 <23"

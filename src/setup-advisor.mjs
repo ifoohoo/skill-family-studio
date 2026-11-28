@@ -198,14 +198,29 @@ export async function inspectSetup({ root = '.', env = process.env } = {}) {
   const isMultiRepoContext = hasLinkedUpDown || role === 'workspace-parent';
   const needsUserChoice = !studioCfg.hasConfig && isMultiRepoContext;
   const recommendedMode = studioCfg.hasConfig || isMultiRepoContext ? 'related-suite' : 'single-repo';
+  const relatedScanParents = new Set();
+  for (const rel of relatedRepos) {
+    if (rel.relation === 'upstream' || rel.relation === 'downstream') {
+      const targetAbs = resolve(rootReal, rel.relPath);
+      const relParent = relative(rootReal, dirname(targetAbs)).split('\\').join('/') || '.';
+      relatedScanParents.add(relParent);
+    }
+  }
+  const defaultMultiScanRoots = relatedScanParents.size > 0
+    ? [...relatedScanParents].join(',')
+    : (role === 'workspace-parent' ? '.' : '..');
   const recommendedScanRoots = recommendedMode === 'single-repo' && !studioCfg.hasConfig
     ? 'none'
     : (studioCfg.scanRoots?.length
       ? studioCfg.scanRoots.map(p => relative(rootReal, p).split('\\').join('/') || '.').join(',')
-      : (isMultiRepoContext ? '..' : 'none'));
+      : (isMultiRepoContext ? defaultMultiScanRoots : 'none'));
 
   const recommendedTab = (hasPortfolioFile || hasUpstreamFile) ? 'review' : (hasArtifactGraph ? 'graph' : (runtimeRegExists || planFiles.length ? 'runtime' : 'guide'));
-  const scanFlag = recommendedScanRoots === 'none' ? ' --scan-roots none' : '';
+  const scanFlag = recommendedScanRoots === 'none'
+    ? ' --scan-roots none'
+    : (!studioCfg.hasConfig && recommendedScanRoots && recommendedScanRoots !== '..'
+      ? ` --scan-roots ${recommendedScanRoots}`
+      : '');
   const recommendedCommand = `npx skill-family-studio ensure --root . --port 57630 --tab ${recommendedTab}${scanFlag}`;
 
   const choicePrompt = needsUserChoice

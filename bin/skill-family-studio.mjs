@@ -24,9 +24,9 @@ function printHelp() {
   process.stdout.write(`skill-family-studio —— 制品图谱审阅与 Foundation 运行态监控统一控制台
 
 用法：
-  skill-family-studio <subcommand> [options]
+  skill-family-studio [subcommand] [options]
 
-可用子命令：
+可用子命令（省略子命令时默认执行 serve）：
   inspect-setup  只读探测当前目录角色（单仓 / 高阶仓 / 详设子仓 / 多仓父目录）与推荐启动方式
   init-workspace 安全生成声明式 .studio-workspace.json 多仓边界配置
   serve          在前台启动单端口本地回环控制台（默认 127.0.0.1:57630）
@@ -39,7 +39,7 @@ function printHelp() {
   --root <dir>            工作区根目录（默认当前目录）
   --port <port>           监听端口（serve/ensure/open 默认 57630，传 0 使用随机空闲端口）
   --scan-roots <dirs>     逗号分隔的生态扫描目录（传 none 仅扫描 --root）
-  --tab <tab>             默认打开页签：guide（兼容 overview）| graph | review | runtime
+  --tab <tab>             默认打开页签：guide（兼容 overview）| lifecycle | graph | review | runtime（兼容 monitor）
   --repo <id>             默认选中的仓库标识
   --mode <mode>           init-workspace 模式：single | related | custom
   --title <text>          init-workspace 工作区标题
@@ -52,7 +52,7 @@ function printHelp() {
   --writable              显式开启审阅落盘模式（默认可写）
   --readonly              只读预览模式，拒绝审阅批注或结论落盘
   --out <relPath>         snapshot 子命令将 JSON 写入 --root 内的相对路径
-  --json                  以结构化 JSON 输出
+  --json                  显式声明结构化 JSON 输出（各子命令默认输出 JSON，保留兼容调用）
   --version, -v           显示当前版本号
   --help, -h              显示本帮助说明
 `);
@@ -135,6 +135,7 @@ export function parseStudioCliArgs(argv = []) {
     subcommand: positionals[0] || (values.help ? 'help' : (values.version ? 'version' : 'serve')),
     help: Boolean(values.help),
     version: Boolean(values.version),
+    json: Boolean(values.json),
     root: resolve(values.root || '.'),
     port,
     scanRoots: values['scan-roots'],
