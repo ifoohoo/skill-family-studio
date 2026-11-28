@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0
+
+- 新增 Web 化 Hub 模板建项向导与子路径导出 `./template-wizard`（`src/template-wizard.mjs`、`src/ui/template-wizard-ui.mjs`）：100% 委托 `skill-family-engineering-kit@0.39.2` 官方脚手架（`describeSkeletonFiles` / `scaffoldTarget` / `runRelock` / `runCoreCheck`）与 `skill-family-hub` 起步编排蓝图，支持零落盘写集预演、`planDigest` 摘要确认、空目标路径守卫与一键挂载接入工作台。
+- 新增受控隔离沙箱最小样例在线试跑台（`src/stb-bridge.mjs`、`src/ui/stb-ui.mjs`）：在「⚡ 运行监控 → 🧪 最小样例试跑」支持选择内置预设或已发现仓库技能，在禁网临时沙箱调用 `skill-family-execution-driver` (ACP) 执行样例输入、采集文件写集差分与工具退出码，并自动封存绑定 `SessionTraceBundle` 对账记录。
+
 ## 0.3.0
 
 - 新增按需子路径 `./otel-compliance`（`src/otel-siem-exporter.mjs`）：直接复用 `skill-family-harness-node@0.39.2` `state-store` 哈希链与快照锚点，在强监管模式下强制不少于 `180` 天防篡改留存下限，提供 `SessionTraceBundle` 密码学验封转换 OTLP JSON `resourceSpans`、SIEM NDJSON 审计导出、凭据与个人信息脱敏及等保三级五域控制项证据映射报告。

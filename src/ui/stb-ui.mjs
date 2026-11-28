@@ -1,4 +1,6 @@
 // @feature STU003
+// @feature STU008
+// @scenario S-013
 
 function domEl(doc, tag, text, cls) {
   const node = doc.createElement(tag);
@@ -367,5 +369,259 @@ export function mountStbReconciliationPanel(host, {
 
   detailGrid.append(sessionCol, claimCol);
   root.append(detailGrid);
+  host.append(root);
+}
+
+export function mountSampleTrialPanel(host, {
+  trialsData,
+  state,
+  doc = document,
+  writable = true,
+  onRunTrial,
+  onOpenStbTrace,
+} = {}) {
+  host.replaceChildren();
+  const root = domEl(doc, 'section', null, 'st-stb-panel');
+  root.dataset.testid = 'studio-sample-trial-panel';
+
+  const presets = Array.isArray(trialsData?.presets) ? trialsData.presets : [];
+  const repoSkills = Array.isArray(trialsData?.repoSkills) ? trialsData.repoSkills : [];
+  const recentTrials = Array.isArray(trialsData?.recentTrials) ? trialsData.recentTrials : [];
+
+  if (!state.rtTrialPresetId || !presets.some(p => p.id === state.rtTrialPresetId)) {
+    state.rtTrialPresetId = presets[0]?.id || 'domain-triage-and-validate';
+  }
+  const activePreset = presets.find(p => p.id === state.rtTrialPresetId) || presets[0] || null;
+  if (state.rtTrialPrompt === undefined || state.rtTrialPrompt === null) {
+    state.rtTrialPrompt = activePreset?.defaultPrompt || '';
+  }
+  if (!state.rtSelectedTrialId && recentTrials.length > 0) {
+    state.rtSelectedTrialId = recentTrials[0].trialId;
+  }
+  const activeTrial = recentTrials.find(t => t.trialId === state.rtSelectedTrialId) || recentTrials[0] || null;
+
+  const topBanner = domEl(doc, 'div', null, 'st-card st-stb-kpi-card');
+  const headRow = domEl(doc, 'div', null, 'st-stb-head-row');
+  const titleWrap = domEl(doc, 'div', null, 'st-stb-title-wrap');
+  titleWrap.append(
+    domEl(doc, 'h3', '🧪 受控隔离沙箱最小样例在线试跑台 (CAP-P2-03)', 'st-stb-title'),
+    domEl(
+      doc,
+      'span',
+      '在禁网临时沙箱目录调用 execution-driver (ACP) 执行样例输入，自动封存 SessionTraceBundle 哈希链并联动 SFA 反伪造对账',
+      'st-muted-xs',
+    ),
+  );
+  const statusBadges = domEl(doc, 'div', null, 'st-graph-controls');
+  statusBadges.append(
+    domEl(
+      doc,
+      'span',
+      trialsData?.driverAvailable ? '🟢 ACP 执行驱动就绪' : '🟠 执行驱动不可用',
+      trialsData?.driverAvailable ? 'st-badge st-badge-emerald' : 'st-badge st-badge-amber',
+    ),
+    domEl(
+      doc,
+      'span',
+      trialsData?.sfaAvailable ? '🟢 SFA 反伪造对账已连接' : 'ℹ️ 独立环境（仅验 STB 密封）',
+      trialsData?.sfaAvailable ? 'st-badge st-badge-indigo' : 'st-badge st-badge-zinc',
+    ),
+  );
+  headRow.append(titleWrap, statusBadges);
+  topBanner.append(headRow);
+  root.append(topBanner);
+
+  const mainGrid = domEl(doc, 'div', null, 'st-stb-detail-grid');
+  const configCol = domEl(doc, 'div', null, 'st-card st-stb-col');
+  const resultCol = domEl(doc, 'div', null, 'st-card st-stb-col');
+
+  configCol.append(domEl(doc, 'h4', '① 选择试跑预设与目标技能对象', 'st-stb-subtitle'));
+  const presetStack = domEl(doc, 'div', null, 'st-wizard-tpl-list');
+  for (const p of presets) {
+    const isSel = p.id === state.rtTrialPresetId;
+    const card = domEl(doc, 'button', null, `st-wizard-tpl-card${isSel ? ' is-selected' : ''}`);
+    card.type = 'button';
+    card.dataset.trialPreset = p.id;
+    const cTop = domEl(doc, 'div', null, 'st-repo-opt-head');
+    cTop.append(
+      domEl(doc, 'strong', p.title),
+      domEl(doc, 'span', p.badge, p.mode === 'fabricated_guard' ? 'st-badge st-badge-rose' : 'st-badge st-badge-emerald'),
+    );
+    card.append(cTop, domEl(doc, 'div', p.summary, 'st-muted-xs'));
+    card.addEventListener('click', () => {
+      state.rtTrialPresetId = p.id;
+      state.rtTrialPrompt = p.defaultPrompt;
+      mountSampleTrialPanel(host, { trialsData, state, doc, writable, onRunTrial, onOpenStbTrace });
+    });
+    presetStack.append(card);
+  }
+  configCol.append(presetStack);
+
+  const subjField = domEl(doc, 'label', null, 'st-field');
+  subjField.append(domEl(doc, 'span', '绑定试跑技能对象（可选已发现仓库技能）', 'st-field-label'));
+  const subjSel = domEl(doc, 'select', null, 'st-input');
+  subjSel.dataset.testid = 'trial-subject-select';
+  const defOpt = domEl(doc, 'option', `内置样例主体 (sample:${state.rtTrialPresetId})`);
+  defOpt.value = '';
+  subjSel.append(defOpt);
+  for (const sk of repoSkills) {
+    const opt = domEl(doc, 'option', `${sk.skillName} · 来自 ${sk.repoName}`);
+    opt.value = sk.id;
+    if (state.rtTrialSubjectId === sk.id) opt.selected = true;
+    subjSel.append(opt);
+  }
+  subjSel.addEventListener('change', () => {
+    state.rtTrialSubjectId = subjSel.value;
+  });
+  subjField.append(subjSel);
+
+  const promptField = domEl(doc, 'label', null, 'st-field');
+  promptField.append(domEl(doc, 'span', '最小样例任务输入（仅传入临时隔离沙箱）', 'st-field-label'));
+  const promptArea = domEl(doc, 'textarea', null, 'st-textarea');
+  promptArea.rows = 3;
+  promptArea.value = state.rtTrialPrompt || '';
+  promptArea.disabled = !writable;
+  promptArea.dataset.testid = 'trial-prompt-input';
+  promptArea.addEventListener('input', () => {
+    state.rtTrialPrompt = promptArea.value;
+  });
+  promptField.append(promptArea);
+
+  const hitlLabel = domEl(doc, 'label', null, 'st-wizard-check-row');
+  const hitlCb = domEl(doc, 'input');
+  hitlCb.type = 'checkbox';
+  hitlCb.checked = Boolean(state.rtTrialHitlChecked);
+  hitlCb.disabled = !writable || !trialsData?.driverAvailable;
+  hitlCb.dataset.testid = 'trial-hitl-checkbox';
+  const runBtn = domEl(doc, 'button', '▶ 在隔离沙箱启动最小样例试跑', 'st-btn st-btn-primary');
+  runBtn.type = 'button';
+  runBtn.disabled = !writable || !trialsData?.driverAvailable || !state.rtTrialHitlChecked;
+  runBtn.dataset.testid = 'trial-run-btn';
+
+  hitlCb.addEventListener('change', () => {
+    state.rtTrialHitlChecked = hitlCb.checked;
+    runBtn.disabled = !writable || !trialsData?.driverAvailable || !state.rtTrialHitlChecked;
+  });
+  hitlLabel.append(
+    hitlCb,
+    domEl(doc, 'span', '【HITL 人工授权】确认在本地无网临时沙箱目录启动受控 ACP 会话采集并记录 STB 轨迹'),
+  );
+
+  runBtn.addEventListener('click', () => {
+    onRunTrial?.({
+      presetId: state.rtTrialPresetId,
+      subjectId: state.rtTrialSubjectId || '',
+      promptText: state.rtTrialPrompt || '',
+    }, runBtn);
+  });
+
+  const btnRow = domEl(doc, 'div', null, 'st-graph-controls');
+  btnRow.append(runBtn);
+  configCol.append(subjField, promptField, hitlLabel, btnRow);
+
+  resultCol.append(domEl(doc, 'h4', `② 试跑客观证据与 STB 密封回执（共 ${recentTrials.length} 条记录）`, 'st-stb-subtitle'));
+  if (!activeTrial) {
+    resultCol.append(
+      domEl(
+        doc,
+        'p',
+        '当前工作区暂无最小样例试跑记录。勾选左侧 HITL 授权框并点击「▶ 在隔离沙箱启动最小样例试跑」即可实时采集文件写集与退出码。',
+        'st-muted-xs',
+      ),
+    );
+  } else {
+    if (recentTrials.length > 1) {
+      const histRow = domEl(doc, 'div', null, 'st-stb-selector-row');
+      for (const item of recentTrials.slice(0, 6)) {
+        const tag = item.suspectedFabrication ? '🔴 红牌' : (item.verdict === 'PASS' ? '🟢 通过' : '🟠 待核');
+        const b = domEl(
+          doc,
+          'button',
+          `${tag} · ${item.presetId}`,
+          `st-btn st-btn-xs${item.trialId === activeTrial.trialId ? ' is-active' : ''}`,
+        );
+        b.type = 'button';
+        b.addEventListener('click', () => {
+          state.rtSelectedTrialId = item.trialId;
+          mountSampleTrialPanel(host, { trialsData, state, doc, writable, onRunTrial, onOpenStbTrace });
+        });
+        histRow.append(b);
+      }
+      resultCol.append(histRow);
+    }
+
+    const verdictCard = domEl(
+      doc,
+      'div',
+      null,
+      activeTrial.suspectedFabrication
+        ? 'st-card st-stb-redcard'
+        : (activeTrial.verdict === 'PASS' ? 'st-card st-stb-passcard' : 'st-card st-stb-warncard'),
+    );
+    verdictCard.dataset.testid = 'trial-verdict-banner';
+    const vTop = domEl(doc, 'div', null, 'st-stb-redcard-head');
+    vTop.append(
+      domEl(
+        doc,
+        'strong',
+        activeTrial.suspectedFabrication
+          ? '🔴 捕获疑似伪造完成硬闸红牌 (SUSPECTED_FABRICATION)'
+          : (activeTrial.verdict === 'PASS' ? '🟢 试跑对账通过 (PASS)' : `🟠 密封完成 · 状态 ${activeTrial.verdict}`),
+      ),
+      domEl(doc, 'span', `主体：${activeTrial.subjectId}`, 'st-badge st-badge-indigo'),
+      domEl(doc, 'span', `峰值水位：${formatBpPercent(activeTrial.maxWindowRatioBp)}`, 'st-badge st-badge-zinc'),
+    );
+    verdictCard.append(
+      vTop,
+      domEl(
+        doc,
+        'div',
+        `STB 摘要 sha256:${shortHex(activeTrial.bundleDigestSha256, 20)} · State 锚点 ${shortHex(activeTrial.stateRecordDigest || '', 16)}`,
+        'st-muted-xs st-tabular',
+      ),
+    );
+    if (activeTrial.stbEntryId && typeof onOpenStbTrace === 'function') {
+      const jumpBtn = domEl(doc, 'button', '↗ 在 STB 对账台查看完整会话与声明证据', 'st-btn st-btn-xs');
+      jumpBtn.type = 'button';
+      jumpBtn.dataset.testid = 'trial-jump-stb-btn';
+      jumpBtn.style.marginTop = '8px';
+      jumpBtn.addEventListener('click', () => onOpenStbTrace(activeTrial.stbEntryId));
+      verdictCard.append(jumpBtn);
+    }
+    resultCol.append(verdictCard);
+
+    resultCol.append(domEl(doc, 'h4', '📁 隔离沙箱文件树写集差分', 'st-stb-subtitle'));
+    const files = activeTrial.observedFiles || [];
+    if (files.length === 0) {
+      resultCol.append(domEl(doc, 'p', '本次试跑未产生工作区文件写入。', 'st-muted-xs'));
+    } else {
+      const ul = domEl(doc, 'ul', null, 'st-stb-reason-list');
+      for (const f of files) {
+        ul.append(domEl(doc, 'li', `${f.op}: ${f.path} (sha256:${shortHex(f.afterSha256 || '', 16)})`, 'st-tabular'));
+      }
+      resultCol.append(ul);
+    }
+
+    resultCol.append(domEl(doc, 'h4', '🔧 客观工具调用退出码', 'st-stb-subtitle'));
+    const tcs = activeTrial.toolCalls || [];
+    if (tcs.length > 0) {
+      const tbl = domEl(doc, 'table', null, 'st-stb-table');
+      const tbody = domEl(doc, 'tbody');
+      for (const tc of tcs) {
+        const tr = domEl(doc, 'tr');
+        tr.append(
+          domEl(doc, 'td', tc.callId, 'st-tabular'),
+          domEl(doc, 'td', `${tc.toolName} · ${tc.target}`),
+          domEl(doc, 'td', `exit=${tc.exitCode ?? 'absent'} (${tc.status})`, 'st-tabular'),
+        );
+        tbody.append(tr);
+      }
+      tbl.append(tbody);
+      resultCol.append(tbl);
+    }
+  }
+
+  mainGrid.append(configCol, resultCol);
+  root.append(mainGrid);
   host.append(root);
 }

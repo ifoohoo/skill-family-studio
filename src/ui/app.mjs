@@ -3,12 +3,14 @@
 // @feature STU003
 // @feature STU005
 // @feature STU006
+// @feature STU008
 
 import { computeAdaptiveGraphLayout, pickDefaultArtifactNode } from '../graph-layout.mjs';
 import { buildReviewStatusFlowSvg, buildTriLayerLockSvg } from './diagram-svg.mjs';
 import { mountFleetMonitor, renderSafeMarkdownToDom } from './fleet-ui.mjs';
 import { mountLifecyclePanel } from './lifecycle-ui.mjs';
-import { mountStbReconciliationPanel } from './stb-ui.mjs';
+import { mountSampleTrialPanel, mountStbReconciliationPanel } from './stb-ui.mjs';
+import { openTemplateWizardModal } from './template-wizard-ui.mjs';
 import { closeGlobalTooltip, GLOSSARY, infoTrigger, initTooltipManager, isTooltipOpen, renderEntityBrief, thWithInfo } from './tooltips.mjs';
 
 const STATUS_META = {
@@ -31,7 +33,14 @@ const state = {
   runtime: null,
   fleet: null,
   stb: null,
+  trials: null,
   rtSelectedStbId: null,
+  rtTrialPresetId: null,
+  rtTrialSubjectId: '',
+  rtTrialPrompt: null,
+  rtTrialHitlChecked: false,
+  rtSelectedTrialId: null,
+  wizardCatalog: null,
   selectedUid: null,
   reviewMode: 'reader', // 'alignment' | 'reader'
   alignFilter: 'all',
@@ -3760,16 +3769,18 @@ async function renderRuntimePanel({ forceRefresh = true } = {}) {
   }
   if (forceRefresh || !state.runtime || state.runtimeRepoId !== state.repoId) {
     try {
-      const [rtRes, fleetRes, stbRes] = await Promise.all([
+      const [rtRes, fleetRes, stbRes, trialsRes] = await Promise.all([
         apiJson(`/api/studio/runtime?repo=${encodeURIComponent(state.repoId || '')}`),
         apiJson('/api/studio/fleet').catch(() => null),
         apiJson('/api/studio/stb').catch(() => null),
+        apiJson('/api/studio/trials').catch(() => null),
       ]);
       if (mySeq !== runtimeLoadSeq) return;
       state.runtime = rtRes;
       state.runtimeRepoId = state.repoId;
       if (fleetRes) state.fleet = fleetRes;
       if (stbRes) state.stb = stbRes;
+      if (trialsRes) state.trials = trialsRes;
     } catch (err) {
       if (mySeq !== runtimeLoadSeq) return;
       host.replaceChildren(el('p', `读取运行态失败：${err.message}`, 'st-muted-xs'));
@@ -3803,6 +3814,44 @@ async function renderRuntimePanel({ forceRefresh = true } = {}) {
     const fleetFamCount = state.fleet?.families?.length ?? 0;
     const stbRedCount = state.stb?.kpi?.redCardCount ?? 0;
     const stbTotalCount = state.stb?.kpi?.totalBundles ?? 0;
+    const trialCount = state.trials?.recentTrials?.length ?? 0;
+
+    const runSampleTrialWithGuard = async ({ presetId, subjectId, promptText }, triggerBtn) => {
+      if (!state.writable) {
+        showStudioToast('当前处于只读模式（--readonly），无法启动最小样例试跑沙箱。', { tone: 'warn' });
+        return;
+      }
+      const prevTxt = triggerBtn?.textContent;
+      if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.textContent = '隔离沙箱试跑与对账中…'; }
+      try {
+        const csrf = await apiJson('/api/studio/driver/csrf', {
+          headers: { 'X-Studio-Request': '1' },
+        });
+        const res = await apiJson('/api/studio/driver/run-trial', {
+          method: 'POST',
+          body: JSON.stringify({
+            presetId,
+            subjectId,
+            promptText,
+            hitlConfirmed: true,
+            csrfToken: csrf.token,
+          }),
+        });
+        if (res.trial?.trialId) state.rtSelectedTrialId = res.trial.trialId;
+        if (res.stbEntry?.id) state.rtSelectedStbId = res.stbEntry.id;
+        showStudioToast(
+          res.trial?.suspectedFabrication
+            ? `🔴 试跑捕获疑似伪造完成硬闸红牌：${res.trial.bundleId}`
+            : `🟢 隔离沙箱最小样例试跑完成：${res.trial?.bundleId || ''}`,
+          { tone: res.trial?.suspectedFabrication ? 'warn' : 'emerald' },
+        );
+        renderRuntimePanel({ forceRefresh: true });
+      } catch (err) {
+        showStudioToast(`最小样例试跑失败：${err.message}`, { tone: 'error' });
+      } finally {
+        if (triggerBtn) { triggerBtn.disabled = !state.writable; triggerBtn.textContent = prevTxt || '▶ 在隔离沙箱启动最小样例试跑'; }
+      }
+    };
 
     const runLiveStbDemoWithHitl = async (mode, triggerBtn) => {
       if (!state.writable) {
@@ -3915,6 +3964,7 @@ async function renderRuntimePanel({ forceRefresh = true } = {}) {
       ['tasks', '🌳 任务推进树', 'rt:view:tasks'],
       ['fleet', `🛰️ 智能体会话编队 (${fleetFamCount})`, 'rt:view:fleet'],
       ['stb', `🛡️ STB 追溯与防伪红牌 (${stbRedCount > 0 ? `🔴 ${stbRedCount} 红牌` : `${stbTotalCount} 份`})`, 'rt:view:stb'],
+      ['trial', `🧪 最小样例试跑 (${trialCount})`, 'rt:view:trial'],
       ['diag', `🩺 异常排障 (${sWarnCount > 0 ? `⚠️ ${sWarnCount} 告警` : '🟢 无卡死'})`, 'rt:view:diag'],
     ]) {
       const b = el('button', vl, `st-btn${state.rtView === vk ? ' is-active' : ''}`);
@@ -4011,6 +4061,19 @@ async function renderRuntimePanel({ forceRefresh = true } = {}) {
         });
       };
       paintStb();
+    } else if (state.rtView === 'trial') {
+      mountSampleTrialPanel(viewHost, {
+        trialsData: state.trials,
+        state,
+        doc: document,
+        writable: state.writable,
+        onRunTrial: (params, btn) => runSampleTrialWithGuard(params, btn),
+        onOpenStbTrace: stbEntryId => {
+          state.rtSelectedStbId = stbEntryId;
+          state.rtView = 'stb';
+          paintRuntimeView();
+        },
+      });
     } else {
       renderDiagnosticsView(viewHost, scopedTargets, lockWarnMs, {
         onEditTarget: handleEditTarget,
@@ -4049,9 +4112,13 @@ async function renderLifecyclePanel({ forceRefresh = false } = {}) {
   if (forceRefresh || !state.lifecycleData) {
     try {
       const qs = forceRefresh ? '?refresh=1' : '';
-      const lcRes = await apiJson(`/api/studio/lifecycle${qs}`);
+      const [lcRes, wizCat] = await Promise.all([
+        apiJson(`/api/studio/lifecycle${qs}`),
+        state.wizardCatalog ? Promise.resolve(state.wizardCatalog) : apiJson('/api/studio/wizard/catalog').catch(() => null),
+      ]);
       if (mySeq !== lifecycleLoadSeq) return;
       state.lifecycleData = lcRes;
+      if (wizCat) state.wizardCatalog = wizCat;
       if (lcRes.available) {
         state.lifecycleSummary = {
           available: true,
@@ -4068,11 +4135,34 @@ async function renderLifecyclePanel({ forceRefresh = false } = {}) {
     }
   }
 
+  let wizardCatalogFetchPending = false;
   const paint = () => {
+    if (state.lcSubView === 'wizard' && !state.wizardCatalog && !wizardCatalogFetchPending) {
+      wizardCatalogFetchPending = true;
+      apiJson('/api/studio/wizard/catalog')
+        .then(cat => {
+          if (cat) {
+            state.wizardCatalog = cat;
+            if (mySeq === lifecycleLoadSeq) paint();
+          }
+        })
+        .catch(() => {})
+        .finally(() => { wizardCatalogFetchPending = false; });
+    }
     mountLifecyclePanel(host, {
       data: state.lifecycleData,
       state,
       doc: document,
+      writable: state.writable,
+      apiJson,
+      wizardCatalog: state.wizardCatalog,
+      onWizardCreated: async created => {
+        if (created?.ecosystem) {
+          await applyEcosystemUpdate(created.ecosystem, created.addedRepoId);
+        }
+        showStudioToast(`✨ 已通过 Hub 模板向导创建项目「${created?.project?.projectName || created?.project?.projectId || ''}」`, { tone: 'emerald' });
+        if (created?.addedRepoId) switchTab('graph');
+      },
       onStateChange: paint,
       onRefresh: async btn => {
         if (btn) { btn.disabled = true; btn.textContent = '探针扫描中…'; }
@@ -4236,6 +4326,21 @@ async function boot() {
     if (nextOpen) { renderRepoPopover(); document.getElementById('st-repo-search').focus(); }
   });
   document.getElementById('st-repo-search').addEventListener('input', renderRepoPopover);
+  document.getElementById('st-wizard-repo-btn')?.addEventListener('click', () => {
+    closeRepoPopover();
+    openTemplateWizardModal({
+      writable: state.writable,
+      doc: document,
+      apiJson,
+      onCreated: async created => {
+        if (created?.ecosystem) {
+          await applyEcosystemUpdate(created.ecosystem, created.addedRepoId);
+        }
+        showStudioToast(`✨ 已通过 Hub 模板向导创建并挂载项目「${created?.project?.projectName || created?.project?.projectId || ''}」`, { tone: 'emerald' });
+        if (created?.addedRepoId) switchTab('graph');
+      },
+    });
+  });
   document.getElementById('st-add-repo-btn')?.addEventListener('click', openAddRepoModal);
   document.getElementById('st-edit-repo-meta-btn')?.addEventListener('click', () => {
     const cur = state.repos.find(r => r.id === state.repoId);
@@ -4293,6 +4398,8 @@ async function boot() {
     }
     if (ev.key !== 'Escape') return;
     if (isTooltipOpen(document)) { closeGlobalTooltip(document); return; }
+    const wizModal = document.getElementById('st-wizard-modal');
+    if (wizModal) { wizModal.remove(); return; }
     const repoModal = document.getElementById('st-repo-modal');
     if (repoModal) { repoModal.remove(); return; }
     const rtModal = document.getElementById('st-rt-reg-modal');

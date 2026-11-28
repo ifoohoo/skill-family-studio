@@ -5,6 +5,7 @@
 // @feature STU005
 // @feature STU006
 // @feature STU007
+// @feature STU008
 
 export {
   DEFAULT_STUDIO_REVIEWS_PATH,
@@ -122,3 +123,17 @@ export {
   inspectLifecycleCollaboration,
   loadLifecycleSummary,
 } from './lifecycle-inspector.mjs';
+
+export {
+  HUB_STARTER_BLUEPRINT_TEMPLATES,
+  executeStudioTemplateScaffold,
+  listStudioWizardCatalog,
+  previewStudioTemplateScaffold,
+  resolveWizardTargetLocation,
+} from './template-wizard.mjs';
+
+export {
+  SAMPLE_TRIAL_PRESETS,
+  collectStudioTrialsView,
+  runSampleTrial,
+} from './stb-bridge.mjs';

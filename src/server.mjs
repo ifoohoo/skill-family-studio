@@ -3,6 +3,7 @@
 // @feature STU003
 // @feature STU005
 // @feature STU006
+// @feature STU008
 
 import { existsSync, watch } from 'node:fs';
 import { createServer } from 'node:http';
@@ -45,12 +46,19 @@ import {
 import { collectSessionFleet } from './session-fleet.mjs';
 import {
   collectStudioStbView,
+  collectStudioTrialsView,
   consumeDriverCsrfToken,
   issueDriverCsrfToken,
   runLiveStbAuditDemo,
+  runSampleTrial,
 } from './stb-bridge.mjs';
 import { computePathDigest } from './setup-advisor.mjs';
 import { inspectLifecycleCollaboration, loadLifecycleSummary } from './lifecycle-inspector.mjs';
+import {
+  executeStudioTemplateScaffold,
+  listStudioWizardCatalog,
+  previewStudioTemplateScaffold,
+} from './template-wizard.mjs';
 
 const PKG_SRC_DIR = fileURLToPath(new URL('./', import.meta.url));
 const UI_DIR = join(PKG_SRC_DIR, 'ui');
@@ -580,6 +588,21 @@ export async function createStudioServer({
         return;
       }
 
+      if (pathname === '/api/studio/trials') {
+        if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+        const catalog = await getCatalog(false);
+        const trialsPayload = await collectStudioTrialsView({ root: resolvedRoot, catalog });
+        sendJson(res, 200, trialsPayload);
+        return;
+      }
+
+      if (pathname === '/api/studio/wizard/catalog') {
+        if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+        const wizCat = await listStudioWizardCatalog({ root: resolvedRoot, allowedRoots });
+        sendJson(res, 200, wizCat);
+        return;
+      }
+
       if (pathname === '/api/studio/driver/csrf') {
         if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
         if (String(req.headers['x-studio-request'] ?? '').trim() !== '1') {
@@ -605,13 +628,31 @@ export async function createStudioServer({
           sendJson(res, 415, { ok: false, error: '写接口仅接受 Content-Type: application/json。' });
           return;
         }
+        const body = req.method === 'DELETE'
+          ? { id: url.searchParams.get('id') || '' }
+          : await readJsonBody(req);
+
+        if (pathname === '/api/studio/wizard/preview') {
+          const preview = await previewStudioTemplateScaffold({
+            workspaceRoot: resolvedRoot,
+            parentDir: body.parentDir,
+            projectId: body.projectId,
+            projectName: body.projectName,
+            templateId: body.templateId,
+            profileId: body.profileId,
+            licensingProfile: body.licensingProfile,
+            licensingVariant: body.licensingVariant,
+            seedArtifactGraph: body.seedArtifactGraph !== false,
+            allowedRoots,
+          });
+          sendJson(res, 200, preview);
+          return;
+        }
+
         if (!writable) {
           sendJson(res, 403, { ok: false, error: '当前控制台处于只读模式；请去掉 --readonly 参数以启用审阅落盘。' });
           return;
         }
-        const body = req.method === 'DELETE'
-          ? { id: url.searchParams.get('id') || '' }
-          : await readJsonBody(req);
 
         if (pathname === '/api/studio/annotations' || pathname === '/api/studio/decisions') {
           const catalog = await getCatalog(false);
@@ -800,6 +841,87 @@ export async function createStudioServer({
           sendJson(res, 200, { ok: true, entry });
           return;
         }
+
+        if (pathname === '/api/studio/driver/run-trial') {
+          if (!consumeDriverCsrfToken(body.csrfToken)) {
+            sendJson(res, 403, { ok: false, error: '一次性 CSRF 令牌无效或已过期，请重新确认后发起。' });
+            return;
+          }
+          if (body.hitlConfirmed !== true) {
+            sendJson(res, 400, { ok: false, error: '缺少人工显式确认（hitlConfirmed: true），已拒绝启动最小样例试跑沙箱。' });
+            return;
+          }
+          const out = await enqueueWrite(async () => runSampleTrial({
+            root: resolvedRoot,
+            presetId: body.presetId,
+            subjectId: body.subjectId,
+            promptText: body.promptText,
+            hitlConfirmed: true,
+          }));
+          broadcast('runtime-change', { action: 'stb-trial', trialId: out.trial.trialId, bundleId: out.trial.bundleId, at: new Date().toISOString() });
+          sendJson(res, 200, { ok: true, ...out });
+          return;
+        }
+
+        if (pathname === '/api/studio/wizard/scaffold') {
+          if (!consumeDriverCsrfToken(body.csrfToken)) {
+            sendJson(res, 403, { ok: false, error: '一次性 CSRF 令牌无效或已过期，请重新预演并确认后发起。' });
+            return;
+          }
+          if (body.hitlConfirmed !== true) {
+            sendJson(res, 400, { ok: false, error: '缺少人工显式确认（hitlConfirmed: true），已拒绝创建项目骨架。' });
+            return;
+          }
+          const created = await enqueueWrite(async () => executeStudioTemplateScaffold({
+            workspaceRoot: resolvedRoot,
+            parentDir: body.parentDir,
+            projectId: body.projectId,
+            projectName: body.projectName,
+            templateId: body.templateId,
+            profileId: body.profileId,
+            licensingProfile: body.licensingProfile,
+            licensingVariant: body.licensingVariant,
+            seedArtifactGraph: body.seedArtifactGraph !== false,
+            expectedPlanDigest: body.expectedPlanDigest,
+            hitlConfirmed: true,
+            allowedRoots,
+          }));
+
+          let addedRepoId = null;
+          let ecosystemPayload = null;
+          if (body.registerInStudio !== false && created.seedArtifactGraph !== false) {
+            try {
+              const saved = await enqueueWrite(async () => registerStudioRepo(resolvedRoot, {
+                repoPath: created.targetReal,
+                title: created.project.projectName,
+              }));
+              cachedCatalog = null;
+              catalogAt = 0;
+              repoCache.clear();
+              lifecycleCache.clear();
+              const nextCatalog = await getCatalog(true);
+              const addedRec = [...nextCatalog.byId.values()].find(r => r.realPath === saved.realPath);
+              addedRepoId = addedRec?.id || null;
+              ecosystemPayload = {
+                available: nextCatalog.available,
+                count: nextCatalog.count,
+                primaryRepoId: nextCatalog.primaryRepoId,
+                repos: nextCatalog.repos,
+              };
+              broadcast('catalog-change', { action: 'wizard-scaffold', repoId: addedRepoId, at: new Date().toISOString() });
+            } catch {
+              // ignore optional auto-register failure if seedArtifactGraph was disabled
+            }
+          }
+
+          const { targetReal: _omitReal, ...publicCreated } = created;
+          sendJson(res, 200, {
+            ...publicCreated,
+            addedRepoId,
+            ...(ecosystemPayload ? { ecosystem: ecosystemPayload } : {}),
+          });
+          return;
+        }
       }
 
       if (!['GET', 'HEAD'].includes(req.method ?? 'GET')) {
@@ -818,6 +940,7 @@ export async function createStudioServer({
         '/assets/stb-ui.mjs': { file: join(UI_DIR, 'stb-ui.mjs'), type: MIME_TYPES['.mjs'] },
         '/assets/lifecycle-ui.mjs': { file: join(UI_DIR, 'lifecycle-ui.mjs'), type: MIME_TYPES['.mjs'] },
         '/assets/blueprint-canvas.mjs': { file: join(UI_DIR, 'blueprint-canvas.mjs'), type: MIME_TYPES['.mjs'] },
+        '/assets/template-wizard-ui.mjs': { file: join(UI_DIR, 'template-wizard-ui.mjs'), type: MIME_TYPES['.mjs'] },
         '/graph-layout.mjs': { file: join(PKG_SRC_DIR, 'graph-layout.mjs'), type: MIME_TYPES['.mjs'] },
         '/assets/graph-layout.mjs': { file: join(PKG_SRC_DIR, 'graph-layout.mjs'), type: MIME_TYPES['.mjs'] },
       };

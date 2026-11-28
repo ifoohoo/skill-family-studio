@@ -1,6 +1,8 @@
 // @feature STU004
 // @feature STU005
+// @feature STU008
 import { renderBlueprintCanvasSubView } from './blueprint-canvas.mjs';
+import { mountTemplateWizardPanel } from './template-wizard-ui.mjs';
 
 const ROLE_LABELS = Object.freeze({
   lead: { label: '主导', tone: 'indigo' },
@@ -1045,6 +1047,10 @@ export function mountLifecyclePanel(host, {
   data,
   state,
   doc = document,
+  writable = true,
+  apiJson = null,
+  wizardCatalog = null,
+  onWizardCreated = null,
   onStateChange = () => {},
   onRefresh = null,
   onSelectRepo = null,
@@ -1157,6 +1163,7 @@ export function mountLifecyclePanel(host, {
     ['catalog', '③ 全谱系能力与采用现状'],
     ['roadmap', '④ 迁移路线与架构裁决（现状 → 理想态）'],
     ['blueprint', '⑤ 编排蓝图画布 (M2-1)'],
+    ['wizard', '⑥ 模板建项向导 (P1)'],
   ]) {
     const b = mk('button', svLabel, `st-btn${state.lcSubView === svKey ? ' is-active' : ''}`);
     b.type = 'button';
@@ -1185,6 +1192,17 @@ export function mountLifecyclePanel(host, {
     subMount.append(renderRoadmapSubView(doc, data, state, callbacks));
   } else if (state.lcSubView === 'blueprint') {
     subMount.append(renderBlueprintCanvasSubView(doc, state, callbacks));
+  } else if (state.lcSubView === 'wizard') {
+    const wizHost = mk('div');
+    mountTemplateWizardPanel(wizHost, {
+      catalog: wizardCatalog,
+      writable,
+      doc,
+      apiJson,
+      isModal: false,
+      onCreated: onWizardCreated,
+    });
+    subMount.append(wizHost);
   } else {
     subMount.append(renderMatrixSubView(doc, data, state, callbacks));
   }
