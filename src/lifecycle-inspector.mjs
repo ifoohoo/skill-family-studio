@@ -20,6 +20,7 @@ import {
 } from './alignment-inspector.mjs';
 import { loadStudioWorkspaceConfig } from './ecosystem.mjs';
 import { sanitizePublicText } from './markdown-render.mjs';
+import { probeBootstrapRolloutMatrix } from './rollout-matrix-inspector.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -1625,6 +1626,8 @@ export async function inspectLifecycleCollaboration({ root = '.', catalog = null
     auditCycle,
   });
 
+  const bootstrapRolloutMatrix = await probeBootstrapRolloutMatrix(probedRepos);
+
   // 严格三环泳道隔离：consumer / retired / external-tool 绝不进入泳道行！
   const coreRepos = probedRepos.filter(r => r.ring === 'core');
   const methodRepos = probedRepos.filter(r => r.ring === 'method');
@@ -1722,5 +1725,6 @@ export async function inspectLifecycleCollaboration({ root = '.', catalog = null
       probeSource: hubActual.probeSource,
     },
     auditCycleProbe: auditCycle,
+    bootstrapRolloutMatrix,
   };
 }

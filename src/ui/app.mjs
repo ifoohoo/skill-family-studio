@@ -8,6 +8,7 @@
 import { computeAdaptiveGraphLayout, pickDefaultArtifactNode } from '../graph-layout.mjs';
 import { buildReviewStatusFlowSvg, buildTriLayerLockSvg } from './diagram-svg.mjs';
 import { mountFleetMonitor, renderSafeMarkdownToDom } from './fleet-ui.mjs';
+import { mountExecutionDrawer, mountGuidedWorkbenchPanel } from './guided-workbench-ui.mjs';
 import { mountLifecyclePanel } from './lifecycle-ui.mjs';
 import { mountSampleTrialPanel, mountStbReconciliationPanel } from './stb-ui.mjs';
 import { openTemplateWizardModal } from './template-wizard-ui.mjs';
@@ -97,6 +98,28 @@ const state = {
   lcCapStatus: 'all',
   lcCapVerifyMode: 'all',
   lcCapQuery: '',
+  lcRolloutRing: 'all',
+  lcRolloutStatus: 'all',
+  lcRolloutQuery: '',
+  lcRolloutSelected: null,
+  wbEntry: 'sop-reverse',
+  wbProfilesData: null,
+  wbProfileKind: 'hybrid-skill-web',
+  wbProfileExtras: [],
+  wbProfileComposed: null,
+  wbProfileHitl: false,
+  wbRemediation: null,
+  wbSlicesBoard: null,
+  wbSelectedSliceCell: null,
+  wbLoadedRepoId: null,
+  execDrawerOpen: false,
+  execActionId: 'artifact_validate',
+  execStatus: 'idle',
+  execHitl: false,
+  execLogs: [],
+  execIdePrompt: '',
+  execDeterministic: null,
+  execIndependentReview: null,
 };
 
 const el = (tag, text, cls) => {
@@ -657,7 +680,8 @@ function normalizeUiTab(raw) {
   const t = String(raw ?? '').trim().toLowerCase();
   if (t === 'overview') return 'guide';
   if (t === 'monitor') return 'runtime';
-  return ['lifecycle', 'guide', 'graph', 'review', 'runtime'].includes(t) ? t : 'graph';
+  if (t === 'wizard' || t === 'guided') return 'workbench';
+  return ['workbench', 'lifecycle', 'guide', 'graph', 'review', 'runtime'].includes(t) ? t : 'graph';
 }
 
 let lockTickTimer = null;
@@ -4196,13 +4220,150 @@ async function renderLifecyclePanel({ forceRefresh = false } = {}) {
           switchTab('review');
         }
       },
+      onOpenWorkbench: () => switchTab('workbench'),
     });
   };
   paint();
 }
 
+let workbenchLoadSeq = 0;
+
+function computeSelectedProfileSpecs() {
+  const q1 = state.wbProfilesData?.questions?.[0]?.options?.find(o => o.id === state.wbProfileKind);
+  const q2Opts = state.wbProfilesData?.questions?.[1]?.options || [];
+  const specs = [...(q1?.specs || ['skill-family:L2', 'software-engineering:web'])];
+  for (const extraId of state.wbProfileExtras || []) {
+    const eo = q2Opts.find(o => o.id === extraId);
+    for (const sp of eo?.addSpecs || []) specs.push(sp);
+  }
+  return [...new Set(specs)];
+}
+
+async function copyTextToClipboard(text, btnNode = null) {
+  const orig = btnNode?.textContent || '';
+  try {
+    await navigator.clipboard?.writeText(String(text || ''));
+    if (btnNode) {
+      btnNode.textContent = '✓ 已复制';
+      setTimeout(() => { btnNode.textContent = orig; }, 1500);
+    }
+    showStudioToast('✓ 已复制到剪贴板，可直接粘贴到 AGY / DSH 会话', { tone: 'emerald' });
+  } catch {
+    showStudioToast('浏览器剪贴板受限，请手动复制文本', { tone: 'warn' });
+  }
+}
+
+function renderExecDrawer() {
+  const drawerHost = document.getElementById('st-exec-drawer');
+  if (!drawerHost) return;
+  mountExecutionDrawer(drawerHost, {
+    doc: document,
+    state,
+    repoId: state.repoId,
+    writable: state.writable,
+    apiJson,
+    onStateChange: renderExecDrawer,
+    onCopyText: copyTextToClipboard,
+    onToast: showStudioToast,
+    onRefreshRepo: async () => {
+      await selectRepo(state.repoId, { skipRender: true, refresh: true });
+      await renderWorkbenchPanel({ forceRefresh: true });
+    },
+  });
+}
+
+function openExecDrawer({ actionId = 'artifact_validate', idePrompt = '' } = {}) {
+  state.execDrawerOpen = true;
+  if (actionId && actionId !== state.execActionId && state.execStatus !== 'running') {
+    state.execDeterministic = null;
+    state.execIndependentReview = null;
+    state.execLogs = [];
+  }
+  if (actionId) state.execActionId = actionId;
+  state.execIdePrompt = idePrompt || '';
+  state.execHitl = false;
+  if (state.execStatus !== 'running') {
+    state.execStatus = 'idle';
+  }
+  renderExecDrawer();
+}
+
+async function renderWorkbenchPanel({ forceRefresh = false } = {}) {
+  const host = document.getElementById('st-panel-workbench');
+  if (!host) return;
+  const mySeq = ++workbenchLoadSeq;
+  const repoParam = state.repoId ? `?repo=${encodeURIComponent(state.repoId)}${forceRefresh ? '&refresh=1' : ''}` : '';
+
+  const composeProfile = async () => {
+    try {
+      const curRepo = state.repos.find(r => r.id === state.repoId);
+      const specs = computeSelectedProfileSpecs();
+      const composed = await apiJson('/api/studio/workbench/profiles/compose', {
+        method: 'POST',
+        body: JSON.stringify({
+          specs,
+          projectId: curRepo?.name || state.repoId || 'my-project',
+          projectName: curRepo?.displayName || curRepo?.name || '我的研发项目',
+        }),
+      });
+      state.wbProfileComposed = composed;
+    } catch (err) {
+      state.wbProfileComposed = { error: err?.message || '组合画像失败' };
+    }
+    paint();
+  };
+
+  const paint = () => {
+    mountGuidedWorkbenchPanel(host, {
+      doc: document,
+      state,
+      repoId: state.repoId,
+      repoName: state.repos.find(r => r.id === state.repoId)?.displayName || state.repoId,
+      snap: state.snap,
+      writable: state.writable,
+      apiJson,
+      onStateChange: paint,
+      onComposeProfile: composeProfile,
+      onCopyText: copyTextToClipboard,
+      onToast: showStudioToast,
+      onOpenExecutionDrawer: spec => openExecDrawer(spec),
+      onRefreshWorkbench: () => renderWorkbenchPanel({ forceRefresh: true }),
+      onRefreshRepo: async () => {
+        await selectRepo(state.repoId, { skipRender: true, refresh: true });
+        await renderWorkbenchPanel({ forceRefresh: true });
+      },
+    });
+  };
+
+  paint();
+
+  if (forceRefresh || state.wbLoadedRepoId !== state.repoId || !state.wbProfilesData || !state.wbRemediation || !state.wbSlicesBoard) {
+    try {
+      const [profilesRes, remRes, slicesRes] = await Promise.all([
+        apiJson(`/api/studio/workbench/profiles${repoParam}`),
+        apiJson(`/api/studio/workbench/remediation${repoParam}`),
+        apiJson(`/api/studio/workbench/slices-board${repoParam}`),
+      ]);
+      if (mySeq !== workbenchLoadSeq) return;
+      state.wbProfilesData = profilesRes;
+      state.wbRemediation = remRes;
+      state.wbSlicesBoard = slicesRes;
+      state.wbLoadedRepoId = state.repoId;
+      if (!state.wbProfileComposed) {
+        await composeProfile();
+        return;
+      }
+      paint();
+    } catch (err) {
+      if (mySeq !== workbenchLoadSeq) return;
+      showStudioToast(`加载引导向导数据失败：${err?.message || ''}`, { tone: 'warn' });
+    }
+  }
+}
+
 function renderActiveTab() {
-  if (state.tab === 'lifecycle') renderLifecyclePanel({ forceRefresh: false });
+  if (state.tab === 'workbench') renderWorkbenchPanel({ forceRefresh: false });
+  else if (state.tab === 'lifecycle') renderLifecyclePanel({ forceRefresh: false });
   else if (state.tab === 'guide') renderGuidePanel();
   else if (state.tab === 'graph') renderGraphPanel();
   else if (state.tab === 'review') renderReviewPanel();
@@ -4212,7 +4373,7 @@ function renderActiveTab() {
 let selectRepoSeq = 0;
 let selectRepoAbort = null;
 
-async function selectRepo(repoId, { skipRender = false } = {}) {
+async function selectRepo(repoId, { skipRender = false, refresh = false } = {}) {
   if (!repoId) return;
   const mySeq = ++selectRepoSeq;
   if (selectRepoAbort) selectRepoAbort.abort();
@@ -4228,6 +4389,19 @@ async function selectRepo(repoId, { skipRender = false } = {}) {
   state.archifySelectedNode = null;
   state.selectedAnchor = null;
   state.rtSelectedTargetId = '__all__';
+  state.wbProfilesData = null;
+  state.wbRemediation = null;
+  state.wbSlicesBoard = null;
+  state.wbSelectedSliceCell = null;
+  state.wbLoadedRepoId = null;
+  if (state.execStatus !== 'running') {
+    state.execStatus = 'idle';
+    state.execLogs = [];
+    state.execDeterministic = null;
+    state.execIndependentReview = null;
+  }
+  state.execIdePrompt = '';
+  state.execHitl = false;
   updateTopbarSummary();
   renderTopContextBars();
   if (!skipRender) renderActiveTab();
@@ -4235,12 +4409,13 @@ async function selectRepo(repoId, { skipRender = false } = {}) {
   u.searchParams.set('repo', repoId);
   if (state.tab) u.searchParams.set('tab', state.tab);
   history.replaceState(null, '', u);
+  const qSuffix = refresh ? '&refresh=1' : '';
   let data;
   let alignData;
   try {
     [data, alignData] = await Promise.all([
-      apiJson(`/api/studio/repo?repo=${encodeURIComponent(repoId)}`, signal ? { signal } : {}),
-      apiJson(`/api/studio/alignment?repo=${encodeURIComponent(repoId)}`, signal ? { signal } : {}).catch(() => null),
+      apiJson(`/api/studio/repo?repo=${encodeURIComponent(repoId)}${qSuffix}`, signal ? { signal } : {}),
+      apiJson(`/api/studio/alignment?repo=${encodeURIComponent(repoId)}${qSuffix}`, signal ? { signal } : {}).catch(() => null),
     ]);
   } catch (err) {
     if (err?.name === 'AbortError' || mySeq !== selectRepoSeq) return;
@@ -4299,6 +4474,14 @@ async function boot() {
     }
   });
   document.getElementById('st-progress-capsule').addEventListener('click', openExportDrawer);
+  document.getElementById('st-exec-drawer-toggle')?.addEventListener('click', () => {
+    if (state.execDrawerOpen) {
+      state.execDrawerOpen = false;
+      renderExecDrawer();
+    } else {
+      openExecDrawer({ actionId: state.execActionId || 'artifact_validate' });
+    }
+  });
 
   const exportBackdrop = document.getElementById('st-export-backdrop');
   document.getElementById('st-export-close').addEventListener('click', () => { exportBackdrop.hidden = true; });
@@ -4374,7 +4557,7 @@ async function boot() {
           return;
         }
       } else if (state.tab === 'lifecycle') {
-        const lcSearch = document.getElementById('st-lc-cap-search');
+        const lcSearch = document.getElementById('st-lc-rollout-search') || document.getElementById('st-lc-cap-search');
         if (lcSearch) {
           lcSearch.focus();
           lcSearch.select?.();
@@ -4399,6 +4582,7 @@ async function boot() {
     }
     if (ev.key !== 'Escape') return;
     if (isTooltipOpen(document)) { closeGlobalTooltip(document); return; }
+    if (state.execDrawerOpen) { state.execDrawerOpen = false; renderExecDrawer(); return; }
     const wizModal = document.getElementById('st-wizard-modal');
     if (wizModal) { wizModal.remove(); return; }
     const repoModal = document.getElementById('st-repo-modal');

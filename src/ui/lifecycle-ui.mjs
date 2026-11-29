@@ -2,6 +2,7 @@
 // @feature STU005
 // @feature STU008
 import { renderBlueprintCanvasSubView } from './blueprint-canvas.mjs';
+import { renderRolloutMatrixSubView } from './rollout-matrix-ui.mjs';
 import { mountTemplateWizardPanel } from './template-wizard-ui.mjs';
 
 const ROLE_LABELS = Object.freeze({
@@ -1055,6 +1056,7 @@ export function mountLifecyclePanel(host, {
   onRefresh = null,
   onSelectRepo = null,
   onOpenDoc = null,
+  onOpenWorkbench = null,
 } = {}) {
   const { mk, badge } = createDomHelpers(doc);
   host.replaceChildren();
@@ -1101,6 +1103,13 @@ export function mountLifecyclePanel(host, {
     specBtn.type = 'button';
     specBtn.addEventListener('click', () => onOpenDoc(data.hostRepoId, docs.roadmapSpecPath));
     bRight.append(specBtn);
+  }
+  if (typeof onOpenWorkbench === 'function') {
+    const wbBtn = mk('button', '🚀 打开引导向导', 'st-btn');
+    wbBtn.type = 'button';
+    wbBtn.dataset.action = 'open-guided-workbench';
+    wbBtn.addEventListener('click', () => onOpenWorkbench());
+    bRight.append(wbBtn);
   }
   if (typeof onRefresh === 'function') {
     const refBtn = mk('button', '🔄 重跑实时探针', 'st-btn st-btn-primary');
@@ -1159,6 +1168,7 @@ export function mountLifecyclePanel(host, {
   const subBtns = mk('div', null, 'st-graph-controls');
   for (const [svKey, svLabel] of [
     ['matrix', '① 阶段 × 三环矩阵'],
+    ['rollout', '📊 自举与横展矩阵'],
     ['contracts', '② 契约流与架构体检'],
     ['catalog', '③ 全谱系能力与采用现状'],
     ['roadmap', '④ 迁移路线与架构裁决（现状 → 理想态）'],
@@ -1184,7 +1194,9 @@ export function mountLifecyclePanel(host, {
 
   const subMount = mk('div', null, 'st-lc-subview-mount');
   const callbacks = { onStateChange, onSelectRepo, onOpenDoc };
-  if (state.lcSubView === 'contracts') {
+  if (state.lcSubView === 'rollout') {
+    subMount.append(renderRolloutMatrixSubView(doc, data, state, callbacks));
+  } else if (state.lcSubView === 'contracts') {
     subMount.append(renderContractsSubView(doc, data, state, callbacks));
   } else if (state.lcSubView === 'catalog') {
     subMount.append(renderCatalogSubView(doc, data, state, callbacks));

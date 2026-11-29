@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0
+
+- 上线 **「🚀 零经验引导向导（单窗闭环）」**（`--tab workbench`），统一承载「① 对话/SOP 草稿逆推」「② 问答式项目画像选型（基于 `artifact-graph@1.3.0` Profile Pack）」与「③ 存量仓库体检与有序整改队列」三大入口。
+- 新增右滑 **「⚡ 工序执行与首轮双检抽屉」**（`POST /api/studio/execution/run` + `GET /api/studio/execution/stream`），基于 `skill-family-execution-driver` 流式回调实时输出白名单工序终端日志、确定性校验结果与独立只读审阅 SHA-256 对账状态。
+- 新增 **「🧩 子需求切片 × 全周期工序看板」** 与 `artifact-graph@1.3.0` 语义变更分流（`triageRepositoryChanges`），自动识别纯润色免重审一键刷锁与实质语义待增量同步切片。
+- 修复横展矩阵探针：外环消费仓直接核验 `sft-runs.json` 实测收据；混合 Web 工程同时识别 `artifacts/e2e` 与 `artifacts/tests/e2e`。
+
 ## 0.4.1
 
 - 上线零背景外部用户在线文档站（`https://ifoohoo.github.io/skill-family-studio-site/`），同步重做公开说明、操作手册与控制台技能的中文表达。补齐 `0.4.x` 模板新建与最小样例试跑引导。

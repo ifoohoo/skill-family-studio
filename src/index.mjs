@@ -125,6 +125,11 @@ export {
 } from './lifecycle-inspector.mjs';
 
 export {
+  ROLLOUT_MATRIX_COLUMNS,
+  probeBootstrapRolloutMatrix,
+} from './rollout-matrix-inspector.mjs';
+
+export {
   HUB_STARTER_BLUEPRINT_TEMPLATES,
   executeStudioTemplateScaffold,
   listStudioWizardCatalog,
@@ -137,3 +142,17 @@ export {
   collectStudioTrialsView,
   runSampleTrial,
 } from './stb-bridge.mjs';
+
+export {
+  ALLOWED_STAGE_ACTIONS,
+  WORKBENCH_SLICE_COLUMNS,
+  WORKBENCH_SLICE_STATES,
+  applyWorkbenchProfile,
+  buildOrderedRemediationQueue,
+  buildSlicesBoardPayload,
+  composeWorkbenchProfiles,
+  getWorkbenchProfilesPayload,
+  runSopReverseEngineering,
+  startStageExecutionJob,
+  subscribeExecutionJob,
+} from './guided-workbench.mjs';

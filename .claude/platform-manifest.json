@@ -1,7 +1,7 @@
 {
   "platformId": "claude",
   "familyId": "skill-family-studio",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "logicalMappings": [
     {
       "logicalName": "skill-family-studio",

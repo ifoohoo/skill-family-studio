@@ -59,6 +59,17 @@ import {
   listStudioWizardCatalog,
   previewStudioTemplateScaffold,
 } from './template-wizard.mjs';
+import {
+  ALLOWED_STAGE_ACTIONS,
+  applyWorkbenchProfile,
+  buildOrderedRemediationQueue,
+  buildSlicesBoardPayload,
+  composeWorkbenchProfiles,
+  getWorkbenchProfilesPayload,
+  runSopReverseEngineering,
+  startStageExecutionJob,
+  subscribeExecutionJob,
+} from './guided-workbench.mjs';
 
 const PKG_SRC_DIR = fileURLToPath(new URL('./', import.meta.url));
 const UI_DIR = join(PKG_SRC_DIR, 'ui');
@@ -210,7 +221,8 @@ export function normalizeStudioTab(rawTab) {
   if (!clean) return null;
   if (clean === 'overview') return 'guide';
   if (clean === 'monitor') return 'runtime';
-  if (['lifecycle', 'guide', 'graph', 'review', 'runtime'].includes(clean)) return clean;
+  if (clean === 'wizard' || clean === 'guided') return 'workbench';
+  if (['workbench', 'lifecycle', 'guide', 'graph', 'review', 'runtime'].includes(clean)) return clean;
   return 'graph';
 }
 
@@ -603,6 +615,79 @@ export async function createStudioServer({
         return;
       }
 
+      const resolveWorkbenchRepo = (catalog, rawExplicitId) => {
+        const cleanId = cleanString(rawExplicitId, 140);
+        if (cleanId) {
+          const rec = catalog.byId.get(cleanId) || null;
+          if (!rec) return { notFoundId: cleanId, record: null, repoReal: null };
+          return { notFoundId: null, record: rec, repoReal: rec.realPath };
+        }
+        const primary = catalog.primaryRepoId ? catalog.byId.get(catalog.primaryRepoId) || null : null;
+        return { notFoundId: null, record: primary, repoReal: primary?.realPath || rootReal };
+      };
+
+      if (pathname === '/api/studio/workbench/profiles') {
+        if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+        const catalog = await getCatalog(url.searchParams.get('refresh') === '1');
+        const target = resolveWorkbenchRepo(catalog, url.searchParams.get('repo') || url.searchParams.get('repoId'));
+        if (target.notFoundId) {
+          sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundId}` });
+          return;
+        }
+        const payload = await getWorkbenchProfilesPayload(target.repoReal);
+        sendJson(res, 200, payload);
+        return;
+      }
+
+      if (pathname === '/api/studio/workbench/remediation') {
+        if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+        const catalog = await getCatalog(url.searchParams.get('refresh') === '1');
+        const target = resolveWorkbenchRepo(catalog, url.searchParams.get('repo') || url.searchParams.get('repoId'));
+        if (target.notFoundId) {
+          sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundId}` });
+          return;
+        }
+        const payload = await buildOrderedRemediationQueue({
+          repoReal: target.repoReal,
+          repoRecord: target.record,
+        });
+        sendJson(res, 200, payload);
+        return;
+      }
+
+      if (pathname === '/api/studio/workbench/slices-board') {
+        if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+        const catalog = await getCatalog(url.searchParams.get('refresh') === '1');
+        const target = resolveWorkbenchRepo(catalog, url.searchParams.get('repo') || url.searchParams.get('repoId'));
+        if (target.notFoundId) {
+          sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundId}` });
+          return;
+        }
+        const payload = await buildSlicesBoardPayload({
+          repoReal: target.repoReal,
+          repoRecord: target.record,
+        });
+        sendJson(res, 200, payload);
+        return;
+      }
+
+      if (pathname === '/api/studio/execution/stream') {
+        if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+        const expectedPort = server.address()?.port ?? (Number.isInteger(port) && port > 0 ? port : null);
+        if (!isSafeLoopbackOrigin(req, expectedPort)) {
+          sendJson(res, 403, { ok: false, error: '已拒绝非同端口本地回环 Origin 来源的 SSE 流订阅。' });
+          return;
+        }
+        const jobId = String(url.searchParams.get('jobId') || '').trim();
+        const sub = jobId
+          ? subscribeExecutionJob(jobId, res)
+          : { ok: false, statusCode: 404, error: '缺少执行任务编号 jobId。' };
+        if (!sub.ok) {
+          sendJson(res, sub.statusCode || 404, { ok: false, error: sub.error || `未找到指定的执行任务：${jobId}` });
+        }
+        return;
+      }
+
       if (pathname === '/api/studio/driver/csrf') {
         if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
         if (String(req.headers['x-studio-request'] ?? '').trim() !== '1') {
@@ -649,8 +734,138 @@ export async function createStudioServer({
           return;
         }
 
+        if (pathname === '/api/studio/workbench/profiles/compose') {
+          const composed = composeWorkbenchProfiles({
+            specs: body.specs,
+            answers: body.answers,
+            projectId: body.projectId,
+            projectName: body.projectName,
+          });
+          sendJson(res, 200, composed);
+          return;
+        }
+
+        if (pathname === '/api/studio/workbench/sop-reverse') {
+          const wantsWrite = body.writeToRepo === true;
+          if (wantsWrite) {
+            if (!writable) {
+              sendJson(res, 403, { ok: false, error: '当前控制台处于只读模式；请去掉 --readonly 参数以启用落盘写入。' });
+              return;
+            }
+            if (!consumeDriverCsrfToken(body.csrfToken)) {
+              sendJson(res, 403, { ok: false, error: '一次性 CSRF 令牌无效或已过期，请重新确认后发起。' });
+              return;
+            }
+            if (body.hitlConfirmed !== true) {
+              sendJson(res, 400, { ok: false, error: '缺少人工显式确认（hitlConfirmed: true），已拒绝写入 artifacts/。' });
+              return;
+            }
+          }
+          const catalog = await getCatalog(false);
+          const target = resolveWorkbenchRepo(catalog, body.repo || body.repoId);
+          if (target.notFoundId) {
+            sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundId}` });
+            return;
+          }
+          const targetRoot = target.repoReal || rootReal;
+          const out = await (wantsWrite
+            ? enqueueWrite(() => runSopReverseEngineering({
+              repoReal: targetRoot,
+              inputPath: body.inputPath,
+              rawMarkdown: body.rawMarkdown,
+              candidateId: body.candidateId,
+              reqId: body.reqId,
+              writeToRepo: true,
+              targetSubdir: body.targetSubdir,
+              env,
+            }))
+            : runSopReverseEngineering({
+              repoReal: targetRoot,
+              inputPath: body.inputPath,
+              rawMarkdown: body.rawMarkdown,
+              candidateId: body.candidateId,
+              reqId: body.reqId,
+              writeToRepo: false,
+              env,
+            }));
+          if (wantsWrite) {
+            repoCache.clear();
+            lifecycleCache.clear();
+            broadcast('catalog-change', { action: 'sop-reverse-write', repoId: target.record?.id || null, at: new Date().toISOString() });
+          }
+          sendJson(res, 200, out);
+          return;
+        }
+
         if (!writable) {
           sendJson(res, 403, { ok: false, error: '当前控制台处于只读模式；请去掉 --readonly 参数以启用审阅落盘。' });
+          return;
+        }
+
+        if (pathname === '/api/studio/workbench/profiles/apply') {
+          if (!consumeDriverCsrfToken(body.csrfToken)) {
+            sendJson(res, 403, { ok: false, error: '一次性 CSRF 令牌无效或已过期，请重新确认后发起。' });
+            return;
+          }
+          if (body.hitlConfirmed !== true) {
+            sendJson(res, 400, { ok: false, error: '缺少人工显式确认（hitlConfirmed: true），已拒绝写入项目画像。' });
+            return;
+          }
+          const catalog = await getCatalog(false);
+          const target = resolveWorkbenchRepo(catalog, body.repo || body.repoId);
+          if (target.notFoundId) {
+            sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundId}` });
+            return;
+          }
+          const applied = await enqueueWrite(() => applyWorkbenchProfile({
+            repoReal: target.repoReal || rootReal,
+            specs: body.specs,
+            projectId: body.projectId,
+            projectName: body.projectName,
+            syncGraphConfig: body.syncGraphConfig !== false,
+          }));
+          cachedCatalog = null;
+          repoCache.clear();
+          lifecycleCache.clear();
+          broadcast('catalog-change', { action: 'profile-apply', repoId: target.record?.id || null, at: new Date().toISOString() });
+          sendJson(res, 200, applied);
+          return;
+        }
+
+        if (pathname === '/api/studio/execution/run') {
+          if (!consumeDriverCsrfToken(body.csrfToken)) {
+            sendJson(res, 403, { ok: false, error: '一次性 CSRF 令牌无效或已过期，请重新确认后发起。' });
+            return;
+          }
+          if (body.hitlConfirmed !== true) {
+            sendJson(res, 400, { ok: false, error: '缺少人工显式确认（hitlConfirmed: true），已拒绝启动受控工序执行。' });
+            return;
+          }
+          const actionId = cleanString(body.actionId, 80);
+          if (!actionId || !Object.hasOwn(ALLOWED_STAGE_ACTIONS, actionId)) {
+            sendJson(res, 400, { ok: false, error: `不支持的受控工序动作：${actionId || ''}` });
+            return;
+          }
+          const catalog = await getCatalog(false);
+          const target = resolveWorkbenchRepo(catalog, body.repo || body.repoId);
+          if (target.notFoundId) {
+            sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundId}` });
+            return;
+          }
+          const job = await enqueueWrite(() => startStageExecutionJob({
+            actionId,
+            repoReal: target.repoReal || rootReal,
+            resolvedRoot: rootReal,
+            params: body.params && typeof body.params === 'object' ? body.params : {},
+            env,
+            onWriteComplete: () => {
+              cachedCatalog = null;
+              repoCache.clear();
+              lifecycleCache.clear();
+              broadcast('catalog-change', { action: actionId, repoId: target.record?.id || null, at: new Date().toISOString() });
+            },
+          }));
+          sendJson(res, 200, job);
           return;
         }
 
@@ -939,8 +1154,10 @@ export async function createStudioServer({
         '/assets/fleet-ui.mjs': { file: join(UI_DIR, 'fleet-ui.mjs'), type: MIME_TYPES['.mjs'] },
         '/assets/stb-ui.mjs': { file: join(UI_DIR, 'stb-ui.mjs'), type: MIME_TYPES['.mjs'] },
         '/assets/lifecycle-ui.mjs': { file: join(UI_DIR, 'lifecycle-ui.mjs'), type: MIME_TYPES['.mjs'] },
+        '/assets/rollout-matrix-ui.mjs': { file: join(UI_DIR, 'rollout-matrix-ui.mjs'), type: MIME_TYPES['.mjs'] },
         '/assets/blueprint-canvas.mjs': { file: join(UI_DIR, 'blueprint-canvas.mjs'), type: MIME_TYPES['.mjs'] },
         '/assets/template-wizard-ui.mjs': { file: join(UI_DIR, 'template-wizard-ui.mjs'), type: MIME_TYPES['.mjs'] },
+        '/assets/guided-workbench-ui.mjs': { file: join(UI_DIR, 'guided-workbench-ui.mjs'), type: MIME_TYPES['.mjs'] },
         '/graph-layout.mjs': { file: join(PKG_SRC_DIR, 'graph-layout.mjs'), type: MIME_TYPES['.mjs'] },
         '/assets/graph-layout.mjs': { file: join(PKG_SRC_DIR, 'graph-layout.mjs'), type: MIME_TYPES['.mjs'] },
       };

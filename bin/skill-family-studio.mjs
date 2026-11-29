@@ -39,7 +39,7 @@ function printHelp() {
   --root <dir>            工作区根目录（默认当前目录）
   --port <port>           监听端口（serve/ensure/open 默认 57630，传 0 使用随机空闲端口）
   --scan-roots <dirs>     逗号分隔的生态扫描目录（传 none 仅扫描 --root）
-  --tab <tab>             默认打开页签：guide（兼容 overview）| lifecycle | graph | review | runtime（兼容 monitor）
+  --tab <tab>             默认打开页签：workbench（引导向导）| guide（兼容 overview）| lifecycle | graph | review | runtime（兼容 monitor）
   --repo <id>             默认选中的仓库标识
   --mode <mode>           init-workspace 模式：single | related | custom
   --title <text>          init-workspace 工作区标题

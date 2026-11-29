@@ -592,15 +592,23 @@ export async function readQuickRepoMeta(repoReal) {
     }
   } catch {}
 
+  const hasGraphConfig = await exists(join(repoReal, 'artifact-graph.config.yaml'));
   const studioCfg = await loadStudioWorkspaceConfig(repoReal);
   if (studioCfg.title) metaSources.push({ field: '工作区标题', sourceFile: '.studio-workspace.json / studio.title', active: true });
   const declaredDeps = await readRepoTrackedDependencies(repoReal);
   const hasPortfolio = await exists(join(repoReal, 'artifacts/portfolio-allocations.json'));
   const hasUpstream = await exists(join(repoReal, 'artifacts/upstream-bindings.json'));
-  const repoRole = (hasPortfolio || studioCfg.role === 'portfolio')
-    ? 'portfolio'
-    : (hasUpstream ? 'subproject' : 'standalone');
-  const repoRoleLabel = repoRole === 'portfolio' ? '高阶规划仓' : (repoRole === 'subproject' ? '详设子仓' : '单项目仓');
+  const repoRole = !hasGraphConfig
+    ? 'uninitialized'
+    : ((hasPortfolio || studioCfg.role === 'portfolio')
+      ? 'portfolio'
+      : (hasUpstream ? 'subproject' : 'standalone'));
+  const repoRoleLabel = !hasGraphConfig
+    ? '待初始化空仓'
+    : (repoRole === 'portfolio' ? '高阶规划仓' : (repoRole === 'subproject' ? '详设子仓' : '单项目仓'));
+  if (!hasGraphConfig && !description) {
+    description = '当前根目录尚未初始化制品图谱；请在「🚀 引导向导」选择项目画像或先逆推草稿完成建仓。';
+  }
 
   let lockPresent = false;
   let lockedCount = 0;
@@ -697,7 +705,7 @@ export async function readQuickRepoMeta(repoReal) {
     repoRoleLabel,
     lockPresent,
     lockedCount,
-    versionLockLabel: lockPresent ? `已锁 (${lockedCount})` : '未建锁',
+    versionLockLabel: !hasGraphConfig ? '待初始化' : (lockPresent ? `已锁 (${lockedCount})` : '未建锁'),
     estimatedNodeCount: estimatedNodes + richItemBonus,
     estimatedReviewableCount: reviewableBase + richItemBonus,
     runtimeActive,
@@ -710,7 +718,8 @@ export async function discoverStudioRepos(workspaceRoot, { scanRoots, env } = {}
   let primaryReal = null;
   try {
     const r = await realpath(resolve(workspaceRoot));
-    if (await exists(join(r, 'artifact-graph.config.yaml'))) primaryReal = r;
+    const st = await lstat(r);
+    if (st.isDirectory()) primaryReal = r;
   } catch {}
   if (!roots.length && !primaryReal && !overrides.extraRepos.length) {
     return { available: false, count: 0, primaryRepoId: null, repos: [], byId: new Map(), groupLabels: {} };
@@ -728,8 +737,8 @@ export async function discoverStudioRepos(workspaceRoot, { scanRoots, env } = {}
   const found = [];
   const seen = new Set();
   const extraSet = new Set();
-  const tryAdd = async (dir, { isExtra = false } = {}) => {
-    if (!(await exists(join(dir, 'artifact-graph.config.yaml')))) return false;
+  const tryAdd = async (dir, { isExtra = false, allowUnconfigured = false } = {}) => {
+    if (!allowUnconfigured && !(await exists(join(dir, 'artifact-graph.config.yaml')))) return false;
     let real;
     try { real = await realpath(dir); } catch { return false; }
     if (!isExtra && excludedAbsSet.has(real)) return false;
@@ -739,7 +748,7 @@ export async function discoverStudioRepos(workspaceRoot, { scanRoots, env } = {}
     found.push(real);
     return true;
   };
-  if (primaryReal) await tryAdd(primaryReal);
+  if (primaryReal) await tryAdd(primaryReal, { allowUnconfigured: true });
   for (const ex of overrides.extraRepos) {
     try {
       const safeExReal = await validateSafeLocalRepoPath(ex, overrides.rootReal);
@@ -1212,6 +1221,48 @@ function extractContractBrief(rawContent, fallbackTitle, typeLabel, rel, parsedO
 }
 
 export async function inspectProjectRepo(record, emptyScanDir) {
+  if (!(await exists(join(record.realPath, 'artifact-graph.config.yaml')))) {
+    const colResult = await loadRepoCollections(record.realPath).catch(() => ({
+      archifyDiagrams: [],
+      allowedArchifyFiles: new Set(),
+      allowedArchifyDirs: new Set(),
+      companionPaths: new Set(),
+    }));
+    return {
+      publicSnapshot: {
+        repoId: record.id,
+        repoName: record.name,
+        group: record.group,
+        groupLabel: record.groupLabel,
+        repoRole: record.repoRole,
+        repoRoleLabel: record.repoRoleLabel,
+        repoTier: record.repoTier,
+        repoTierLabel: record.repoTierLabel,
+        foundationAlignment: record.foundationAlignment,
+        configStatus: 'unconfigured',
+        configMessage: '当前目录尚未生成 artifact-graph.config.yaml；请前往「🚀 引导向导」选择项目画像或先逆推草稿完成建仓。',
+        counts: {
+          nodes: 0,
+          designNodes: 0,
+          edges: 0,
+          reviewItems: 0,
+          archifyDiagrams: colResult.archifyDiagrams.length,
+        },
+        layers: DEFAULT_LAYERS,
+        versionLock: { present: false, status: 'missing', badgeTone: 'zinc', badgeLabel: '待初始化', issueCount: 0, codeLocksCount: 0 },
+        nodes: [],
+        edges: [],
+        categories: [{ id: 'all', label: '全部审阅项', group: 'all', groupLabel: '全部', count: 0 }],
+        reviewItems: [],
+        archifyDiagrams: colResult.archifyDiagrams,
+      },
+      contents: new Map(),
+      inlineDocs: new Map(),
+      companionPaths: colResult.companionPaths ?? new Set(),
+      allowedArchifyFiles: colResult.allowedArchifyFiles ?? new Set(),
+      allowedArchifyDirs: colResult.allowedArchifyDirs ?? new Set(),
+    };
+  }
   const { schema, configStatus, configMessage } = await loadRepoSchemaSafe(record.realPath);
   const prefixes = new Set();
   let rootWalk = false;

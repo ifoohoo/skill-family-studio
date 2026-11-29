@@ -4,6 +4,7 @@
 
 `skill-family-studio` 是面向 AI 技能族与多仓研发项目的本地离线可视化控制台。它在同一个本机回环端口（默认 `127.0.0.1:57630`）里把原本分散在终端和文件夹里的四件事放进同一块屏幕：
 
+- **🚀 引导向导与执行抽屉**：通过对话/SOP 草稿逆推、2 问式项目画像选型与有序整改队列零门槛起步，在右滑执行抽屉实时流式运行白名单校验并追踪子需求切片看板；
 - **📝 审阅与对齐**：先看需求拆分去向与代码测试锁有没有漂移，再按“用户故事 → 需求 → 场景 → 架构设计”的推荐顺序逐篇阅读、批注并导出验收单；
 - **🕸️ 制品图谱**：在 `1440px`～`3440px` 宽屏上自动折行展示制品依赖图与沙箱隔离的 Archify 业务逻辑图，点击节点直接在右侧联动正文；
 - **🧭 全周期协同与 ✨ 模板新建**：可视化编辑多会话编排蓝图（自动检查防自审与人工确认门禁），并通过图形向导调用官方脚手架一键创建合规新项目；
@@ -16,7 +17,7 @@ npm install -g skill-family-studio
 ```
 
 <!-- release-skill:external-write-boundary -->
-`skill-family-studio` 全程离线运行在本机回环地址（默认 `127.0.0.1:57630`），不会连接外部网络，也不会修改任何远端仓库或受审兄弟仓库的受跟踪文件。`inspect-setup`、`doctor`、`snapshot` 以及 `--readonly` 预览模式均为纯只读检查；只有当你执行 `init-workspace` 生成工作区边界配置、在向导中确认创建新项目，或在可写模式下保存审阅批注与沙箱试跑记录时，才会在指定本地目录或 `.skill-family-studio/` 下写入文件。
+`skill-family-studio` 全程离线运行在本机回环地址（默认 `127.0.0.1:57630`），不会连接外部网络，也不会修改任何远端仓库。`inspect-setup`、`doctor`、`snapshot` 以及 `--readonly` 预览模式均为纯只读检查；常规审阅批注、运行源挂载与沙箱试跑记录保存在启动根目录 `.skill-family-studio` 下。仅当你执行 `init-workspace` 生成工作区边界配置、在向导中确认创建新项目，或在「🚀 引导向导」与「⚡ 执行抽屉」勾选人工确认（`hitlConfirmed: true`）并校验一次性 `csrfToken` 后，才按白名单受控写入目标仓 `artifacts` 业务草稿、`artifact-profiles/project.yaml`、`artifact-graph.config.yaml` 或刷新 `artifacts/traceability-version-lock.json`（严禁触碰 `artifacts/reviews`）。
 
 ## 三十秒零记忆启动（推荐：直接对 AI 助手说一句话）
 
@@ -63,7 +64,7 @@ npx skill-family-studio ensure --root /absolute/project/path --port 57630 --scan
 # 按项目 .studio-workspace.json 声明启动多仓套组控制台
 npx skill-family-studio ensure --root /absolute/project/path --port 57630
 
-# 前台启动并默认打开指定页签（guide | lifecycle | review | graph | runtime）
+# 前台启动并默认打开指定页签（workbench | guide | lifecycle | review | graph | runtime）
 npx skill-family-studio serve --root /absolute/project/path --port 57630 --scan-roots none --tab guide
 
 # 离线导出设计态图谱、双向对齐、审阅汇总与运行态 JSON 快照
