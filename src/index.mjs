@@ -6,6 +6,8 @@
 // @feature STU006
 // @feature STU007
 // @feature STU008
+// @feature STU009
+// @feature STU010
 
 export {
   DEFAULT_STUDIO_REVIEWS_PATH,
@@ -156,3 +158,24 @@ export {
   startStageExecutionJob,
   subscribeExecutionJob,
 } from './guided-workbench.mjs';
+
+export {
+  discoverNode22Executable,
+  inspectAppInstallStatus,
+  installDesktopApp,
+  launchStandaloneAppWindow,
+  resolveDefaultStudioPaths,
+  uninstallDesktopApp,
+} from './app-installer.mjs';
+
+export {
+  ALLOWED_PIPELINE_STAGES,
+  activateSkillToHosts,
+  distillExploratoryToDraftSkill,
+  getPipelineJobSnapshot,
+  getStudioEnvironmentState,
+  runExploratoryChatTurn,
+  startManagedPipelineJob,
+  subscribePipelineJob,
+  updateStudioEnvironmentConfig,
+} from './stage-pipeline.mjs';

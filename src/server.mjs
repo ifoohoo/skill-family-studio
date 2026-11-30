@@ -4,6 +4,8 @@
 // @feature STU005
 // @feature STU006
 // @feature STU008
+// @feature STU010
+// @scenario S-015
 
 import { existsSync, watch } from 'node:fs';
 import { createServer } from 'node:http';
@@ -70,6 +72,19 @@ import {
   startStageExecutionJob,
   subscribeExecutionJob,
 } from './guided-workbench.mjs';
+import {
+  inspectAppInstallStatus,
+  installDesktopApp,
+} from './app-installer.mjs';
+import {
+  distillExploratoryToDraftSkill,
+  getPipelineJobSnapshot,
+  getStudioEnvironmentState,
+  runExploratoryChatTurn,
+  startManagedPipelineJob,
+  subscribePipelineJob,
+  updateStudioEnvironmentConfig,
+} from './stage-pipeline.mjs';
 
 const PKG_SRC_DIR = fileURLToPath(new URL('./', import.meta.url));
 const UI_DIR = join(PKG_SRC_DIR, 'ui');
@@ -238,6 +253,7 @@ export async function createStudioServer({
   root = '.',
   port = 0,
   writable = true,
+  readonlyLocked = false,
   reviewsPath = DEFAULT_STUDIO_REVIEWS_PATH,
   runtimeRegistryPath = STUDIO_RUNTIME_REGISTRY_PATH,
   lockWarnMs = DEFAULT_LOCK_WARN_MS,
@@ -246,11 +262,32 @@ export async function createStudioServer({
   scanRoots,
   defaultTab = null,
   defaultRepo = null,
+  homeDir = undefined,
+  hostTargetsRoot = null,
+  mockRunner = null,
+  pipelineOverrides = null,
   env = process.env,
 } = {}) {
-  const resolvedRoot = resolve(root);
-  const rootReal = await realpath(resolvedRoot).catch(() => resolvedRoot);
-  const rootDigest = computePathDigest(rootReal);
+  const ops = {
+    inspectAppInstallStatus,
+    installDesktopApp,
+    getStudioEnvironmentState,
+    updateStudioEnvironmentConfig,
+    runExploratoryChatTurn,
+    distillExploratoryToDraftSkill,
+    startManagedPipelineJob,
+    subscribePipelineJob,
+    getPipelineJobSnapshot,
+    ...(pipelineOverrides && typeof pipelineOverrides === 'object' ? pipelineOverrides : {}),
+  };
+
+  let activeRoot = resolve(root);
+  let activeRootReal = await realpath(activeRoot).catch(() => activeRoot);
+  let activeRootDigest = computePathDigest(activeRootReal);
+  let activeScanRoots = scanRoots;
+  let activeWritable = Boolean(writable);
+  let activePreferredHostId = null;
+  let activeUiMode = null;
   const normalizedDefaultTab = normalizeStudioTab(defaultTab);
   const emptyScanDir = await mkdtemp(join(tmpdir(), 'sfs-scan-'));
   let writeChain = Promise.resolve();
@@ -268,7 +305,7 @@ export async function createStudioServer({
 
   const getCatalog = async (force = false) => {
     if (!force && cachedCatalog && Date.now() - catalogAt < 15000) return cachedCatalog;
-    cachedCatalog = await discoverStudioRepos(resolvedRoot, { scanRoots, env });
+    cachedCatalog = await discoverStudioRepos(activeRoot, { scanRoots: activeScanRoots, env });
     catalogAt = Date.now();
     return cachedCatalog;
   };
@@ -278,7 +315,7 @@ export async function createStudioServer({
     const hit = lifecycleCache.get(cacheKey);
     if (!force && hit && Date.now() - hit.at < 12000) return hit.payload;
     const payload = await inspectLifecycleCollaboration({
-      root: resolvedRoot,
+      root: activeRoot,
       catalog,
       repoId: reqRepoId || null,
     });
@@ -329,16 +366,39 @@ export async function createStudioServer({
     }, 220);
     runtimeDebounceTimer.unref?.();
   };
-  for (const relDir of ['.skill-family-studio', '.artifacts/runtime-monitor', 'artifacts/runtime-monitor']) {
-    const absDir = join(resolvedRoot, relDir);
-    if (existsSync(absDir)) {
-      try {
-        const w = watch(absDir, () => triggerRuntimeBroadcast());
-        w.unref?.();
-        runtimeWatchers.push(w);
-      } catch {}
+  const refreshRuntimeWatchers = targetRoot => {
+    while (runtimeWatchers.length > 0) {
+      const prev = runtimeWatchers.pop();
+      try { prev.close(); } catch {}
     }
-  }
+    for (const relDir of ['.skill-family-studio', '.artifacts/runtime-monitor', 'artifacts/runtime-monitor']) {
+      const absDir = join(targetRoot, relDir);
+      if (existsSync(absDir)) {
+        try {
+          const w = watch(absDir, () => triggerRuntimeBroadcast());
+          w.unref?.();
+          runtimeWatchers.push(w);
+        } catch {}
+      }
+    }
+  };
+  refreshRuntimeWatchers(activeRoot);
+
+  const rebindActiveRoot = async (nextRoot, { scanRootsPatch, hasScanRootsPatch = false } = {}) => {
+    if (nextRoot) {
+      activeRoot = resolve(nextRoot);
+      activeRootReal = await realpath(activeRoot).catch(() => activeRoot);
+      activeRootDigest = computePathDigest(activeRootReal);
+      refreshRuntimeWatchers(activeRoot);
+    }
+    if (hasScanRootsPatch) {
+      activeScanRoots = scanRootsPatch;
+    }
+    cachedCatalog = null;
+    catalogAt = 0;
+    repoCache.clear();
+    lifecycleCache.clear();
+  };
 
   const server = createServer(async (req, res) => {
     try {
@@ -359,9 +419,9 @@ export async function createStudioServer({
           ok: true,
           service: 'skill-family-studio',
           pid: process.pid,
-          rootDigest,
+          rootDigest: activeRootDigest,
           foundationVersion: FOUNDATION_PACKAGE_VERSION,
-          writable,
+          writable: activeWritable,
           at: new Date().toISOString(),
         });
         return;
@@ -390,10 +450,74 @@ export async function createStudioServer({
         res.once('close', cleanup);
         res.once('error', cleanup);
         try {
-          res.write(`event: connected\ndata: ${JSON.stringify({ writable, at: new Date().toISOString() })}\n\n`);
+          res.write(`event: connected\ndata: ${JSON.stringify({ writable: activeWritable, at: new Date().toISOString() })}\n\n`);
         } catch {
           cleanup();
         }
+        return;
+      }
+
+      if (pathname === '/api/studio/env' && req.method === 'GET') {
+        const expectedPort = server.address()?.port ?? (Number.isInteger(port) && port > 0 ? port : null);
+        if (!isSafeLoopbackOrigin(req, expectedPort)) {
+          sendJson(res, 403, { ok: false, error: '已拒绝非同端口本地回环 Origin 来源的环境读取请求。' });
+          return;
+        }
+        const envState = await ops.getStudioEnvironmentState({
+          root: activeRoot,
+          scanRoots: activeScanRoots,
+          writable: activeWritable,
+          homeDir,
+          env,
+        });
+        const csrf = issueDriverCsrfToken();
+        sendJson(res, 200, {
+          ...envState,
+          ok: true,
+          readonlyLocked: Boolean(readonlyLocked),
+          csrfToken: csrf.token,
+          csrfExpiresAt: csrf.expiresAt,
+        });
+        return;
+      }
+
+      if (pathname === '/api/studio/app-status') {
+        if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+        const status = await ops.inspectAppInstallStatus({
+          platform: url.searchParams.get('platform') || undefined,
+          homeDir,
+          targetDir: url.searchParams.get('targetDir') || undefined,
+        });
+        sendJson(res, 200, status);
+        return;
+      }
+
+      if (pathname === '/api/studio/pipeline/stream') {
+        if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+        const expectedPort = server.address()?.port ?? (Number.isInteger(port) && port > 0 ? port : null);
+        if (!isSafeLoopbackOrigin(req, expectedPort)) {
+          sendJson(res, 403, { ok: false, error: '已拒绝非同端口本地回环 Origin 来源的流水线 SSE 流订阅。' });
+          return;
+        }
+        const jobId = String(url.searchParams.get('jobId') || '').trim();
+        const sub = jobId
+          ? ops.subscribePipelineJob(jobId, res)
+          : { ok: false, statusCode: 404, error: '缺少流水线任务编号 jobId。' };
+        if (!sub.ok) {
+          sendJson(res, sub.statusCode || 404, { ok: false, error: sub.error || `未找到指定的流水线任务：${jobId}` });
+        }
+        return;
+      }
+
+      if (pathname === '/api/studio/pipeline/job') {
+        if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+        const jobId = String(url.searchParams.get('jobId') || '').trim();
+        const snap = jobId ? ops.getPipelineJobSnapshot(jobId) : null;
+        if (!snap) {
+          sendJson(res, 404, { ok: false, error: `未找到指定的流水线任务：${jobId}` });
+          return;
+        }
+        sendJson(res, 200, { ok: true, ...snap });
         return;
       }
 
@@ -403,17 +527,17 @@ export async function createStudioServer({
         const catalog = await getCatalog(force);
         const fb = getLegacyFallback(catalog);
         const [store, lcSummary] = await Promise.all([
-          readStudioReviewStore(resolvedRoot, {
+          readStudioReviewStore(activeRoot, {
             reviewsPath,
             legacyFallbackRoot: fb.legacyFallbackRoot,
             defaultPrimaryRepoId: fb.defaultPrimaryRepoId,
           }),
-          loadLifecycleSummary({ root: resolvedRoot, catalog }),
+          loadLifecycleSummary({ root: activeRoot, catalog }),
         ]);
         sendJson(res, 200, {
           ok: true,
-          writable,
-          rootDigest,
+          writable: activeWritable,
+          rootDigest: activeRootDigest,
           defaultTab: normalizedDefaultTab,
           defaultRepo,
           updatedAt: store.updatedAt,
@@ -500,7 +624,7 @@ export async function createStudioServer({
         if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
         const catalog = await getCatalog(false);
         const fb = getLegacyFallback(catalog);
-        const store = await readStudioReviewStore(resolvedRoot, {
+        const store = await readStudioReviewStore(activeRoot, {
           reviewsPath,
           legacyFallbackRoot: fb.legacyFallbackRoot,
           defaultPrimaryRepoId: fb.defaultPrimaryRepoId,
@@ -532,7 +656,7 @@ export async function createStudioServer({
           res.end(Buffer.from(summary.markdown, 'utf8'));
           return;
         }
-        sendJson(res, 200, { ok: true, writable, updatedAt: store.updatedAt, ...summary });
+        sendJson(res, 200, { ok: true, writable: activeWritable, updatedAt: store.updatedAt, ...summary });
         return;
       }
 
@@ -566,7 +690,7 @@ export async function createStudioServer({
         const selectedRepoId = url.searchParams.get('repo') || catalog.primaryRepoId;
         const extraTargets = sandboxHandle ? [sandboxHandle.targetEntry] : [];
         const rt = await collectStudioRuntimeView({
-          root: resolvedRoot,
+          root: activeRoot,
           catalog,
           selectedRepoId,
           registryPath: runtimeRegistryPath,
@@ -584,7 +708,7 @@ export async function createStudioServer({
         if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
         const catalog = await getCatalog(false);
         const fleet = await collectSessionFleet({
-          root: resolvedRoot,
+          root: activeRoot,
           catalog,
           sandboxActive: Boolean(sandboxHandle),
           env,
@@ -595,7 +719,7 @@ export async function createStudioServer({
 
       if (pathname === '/api/studio/stb') {
         if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
-        const stbPayload = await collectStudioStbView({ root: resolvedRoot });
+        const stbPayload = await collectStudioStbView({ root: activeRoot });
         sendJson(res, 200, stbPayload);
         return;
       }
@@ -603,14 +727,14 @@ export async function createStudioServer({
       if (pathname === '/api/studio/trials') {
         if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
         const catalog = await getCatalog(false);
-        const trialsPayload = await collectStudioTrialsView({ root: resolvedRoot, catalog });
+        const trialsPayload = await collectStudioTrialsView({ root: activeRoot, catalog });
         sendJson(res, 200, trialsPayload);
         return;
       }
 
       if (pathname === '/api/studio/wizard/catalog') {
         if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
-        const wizCat = await listStudioWizardCatalog({ root: resolvedRoot, allowedRoots });
+        const wizCat = await listStudioWizardCatalog({ root: activeRoot, allowedRoots });
         sendJson(res, 200, wizCat);
         return;
       }
@@ -623,7 +747,7 @@ export async function createStudioServer({
           return { notFoundId: null, record: rec, repoReal: rec.realPath };
         }
         const primary = catalog.primaryRepoId ? catalog.byId.get(catalog.primaryRepoId) || null : null;
-        return { notFoundId: null, record: primary, repoReal: primary?.realPath || rootReal };
+        return { notFoundId: null, record: primary, repoReal: primary?.realPath || activeRootReal };
       };
 
       if (pathname === '/api/studio/workbench/profiles') {
@@ -717,9 +841,81 @@ export async function createStudioServer({
           ? { id: url.searchParams.get('id') || '' }
           : await readJsonBody(req);
 
+        if (pathname === '/api/studio/env') {
+          if (!consumeDriverCsrfToken(body.csrfToken)) {
+            sendJson(res, 403, { ok: false, error: '一次性 CSRF 令牌无效或已过期，请刷新后重试。' });
+            return;
+          }
+          const rawPatch = body.patch && typeof body.patch === 'object' && !Array.isArray(body.patch)
+            ? body.patch
+            : body;
+          const patch = { ...rawPatch };
+          delete patch.csrfToken;
+          if (Object.hasOwn(patch, 'writable')) {
+            if (!Object.hasOwn(patch, 'readonly')) {
+              patch.readonly = !Boolean(patch.writable);
+            }
+            delete patch.writable;
+          }
+          if (readonlyLocked === true && ((Object.hasOwn(patch, 'readonly') && patch.readonly === false) || patch.createProjectTitle)) {
+            sendJson(res, 403, { ok: false, error: '当前控制台由 CLI 以 --readonly 强锁定只读模式，禁止切换为可写或创建新项目。' });
+            return;
+          }
+          if (!activeWritable && patch.createProjectTitle) {
+            sendJson(res, 403, { ok: false, error: '当前控制台处于只读模式，禁止在工作区新建空白项目目录。' });
+            return;
+          }
+          const updated = await enqueueWrite(() => ops.updateStudioEnvironmentConfig({ patch, homeDir }));
+          const nextRoot = updated?.createdProjectRoot
+            || updated?.activeRoot
+            || updated?.lastWorkspaceRoot
+            || patch.lastWorkspaceRoot
+            || patch.createdProjectRoot
+            || patch.root;
+          const hasScanRoots = Object.hasOwn(patch, 'scanRoots');
+          if (nextRoot) {
+            await rebindActiveRoot(nextRoot, {
+              scanRootsPatch: patch.scanRoots,
+              hasScanRootsPatch: hasScanRoots,
+            });
+          } else if (hasScanRoots) {
+            activeScanRoots = patch.scanRoots;
+            cachedCatalog = null;
+            catalogAt = 0;
+            repoCache.clear();
+            lifecycleCache.clear();
+          }
+          if (Object.hasOwn(patch, 'readonly')) {
+            activeWritable = readonlyLocked === true ? false : !Boolean(updated?.preferences?.readonly ?? patch.readonly);
+          }
+          if (Object.hasOwn(patch, 'preferredHostId')) {
+            activePreferredHostId = patch.preferredHostId;
+          }
+          if (Object.hasOwn(patch, 'uiMode')) {
+            activeUiMode = patch.uiMode;
+          }
+          broadcast('catalog-change', { action: 'env-switch', at: new Date().toISOString() });
+          const envState = await ops.getStudioEnvironmentState({
+            root: activeRoot,
+            scanRoots: activeScanRoots,
+            writable: activeWritable,
+            homeDir,
+            env,
+          });
+          const nextCsrf = issueDriverCsrfToken();
+          sendJson(res, 200, {
+            ...envState,
+            ok: true,
+            readonlyLocked: Boolean(readonlyLocked),
+            csrfToken: nextCsrf.token,
+            nextCsrfToken: nextCsrf.token,
+          });
+          return;
+        }
+
         if (pathname === '/api/studio/wizard/preview') {
           const preview = await previewStudioTemplateScaffold({
-            workspaceRoot: resolvedRoot,
+            workspaceRoot: activeRoot,
             parentDir: body.parentDir,
             projectId: body.projectId,
             projectName: body.projectName,
@@ -748,7 +944,7 @@ export async function createStudioServer({
         if (pathname === '/api/studio/workbench/sop-reverse') {
           const wantsWrite = body.writeToRepo === true;
           if (wantsWrite) {
-            if (!writable) {
+            if (!activeWritable) {
               sendJson(res, 403, { ok: false, error: '当前控制台处于只读模式；请去掉 --readonly 参数以启用落盘写入。' });
               return;
             }
@@ -767,7 +963,7 @@ export async function createStudioServer({
             sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundId}` });
             return;
           }
-          const targetRoot = target.repoReal || rootReal;
+          const targetRoot = target.repoReal || activeRootReal;
           const out = await (wantsWrite
             ? enqueueWrite(() => runSopReverseEngineering({
               repoReal: targetRoot,
@@ -797,8 +993,110 @@ export async function createStudioServer({
           return;
         }
 
-        if (!writable) {
+        if (!activeWritable) {
           sendJson(res, 403, { ok: false, error: '当前控制台处于只读模式；请去掉 --readonly 参数以启用审阅落盘。' });
+          return;
+        }
+
+        if (pathname === '/api/studio/explore/chat') {
+          if (!consumeDriverCsrfToken(body.csrfToken)) {
+            sendJson(res, 403, { ok: false, error: '一次性 CSRF 令牌无效或已过期，请刷新后重试。' });
+            return;
+          }
+          const chatOut = await ops.runExploratoryChatTurn({
+            sessionId: body.sessionId,
+            message: body.message,
+            sampleText: body.sampleText,
+            hostId: body.hostId || activePreferredHostId || undefined,
+            homeDir,
+            mockRunner,
+          });
+          const nextCsrf = issueDriverCsrfToken();
+          sendJson(res, 200, {
+            ...chatOut,
+            ok: true,
+            csrfToken: nextCsrf.token,
+            nextCsrfToken: nextCsrf.token,
+          });
+          return;
+        }
+
+        if (pathname === '/api/studio/explore/distill') {
+          if (!consumeDriverCsrfToken(body.csrfToken)) {
+            sendJson(res, 403, { ok: false, error: '一次性 CSRF 令牌无效或已过期，请刷新后重试。' });
+            return;
+          }
+          const distilled = await enqueueWrite(() => ops.distillExploratoryToDraftSkill({
+            sessionId: body.sessionId,
+            title: body.title,
+            targetParentDir: body.targetParentDir,
+            allowedParentRoots: [activeRootReal, ...(allowedRoots || [])],
+            hostId: body.hostId || activePreferredHostId || undefined,
+            homeDir,
+            mockRunner,
+          }));
+          const createdRoot = distilled?.projectRoot || distilled?.repoReal || distilled?.targetDir || distilled?.activeRoot || null;
+          if (createdRoot) {
+            await rebindActiveRoot(createdRoot, { scanRootsPatch: 'none', hasScanRootsPatch: true });
+            await enqueueWrite(() => ops.updateStudioEnvironmentConfig({
+              patch: { lastWorkspaceRoot: activeRootReal },
+              homeDir,
+            })).catch(() => {});
+            broadcast('catalog-change', { action: 'explore-distill', at: new Date().toISOString() });
+          }
+          const nextCsrf = issueDriverCsrfToken();
+          sendJson(res, 200, {
+            ...distilled,
+            ok: true,
+            activeRoot: activeRootReal,
+            csrfToken: nextCsrf.token,
+            nextCsrfToken: nextCsrf.token,
+          });
+          return;
+        }
+
+        if (pathname === '/api/studio/pipeline/run') {
+          if (!consumeDriverCsrfToken(body.csrfToken)) {
+            sendJson(res, 403, { ok: false, error: '一次性 CSRF 令牌无效或已过期，请刷新后重试。' });
+            return;
+          }
+          const catalog = await getCatalog(false);
+          const explicitRepo = body.repo || body.repoId;
+          let targetRoot = activeRootReal;
+          let targetRepoId = null;
+          if (explicitRepo) {
+            const target = resolveWorkbenchRepo(catalog, explicitRepo);
+            if (target.notFoundId) {
+              sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundId}` });
+              return;
+            }
+            targetRoot = target.repoReal || activeRootReal;
+            targetRepoId = target.record?.id || null;
+          }
+          const job = await enqueueWrite(() => ops.startManagedPipelineJob({
+            stageId: body.stageId,
+            repoReal: targetRoot,
+            hostId: body.hostId || activePreferredHostId || undefined,
+            userDecision: body.userDecision,
+            sampleText: body.sampleText,
+            homeDir,
+            hostTargetsRoot: hostTargetsRoot || undefined,
+            mockRunner,
+            onStateMutated: async () => {
+              cachedCatalog = null;
+              catalogAt = 0;
+              repoCache.clear();
+              lifecycleCache.clear();
+              broadcast('catalog-change', { action: 'pipeline', stageId: body.stageId, repoId: targetRepoId, at: new Date().toISOString() });
+            },
+          }));
+          const nextCsrf = issueDriverCsrfToken();
+          sendJson(res, 200, {
+            ...job,
+            ok: true,
+            csrfToken: nextCsrf.token,
+            nextCsrfToken: nextCsrf.token,
+          });
           return;
         }
 
@@ -818,7 +1116,7 @@ export async function createStudioServer({
             return;
           }
           const applied = await enqueueWrite(() => applyWorkbenchProfile({
-            repoReal: target.repoReal || rootReal,
+            repoReal: target.repoReal || activeRootReal,
             specs: body.specs,
             projectId: body.projectId,
             projectName: body.projectName,
@@ -854,8 +1152,8 @@ export async function createStudioServer({
           }
           const job = await enqueueWrite(() => startStageExecutionJob({
             actionId,
-            repoReal: target.repoReal || rootReal,
-            resolvedRoot: rootReal,
+            repoReal: target.repoReal || activeRootReal,
+            resolvedRoot: activeRootReal,
             params: body.params && typeof body.params === 'object' ? body.params : {},
             env,
             onWriteComplete: () => {
@@ -890,7 +1188,7 @@ export async function createStudioServer({
           const effectiveRepoId = checkRepo || catalog.primaryRepoId || 'workspace';
           const fb = getLegacyFallback(catalog);
           const out = await enqueueWrite(async () => {
-            const store = await readStudioReviewStore(resolvedRoot, {
+            const store = await readStudioReviewStore(activeRoot, {
               reviewsPath,
               legacyFallbackRoot: fb.legacyFallbackRoot,
               defaultPrimaryRepoId: fb.defaultPrimaryRepoId,
@@ -898,7 +1196,7 @@ export async function createStudioServer({
             const mut = pathname === '/api/studio/annotations'
               ? applyAnnotationMutation(store, body, { repoId: effectiveRepoId })
               : applyDecisionMutation(store, body, { repoId: effectiveRepoId });
-            const saved = await writeStudioReviewStore(resolvedRoot, store, { reviewsPath });
+            const saved = await writeStudioReviewStore(activeRoot, store, { reviewsPath });
             return { ...mut, saved };
           });
           broadcast('review-change', { updatedAt: out.saved.updatedAt });
@@ -919,8 +1217,8 @@ export async function createStudioServer({
           const registered = await enqueueWrite(async () => {
             const catalog = await getCatalog(false);
             const repoRoots = [...catalog.byId.values()].map(r => r.realPath);
-            return registerMonitorTarget(resolvedRoot, body, runtimeRegistryPath, {
-              allowedRoots: [resolvedRoot, ...repoRoots, ...allowedRoots, tmpdir()],
+            return registerMonitorTarget(activeRoot, body, runtimeRegistryPath, {
+              allowedRoots: [activeRoot, ...repoRoots, ...allowedRoots, tmpdir()],
             });
           });
           broadcast('runtime-change', { at: new Date().toISOString() });
@@ -932,8 +1230,8 @@ export async function createStudioServer({
           const removed = await enqueueWrite(async () => {
             const catalog = await getCatalog(false);
             const repoRoots = [...catalog.byId.values()].map(r => r.realPath);
-            return removeMonitorTarget(resolvedRoot, body?.id ?? body, runtimeRegistryPath, {
-              allowedRoots: [resolvedRoot, ...repoRoots, ...allowedRoots, tmpdir()],
+            return removeMonitorTarget(activeRoot, body?.id ?? body, runtimeRegistryPath, {
+              allowedRoots: [activeRoot, ...repoRoots, ...allowedRoots, tmpdir()],
             });
           });
           broadcast('runtime-change', { at: new Date().toISOString() });
@@ -968,7 +1266,7 @@ export async function createStudioServer({
         }
 
         if (pathname === '/api/studio/repos/register') {
-          const saved = await enqueueWrite(async () => registerStudioRepo(resolvedRoot, body));
+          const saved = await enqueueWrite(async () => registerStudioRepo(activeRoot, body));
           cachedCatalog = null;
           catalogAt = 0;
           repoCache.clear();
@@ -992,7 +1290,7 @@ export async function createStudioServer({
 
         if (pathname === '/api/studio/repos/unregister') {
           const curCatalog = await getCatalog(false);
-          const saved = await enqueueWrite(async () => unregisterStudioRepo(resolvedRoot, body, curCatalog));
+          const saved = await enqueueWrite(async () => unregisterStudioRepo(activeRoot, body, curCatalog));
           cachedCatalog = null;
           catalogAt = 0;
           repoCache.clear();
@@ -1016,7 +1314,7 @@ export async function createStudioServer({
 
         if (pathname === '/api/studio/repos/meta') {
           const curCatalog = await getCatalog(false);
-          const saved = await enqueueWrite(async () => updateStudioRepoMeta(resolvedRoot, body, curCatalog));
+          const saved = await enqueueWrite(async () => updateStudioRepoMeta(activeRoot, body, curCatalog));
           cachedCatalog = null;
           catalogAt = 0;
           repoCache.clear();
@@ -1048,7 +1346,7 @@ export async function createStudioServer({
           }
           const mode = body.mode === 'clean' ? 'clean' : 'fabricated';
           const entry = await enqueueWrite(async () => runLiveStbAuditDemo({
-            root: resolvedRoot,
+            root: activeRoot,
             mode,
             hitlConfirmed: true,
           }));
@@ -1067,7 +1365,7 @@ export async function createStudioServer({
             return;
           }
           const out = await enqueueWrite(async () => runSampleTrial({
-            root: resolvedRoot,
+            root: activeRoot,
             presetId: body.presetId,
             subjectId: body.subjectId,
             promptText: body.promptText,
@@ -1088,7 +1386,7 @@ export async function createStudioServer({
             return;
           }
           const created = await enqueueWrite(async () => executeStudioTemplateScaffold({
-            workspaceRoot: resolvedRoot,
+            workspaceRoot: activeRoot,
             parentDir: body.parentDir,
             projectId: body.projectId,
             projectName: body.projectName,
@@ -1106,7 +1404,7 @@ export async function createStudioServer({
           let ecosystemPayload = null;
           if (body.registerInStudio !== false && created.seedArtifactGraph !== false) {
             try {
-              const saved = await enqueueWrite(async () => registerStudioRepo(resolvedRoot, {
+              const saved = await enqueueWrite(async () => registerStudioRepo(activeRoot, {
                 repoPath: created.targetReal,
                 title: created.project.projectName,
               }));
@@ -1158,6 +1456,7 @@ export async function createStudioServer({
         '/assets/blueprint-canvas.mjs': { file: join(UI_DIR, 'blueprint-canvas.mjs'), type: MIME_TYPES['.mjs'] },
         '/assets/template-wizard-ui.mjs': { file: join(UI_DIR, 'template-wizard-ui.mjs'), type: MIME_TYPES['.mjs'] },
         '/assets/guided-workbench-ui.mjs': { file: join(UI_DIR, 'guided-workbench-ui.mjs'), type: MIME_TYPES['.mjs'] },
+        '/assets/focus-wizard-ui.mjs': { file: join(UI_DIR, 'focus-wizard-ui.mjs'), type: MIME_TYPES['.mjs'] },
         '/graph-layout.mjs': { file: join(PKG_SRC_DIR, 'graph-layout.mjs'), type: MIME_TYPES['.mjs'] },
         '/assets/graph-layout.mjs': { file: join(PKG_SRC_DIR, 'graph-layout.mjs'), type: MIME_TYPES['.mjs'] },
       };
@@ -1232,7 +1531,8 @@ export async function createStudioServer({
   return {
     server,
     port: boundPort,
-    writable,
+    get writable() { return activeWritable; },
+    get root() { return activeRoot; },
     url: serverUrl,
     close: () => {
       for (const c of sseClients) { try { c.end(); } catch {} }

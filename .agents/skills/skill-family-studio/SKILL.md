@@ -9,21 +9,33 @@ description: 当用户说“打开工作台”“带我看设计”“帮我审�
 
 ## 一、适用场景与不做边界
 
-- **适用场景**：引导新人零经验起步（SOP 逆推、问答画像选型、有序整改队列、二维切片看板）、浏览制品依赖图与 Archify 业务逻辑图、审阅故事/需求/场景并核对跨仓代码锁、校验多会话编排蓝图、通过模板新建项目，以及观测长程任务推进树、智能体会话编队与隔离沙箱试跑。
+- **适用场景**：引导新人零经验起步（页内探索对话试做、一键提炼步骤流草稿、受管自动双检与人话拍板卡、沙箱实跑对比验收、一键启用挂载）、跨平台一键安装桌面应用入口（`install-app` / `status-app` / `uninstall-app` / `app`）、浏览制品依赖图与 Archify 业务逻辑图、审阅故事/需求/场景并核对跨仓代码锁、校验多会话编排蓝图、通过模板新建项目，以及观测长程任务推进树、智能体会话编队与隔离沙箱试跑。
 - **不做边界**：
   - 默认浏览、体检与 `--readonly` 模式严格只读；不越权自动执行 `git commit`、`git push`、`git tag` 或远端包发布。
-  - **受控写入边界**：常规审阅批注、项目说明覆写与运行监控挂载保存在启动根目录 `.skill-family-studio` 下；仅在用户明确触发「🚀 引导向导」或「⚡ 执行抽屉」并经人工确认（`hitlConfirmed: true`）与一次性 `csrfToken` 校验后，才按白名单写入目标仓 `artifacts` 业务草稿、`artifact-profiles/project.yaml`、`artifact-graph.config.yaml` 或刷新 `artifacts/traceability-version-lock.json`（**严禁触碰 `artifacts/reviews`**）。
+  - **桌面安装与安全卸载边界**：`install-app` 仅在用户主目录应用入口、`SkillStudio/Projects` 及主目录 `.skill-family-studio` 偏好文件中初始化桌面壳与默认工作区；`uninstall-app` 仅移除受管应用入口标记文件，绝不删除 `SkillStudio/Projects` 中的用户项目，也绝不改动各编程宿主的全局配置文件。
+  - **受控写入与隔离审阅边界**：常规审阅批注、项目说明覆写与运行监控挂载保存在启动根目录 `.skill-family-studio` 下；仅在用户明确触发「🚀 引导向导」「✨ 专注创作向导」或「⚡ 执行抽屉」并经人工确认与一次性 `csrfToken` 校验后，才按白名单写入目标仓 `artifacts` 业务草稿、`artifact-profiles/project.yaml`、`artifact-graph.config.yaml` 或刷新 `artifacts/traceability-version-lock.json`；受管流水线中 Worker 严禁触碰 `artifacts/reviews` 目录，`.review.json` 仅在独立只读 Reviewer 通过后由服务端按磁盘真实字节 SHA-256 封签写入。
 
 ## 二、核心对象与输入输出契约
 
 - **输入参数**：目标项目根目录绝对路径（`--root`）、可选扫描策略（`--scan-roots`）、默认打开页签（`--tab workbench|graph|review|lifecycle|runtime`）。
 - **核心对象**：工作区目录与仓库记录（支持无配置空目录作为 `uninitialized` 待初始化主项目）、制品图谱节点与版本锁状态、`artifact-profiles/project.yaml` 领域画像、受控白名单执行任务与 SSE 流式事件、独立审阅收据状态。
 - **输出产物**：
+  - `install-app --json` / `status-app --json` 输出桌面入口路径、窗口后端、自动寻址到的 Node.js 22 路径与默认托管目录；
   - `inspect-setup --json` 输出目录角色、关联仓检测及推荐启动参数；
-  - `ensure` 输出本地回环访问 URL、端口复用/隔离说明与命中项目标识；
-  - 引导向导与执行抽屉输出候选故事/场景预览、4D 产物分解结果、实时双检状态与等价宿主提示词。
+  - `ensure` / `app` 输出本地回环访问 URL、端口复用/隔离说明与命中项目标识；
+  - 引导向导与受管双检流水线输出步骤流草稿、SSE 四格进度里程碑、无 YAML 人话拍板卡与沙箱实跑对比验收卡。
 
 ## 三、分步工序与脚本/子智能体分工
+
+### 快捷工序：智能体代装桌面应用与零参数启动
+
+当用户说“帮我安装桌面应用 / 把工作台装到电脑或启动台”时，先在满足 Node.js `>=22.22.2 <23` 的环境中运行：
+
+```bash
+npx skill-family-studio install-app --json
+```
+
+随后运行 `npx skill-family-studio status-app --json` 核验返回的应用入口（macOS 为 `Skill Family Studio.app` 且零 `com.apple.quarantine` 属性、Windows 为无黑框 `.vbs` 启动器与开始菜单入口、Linux 为标准 `.desktop` 图标入口）及 `installed: true`，并告知用户此后可直接双击图标或运行 `npx skill-family-studio app` 零参数直达主画布（右上角「环境胶囊」支持 `⌘,` 热切换目录与引擎，`⌘E` 支持在专注模式与全景工程台之间无损切换）。
 
 ### 第 1 步：识别用户意图对应的默认页签
 
@@ -99,3 +111,4 @@ npx skill-family-studio inspect-setup --root <当前项目绝对路径> --json
 <!-- @feature STU006 -->
 <!-- @feature STU008 -->
 <!-- @feature STU009 -->
+<!-- @feature STU010 -->

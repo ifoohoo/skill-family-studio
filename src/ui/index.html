@@ -11,6 +11,10 @@
   <div class="studio-shell">
     <header class="st-topbar" role="banner">
       <div class="st-topbar-left">
+        <div id="st-focus-brand" class="st-focus-brand" hidden>
+          <span aria-hidden="true">🧭</span>
+          <span>Skill Family Studio</span>
+        </div>
         <div class="st-repo-switcher-wrap">
           <button type="button" id="st-repo-trigger" class="st-repo-trigger" aria-expanded="false" aria-controls="st-repo-popover">
             <span class="st-muted-xs">当前项目：</span>
@@ -45,6 +49,7 @@
           <button type="button" role="tab" class="st-tab-btn" data-tab="graph" aria-selected="false">🕸️ 制品图谱</button>
           <button type="button" role="tab" class="st-tab-btn" data-tab="runtime" aria-selected="false">⚡ 运行监控</button>
         </div>
+        <div id="st-focus-progress-strip" class="st-focus-stepper" aria-label="专注向导 5 步进度" hidden></div>
       </nav>
 
       <div class="st-topbar-right">
@@ -58,12 +63,18 @@
         <button type="button" id="st-exec-drawer-toggle" class="st-btn" title="打开工序执行与首轮双检抽屉">⚡ 执行抽屉</button>
         <button type="button" id="st-manual-btn" role="tab" class="st-tab-btn st-tab-aux" data-tab="guide" aria-selected="false" title="按需查阅操作手册与图例说明">📖 手册</button>
         <button type="button" id="st-theme-btn" class="st-btn" title="切换浅色 / 深色外观">🌓 外观</button>
+        <div class="st-env-pill-wrap">
+          <button type="button" id="studioEnvPillBtn" class="st-env-pill" aria-expanded="false" aria-controls="st-env-popover" title="运行环境与智能体引擎热切换 (⌘,)">📁 加载中… · 🤖 自动引擎 · ✏️ 可写</button>
+          <div id="st-env-popover" class="st-env-popover" role="dialog" aria-label="运行环境与智能体引擎配置" hidden></div>
+        </div>
+        <button type="button" id="studioModeToggleBtn" class="st-btn st-mode-toggle-btn" title="切换新手专注模式与架构师全景模式 (⌘E)">专注引导 ⌘E</button>
       </div>
     </header>
 
     <main id="st-main-canvas" class="studio-canvas wb-canvas" role="main">
       <div id="st-readonly-bar" class="st-readonly-bar" hidden></div>
       <div id="st-toast-host" class="st-toast-host" aria-live="polite"></div>
+      <section id="st-panel-focus" data-panel="focus" hidden></section>
       <section id="st-panel-workbench" data-panel="workbench" hidden></section>
       <section id="st-panel-lifecycle" data-panel="lifecycle" hidden></section>
       <section id="st-panel-guide" data-panel="guide" hidden></section>

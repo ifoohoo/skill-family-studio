@@ -1,6 +1,6 @@
 {
   "name": "skill-family-studio",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": false,
   "description": "单端口统一承载制品图谱审阅、跨仓双向对齐、模板新建与智能体运行监控的本地离线研发控制台。",
   "author": "广州市风荷科技有限公司",
@@ -49,10 +49,10 @@
   ],
   "dependencies": {
     "artifact-graph": "1.3.0",
-    "skill-family-contracts": "0.39.2",
+    "skill-family-contracts": "0.39.4",
     "skill-family-execution-driver": "0.2.1",
-    "skill-family-harness-node": "0.39.2",
-    "skill-family-engineering-kit": "0.39.2",
+    "skill-family-harness-node": "0.39.4",
+    "skill-family-engineering-kit": "0.39.4",
     "yaml": "2.9.0"
   },
   "scripts": {

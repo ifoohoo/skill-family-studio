@@ -2,16 +2,25 @@
 // @feature STU003
 // @feature STU004
 // @feature STU006
+// @feature STU010
 
+import { existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { readFileSync, realpathSync } from 'node:fs';
-import { mkdir, mkdtemp, open, readFile, realpath, rm } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, open, readFile, realpath, rm } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { resolveContained, writeFileAtomic } from 'skill-family-harness-node';
+import {
+  inspectAppInstallStatus,
+  installDesktopApp,
+  launchStandaloneAppWindow,
+  resolveDefaultStudioPaths,
+  uninstallDesktopApp,
+} from '../src/app-installer.mjs';
 import { DEFAULT_STUDIO_REVIEWS_PATH } from '../src/review-state.mjs';
 import { DEFAULT_LOCK_WARN_MS, STUDIO_RUNTIME_REGISTRY_PATH } from '../src/runtime-bridge.mjs';
 import { collectStudioSnapshot, createStudioServer, normalizeStudioTab, runStudioDoctor } from '../src/server.mjs';
@@ -32,6 +41,10 @@ function printHelp() {
   serve          在前台启动单端口本地回环控制台（默认 127.0.0.1:57630）
   ensure         幂等检测目标端口是否已收录当前目录并复用；未收录则隔离拉起新端口
   open           ensure 的兼容别名，供制品助手等委托调用幂等打开控制台
+  app            零参数读取上次工作区或 ~/SkillStudio/Projects，启动服务并以独立窗口打开
+  install-app    跨平台一键安装桌面应用入口并初始化默认托管工作区
+  status-app     只读检查桌面应用安装状态与 Node.js 运行时寻址
+  uninstall-app  安全移除 Studio 桌面入口（绝不删除 ~/SkillStudio/Projects 项目文件）
   snapshot       离线采集设计态制品图、审阅汇总与运行态 JSON 快照
   doctor         核验本地 Node.js 版本、离线宽屏前端资产与生态仓库扫描状态
 
@@ -41,6 +54,10 @@ function printHelp() {
   --scan-roots <dirs>     逗号分隔的生态扫描目录（传 none 仅扫描 --root）
   --tab <tab>             默认打开页签：workbench（引导向导）| guide（兼容 overview）| lifecycle | graph | review | runtime（兼容 monitor）
   --repo <id>             默认选中的仓库标识
+  --target-dir <dir>      install-app / status-app / uninstall-app 指定应用安装目录
+  --desktop-shortcut      install-app 额外创建桌面快捷入口
+  --no-native-compile     install-app 在 macOS 上跳过 swiftc 原生窗口编译，仅生成脚本壳
+  --app-launch            ensure 默认回落至上次工作区或 ~/SkillStudio/Projects
   --mode <mode>           init-workspace 模式：single | related | custom
   --title <text>          init-workspace 工作区标题
   --role <role>           init-workspace 角色（portfolio | workspace）
@@ -92,7 +109,7 @@ export function parseStudioCliArgs(argv = []) {
     args: argv,
     allowPositionals: true,
     options: {
-      root: { type: 'string', default: '.' },
+      root: { type: 'string' },
       port: { type: 'string' },
       'scan-roots': { type: 'string' },
       tab: { type: 'string' },
@@ -102,6 +119,10 @@ export function parseStudioCliArgs(argv = []) {
       'lock-warn-ms': { type: 'string' },
       'allowed-root': { type: 'string', multiple: true },
       'workbench-url': { type: 'string' },
+      'target-dir': { type: 'string' },
+      'desktop-shortcut': { type: 'boolean', default: false },
+      'no-native-compile': { type: 'boolean', default: false },
+      'app-launch': { type: 'boolean', default: false },
       mode: { type: 'string' },
       title: { type: 'string' },
       role: { type: 'string' },
@@ -136,6 +157,7 @@ export function parseStudioCliArgs(argv = []) {
     help: Boolean(values.help),
     version: Boolean(values.version),
     json: Boolean(values.json),
+    explicitRoot: values.root !== undefined,
     root: resolve(values.root || '.'),
     port,
     scanRoots: values['scan-roots'],
@@ -146,6 +168,10 @@ export function parseStudioCliArgs(argv = []) {
     lockWarnMs: Number.isFinite(lockWarnMs) && lockWarnMs > 0 ? lockWarnMs : DEFAULT_LOCK_WARN_MS,
     allowedRoots,
     workbenchUrl: values['workbench-url'] || null,
+    targetDir: values['target-dir'] || null,
+    desktopShortcut: Boolean(values['desktop-shortcut']),
+    noNativeCompile: Boolean(values['no-native-compile']),
+    appLaunch: Boolean(values['app-launch']),
     writable: effectiveWritable,
     out: values.out || null,
     mode: values.mode || 'single',
@@ -276,6 +302,28 @@ export async function ensureStudioDaemon({
   }
 }
 
+async function resolveAppLaunchRoot({ explicitRoot, root }) {
+  if (explicitRoot) return resolve(root);
+  const { prefsFile, defaultProjectsRoot } = resolveDefaultStudioPaths();
+  await mkdir(defaultProjectsRoot, { recursive: true });
+  try {
+    if (existsSync(prefsFile)) {
+      const pSt = await lstat(prefsFile);
+      if (!pSt.isSymbolicLink() && pSt.isFile()) {
+        const parsed = JSON.parse(await readFile(prefsFile, 'utf8'));
+        const cand = typeof parsed?.lastWorkspaceRoot === 'string' ? parsed.lastWorkspaceRoot.trim() : '';
+        if (cand) {
+          const cSt = await lstat(cand).catch(() => null);
+          if (cSt && !cSt.isSymbolicLink() && cSt.isDirectory()) {
+            return resolve(cand);
+          }
+        }
+      }
+    }
+  } catch {}
+  return defaultProjectsRoot;
+}
+
 async function main(argv = process.argv.slice(2)) {
   const opts = parseStudioCliArgs(argv);
   if (opts.help || opts.subcommand === 'help') {
@@ -288,11 +336,43 @@ async function main(argv = process.argv.slice(2)) {
     return;
   }
 
+  if (opts.subcommand === 'install-app') {
+    const res = await installDesktopApp({
+      targetDir: opts.targetDir,
+      desktopShortcut: opts.desktopShortcut,
+      compileMacNativeShell: !opts.noNativeCompile,
+    });
+    process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
+    return;
+  }
+
+  if (opts.subcommand === 'status-app') {
+    const res = await inspectAppInstallStatus({ targetDir: opts.targetDir });
+    process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
+    return;
+  }
+
+  if (opts.subcommand === 'uninstall-app') {
+    const res = await uninstallDesktopApp({ targetDir: opts.targetDir });
+    process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
+    return;
+  }
+
+  if (opts.subcommand === 'app') {
+    const effectiveRoot = await resolveAppLaunchRoot({ explicitRoot: opts.explicitRoot, root: opts.root });
+    const effectiveScanRoots = !opts.explicitRoot && !opts.scanRoots ? 'none' : opts.scanRoots;
+    const ensured = await ensureStudioDaemon({ ...opts, root: effectiveRoot, scanRoots: effectiveScanRoots });
+    const windowRes = await launchStandaloneAppWindow({ url: ensured.url });
+    process.stdout.write(`${JSON.stringify({ ...ensured, window: windowRes }, null, 2)}\n`);
+    return;
+  }
+
   if (opts.subcommand === 'serve') {
     const srv = await createStudioServer({
       root: opts.root,
       port: opts.port,
       writable: opts.writable,
+      readonlyLocked: Boolean(!opts.writable),
       reviewsPath: opts.reviewsPath,
       runtimeRegistryPath: opts.runtimeRegistryPath,
       lockWarnMs: opts.lockWarnMs,
@@ -310,7 +390,13 @@ async function main(argv = process.argv.slice(2)) {
   }
 
   if (opts.subcommand === 'ensure' || opts.subcommand === 'open') {
-    const res = await ensureStudioDaemon(opts);
+    const effectiveRoot = opts.appLaunch && !opts.explicitRoot
+      ? await resolveAppLaunchRoot({ explicitRoot: false, root: opts.root })
+      : opts.root;
+    const effectiveScanRoots = opts.appLaunch && !opts.explicitRoot && !opts.scanRoots
+      ? 'none'
+      : opts.scanRoots;
+    const res = await ensureStudioDaemon({ ...opts, root: effectiveRoot, scanRoots: effectiveScanRoots });
     process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
     return;
   }
@@ -358,7 +444,7 @@ async function main(argv = process.argv.slice(2)) {
     return;
   }
 
-  throw new Error(`未知子命令 "${opts.subcommand}"；请运行 skill-family-studio --help 查看支持的命令（inspect-setup / init-workspace / serve / ensure / open / snapshot / doctor）。`);
+  throw new Error(`未知子命令 "${opts.subcommand}"；请运行 skill-family-studio --help 查看支持的命令（inspect-setup / init-workspace / serve / ensure / open / app / install-app / status-app / uninstall-app / snapshot / doctor）。`);
 }
 
 function resolveEntryRealPath(targetPath) {

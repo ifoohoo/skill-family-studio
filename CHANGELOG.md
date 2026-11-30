@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+- 新增 **跨平台一键桌面装机与零参数启动器**（`install-app` / `status-app` / `uninstall-app` / `app`）：macOS 本机直接生成无 Gatekeeper 隔离属性的 `Skill Family Studio.app`（支持 `swiftc` 原生 `WKWebView` 独立窗口与自动寻址 Node 22），Windows 与 Linux 分别生成独立无黑框启动器与 XDG 桌面入口，默认托管工作区与偏好配置文件。
+- 上线顶栏 **「环境胶囊（`⌘,`）」** 与 **「新手专注模式 ↔ 架构师全景模式（`⌘E`）」** 双模壳层：支持运行期热切换当前项目目录、扫描范围、可用智能体引擎（Claude Code / Codex / DeepSeek Harness / Kimi Code）与读写模式锁；未初始化或托管新建项目默认进入单主线 5 步专注向导，隐藏内部编号、YAML 与手动 `sha256` 复选框。
+- 上线 **页内多轮探索对话、四格透明进度剧场与人话拍板卡**：串联多轮试做、提炼步骤流、受管 Worker + 确定性硬检 + 物理只读独立 Reviewer 自动双检返工（最多 2 轮）、人话边界拍板卡、隔离沙箱实跑对比与一键挂载启用。
+
 ## 0.5.0
 
 - 上线 **「🚀 零经验引导向导（单窗闭环）」**（`--tab workbench`），统一承载「① 对话/SOP 草稿逆推」「② 问答式项目画像选型（基于 `artifact-graph@1.3.0` Profile Pack）」与「③ 存量仓库体检与有序整改队列」三大入口。

@@ -4,10 +4,18 @@
 // @feature STU005
 // @feature STU006
 // @feature STU008
+// @feature STU010
 
 import { computeAdaptiveGraphLayout, pickDefaultArtifactNode } from '../graph-layout.mjs';
 import { buildReviewStatusFlowSvg, buildTriLayerLockSvg } from './diagram-svg.mjs';
 import { mountFleetMonitor, renderSafeMarkdownToDom } from './fleet-ui.mjs';
+import {
+  createInitialFocusState,
+  formatEnvPillLabel,
+  mountEnvironmentPopover,
+  mountFocusStepper,
+  mountFocusWizardView,
+} from './focus-wizard-ui.mjs';
 import { mountExecutionDrawer, mountGuidedWorkbenchPanel } from './guided-workbench-ui.mjs';
 import { mountLifecyclePanel } from './lifecycle-ui.mjs';
 import { mountSampleTrialPanel, mountStbReconciliationPanel } from './stb-ui.mjs';
@@ -120,6 +128,12 @@ const state = {
   execIdePrompt: '',
   execDeterministic: null,
   execIndependentReview: null,
+  uiMode: 'architect',
+  envState: null,
+  appStatus: null,
+  envPopoverOpen: false,
+  csrfToken: null,
+  ...createInitialFocusState(),
 };
 
 const el = (tag, text, cls) => {
@@ -295,7 +309,17 @@ function showStudioToast(message, { tone = 'emerald', actionLabel = null, onActi
   }
 }
 
+function renderEnvPill() {
+  const pillBtn = typeof document !== 'undefined' ? document.getElementById('studioEnvPillBtn') : null;
+  if (!pillBtn) return;
+  const curRepo = state.repos.find(r => r.id === state.repoId);
+  const fallbackName = curRepo ? (curRepo.displayName || curRepo.name) : '未发现受管仓库';
+  pillBtn.textContent = formatEnvPillLabel(state.envState, fallbackName, state.writable);
+  pillBtn.setAttribute('aria-expanded', String(Boolean(state.envPopoverOpen)));
+}
+
 function renderTopContextBars() {
+  renderEnvPill();
   const roBar = document.getElementById('st-readonly-bar');
   if (!roBar) return;
   if (!state.writable) {
@@ -361,6 +385,7 @@ function updateTopbarSummary() {
   if (progInfoSlot && !progInfoSlot.childElementCount) {
     progInfoSlot.append(infoTrigger('progressCapsule', document));
   }
+  renderEnvPill();
 }
 
 async function applyEcosystemUpdate(nextEco, preferRepoId = null) {
@@ -705,6 +730,9 @@ function hasSavedDraft(uid, repoId = state.repoId) {
 function switchTab(nextTab) {
   nextTab = normalizeUiTab(nextTab);
   closeRepoPopover();
+  if (state.uiMode === 'focus') {
+    applyUiMode('architect', { skipRenderTab: true });
+  }
   if (nextTab !== 'runtime') stopLockTicker();
   if (nextTab !== 'graph' && graphAbortCtrl) {
     graphAbortCtrl.abort();
@@ -713,6 +741,7 @@ function switchTab(nextTab) {
   state.tab = nextTab;
   const u = new URL(location.href);
   u.searchParams.set('tab', nextTab);
+  u.searchParams.delete('mode');
   if (state.repoId) u.searchParams.set('repo', state.repoId);
   history.replaceState(null, '', u);
   document.querySelectorAll('.st-tab-btn').forEach(b => {
@@ -4438,6 +4467,448 @@ async function selectRepo(repoId, { skipRender = false, refresh = false } = {}) 
   if (!skipRender) renderActiveTab();
 }
 
+export function resolveInitialUiMode({ search = '', envState = null, defaultTab = null } = {}) {
+  const qs = new URLSearchParams(String(search || '').startsWith('?') ? search : `?${search || ''}`);
+  const urlMode = String(qs.get('mode') || '').trim().toLowerCase();
+  if (urlMode === 'focus') return 'focus';
+  if (urlMode === 'architect') return 'architect';
+  const rawTab = qs.get('tab') || defaultTab || '';
+  const cleanTab = rawTab ? normalizeUiTab(rawTab) : null;
+  if (['graph', 'review', 'lifecycle', 'runtime', 'guide', 'overview'].includes(cleanTab)) return 'architect';
+  if (envState?.effectiveUiMode === 'focus') return 'focus';
+  return 'architect';
+}
+
+async function ensureSilentCsrfToken(forceRefresh = false) {
+  if (!forceRefresh && state.csrfToken) return state.csrfToken;
+  try {
+    const envRes = await apiJson('/api/studio/env', { cache: 'no-store' });
+    state.envState = envRes;
+    state.appStatus = envRes.appInstallStatus || state.appStatus;
+    if (envRes.csrfToken) {
+      state.csrfToken = envRes.csrfToken;
+      return state.csrfToken;
+    }
+  } catch {}
+  const csrfRes = await apiJson('/api/studio/driver/csrf', {
+    cache: 'no-store',
+    headers: { 'X-Studio-Request': '1' },
+  });
+  state.csrfToken = csrfRes.token;
+  return state.csrfToken;
+}
+
+async function apiJsonWithSilentCsrf(url, bodyObj) {
+  const token = await ensureSilentCsrfToken(false);
+  state.csrfToken = null;
+  try {
+    const res = await apiJson(url, {
+      method: 'POST',
+      body: JSON.stringify({ ...(bodyObj || {}), csrfToken: token }),
+    });
+    if (res?.nextCsrfToken || res?.csrfToken) {
+      state.csrfToken = res.nextCsrfToken || res.csrfToken;
+    }
+    return res;
+  } catch (err) {
+    if (String(err?.message || '').includes('CSRF')) {
+      const freshToken = await ensureSilentCsrfToken(true);
+      state.csrfToken = null;
+      const retryRes = await apiJson(url, {
+        method: 'POST',
+        body: JSON.stringify({ ...(bodyObj || {}), csrfToken: freshToken }),
+      });
+      if (retryRes?.nextCsrfToken || retryRes?.csrfToken) {
+        state.csrfToken = retryRes.nextCsrfToken || retryRes.csrfToken;
+      }
+      return retryRes;
+    }
+    throw err;
+  }
+}
+
+function closeEnvPopover() {
+  state.envPopoverOpen = false;
+  const pop = document.getElementById('st-env-popover');
+  const btn = document.getElementById('studioEnvPillBtn');
+  if (pop) pop.hidden = true;
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+
+async function handleEnvPatch(patch) {
+  try {
+    const res = await apiJsonWithSilentCsrf('/api/studio/env', { patch });
+    state.envState = res;
+    state.appStatus = res.appInstallStatus || state.appStatus;
+    state.writable = res.writable !== false;
+    renderTopContextBars();
+    if (patch?.uiMode === 'focus' || patch?.uiMode === 'architect') {
+      applyUiMode(patch.uiMode);
+    }
+    const fresh = await apiJson('/api/studio/state?refresh=1');
+    state.decisions = fresh.decisions || {};
+    state.annotations = fresh.annotations || [];
+    state.lifecycleSummary = fresh.lifecycle || state.lifecycleSummary;
+    state.lifecycleData = null;
+    syncLifecycleTabVisibility();
+    await applyEcosystemUpdate(fresh.ecosystem);
+    renderEnvPopover();
+    if (state.uiMode === 'focus') renderFocusView();
+    showStudioToast('✓ 已热更新运行环境配置', { tone: 'emerald' });
+  } catch (err) {
+    showStudioToast(err?.message || '更新环境配置失败', { tone: 'warn' });
+  }
+}
+
+async function handleCreateBlankSkill(title) {
+  try {
+    closeEnvPopover();
+    const res = await apiJsonWithSilentCsrf('/api/studio/env', {
+      patch: { createProjectTitle: title },
+    });
+    state.envState = res;
+    state.appStatus = res.appInstallStatus || state.appStatus;
+    state.writable = res.writable !== false;
+    state.focusSkillTitle = title;
+    state.focusDistilled = null;
+    state.focusStep = 'chat';
+    const fresh = await apiJson('/api/studio/state?refresh=1').catch(() => null);
+    if (fresh) {
+      await applyEcosystemUpdate(fresh.ecosystem);
+    }
+    applyUiMode('focus');
+    showStudioToast(`✨ 已创建空白技能项目「${res.activeProjectName || title}」`, { tone: 'emerald' });
+  } catch (err) {
+    showStudioToast(err?.message || '新建空白技能失败', { tone: 'warn' });
+  }
+}
+
+function renderEnvPopover() {
+  const pop = document.getElementById('st-env-popover');
+  if (!pop) return;
+  pop.hidden = !state.envPopoverOpen;
+  if (!state.envPopoverOpen) return;
+  mountEnvironmentPopover(pop, {
+    doc: document,
+    envState: state.envState,
+    appStatus: state.appStatus,
+    writable: state.writable,
+    onClose: closeEnvPopover,
+    onSwitchEnv: handleEnvPatch,
+    onCreateBlankSkill: handleCreateBlankSkill,
+    onCopyText: copyTextToClipboard,
+  });
+}
+
+async function toggleEnvPopover() {
+  state.envPopoverOpen = !state.envPopoverOpen;
+  if (state.envPopoverOpen) {
+    try {
+      const [envRes, appRes] = await Promise.all([
+        apiJson('/api/studio/env', { cache: 'no-store' }).catch(() => null),
+        apiJson('/api/studio/app-status', { cache: 'no-store' }).catch(() => null),
+      ]);
+      if (envRes) {
+        state.envState = envRes;
+        if (envRes.csrfToken) state.csrfToken = envRes.csrfToken;
+      }
+      if (!state.csrfToken) {
+        await ensureSilentCsrfToken(true).catch(() => null);
+      }
+      if (appRes) state.appStatus = appRes;
+    } catch {}
+  }
+  renderEnvPill();
+  renderEnvPopover();
+}
+
+function normalizeMilestoneStatus(raw) {
+  if (raw === 'running') return 'active';
+  if (raw === 'completed') return 'passed';
+  if (raw === 'reworking') return 'reworking';
+  if (raw === 'failed') return 'failed';
+  return raw || 'pending';
+}
+
+function applyTheaterMilestoneEvent(d) {
+  if (!d || typeof d !== 'object') return;
+  if (Array.isArray(d.milestones)) {
+    const tileKeys = ['draft', 'deterministic', 'review', 'ready'];
+    const nextTheater = { ...state.focusTheater };
+    tileKeys.forEach((key, idx) => {
+      const m = d.milestones[idx];
+      if (!m) return;
+      nextTheater[key] = {
+        status: normalizeMilestoneStatus(m.status),
+        note: m.humanMessage || m.title || '',
+        reworking: m.status === 'reworking',
+      };
+    });
+    state.focusTheater = nextTheater;
+  } else if (d.tiles && typeof d.tiles === 'object') {
+    state.focusTheater = { ...state.focusTheater, ...d.tiles };
+  } else if (d.tileId) {
+    state.focusTheater = {
+      ...state.focusTheater,
+      [d.tileId]: {
+        status: normalizeMilestoneStatus(d.status),
+        note: d.humanMessage || d.note || d.message || '',
+        reworking: Boolean(d.reworking) || d.status === 'reworking',
+      },
+    };
+  }
+  if (d.humanMessage || d.message || d.broadcast) {
+    state.focusLiveBroadcast = d.humanMessage || d.message || d.broadcast;
+  }
+}
+
+async function handleFocusChat({ message, sampleText }) {
+  state.focusError = null;
+  state.focusChatMessages = [...(state.focusChatMessages || []), { role: 'user', content: message }];
+  state.focusChatInput = '';
+  state.focusChatBusy = true;
+  renderFocusView();
+  try {
+    const hostId = state.envState?.preferredHostId === 'auto'
+      ? state.envState?.effectiveHostId
+      : state.envState?.preferredHostId;
+    const res = await apiJsonWithSilentCsrf('/api/studio/explore/chat', {
+      sessionId: state.focusSessionId,
+      message,
+      sampleText,
+      hostId,
+    });
+    const replyText = res.reply || res.assistantMessage || res.output || '已完成本轮试做。';
+    state.focusChatMessages = [...state.focusChatMessages, { role: 'assistant', content: replyText }];
+  } catch (err) {
+    state.focusError = err?.message || '试做对话失败';
+  } finally {
+    state.focusChatBusy = false;
+    renderFocusView();
+  }
+}
+
+async function handleFocusDistill({ title }) {
+  state.focusError = null;
+  state.focusDistilling = true;
+  renderFocusView();
+  try {
+    const hostId = state.envState?.preferredHostId === 'auto'
+      ? state.envState?.effectiveHostId
+      : state.envState?.preferredHostId;
+    const res = await apiJsonWithSilentCsrf('/api/studio/explore/distill', {
+      sessionId: state.focusSessionId,
+      title,
+      hostId,
+    });
+    state.focusDistilled = res;
+    if (res.title) state.focusSkillTitle = res.title;
+    state.focusStep = 'steps';
+    const [envRes, fresh] = await Promise.all([
+      apiJson('/api/studio/env').catch(() => null),
+      apiJson('/api/studio/state?refresh=1').catch(() => null),
+    ]);
+    if (envRes) {
+      state.envState = envRes;
+      if (envRes.csrfToken) state.csrfToken = envRes.csrfToken;
+    }
+    if (fresh) await applyEcosystemUpdate(fresh.ecosystem);
+    showStudioToast('✨ 已把做法提炼成技能草稿与步骤流', { tone: 'emerald' });
+  } catch (err) {
+    state.focusError = err?.message || '提炼草稿失败';
+  } finally {
+    state.focusDistilling = false;
+    renderFocusView();
+  }
+}
+
+async function handleFocusRunPipeline({ stageId, userDecision, sampleText }) {
+  state.focusError = null;
+  state.focusRunningStage = stageId;
+  state.focusTechLogs = [];
+  state.focusTheater = {
+    draft: { status: 'active', note: '正在整理内容…' },
+    deterministic: { status: 'pending', note: '等待格式硬检' },
+    review: { status: 'pending', note: '等待独立审阅复核', reworking: false },
+    ready: { status: 'pending', note: '等待收齐凭证' },
+  };
+  state.focusLiveBroadcast = '正在启动后台受管制作与双检流水线…';
+  renderFocusView();
+
+  try {
+    const hostId = state.envState?.preferredHostId === 'auto'
+      ? state.envState?.effectiveHostId
+      : state.envState?.preferredHostId;
+    const started = await apiJsonWithSilentCsrf('/api/studio/pipeline/run', {
+      stageId,
+      repo: state.repoId,
+      hostId,
+      userDecision,
+      sampleText,
+    });
+    state.focusJobId = started.jobId;
+    const streamUrl = started.streamUrl || `/api/studio/pipeline/stream?jobId=${encodeURIComponent(started.jobId)}`;
+    if (typeof EventSource !== 'undefined') {
+      if (state._focusSse) { try { state._focusSse.close(); } catch {} }
+      const es = new EventSource(streamUrl);
+      state._focusSse = es;
+
+      es.addEventListener('milestone', ev => {
+        try {
+          const d = JSON.parse(ev.data || '{}');
+          applyTheaterMilestoneEvent(d);
+          renderFocusView();
+        } catch {}
+      });
+      es.addEventListener('log', ev => {
+        try {
+          const d = JSON.parse(ev.data || '{}');
+          const line = d.text || d.line || d.message || '';
+          if (line) state.focusTechLogs.push(line);
+          if (state.focusTechLogExpanded) renderFocusView();
+        } catch {}
+      });
+      es.addEventListener('decision_card', ev => {
+        try {
+          const d = JSON.parse(ev.data || '{}');
+          state.focusDecisionCard = d.decisionCard || d;
+          state.focusStep = 'decision';
+          renderFocusView();
+        } catch {}
+      });
+      es.addEventListener('verification_card', ev => {
+        try {
+          const d = JSON.parse(ev.data || '{}');
+          state.focusVerificationCard = d.verificationCard || d;
+          state.focusStep = 'verify';
+          renderFocusView();
+        } catch {}
+      });
+      es.addEventListener('done', async ev => {
+        es.close();
+        state._focusSse = null;
+        state.focusRunningStage = null;
+        try {
+          const d = JSON.parse(ev.data || '{}');
+          if (d.tiles) applyTheaterMilestoneEvent({ tiles: d.tiles, message: d.summary || d.message });
+          if (d.status === 'failed' || d.ok === false) {
+            state.focusError = d.error || d.summary || '流水线检查未通过，请展开技术日志核对。';
+          } else {
+            if (d.decisionCard) {
+              state.focusDecisionCard = d.decisionCard;
+              state.focusStep = 'decision';
+            } else if (d.verificationCard) {
+              state.focusVerificationCard = d.verificationCard;
+              state.focusStep = 'verify';
+            } else if (d.result || d.activationResult || stageId === 'activate_or_publish') {
+              state.focusActivationResult = d.result || d.activationResult || d;
+              state.focusStep = 'activate';
+            }
+            if (typeof document !== 'undefined' && document.hidden && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+              try { new Notification('Skill Family Studio', { body: d.summary || '当前流水线阶段已完成' }); } catch {}
+            }
+          }
+        } catch {}
+        await selectRepo(state.repoId, { skipRender: true, refresh: true }).catch(() => {});
+        renderFocusView();
+      });
+      es.onerror = () => {
+        if (state.focusRunningStage) {
+          state.focusRunningStage = null;
+          state.focusError = '流水线实时连接中断，请重试或展开技术日志查看状态。';
+        }
+        es.close();
+        state._focusSse = null;
+        renderFocusView();
+      };
+    }
+  } catch (err) {
+    state.focusRunningStage = null;
+    state.focusError = err?.message || '启动受管流水线失败';
+    renderFocusView();
+  }
+}
+
+function renderFocusView() {
+  const stepperHost = document.getElementById('st-focus-progress-strip');
+  const panelHost = document.getElementById('st-panel-focus');
+  if (stepperHost) {
+    mountFocusStepper(stepperHost, {
+      doc: document,
+      state,
+      onSelectStep: nextStep => {
+        state.focusStep = nextStep;
+        renderFocusView();
+      },
+    });
+  }
+  if (panelHost) {
+    mountFocusWizardView(panelHost, {
+      doc: document,
+      state,
+      writable: state.writable,
+      onStateChange: renderFocusView,
+      onSendChat: handleFocusChat,
+      onDistillSkill: handleFocusDistill,
+      onRunPipeline: handleFocusRunPipeline,
+      onCopyText: copyTextToClipboard,
+      onSwitchToArchitect: () => applyUiMode('architect'),
+      onResetWizard: () => {
+        Object.assign(state, createInitialFocusState());
+        renderFocusView();
+      },
+      onToast: showStudioToast,
+    });
+  }
+}
+
+function applyUiMode(nextMode, { skipRenderTab = false, syncUrl = true } = {}) {
+  const mode = nextMode === 'focus' ? 'focus' : 'architect';
+  state.uiMode = mode;
+  document.body.dataset.uiMode = mode;
+
+  const toggleBtn = document.getElementById('studioModeToggleBtn');
+  if (toggleBtn) {
+    toggleBtn.textContent = mode === 'focus' ? '全景工程台 ⌘E' : '专注引导 ⌘E';
+  }
+  const focusBrand = document.getElementById('st-focus-brand');
+  const focusStrip = document.getElementById('st-focus-progress-strip');
+  const focusPanel = document.getElementById('st-panel-focus');
+  if (focusBrand) focusBrand.hidden = mode !== 'focus';
+  if (focusStrip) focusStrip.hidden = mode !== 'focus';
+
+  if (mode === 'focus') {
+    document.querySelectorAll('[data-panel]').forEach(p => {
+      p.hidden = p.dataset.panel !== 'focus';
+    });
+    if (focusPanel) focusPanel.hidden = false;
+    if (syncUrl && typeof location !== 'undefined') {
+      const u = new URL(location.href);
+      u.searchParams.set('mode', 'focus');
+      history.replaceState(null, '', u);
+    }
+    renderTopContextBars();
+    renderFocusView();
+  } else {
+    if (focusPanel) focusPanel.hidden = true;
+    document.querySelectorAll('[data-panel]').forEach(p => {
+      p.hidden = p.dataset.panel !== state.tab;
+    });
+    if (syncUrl && typeof location !== 'undefined') {
+      const u = new URL(location.href);
+      u.searchParams.delete('mode');
+      if (state.tab) u.searchParams.set('tab', state.tab);
+      history.replaceState(null, '', u);
+    }
+    renderTopContextBars();
+    if (!skipRenderTab) renderActiveTab();
+  }
+}
+
+function toggleUiMode() {
+  applyUiMode(state.uiMode === 'focus' ? 'architect' : 'focus');
+}
+
 async function openExportDrawer() {
   const backdrop = document.getElementById('st-export-backdrop');
   const preview = document.getElementById('st-export-preview');
@@ -4532,13 +5003,38 @@ async function boot() {
   });
   document.querySelectorAll('.st-tab-btn').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.tab)));
 
-  // 点击空白处收起项目切换器；Escape 按优先级依次关闭浮层/全屏模式
+  const envPillBtn = document.getElementById('studioEnvPillBtn');
+  const envPop = document.getElementById('st-env-popover');
+  envPillBtn?.addEventListener('click', ev => {
+    ev.stopPropagation();
+    toggleEnvPopover();
+  });
+  document.getElementById('studioModeToggleBtn')?.addEventListener('click', toggleUiMode);
+  window.addEventListener('studio:toggle-ui-mode', () => toggleUiMode());
+  window.addEventListener('studio:open-env-drawer', () => {
+    if (!state.envPopoverOpen) toggleEnvPopover();
+  });
+
+  // 点击空白处收起项目切换器与环境胶囊；Escape 按优先级依次关闭浮层/全屏模式
   document.addEventListener('pointerdown', ev => {
     if (!pop.hidden && !pop.contains(ev.target) && !trig.contains(ev.target)) {
       closeRepoPopover();
     }
+    if (state.envPopoverOpen && envPop && !envPop.contains(ev.target) && envPillBtn && !envPillBtn.contains(ev.target)) {
+      closeEnvPopover();
+    }
   });
   document.addEventListener('keydown', ev => {
+    if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && !ev.shiftKey && ev.key === ',') {
+      ev.preventDefault();
+      toggleEnvPopover();
+      return;
+    }
+    if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === 'e') {
+      ev.preventDefault();
+      toggleUiMode();
+      return;
+    }
     if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === 'k') {
       ev.preventDefault();
       if (!pop.hidden) {
@@ -4582,6 +5078,8 @@ async function boot() {
     }
     if (ev.key !== 'Escape') return;
     if (isTooltipOpen(document)) { closeGlobalTooltip(document); return; }
+    if (state.envPopoverOpen) { closeEnvPopover(); return; }
+    if (state.focusAdvancedMenuOpen) { state.focusAdvancedMenuOpen = false; renderFocusView(); return; }
     if (state.execDrawerOpen) { state.execDrawerOpen = false; renderExecDrawer(); return; }
     const wizModal = document.getElementById('st-wizard-modal');
     if (wizModal) { wizModal.remove(); return; }
@@ -4599,13 +5097,21 @@ async function boot() {
     }
   });
 
-  const init = await apiJson('/api/studio/state');
+  const [init, envRes] = await Promise.all([
+    apiJson('/api/studio/state'),
+    apiJson('/api/studio/env').catch(() => null),
+  ]);
   state.writable = init.writable !== false;
   state.repos = init.ecosystem?.repos || [];
   state.decisions = init.decisions || {};
   state.annotations = init.annotations || [];
   state.guide = init.guide || null;
   state.lifecycleSummary = init.lifecycle || { available: false, ringByRepoName: {} };
+  if (envRes) {
+    state.envState = envRes;
+    state.appStatus = envRes.appInstallStatus || null;
+    if (envRes.csrfToken) state.csrfToken = envRes.csrfToken;
+  }
   syncLifecycleTabVisibility();
 
   const qs = new URLSearchParams(location.search);
@@ -4615,10 +5121,20 @@ async function boot() {
     ? 'guide'
     : ((initRole === 'portfolio' || initRole === 'subproject') ? 'review' : 'graph');
   const initialTab = qs.get('tab') || init.defaultTab || fallbackTab;
+  const initialUiMode = resolveInitialUiMode({
+    search: location.search,
+    envState: state.envState,
+    defaultTab: init.defaultTab,
+  });
 
-  if (initialRepo) await selectRepo(initialRepo);
+  if (initialRepo) await selectRepo(initialRepo, { skipRender: initialUiMode === 'focus' });
   else updateTopbarSummary();
-  switchTab(initialTab);
+  if (initialUiMode === 'focus') {
+    state.tab = normalizeUiTab(initialTab);
+    applyUiMode('focus', { syncUrl: false });
+  } else {
+    switchTab(initialTab);
+  }
 
   let rtRefreshTimer = null;
   try {
