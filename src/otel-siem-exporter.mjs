@@ -785,7 +785,7 @@ export function buildDengbaoEvidenceMappingReport({
     {
       controlId: 'IAM-L3-01',
       domain: '身份鉴别',
-      standardRef: 'GB/T 22239-2019 第三级 安全计算环境·身份鉴别',
+      standardRef: 'GB/T 22239-2019 第三级 安全计算环境 — 身份鉴别',
       satisfied: rbacValid,
       evidenceSummary: rbacValid
         ? `已登记 ${rbacSummary.principalCount} 个预哈希 SHA-256 令牌主体，采用恒定时间比对且零明文凭据落盘。`
@@ -794,7 +794,7 @@ export function buildDengbaoEvidenceMappingReport({
     {
       controlId: 'AC-L3-02',
       domain: '访问控制与双人职责分离',
-      standardRef: 'GB/T 22239-2019 第三级 安全计算环境·访问控制',
+      standardRef: 'GB/T 22239-2019 第三级 安全计算环境 — 访问控制',
       satisfied: Boolean(rbacValid && hitlValid),
       evidenceSummary:
         rbacValid && hitlValid
@@ -804,7 +804,7 @@ export function buildDengbaoEvidenceMappingReport({
     {
       controlId: 'AUD-L3-03',
       domain: '安全审计与不少于 180 天防篡改留存',
-      standardRef: 'GB/T 22239-2019 第三级 安全计算环境·安全审计',
+      standardRef: 'GB/T 22239-2019 第三级 安全计算环境 — 安全审计',
       satisfied: Boolean(auditChainValid && retentionFloorSatisfied),
       evidenceSummary:
         auditChainValid && retentionFloorSatisfied

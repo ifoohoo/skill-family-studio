@@ -53,27 +53,27 @@ export function buildReviewStatusFlowSvg(doc = document) {
 
   drawBox({
     x: 34, y: 84, w: 190, h: 72,
-    title: '⚪ 待审阅 (pending)', sub: '初始队列 · 无未解决批注',
+    title: '待审阅 (pending)', sub: '初始队列 | 无未解决批注',
     fill: 'var(--st-zinc-bg)', stroke: 'var(--st-zinc-bd)', fg: 'var(--st-zinc-fg)',
   });
   drawBox({
     x: 342, y: 84, w: 206, h: 72,
-    title: '🔵 审阅中 (reviewing)', sub: '含未解决批注（自动感知）',
+    title: '审阅中 (reviewing)', sub: '含未解决批注（自动感知）',
     fill: 'var(--st-indigo-bg)', stroke: 'var(--st-indigo-bd)', fg: 'var(--st-indigo-fg)',
   });
   drawBox({
     x: 682, y: 18, w: 208, h: 66,
-    title: '🟢 已通过 (approved)', sub: '确认合格并签收（跳过待审）',
+    title: '已通过 (approved)', sub: '确认合格并签收（跳过待审）',
     fill: 'var(--st-emerald-bg)', stroke: 'var(--st-emerald-bd)', fg: 'var(--st-emerald-fg)',
   });
   drawBox({
     x: 682, y: 98, w: 208, h: 66,
-    title: '🟠 需修改 (changes)', sub: '退回作者按批注返工整改',
+    title: '需修改 (changes)', sub: '退回作者按批注返工整改',
     fill: 'var(--st-amber-bg)', stroke: 'var(--st-amber-bd)', fg: 'var(--st-amber-fg)',
   });
   drawBox({
     x: 682, y: 178, w: 208, h: 66,
-    title: '🟣 暂缓 (deferred)', sub: '留待后续波次处理',
+    title: '暂缓 (deferred)', sub: '留待后续波次处理',
     fill: 'var(--st-purple-bg)', stroke: 'var(--st-purple-bd)', fg: 'var(--st-purple-fg)',
   });
 
@@ -145,23 +145,23 @@ export function buildTriLayerLockSvg(doc = document) {
 
   drawTier({
     x: 24, y: 34, w: 248, h: 120,
-    tag: '第 1 层 · 全局拆分与处置',
+    tag: '第 1 层 | 全局拆分与处置',
     title: '高阶规划仓',
     file: 'portfolio-allocations.json',
-    sub: '登记拆分去向 · sourceDigest',
+    sub: '登记拆分去向 | sourceDigest',
     fill: 'var(--st-amber-bg)', stroke: 'var(--st-amber-bd)', fg: 'var(--st-amber-fg)',
   });
   drawTier({
     x: 336, y: 34, w: 248, h: 120,
-    tag: '第 2 层 · 子项目落地设计',
+    tag: '第 2 层 | 子项目落地设计',
     title: '子仓详细设计',
     file: 'upstream-bindings.json',
-    sub: '回指上游摘要 · REQ / STU / S',
+    sub: '回指上游摘要 | REQ / STU / S',
     fill: 'var(--st-indigo-bg)', stroke: 'var(--st-indigo-bd)', fg: 'var(--st-indigo-fg)',
   });
   drawTier({
     x: 648, y: 34, w: 248, h: 120,
-    tag: '第 3 层 · 源码与验证证据',
+    tag: '第 3 层 | 源码与验证证据',
     title: '真实源码与测试',
     file: 'traceability-version-lock.json',
     sub: 'implements + verifies 双锁齐备',
@@ -193,7 +193,7 @@ export function buildTriLayerLockSvg(doc = document) {
       d: 'M 648 116 L 584 116',
       fill: 'none', stroke: 'var(--st-emerald-fg)', 'stroke-width': 2.2, 'marker-end': 'url(#st-tri-emerald)',
     }),
-    svgNode(doc, 'text', { x: 616, y: 134, 'text-anchor': 'middle', fill: 'var(--st-emerald-fg)', 'font-size': 11, 'font-weight': 600 }, '双锁新鲜'),
+    svgNode(doc, 'text', { x: 616, y: 134, 'text-anchor': 'middle', fill: 'var(--st-emerald-fg)', 'font-size': 11, 'font-weight': 600 }, '版本已对齐'),
   );
 
   // 底部严格判定汇总条
@@ -203,9 +203,9 @@ export function buildTriLayerLockSvg(doc = document) {
       fill: 'var(--st-subtle)', stroke: 'var(--st-border-strong)', 'stroke-width': 1.4,
     }),
     svgNode(doc, 'text', { x: 460, y: 209, 'text-anchor': 'middle', fill: 'var(--st-fg)', 'font-size': 12.5, 'font-weight': 700 },
-      '🔗 仅静态双锁齐备且摘要一致 → 「追溯双锁齐备」 · ✅ 叠加真实测试运行通过收据（或只读有效回执） → 晋升「已验证满足」'),
+      '仅静态双锁齐备且摘要一致 → 「追溯双锁齐备」 | 叠加真实测试运行通过收据（或只读有效回执） → 晋升「已验证满足」'),
     svgNode(doc, 'text', { x: 460, y: 232, 'text-anchor': 'middle', fill: 'var(--st-fg-muted)', 'font-size': 11.5 },
-      '高阶改动 → UPSTREAM_DESIGN_CHANGED · 详设演进 → DOWNSTREAM_DESIGN_EVOLVED · 漏加 @feature 注解 → UNCLAIMED_IMPLEMENTATION_ENTRY'),
+      '高阶改动 → UPSTREAM_DESIGN_CHANGED | 详设演进 → DOWNSTREAM_DESIGN_EVOLVED | 漏加 @feature 注解 → UNCLAIMED_IMPLEMENTATION_ENTRY'),
   );
 
   return svg;

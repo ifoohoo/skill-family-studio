@@ -1,105 +1,330 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="light">
+<!-- @requirement REQ-STUDIO-019 -->
+<!-- @feature STU022 -->
+<!-- @design design-studio-ui-architecture -->
+<html lang="zh-CN" data-theme="light" data-embed="0" data-screen="launcher" data-shell-mode="clean">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Skill Family Studio · 制品图谱审阅与运行监控控制台</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🧭</text></svg>" />
+  <title>Skill Family Studio | 本地工作区与技能族全生命周期控制台</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2321201C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><circle cx='12' cy='12' r='9'/><polygon points='15 9 13 13 9 15 11 11 15 9'/></svg>" />
   <link rel="stylesheet" href="/assets/studio.css" />
 </head>
 <body>
-  <div class="studio-shell">
-    <header class="st-topbar" role="banner">
-      <div class="st-topbar-left">
-        <div id="st-focus-brand" class="st-focus-brand" hidden>
-          <span aria-hidden="true">🧭</span>
-          <span>Skill Family Studio</span>
-        </div>
-        <div class="st-repo-switcher-wrap">
-          <button type="button" id="st-repo-trigger" class="st-repo-trigger" aria-expanded="false" aria-controls="st-repo-popover">
-            <span class="st-muted-xs">当前项目：</span>
-            <span id="st-current-repo-name">加载中…</span>
-            <span aria-hidden="true">▾</span>
-          </button>
-          <div id="st-repo-popover" class="st-repo-popover" hidden>
-            <div class="st-repo-pop-top">
-              <input type="search" id="st-repo-search" class="st-input" placeholder="输入仓库名、分组或说明过滤…" aria-label="过滤项目仓库" />
-              <button type="button" id="st-wizard-repo-btn" class="st-btn">✨ 模板新建</button>
-              <button type="button" id="st-add-repo-btn" class="st-btn st-btn-primary">＋ 添加本地项目</button>
-            </div>
-            <div id="st-repo-groups"></div>
+  <a href="#st-main-canvas" class="st-skip-link">跳至主内容</a>
+  <div id="st-rework-live-announcer" class="st-sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+  <div class="app-shell">
+    <aside class="agent-sidebar" id="agentSidebar" data-testid="agent-sidebar" aria-label="项目工作区与工具导航侧栏">
+      <div class="sidebar-top-col">
+        <div class="sidebar-top-row">
+          <div class="sidebar-brand sidebar-collapsible">
+            <svg class="st-nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polygon points="15 9 13 13 9 15 11 11 15 9"/></svg>
+            <span>Skill Family Studio</span>
           </div>
+          <button type="button" class="sidebar-icon-btn" id="sidebarCollapseBtn" data-testid="sidebar-toggle-btn" aria-label="收起或展开项目侧栏 (⌘\)" title="收起或展开侧栏 (⌘\)" aria-expanded="true">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg>
+          </button>
         </div>
-        <span id="st-role-pair" class="st-badge-pair" hidden>
-          <span id="st-repo-role-badge" class="st-badge st-badge-zinc">单项目仓</span>
-          <span id="st-role-info-slot"></span>
-        </span>
-        <span id="st-lock-pair" class="st-badge-pair">
-          <span id="st-repo-lock-badge" class="st-badge st-badge-zinc">核验中</span>
-          <span id="st-lock-info-slot"></span>
-        </span>
-        <button type="button" id="st-edit-repo-meta-btn" class="st-btn st-btn-xs" title="查看项目名称与说明的文件来源并支持自定义覆写" hidden>✎ 说明与来源</button>
+
+        <div class="sidebar-rail-keep sidebar-primary-actions">
+          <button type="button" class="pill-btn primary sidebar-new-btn sidebar-icon-target" id="newAssistantBtn" data-testid="new-assistant-btn" aria-label="新建项目" title="新建项目">
+            <svg class="st-rail-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            <span class="st-rail-hide-label">新建项目</span>
+          </button>
+          <button type="button" class="pill-btn outlined sidebar-new-btn sidebar-icon-target" id="sidebarImportDirBtn" data-testid="sidebar-open-local-dir-btn" aria-label="导入既有目录" title="导入既有目录">
+            <svg class="st-rail-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+            <span class="st-rail-hide-label">导入既有目录</span>
+          </button>
+          <button type="button" class="sidebar-icon-btn" id="railProjectsBtn" data-testid="rail-projects-btn" aria-label="切换项目 (⌘K)" title="切换项目 (⌘K)">
+            <svg class="st-rail-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+          </button>
+          <button type="button" class="pill-btn outlined sidebar-new-btn sidebar-collapsible hidden" id="backToLauncherBtn" data-testid="back-to-launcher-btn">返回我的入口</button>
+        </div>
+
+        <nav id="sidebarListsHost" class="sidebar-collapsible" aria-label="研发项目与已发布工具列表">
+          <div class="sidebar-real-empty st-muted-xs">正在读取本地工作区项目…</div>
+        </nav>
       </div>
 
-      <nav class="st-topbar-center" aria-label="控制台主模块导航">
-        <div class="st-primary-tabs" role="tablist">
-          <button type="button" id="st-workbench-tab-btn" role="tab" class="st-tab-btn" data-tab="workbench" aria-selected="false">🚀 引导向导</button>
-          <button type="button" id="st-lifecycle-tab-btn" role="tab" class="st-tab-btn" data-tab="lifecycle" aria-selected="false" hidden>🧭 全周期协同</button>
-          <button type="button" role="tab" class="st-tab-btn" data-tab="review" aria-selected="false">📝 审阅与对齐</button>
-          <button type="button" role="tab" class="st-tab-btn" data-tab="graph" aria-selected="false">🕸️ 制品图谱</button>
-          <button type="button" role="tab" class="st-tab-btn" data-tab="runtime" aria-selected="false">⚡ 运行监控</button>
+      <div class="sidebar-footer sidebar-rail-keep">
+        <span class="badge badge-green sidebar-collapsible" id="launcherOfflinePrivacyPill" data-testid="launcher-offline-privacy-pill">原始文件仅留本机，外发公网前自动脱敏</span>
+        <span class="badge badge-green sidebar-collapsible hidden" id="colleaguePrivacyPill" data-testid="colleague-privacy-pill">同事已发布只读工具（安全保护中）</span>
+        <div class="st-env-pill-wrap sidebar-rail-keep" style="width:100%;">
+          <button type="button" id="studioEnvPillBtn" class="st-env-pill sidebar-icon-target" style="width:100%;justify-content:space-between;" data-testid="env-pill-btn" aria-label="运行环境与智能体引擎热切换 (⌘,)" aria-expanded="false" aria-controls="st-env-popover" title="运行环境与智能体引擎热切换 (⌘,)">执行引擎：检测中…  切换 ▾</button>
         </div>
-        <div id="st-focus-progress-strip" class="st-focus-stepper" aria-label="专注向导 5 步进度" hidden></div>
+        <div class="sidebar-footer-tools sidebar-rail-keep">
+          <button type="button" id="st-theme-btn" class="st-btn sidebar-icon-target" aria-label="切换浅色或深色外观" title="切换浅色 / 深色外观">
+            <svg class="st-rail-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+            <span class="st-rail-hide-label">外观</span>
+          </button>
+          <button type="button" id="uiPacksQuickBtn" class="pill-btn sidebar-icon-target" data-testid="ui-packs-drawer-btn" aria-label="扩展组件管理" title="按需管理代码块、图谱公式与大数据表格扩展组件">
+            <svg class="st-rail-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+            <span class="st-rail-hide-label">扩展组件</span>
+          </button>
+        </div>
+      </div>
+      <div class="sidebar-collapsed-tools" hidden>
+        <button type="button" class="sidebar-icon-btn" id="sidebarCollapsedEnvBtn" data-testid="sidebar-collapsed-env-btn" aria-label="运行环境与智能体引擎配置" aria-expanded="false" aria-controls="st-env-popover" title="运行环境与智能体引擎热切换 (⌘,)" hidden>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </div>
+    </aside>
+
+    <div class="studio-shell shell-main-col">
+      <header class="st-topbar project-header" role="banner" data-testid="studio-topbar" id="studioTopbar">
+        <div class="st-topbar-left">
+          <div class="st-repo-switcher-wrap">
+            <button type="button" id="st-repo-trigger" class="st-repo-trigger" data-testid="studio-repo-switcher" aria-expanded="false" aria-controls="st-repo-popover">
+              <span class="st-muted-xs">当前项目：</span>
+              <span id="st-current-repo-name">加载中…</span>
+              <span class="st-repo-trigger-caret" aria-hidden="true">▾</span>
+            </button>
+            <div id="st-repo-popover" class="st-repo-popover" hidden>
+              <div class="st-repo-pop-top">
+                <input type="search" id="st-repo-search" class="st-input" placeholder="输入仓库名、分组或说明过滤…" aria-label="过滤项目仓库" />
+                <button type="button" id="st-wizard-repo-btn" class="st-btn">模板新建</button>
+                <button type="button" id="st-add-repo-btn" class="st-btn st-btn-primary">+ 添加本地项目</button>
+              </div>
+              <div id="st-repo-groups"></div>
+            </div>
+          </div>
+          <span id="st-role-pair" class="st-badge-pair" hidden>
+            <span id="st-repo-role-badge" class="st-badge st-badge-zinc">技能项目</span>
+            <span id="st-role-info-slot"></span>
+          </span>
+          <span id="st-lock-pair" class="st-badge-pair">
+            <span id="st-repo-lock-badge" class="st-badge st-badge-zinc">同步中…</span>
+            <span id="st-lock-info-slot"></span>
+          </span>
+          <button type="button" id="st-edit-repo-meta-btn" class="st-btn st-btn-xs" title="查看项目名称与说明的文件来源并支持自定义覆写" hidden>说明与来源</button>
+          <div id="st-module-switcher" class="st-module-switcher" data-testid="module-switcher" data-layout="single" hidden></div>
+        </div>
+
+        <nav class="st-topbar-center" aria-label="演示三态主视图导航">
+          <div class="st-tri-tabs" role="tablist">
+            <button type="button" id="st-nav-run-btn" role="tab" class="st-tri-tab" data-testid="nav-tab-run" data-tri-view="run" aria-selected="false">
+              <span>日常运行</span>
+              <span id="navRunProgressBadge" class="st-badge st-badge-indigo" data-testid="nav-run-progress-badge" hidden>(0/20)</span>
+            </button>
+            <button type="button" id="st-nav-wizard-btn" role="tab" class="st-tri-tab is-active" data-testid="nav-tab-wizard" data-tri-view="wizard" aria-selected="true">
+              <span>规则向导</span>
+              <span id="navWizardLockedTag" class="st-badge st-badge-zinc" hidden>只读锁定</span>
+            </button>
+            <button type="button" id="st-nav-overview-btn" role="tab" class="st-tri-tab" data-testid="nav-tab-overview" data-tri-view="overview" aria-selected="false">
+              <span>全局总览</span>
+              <span id="navOverviewReverifyBadge" class="st-badge st-badge-amber" hidden>0</span>
+            </button>
+          </div>
+        </nav>
+
+        <div class="st-topbar-right">
+          <div class="st-security-badge-wrap">
+            <button type="button" id="modelSecurityBadge" class="st-security-badge" data-testid="model-security-badge" data-security-tier="public" aria-expanded="false">公网脱敏模型 ▾</button>
+            <div id="modelSecurityPopover" class="st-security-popover" hidden></div>
+          </div>
+          <span id="st-progress-pair" class="st-badge-pair" hidden>
+            <button type="button" id="st-progress-capsule" class="st-progress-capsule" title="当前项目审阅进度；点击展开全部受管仓库汇总验收单">
+              <span id="st-progress-text">审阅进度：同步中…</span>
+              <span class="st-progress-export-lbl">导出 ▾</span>
+            </button>
+            <span id="st-progress-info-slot"></span>
+          </span>
+          <button type="button" id="st-exec-drawer-toggle" class="st-btn st-btn-xs" title="打开工序执行与首轮双检抽屉">执行抽屉</button>
+          <button type="button" id="st-manual-btn" role="tab" class="st-tab-btn st-tab-aux" data-tab="guide" data-clean-tab="guide" data-testid="module-tab-guide" aria-selected="false" title="按需查阅操作手册与图例说明">手册</button>
+          <button type="button" id="studioModeToggleBtn" class="st-btn st-mode-toggle-btn" data-testid="mode-toggle-btn" title="展开或收起开发者详情 (⌘E)">详情 ⌘E</button>
+        </div>
+      </header>
+
+      <nav id="studioModuleTabBar" class="st-clean-tabbar" data-testid="studio-module-tabs" role="tablist" aria-label="控制台五阶段核心模块">
+        <button type="button" role="tab" class="st-clean-tab" data-clean-tab="dialogue" data-stage-id="clarify" data-stage-state="pending" data-stage-num="1" data-testid="module-tab-dialogue" aria-selected="false">
+          <span class="st-stage-glyph" aria-hidden="true">○</span>
+          <span>① 构想与对话</span>
+        </button>
+        <div class="st-stage2-nav-group" role="group" aria-label="阶段二：方案与设计">
+          <span class="st-stage2-kicker" data-stage-id="design" data-stage-state="pending">
+            <span class="st-stage-glyph" aria-hidden="true">○</span>
+            <span>② 方案设计</span>
+          </span>
+          <button type="button" role="tab" class="st-clean-tab" data-clean-tab="requirements" data-stage-num="2" data-testid="module-tab-requirements" aria-selected="false">需求清单</button>
+          <button type="button" role="tab" class="st-clean-tab" data-clean-tab="graph" data-stage-num="2" data-testid="module-tab-graph" aria-selected="false">制品图谱</button>
+        </div>
+        <button type="button" role="tab" class="st-clean-tab" data-clean-tab="orchestration" data-stage-id="build" data-stage-state="pending" data-stage-num="3" data-testid="module-tab-orchestration" aria-selected="false">
+          <span class="st-stage-glyph" aria-hidden="true">○</span>
+          <span>③ 开发与任务</span>
+        </button>
+        <button type="button" role="tab" class="st-clean-tab" data-clean-tab="tests" data-stage-id="verify" data-stage-state="pending" data-stage-num="4" data-testid="module-tab-tests" aria-selected="false">
+          <span class="st-stage-glyph" aria-hidden="true">○</span>
+          <span>④ 测试与盲测</span>
+        </button>
+        <button type="button" role="tab" class="st-clean-tab" data-clean-tab="release" data-stage-id="release" data-stage-state="pending" data-stage-num="5" data-testid="module-tab-release" aria-selected="false">
+          <span class="st-stage-glyph" aria-hidden="true">○</span>
+          <span>⑤ 试用与发布</span>
+        </button>
+        <button type="button" role="tab" class="st-clean-tab" id="cleanTabLifecycleBtn" data-clean-tab="lifecycle" data-testid="module-tab-lifecycle" aria-selected="false" hidden>全生态横展矩阵</button>
+        <span class="st-tabbar-spacer" aria-hidden="true"></span>
+        <div id="studioTabbarCtaSlot" class="st-tabbar-cta-slot"></div>
       </nav>
 
-      <div class="st-topbar-right">
-        <span id="st-progress-pair" class="st-badge-pair">
-          <button type="button" id="st-progress-capsule" class="st-progress-capsule" title="当前项目审阅进度；点击展开全部受管仓库汇总验收单">
-            <span id="st-progress-text">审阅进度：已通过 0 · 审阅中 0 · 需修改 0 · 暂缓 0 / 共 0 项</span>
-            <span class="st-progress-export-lbl">导出 ▾</span>
-          </button>
-          <span id="st-progress-info-slot"></span>
-        </span>
-        <button type="button" id="st-exec-drawer-toggle" class="st-btn" title="打开工序执行与首轮双检抽屉">⚡ 执行抽屉</button>
-        <button type="button" id="st-manual-btn" role="tab" class="st-tab-btn st-tab-aux" data-tab="guide" aria-selected="false" title="按需查阅操作手册与图例说明">📖 手册</button>
-        <button type="button" id="st-theme-btn" class="st-btn" title="切换浅色 / 深色外观">🌓 外观</button>
-        <div class="st-env-pill-wrap">
-          <button type="button" id="studioEnvPillBtn" class="st-env-pill" aria-expanded="false" aria-controls="st-env-popover" title="运行环境与智能体引擎热切换 (⌘,)">📁 加载中… · 🤖 自动引擎 · ✏️ 可写</button>
-          <div id="st-env-popover" class="st-env-popover" role="dialog" aria-label="运行环境与智能体引擎配置" hidden></div>
-        </div>
-        <button type="button" id="studioModeToggleBtn" class="st-btn st-mode-toggle-btn" title="切换新手专注模式与架构师全景模式 (⌘E)">专注引导 ⌘E</button>
+      <div id="cleanStageGuideBar" class="st-stage-guide-bar" data-testid="clean-stage-guide-bar">
+        <span class="st-stage-guide-text">五步推进路线：从左到右按 ① 构想与对话 → ② 方案设计（需求清单 + 制品图谱） → ③ 开发与任务 → ④ 测试与盲测 → ⑤ 试用与发布；右侧常驻清单实时联动当前阶段，点击任意子步骤可直达对应操作区。</span>
+        <button type="button" id="dismissStageGuideBtn" class="st-btn st-btn-xs" data-testid="dismiss-stage-guide-btn" title="收起五步路线提示（可在右栏随时重新展开）">收起提示</button>
       </div>
-    </header>
 
-    <main id="st-main-canvas" class="studio-canvas wb-canvas" role="main">
-      <div id="st-readonly-bar" class="st-readonly-bar" hidden></div>
-      <div id="st-toast-host" class="st-toast-host" aria-live="polite"></div>
-      <section id="st-panel-focus" data-panel="focus" hidden></section>
-      <section id="st-panel-workbench" data-panel="workbench" hidden></section>
-      <section id="st-panel-lifecycle" data-panel="lifecycle" hidden></section>
-      <section id="st-panel-guide" data-panel="guide" hidden></section>
-      <section id="st-panel-graph" data-panel="graph" hidden></section>
-      <section id="st-panel-review" data-panel="review" hidden></section>
-      <section id="st-panel-runtime" data-panel="runtime" hidden></section>
-    </main>
+      <div id="projectContextStrip" class="st-project-substrip hidden">
+        <div class="st-substrip-group">
+          <div id="projectStageBreadcrumb" class="st-focus-title-row" data-testid="project-stage-breadcrumb"></div>
+          <span id="publishedStatusPill" class="badge badge-green hidden">线上正式版 v1.0 运行中（同事使用不受影响）</span>
+          <div class="track-switcher hidden" id="assetTrackSwitcher" data-testid="asset-track-switcher">
+            <button type="button" class="track-seg" id="trackTabPublishedBtn" data-testid="track-tab-published">线上正式版</button>
+            <button type="button" class="track-seg draft active" id="trackTabDraftBtn" data-testid="track-tab-draft">迭代工作台</button>
+          </div>
+          <button type="button" class="pill-btn primary hidden" id="startNextIterationBtn" data-testid="start-next-iteration-btn">继续迭代 (开启新草稿) -&gt;</button>
+          <button type="button" class="pill-btn hidden" id="discardIterationDraftBtn" data-testid="discard-iteration-draft-btn">放弃草稿</button>
+        </div>
+
+        <div class="st-substrip-group">
+          <span class="badge badge-blue" id="vocabularyGuardBadge" data-testid="vocabulary-guard-badge">制定人</span>
+          <div class="density-capsule" id="densityTogglePill" data-testid="density-toggle-pill">
+            <button type="button" class="density-seg active" id="densityGuidedBtn" data-density-opt="guided">极简向导</button>
+            <button type="button" class="density-seg" id="densityWorkbenchBtn" data-density-opt="workbench">深度工作台</button>
+          </div>
+          <button type="button" class="pill-btn outlined" id="rolePreviewToggle" data-testid="role-preview-toggle">预览同事视图</button>
+          <button type="button" class="pill-btn" id="rightCanvasToggleBtn" data-testid="canvas-toggle-btn">画布已开启</button>
+          <button type="button" class="pill-btn outlined hidden" id="runRedlineGateBtn" data-testid="run-eval-gate-btn">运行验证 (待测)</button>
+          <button type="button" class="pill-btn primary hidden" id="publishGateTriggerBtn" data-testid="publish-gate-trigger-btn">发布</button>
+        </div>
+      </div>
+
+      <div id="publishGatePopover" class="publish-gate-inline hidden" data-testid="publish-gate-popover"></div>
+
+      <div id="st-banner-stack" class="st-banner-stack">
+        <div id="st-readonly-bar" class="st-readonly-bar" hidden></div>
+        <div id="devModeReturnBar" class="st-notice-banner is-info" data-testid="dev-mode-return-bar" hidden>
+          <span>当前处于底层开发者诊断视图（包含内部多仓治理与排障面板）。</span>
+          <button type="button" id="devModeReturnBtn" class="st-btn st-btn-xs st-btn-primary" data-testid="dev-mode-return-btn">返回标准工作台 (⌘E)</button>
+        </div>
+        <div id="workspaceCopyBanner" class="st-notice-banner is-info" data-testid="workspace-copy-isolation-banner" hidden>
+          <span>已为您建立独立工作副本进行加工与验证，原始业务文件夹内容一字未改。</span>
+          <span class="st-badge st-badge-emerald">独立副本隔离中</span>
+        </div>
+        <div id="sandboxDegradedBanner" class="st-notice-banner is-warn" hidden>
+          <span>当前系统未启用内核级容器隔离，已降级为「零凭据回环转发 + 操作前后文件核查」受控保护。</span>
+        </div>
+        <div id="modelOnboardingCard" class="st-notice-banner is-warn" data-testid="model-onboarding-card" hidden>
+          <div>
+            <strong>尚未连接 AI 模型（30 秒即可接入）</strong>：您仍可先浏览规则说明或导入同事的锁定包；如需自动试跑，请导入部门内网配置小文件。
+          </div>
+          <button type="button" id="modelConfigDropzone" class="st-btn st-btn-xs" data-testid="model-config-dropzone">拖入或点击接入 IT 配置小文件</button>
+        </div>
+        <div id="cascadeReverifyBanner" class="st-notice-banner is-warn" data-testid="cascade-reverify-banner" hidden>
+          <span id="cascadeReverifyText">上游口径已变动，以下关联模块需要重新核对。</span>
+          <button type="button" id="cascadeGoOverviewBtn" class="st-btn st-btn-xs">去总览查看影响范围</button>
+        </div>
+      </div>
+
+      <main id="st-main-canvas" class="studio-canvas wb-canvas" role="main">
+        <div id="st-toast-host" class="st-toast-host" aria-live="polite"></div>
+
+        <div id="cleanWorkspaceSplit" class="st-clean-split" data-testid="clean-split-layout">
+          <section id="cleanShellHost" class="st-clean-shell-host" data-testid="clean-shell-host">
+            <div class="st-card st-clean-skeleton" data-testid="clean-initial-skeleton">正在读取本地工作区项目与制品图谱…</div>
+          </section>
+          <aside id="cleanRightProgressRail" class="st-clean-right-progress-rail" data-testid="clean-right-progress-rail" aria-label="返工告警与本页准出体检栏">
+            <div class="st-card st-clean-skeleton" data-testid="clean-rail-initial-skeleton">正在同步当前项目体检状态…</div>
+          </aside>
+        </div>
+
+        <section id="sidebarRemoteHost" class="embed-stack hidden" data-testid="sidebar-remote-stack"></section>
+
+        <section id="dailyRunPanel" data-testid="daily-run-panel" data-tri-panel="run" hidden></section>
+
+        <section id="st-panel-focus" data-testid="wizard-canvas" data-tri-panel="wizard" data-panel="focus">
+          <section id="homeIntentLauncher" data-testid="home-intent-launcher" class="launcher-wrap" hidden></section>
+          <div id="v8WorkbenchHost" class="st-v8-workbench-host" hidden></div>
+          <div id="v7FocusStepperShell" class="st-focus-shell">
+            <div id="st-focus-progress-strip" class="st-focus-stepper" aria-label="规则向导 5 步进度"></div>
+          </div>
+          <div id="st-focus-wizard-host"></div>
+        </section>
+
+        <section id="overviewPanel" data-tri-panel="overview" hidden>
+          <div id="overviewMainHost"></div>
+          <section id="overviewDevDetailsCard" class="st-card st-focus-card st-overview-dev-card">
+            <div class="st-focus-card-head">
+              <div>
+                <strong>开发者详情</strong>
+                <span class="st-muted-xs"> 默认收起；展开可查阅审阅队列、制品图谱、全周期协同、运行监控与操作手册（快捷键 ⌘E）</span>
+              </div>
+              <button type="button" id="overviewDevDetailsToggle" class="st-btn st-btn-xs" data-testid="overview-dev-details-toggle" aria-expanded="false">展开开发者详情 ▾</button>
+            </div>
+
+            <div id="overviewDevDetailsPanel" class="st-overview-dev-panel" data-testid="overview-dev-details-panel" hidden>
+              <div class="st-dev-toolbar">
+                <div class="st-focus-title-row">
+                  <div id="st-focus-brand" class="st-focus-brand">
+                    <svg class="st-nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polygon points="15 9 13 13 9 15 11 11 15 9"/></svg>
+                    <span>Skill Family Studio</span>
+                  </div>
+                </div>
+
+                <div class="st-primary-tabs" role="tablist" aria-label="开发者工程面板页签">
+                  <button type="button" id="st-workbench-tab-btn" role="tab" class="st-tab-btn" data-tab="workbench" aria-selected="false">引导向导</button>
+                  <button type="button" id="st-lifecycle-tab-btn" role="tab" class="st-tab-btn" data-tab="lifecycle" aria-selected="false" hidden>全周期协同</button>
+                  <button type="button" role="tab" class="st-tab-btn" data-tab="review" aria-selected="false">审阅与对齐</button>
+                  <button type="button" role="tab" class="st-tab-btn" data-tab="graph" aria-selected="false">制品图谱</button>
+                  <button type="button" role="tab" class="st-tab-btn" data-tab="runtime" aria-selected="false">运行监控</button>
+                </div>
+              </div>
+
+              <div class="st-dev-panels-host">
+                <section id="st-panel-workbench" data-panel="workbench" hidden></section>
+                <section id="st-panel-lifecycle" data-panel="lifecycle" hidden></section>
+                <section id="st-panel-guide" data-panel="guide" hidden></section>
+                <section id="st-panel-graph" data-panel="graph" hidden></section>
+                <section id="st-panel-review" data-panel="review" hidden></section>
+                <section id="st-panel-runtime" data-panel="runtime" hidden></section>
+              </div>
+            </div>
+          </section>
+        </section>
+      </main>
+    </div>
+
+    <div id="st-env-popover" class="st-env-popover" role="dialog" aria-label="运行环境与智能体引擎配置" hidden></div>
 
     <div id="st-exec-drawer" class="st-exec-drawer" hidden></div>
+
+    <div id="uiPacksDrawerBackdrop" class="drawer-backdrop hidden" data-testid="ui-packs-drawer" hidden></div>
 
     <div id="st-export-backdrop" class="st-drawer-backdrop" hidden>
       <aside class="st-drawer" role="dialog" aria-modal="true" aria-labelledby="st-export-title">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-          <h2 id="st-export-title" style="margin:0;font-size:18px;">审阅汇总与验收单导出</h2>
-          <button type="button" id="st-export-close" class="st-btn">关闭 ✕</button>
+          <h2 id="st-export-title" style="margin:0;font-size:var(--fs-16);">审阅汇总与验收单导出</h2>
+          <button type="button" id="st-export-close" class="st-btn">关闭</button>
         </div>
-        <p class="st-muted-xs" style="margin:0;">顶栏胶囊显示当前项目进度；下方导出内容汇总当前工作区全部受管仓库的结论与待解决批注，不修改受审仓库受 Git 跟踪的文件。</p>
+        <p class="st-muted-xs" style="margin:0;">顶栏进度胶囊显示当前项目进度；下方导出内容汇总当前工作区全部受管项目的结论与待解决批注，不修改受审仓库受 Git 跟踪的文件。</p>
         <div style="display:flex;flex-wrap:wrap;gap:8px;">
-          <button type="button" id="st-copy-md-btn" class="st-btn st-btn-primary">📋 一键复制 Markdown 验收单</button>
-          <a id="st-dl-md-link" href="/api/studio/summary?format=markdown" download="studio-review-summary.md" class="st-btn">⬇ 下载 Markdown 验收单</a>
-          <a id="st-dl-json-link" href="/api/studio/summary" download="studio-review-summary.json" class="st-btn">⬇ 下载 JSON 台账</a>
+          <button type="button" id="st-copy-md-btn" class="st-btn st-btn-primary">一键复制 Markdown 验收单</button>
+          <a id="st-dl-md-link" href="/api/studio/summary?format=markdown" download="studio-review-summary.md" class="st-btn">下载 Markdown 验收单</a>
+          <a id="st-dl-json-link" href="/api/studio/summary" download="studio-review-summary.json" class="st-btn">下载 JSON 台账</a>
         </div>
         <pre id="st-export-preview" class="st-code-block" style="flex:1;min-height:260px;white-space:pre-wrap;"></pre>
       </aside>
     </div>
+
+    <details id="protoDirectorPopover" class="proto-director-float" data-proto-director="1" hidden>
+      <summary>演示状态切换（仅原型演示，正式版无此控件）</summary>
+      <div class="proto-director-list">
+        <button type="button" class="pill-btn" data-testid="proto-scenario-launcher-btn" id="protoScenarioLauncherBtn">起点页：新建项目或工具</button>
+        <button type="button" class="pill-btn" data-testid="proto-scenario-code-btn" id="protoScenarioCodeBtn">代码规范：glaf4-dev 审查</button>
+        <button type="button" class="pill-btn" data-testid="proto-scenario-itsm-btn" id="protoScenarioItsmBtn">继续迭代：ITSM 聚类 (21,328×69)</button>
+        <button type="button" class="pill-btn" data-testid="proto-scenario-studio-btn" id="protoScenarioStudioBtn">任务与子会话：Studio 自举编排</button>
+        <button type="button" class="pill-btn" data-testid="proto-scenario-guided-btn" id="protoScenarioGuidedBtn">从零报价核对 / 同事视图</button>
+        <button type="button" class="pill-btn" data-testid="proto-embed-toggle-btn" id="protoEmbedToggleBtn">IDE 侧边栏 390px (?embed=1)</button>
+        <button type="button" class="pill-btn" data-testid="acp-stream-demo-btn" id="acpStreamDemoBtn">模拟流式输出演示</button>
+        <button type="button" class="pill-btn" data-testid="author-open-returned-sample-btn" id="authorOpenReturnedSampleBtn">切换作者修订 #RET-202607-01 -&gt;</button>
+      </div>
+    </details>
   </div>
   <script type="module" src="/assets/app.mjs"></script>
 </body>

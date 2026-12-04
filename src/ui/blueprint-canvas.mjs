@@ -710,7 +710,7 @@ export function renderBlueprintCanvasSubView(doc, state, { onStateChange = () =>
 
   leftControls.append(
     badge(
-      check.valid ? '✅ 编排拓扑与反自审/HITL 门禁通过' : `🔴 检出 ${check.issues.length} 项拓扑契约违规`,
+      check.valid ? '编排拓扑与反自审门禁通过' : `检出 ${check.issues.length} 项拓扑契约违规`,
       check.valid ? 'emerald' : 'rose',
     ),
     badge(`blueprintRef: sha256:${digest.slice(0, 12)}…`, 'indigo'),
@@ -719,7 +719,7 @@ export function renderBlueprintCanvasSubView(doc, state, { onStateChange = () =>
   const rightControls = mk('div', null, 'st-graph-controls');
   const toggleExportBtn = mk(
     'button',
-    state.bpShowExportJson ? '收起导出 JSON' : '📋 预览 / 导出标准蓝图 JSON',
+    state.bpShowExportJson ? '收起导出 JSON' : '预览 / 导出标准蓝图 JSON',
     'st-btn st-btn-primary',
   );
   toggleExportBtn.type = 'button';
@@ -736,7 +736,7 @@ export function renderBlueprintCanvasSubView(doc, state, { onStateChange = () =>
   if (!check.valid) {
     const alertCard = mk('div', null, 'st-card st-guide-section');
     alertCard.dataset.role = 'bp-validation-issues';
-    alertCard.append(mk('strong', '⚠️ 编排拓扑与安全门禁实时拦截项：'));
+    alertCard.append(mk('strong', '编排拓扑与安全门禁实时拦截项：'));
     const ul = mk('ul', null, 'st-lc-cap-list');
     for (const iss of check.issues) {
       ul.append(mk('li', iss));
@@ -750,7 +750,7 @@ export function renderBlueprintCanvasSubView(doc, state, { onStateChange = () =>
   const cHead = mk('div', null, 'st-repo-opt-head');
   cHead.append(
     mk('h3', `编排拓扑画布：${draft.title}`, 'st-lc-sec-title'),
-    badge(`${draft.nodes.length} 节点 · ${draft.edges.length} 交接边 · ${draft.hitlGates.length} 人工门禁`, 'purple'),
+    badge(`${draft.nodes.length} 节点 | ${draft.edges.length} 交接边 | ${draft.hitlGates.length} 人工门禁`, 'purple'),
   );
   canvasCard.append(cHead, mk('p', draft.summary, 'st-muted-xs'));
 
@@ -773,7 +773,7 @@ export function renderBlueprintCanvasSubView(doc, state, { onStateChange = () =>
     );
     if (isEntry) top.append(badge('入口', 'indigo'));
     if (isTerm) top.append(badge('终点', 'zinc'));
-    if (attachedGate) top.append(badge(`🛡️ HITL: ${attachedGate.gateId}`, 'amber'));
+    if (attachedGate) top.append(badge(`人工确认门禁: ${attachedGate.gateId}`, 'amber'));
 
     const selectBtn = mk('button', isSel ? '✓ 当前编辑中' : '编辑节点契约', 'st-btn st-btn-xs');
     selectBtn.type = 'button';
@@ -786,7 +786,7 @@ export function renderBlueprintCanvasSubView(doc, state, { onStateChange = () =>
     card.append(
       top,
       mk('strong', node.title),
-      mk('div', `执行器：${node.executor} · 模型档位：${node.modelTier}`, 'st-muted-xs'),
+      mk('div', `执行器：${node.executor} | 模型档位：${node.modelTier}`, 'st-muted-xs'),
       mk('div', node.responsibility, 'st-muted-xs'),
       selectBtn,
     );

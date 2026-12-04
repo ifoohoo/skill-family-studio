@@ -933,12 +933,13 @@ export async function inspectInternalCodeLocks(repoReal) {
     const brief = await resolveEntityBriefContained(repoReal, rel, { defaultTypeLabel: '源码入口' }, briefCache);
     unclaimedEntryDetails.push({
       path: rel,
-      code: basename(rel),
+      code: '',
+      rawCode: basename(rel),
       title: sanitizePublicText(brief.title || basename(rel)),
       summary: brief.summary.startsWith('查看')
-        ? `属于实现边界清单内的受管源码入口（${rel}），当前尚未建立版本锁绑定。`
+        ? '属于实现边界清单内的受管源码入口，当前尚未建立版本锁绑定。'
         : brief.summary,
-      typeLabel: '源码入口',
+      typeLabel: '待绑定源码入口',
     });
   }
   const driftDetails = [];
@@ -946,9 +947,11 @@ export async function inspectInternalCodeLocks(repoReal) {
     const brief = await resolveEntityBriefContained(repoReal, d.path, { defaultTypeLabel: d.code === 'artifact_changed' ? '受管制品' : '源码实现' }, briefCache);
     driftDetails.push({
       ...d,
+      code: '',
+      driftKind: d.code,
       title: sanitizePublicText(brief.title || basename(String(d.path || ''))),
       summary: brief.summary,
-      typeLabel: d.code === 'artifact_changed' ? '制品原文已修订' : '源码已演进',
+      typeLabel: d.code === 'artifact_changed' ? '文档内容已更新' : '实现代码已更新',
     });
   }
 
@@ -1190,9 +1193,9 @@ export async function inspectPortfolioAllocations(repoReal, catalog) {
     } else if (disposition !== 'allocated') {
       health = { code: 'DISPOSED', label: '⚪ 按处置结案', tone: 'zinc' };
     } else if (computedSatisfaction === 'traceability_locked') {
-      health = { code: 'TRACEABILITY_LOCKED', label: '🔗 双锁齐备·待实测收据', tone: 'indigo' };
+      health = { code: 'TRACEABILITY_LOCKED', label: '🔗 双锁齐备 — 待实测收据', tone: 'indigo' };
     } else if (computedSatisfaction !== 'verified_satisfied') {
-      health = { code: 'IN_PROGRESS', label: '🔵 摘要对齐·实施验证中', tone: 'indigo' };
+      health = { code: 'IN_PROGRESS', label: '🔵 摘要对齐 — 实施验证中', tone: 'indigo' };
     }
 
     const itemDisplayTitle = raw?.title && raw.title !== raw?.sourceUid

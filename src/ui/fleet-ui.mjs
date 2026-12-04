@@ -1,6 +1,7 @@
 // @feature STU006
 // @feature STU003
 
+import { computeTrueWindowStats, createStatusBadgeNode } from './tri-shell-state.mjs';
 import { renderEntityBrief } from './tooltips.mjs';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -82,7 +83,7 @@ function dedupeSummaryAgainstTitle(rawSummary, rawTitle) {
   if (!title) return sum;
   if (sum === title || title.startsWith(sum)) return '';
   if (sum.startsWith(title)) {
-    const rest = sum.slice(title.length).replace(/^[：:，,。；;·\-\s]+/, '').trim();
+    const rest = sum.slice(title.length).replace(/^[：:，,。；;\u00b7\-\s]+/, '').trim();
     return rest.length >= 8 ? rest : '';
   }
   return sum;
@@ -279,11 +280,11 @@ export function mountFleetMonitor(host, {
   if (!families.length) {
     const emptyCard = mk(doc, 'div', null, 'st-card st-guide-section');
     emptyCard.append(
-      mk(doc, 'h3', '🛰️ 暂未探测到包含子会话派生记录的多智能体编队', ''),
-      mk(doc, 'p', '已只读扫描 Antigravity、Claude Code、Codex 会话目录及 .skill-family-studio/fleet/。点击下方「▶ 运行隔离沙箱演练」，可生成多智能体协作样板并查看拓扑网络、泳道与事件详情。', 'st-muted-xs'),
+      mk(doc, 'h3', '暂未探测到包含子会话派生记录的多智能体编队', ''),
+      mk(doc, 'p', '已只读扫描本机各智能体工作目录。点击下方「运行隔离沙箱演练」，可生成多智能体协作样板并查看拓扑网络、泳道与事件详情。', 'st-muted-xs'),
     );
     emptyCard.firstChild.style.marginTop = '0';
-    const tryBtn = mk(doc, 'button', '▶ 运行隔离沙箱演练', 'st-btn st-btn-primary');
+    const tryBtn = mk(doc, 'button', '运行隔离沙箱演练', 'st-btn');
     tryBtn.type = 'button';
     tryBtn.disabled = state.writable === false;
     tryBtn.addEventListener('click', onRunSandbox);
@@ -298,7 +299,7 @@ export function mountFleetMonitor(host, {
   const detailHost = mk(doc, 'div', null, 'st-md-detail');
 
   const pickerTop = mk(doc, 'div', null, 'st-repo-opt-head');
-  pickerTop.append(mk(doc, 'strong', `🛰️ 会话编队 (${families.length})`));
+  pickerTop.append(mk(doc, 'strong', `会话编队 (${families.length})`));
   const refreshBtn = mk(doc, 'button', '↻ 刷新日志', 'st-btn st-btn-xs');
   refreshBtn.type = 'button';
   refreshBtn.addEventListener('click', onRefresh);
@@ -350,7 +351,7 @@ export function mountFleetMonitor(host, {
     const list = getFilteredFamilies();
     if (!list.length) {
       pickerList.append(mk(doc, 'p', '当前筛选条件下无匹配会话编队。', 'st-muted-xs'));
-      const clrBtn = mk(doc, 'button', '🔄 清空筛选条件', 'st-btn');
+      const clrBtn = mk(doc, 'button', '清空筛选条件', 'st-btn');
       clrBtn.type = 'button';
       clrBtn.addEventListener('click', () => {
         state.rtFleetHostFilter = 'all';
@@ -379,8 +380,8 @@ export function mountFleetMonitor(host, {
 
       const foot = mk(doc, 'div', null, 'st-fleet-sess-meta st-tabular');
       foot.append(
-        mk(doc, 'span', `${f.summary?.totalAgents ?? f.agents?.length ?? 0} 会话 · ${f.summary?.totalDelegations ?? f.delegations?.length ?? 0} 委派`),
-        mk(doc, 'span', `${fmtTokens(f.summary?.totalTokens || 0)} · ${fmtTimeShort(f.updatedAt)}`),
+        mk(doc, 'span', `${f.summary?.totalAgents ?? f.agents?.length ?? 0} 会话 | ${f.summary?.totalDelegations ?? f.delegations?.length ?? 0} 委派`),
+        mk(doc, 'span', `${fmtTokens(f.summary?.totalTokens || 0)} | ${fmtTimeShort(f.updatedAt)}`),
       );
       card.append(foot);
       card.addEventListener('click', () => {
@@ -419,7 +420,7 @@ export function mountFleetMonitor(host, {
     const hLeft = mk(doc, 'div', null, 'st-fleet-head-left');
     const headTitle = cleanFleetUiLabel(activeFam.title) || '多智能体会话编队监控';
     const distinctHeadSum = dedupeSummaryAgainstTitle(activeFam.briefSummary, headTitle)
-      || `关联宿主：${HOST_ZH[activeFam.host] || activeFam.host} · 点击下方会话节点或泳道事件可按单会话筛选联动。`;
+      || `关联宿主：${HOST_ZH[activeFam.host] || activeFam.host} | 点击下方会话节点或泳道事件可按单会话筛选联动。`;
     hLeft.append(renderEntityBrief(doc, {
       title: headTitle,
       summary: distinctHeadSum,
@@ -456,9 +457,8 @@ export function mountFleetMonitor(host, {
   const netCard = mk(doc, 'section', null, 'st-card st-fleet-net-card');
   const netHead = mk(doc, 'div', null, 'st-graph-toolbar');
   const netTitle = mk(doc, 'div', null, 'st-graph-controls');
-  netTitle.append(mk(doc, 'strong', '🕸️ Agent 会话网络'));
-  if (infoTrigger) netTitle.append(infoTrigger('rt:sessionRole', doc));
-  const netSub = mk(doc, 'span', `${agents.length} 个会话 · 上下文合计 ${fmtTokens(sum.totalTokens || 0)} · 点击节点坐标不变且联动右侧`, 'st-muted-xs');
+  netTitle.append(mk(doc, 'strong', 'Agent 会话网络'));
+  const netSub = mk(doc, 'span', `${agents.length} 个会话 | 上下文合计 ${fmtTokens(sum.totalTokens || 0)} | 点击节点坐标不变且联动右侧`, 'st-muted-xs');
   netHead.append(netTitle, netSub);
 
   const treeStage = mk(doc, 'div', null, 'st-fleet-tree-stage');
@@ -527,15 +527,26 @@ export function mountFleetMonitor(host, {
     const titleEl = mk(doc, 'span', cleanFleetUiLabel(ag.name) || ag.id, 'st-fleet-node-name');
     r1.append(av, dot, titleEl);
 
-    const r2 = mk(doc, 'div', `${fmtTokens(ag.tokens?.total || 0)} Token · ${ag.model || ''}`, 'st-fleet-node-meta st-tabular');
+    const winStats = computeTrueWindowStats(
+      ag.tokens?.occupancy ?? ag.occupancyTokens,
+      ag.tokens?.contextWindow ?? ag.contextWindowTokens,
+    );
+    const pctNum = winStats.known
+      ? winStats.trueWindowPercent
+      : (Number.isFinite(ag.loadPercent) ? Number(ag.loadPercent) : null);
+    const pctLabel = winStats.known
+      ? winStats.displayPercentText
+      : (pctNum !== null ? `${pctNum}%` : '暂缺');
+
+    const r2 = mk(doc, 'div', `${fmtTokens(ag.tokens?.total || 0)} Token | ${ag.model || ''}`, 'st-fleet-node-meta st-tabular');
     const barWrap = mk(doc, 'div', null, 'st-fleet-load-bar');
     const barFill = mk(doc, 'div', null, 'st-fleet-load-fill');
-    barFill.style.width = `${Math.min(100, Math.max(4, Number(ag.loadPercent) || 8))}%`;
+    barFill.style.width = `${Math.min(100, Math.max(4, pctNum ?? 8))}%`;
     barFill.style.background = hue;
     barWrap.append(barFill);
 
     const r3 = mk(doc, 'div', null, 'st-fleet-node-foot st-tabular');
-    r3.append(mk(doc, 'span', `${fmtDur(ag.durationMs)} · ${ag.steps || 0} 步`), mk(doc, 'span', `${ag.loadPercent ?? 0}%`));
+    r3.append(mk(doc, 'span', `${fmtDur(ag.durationMs)} | ${ag.steps || 0} 步`), mk(doc, 'span', pctLabel));
 
     card.append(r1, r2, barWrap, r3);
     card.addEventListener('click', () => {
@@ -567,7 +578,7 @@ export function mountFleetMonitor(host, {
   const laneCard = mk(doc, 'section', null, 'st-card st-fleet-lane-card');
   const laneHead = mk(doc, 'div', null, 'st-graph-toolbar');
   const laneLeftTitle = mk(doc, 'div', null, 'st-graph-controls');
-  laneLeftTitle.append(mk(doc, 'strong', '🔀 跨会话协作泳道'), mk(doc, 'span', `${allEvents.length} 条交互 · ${(activeFam.delegations || []).length} 项委派`, 'st-muted-xs'));
+  laneLeftTitle.append(mk(doc, 'strong', '跨会话协作泳道'), mk(doc, 'span', `${allEvents.length} 条交互 | ${(activeFam.delegations || []).length} 项委派`, 'st-muted-xs'));
   const laneTools = mk(doc, 'div', null, 'st-graph-controls');
   const laneSearch = mk(doc, 'input', null, 'st-input');
   laneSearch.type = 'search';
@@ -617,7 +628,7 @@ export function mountFleetMonitor(host, {
       const info = mk(doc, 'div', null, 'st-fleet-lane-copy');
       info.append(
         mk(doc, 'div', cleanFleetUiLabel(ag.name) || ag.id, 'st-fleet-lane-name'),
-        mk(doc, 'div', `${fmtTokens(ag.tokens?.total || 0)} · ${ag.steps || 0} 步`, 'st-fleet-lane-meta st-tabular'),
+        mk(doc, 'div', `${fmtTokens(ag.tokens?.total || 0)} | ${ag.steps || 0} 步`, 'st-fleet-lane-meta st-tabular'),
       );
       rowBtn.append(av, info);
       rowBtn.addEventListener('click', () => {
@@ -643,7 +654,7 @@ export function mountFleetMonitor(host, {
     if (visibleAgents.length === 0) {
       const emptyLaneBox = mk(doc, 'div', null, 'st-empty-actions');
       emptyLaneBox.style.padding = '12px';
-      const clearLaneBtn = mk(doc, 'button', '🔄 清空筛选条件', 'st-btn');
+      const clearLaneBtn = mk(doc, 'button', '清空筛选条件', 'st-btn');
       clearLaneBtn.type = 'button';
       clearLaneBtn.addEventListener('click', () => {
         state.rtFleetAgentQuery = '';
@@ -675,7 +686,7 @@ export function mountFleetMonitor(host, {
       }
       const targetIdx = toIdx !== undefined ? toIdx : (fromIdx ?? 0);
       const cy = targetIdx * laneH + laneH / 2;
-      const dotBtn = mk(doc, 'button', ev.kind === 'delegation' ? '+' : (ev.kind === 'report' ? '✓' : '·'), `st-fleet-ev-dot${activeEvent?.id === ev.id ? ' is-selected' : ''}`);
+      const dotBtn = mk(doc, 'button', ev.kind === 'delegation' ? '+' : (ev.kind === 'report' ? '✓' : '•'), `st-fleet-ev-dot${activeEvent?.id === ev.id ? ' is-selected' : ''}`);
       dotBtn.type = 'button';
       dotBtn.title = `${ev.kindLabel}：${ev.summary || ''}`;
       dotBtn.style.left = `${cx}px`;
@@ -707,7 +718,7 @@ export function mountFleetMonitor(host, {
   const scopedDelegations = selectedAgent
     ? delegations.filter(d => d.from === selectedAgent.id || d.to === selectedAgent.id)
     : delegations;
-  workHead.append(mk(doc, 'strong', '📋 协作任务'), mk(doc, 'span', `${scopedDelegations.length}/${delegations.length} 个工作项`, 'st-muted-xs'));
+  workHead.append(mk(doc, 'strong', '协作任务'), mk(doc, 'span', `${scopedDelegations.length}/${delegations.length} 个工作项`, 'st-muted-xs'));
 
   const workFilters = mk(doc, 'div', null, 'st-graph-controls');
   workFilters.style.padding = '8px 12px 4px';
@@ -746,11 +757,11 @@ export function mountFleetMonitor(host, {
         typeLabel: toAg?.name ? `承接：${cleanFleetUiLabel(toAg.name)}` : '',
       }, { compact: true, showPath: false, maxSummaryChars: 92 });
       leftT.append(av, briefNode);
-      const stBadge = mk(
+      const stBadge = createStatusBadgeNode(
         doc,
-        'span',
-        d.status === 'in_progress' ? '● 运行中' : (d.status === 'completed' ? '✓ 已完成' : '待处理'),
-        `st-badge ${d.status === 'in_progress' ? 'st-badge-indigo' : (d.status === 'completed' ? 'st-badge-emerald' : 'st-badge-zinc')}`,
+        d.status === 'in_progress' ? '运行中' : (d.status === 'completed' ? '已完成' : '待处理'),
+        d.status === 'in_progress' ? 'indigo' : (d.status === 'completed' ? 'emerald' : 'zinc'),
+        { withDot: true },
       );
       top.append(leftT, stBadge);
       itemBox.append(top);
@@ -793,10 +804,10 @@ export function mountFleetMonitor(host, {
     workCard.hidden = mode !== 'split' && mode !== 'work';
   };
   for (const [mKey, mLbl] of [
-    ['net', `🕸️ 会话网络 (${agents.length})`],
-    ['lane', `🔀 协作泳道 (${allEvents.length})`],
-    ['work', `📋 协作任务 (${scopedDelegations.length})`],
-    ['split', '⊞ 并排同屏'],
+    ['net', `会话网络 (${agents.length})`],
+    ['lane', `协作泳道 (${allEvents.length})`],
+    ['work', `协作任务 (${scopedDelegations.length})`],
+    ['split', '并排同屏'],
   ]) {
     const b = mk(doc, 'button', mLbl, 'st-btn st-btn-xs');
     b.type = 'button';
@@ -824,7 +835,7 @@ export function mountFleetMonitor(host, {
 
   const inspLeftHead = mk(doc, 'div', null, 'st-graph-controls');
   const inspCountSpan = mk(doc, 'span', '', 'st-muted-xs');
-  inspLeftHead.append(mk(doc, 'strong', '🔎 事件检查'), inspCountSpan);
+  inspLeftHead.append(mk(doc, 'strong', '事件检查'), inspCountSpan);
   const inspTools = mk(doc, 'div', null, 'st-graph-controls');
   for (const [ek, elLbl] of [['all', '全部'], ['message', '消息'], ['report', '回报'], ['delegation', '委派']]) {
     const b = mk(doc, 'button', `${elLbl} ${kindCounts[ek]}`, `st-btn${(state.rtFleetEventKind || 'all') === ek ? ' is-active' : ''}`);
@@ -904,16 +915,16 @@ export function mountFleetMonitor(host, {
     const mdBtn = mk(doc, 'button', 'Markdown', `st-btn${isRich ? ' is-active' : ''}`);
     mdBtn.type = 'button';
     mdBtn.addEventListener('click', () => { state.rtFleetRichMode = true; paintEventDetail(curEv); });
-    const copyBtn = mk(doc, 'button', '📋 复制', 'st-btn');
+    const copyBtn = mk(doc, 'button', '复制', 'st-btn');
     copyBtn.type = 'button';
     copyBtn.addEventListener('click', async () => {
       try {
         await navigator.clipboard?.writeText(curEv.body || '');
         copyBtn.textContent = '✓ 已复制';
-        setTimeout(() => { copyBtn.textContent = '📋 复制'; }, 1200);
+        setTimeout(() => { copyBtn.textContent = '复制'; }, 1200);
       } catch {
         copyBtn.textContent = '复制受限';
-        setTimeout(() => { copyBtn.textContent = '📋 复制'; }, 1500);
+        setTimeout(() => { copyBtn.textContent = '复制'; }, 1500);
       }
     });
     modeTools.append(rawBtn, mdBtn, copyBtn);
@@ -945,7 +956,7 @@ export function mountFleetMonitor(host, {
     evListCol.replaceChildren();
     if (!filteredEvs.length) {
       evListCol.append(mk(doc, 'p', '当前筛选条件下暂无交互事件。', 'st-muted-xs'));
-      const clearEvBtn = mk(doc, 'button', '🔄 清空筛选条件', 'st-btn');
+      const clearEvBtn = mk(doc, 'button', '清空筛选条件', 'st-btn');
       clearEvBtn.type = 'button';
       clearEvBtn.addEventListener('click', () => {
         state.rtFleetEventKind = 'all';
@@ -962,7 +973,7 @@ export function mountFleetMonitor(host, {
         row.type = 'button';
         const rTop = mk(doc, 'div', null, 'st-repo-opt-head');
         rTop.append(
-          mk(doc, 'span', `${fmtTimeShort(ev.time)} · ${cleanFleetUiLabel(fromAg?.name) || ev.from} → ${cleanFleetUiLabel(toAg?.name) || ev.to}`, 'st-muted-xs'),
+          mk(doc, 'span', `${fmtTimeShort(ev.time)} | ${cleanFleetUiLabel(fromAg?.name) || ev.from} → ${cleanFleetUiLabel(toAg?.name) || ev.to}`, 'st-muted-xs'),
           mk(doc, 'span', ev.kindLabel || ev.kind, `st-badge ${ev.kind === 'report' ? 'st-badge-emerald' : (ev.kind === 'delegation' ? 'st-badge-amber' : 'st-badge-indigo')}`),
         );
         row.append(rTop, mk(doc, 'div', cleanFleetUiLabel(ev.summary || ev.duty) || '—', 'st-fleet-ev-preview'));

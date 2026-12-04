@@ -7,6 +7,13 @@ import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, rm, unlink, writeFile
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, parse, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  assertSafePathWithinBase,
+  resolveDefaultStudioPaths,
+  writeAtomicWithFsync,
+} from './runtime-store.mjs';
+
+export { assertSafePathWithinBase, resolveDefaultStudioPaths };
 
 const STUDIO_CLI_PATH = fileURLToPath(new URL('../bin/skill-family-studio.mjs', import.meta.url));
 const MARKER_FILENAME = '.studio-installed-marker.json';
@@ -33,73 +40,6 @@ const APP_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 1
   <path d="M44 56v8h20v8M84 56v8H68v8" stroke="#E2E8F0" stroke-width="4" stroke-linecap="round"/>
 </svg>
 `;
-
-/**
- * 解析 Studio 用户偏好目录、配置文件路径与默认托管项目根目录。
- */
-export function resolveDefaultStudioPaths({ homeDir = homedir() } = {}) {
-  const rawHome = String(homeDir || homedir());
-  if (!rawHome.trim() || rawHome.includes('\0')) {
-    throw Object.assign(new Error('无效的用户主目录路径。'), { statusCode: 400 });
-  }
-  const resolvedHome = resolve(rawHome);
-  const prefsDir = join(resolvedHome, '.skill-family-studio');
-  const prefsFile = join(prefsDir, 'preferences.json');
-  const defaultProjectsRoot = join(resolvedHome, 'SkillStudio', 'Projects');
-  return {
-    homeDir: resolvedHome,
-    prefsDir,
-    prefsFile,
-    defaultProjectsRoot,
-  };
-}
-
-/**
- * 校验从 baseDir 到 targetPath 之间不存在符号链接逃逸，并确保写目标本身不是符号链接。
- */
-export async function assertSafePathWithinBase(baseDir, targetPath) {
-  const resolvedBase = resolve(baseDir);
-  const resolvedTarget = resolve(targetPath);
-
-  try {
-    const baseSt = await lstat(resolvedBase);
-    if (baseSt.isSymbolicLink()) {
-      throw Object.assign(new Error(`基准目录为符号链接，已拒绝访问：${resolvedBase}`), { statusCode: 400 });
-    }
-  } catch (err) {
-    if (err?.code !== 'ENOENT') throw err;
-  }
-
-  const baseNorm = resolvedBase.endsWith('/') || resolvedBase.endsWith('\\')
-    ? resolvedBase
-    : `${resolvedBase}/`;
-  const targetNorm = resolvedTarget.replace(/\\/g, '/');
-  const baseSlash = baseNorm.replace(/\\/g, '/');
-  if (resolvedTarget !== resolvedBase && !targetNorm.startsWith(baseSlash)) {
-    throw Object.assign(new Error(`目标路径越出允许目录边界：${resolvedTarget}`), { statusCode: 400 });
-  }
-
-  const rel = resolvedTarget === resolvedBase
-    ? ''
-    : targetNorm.slice(baseSlash.length);
-  const segments = rel.split('/').filter(Boolean);
-  let cur = resolvedBase;
-  for (const seg of segments) {
-    if (seg === '.' || seg === '..') {
-      throw Object.assign(new Error(`目标路径包含非法相对段：${resolvedTarget}`), { statusCode: 400 });
-    }
-    cur = join(cur, seg);
-    try {
-      const st = await lstat(cur);
-      if (st.isSymbolicLink()) {
-        throw Object.assign(new Error(`路径包含符号链接逃逸风险，已拒绝操作：${cur}`), { statusCode: 400 });
-      }
-    } catch (err) {
-      if (err?.code !== 'ENOENT') throw err;
-    }
-  }
-  return resolvedTarget;
-}
 
 async function assertNotSymlinkTarget(absPath) {
   try {
@@ -639,10 +579,13 @@ async function ensureUserDefaultsInitialized(paths) {
       defaultWorkspaceRoot: paths.defaultProjectsRoot,
       lastWorkspaceRoot: null,
       preferredHostId: 'auto',
+      preferredCredentialId: null,
       uiMode: 'auto',
       readonly: false,
     };
-    await writeFile(paths.prefsFile, `${JSON.stringify(initialPrefs, null, 2)}\n`, 'utf8');
+    await writeAtomicWithFsync(paths.prefsFile, `${JSON.stringify(initialPrefs, null, 2)}\n`, {
+      baseDir: paths.homeDir,
+    });
   } else {
     // 校验已存在的 preferences.json 非符号链接且可读取
     await assertNotSymlinkTarget(paths.prefsFile);

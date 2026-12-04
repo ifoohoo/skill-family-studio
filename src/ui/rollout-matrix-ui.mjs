@@ -1,4 +1,9 @@
 // @feature STU005
+import {
+  createStatusBadgeNode,
+  createStatusDotNode,
+  stripUiEmoji,
+} from './tri-shell-state.mjs';
 
 function createDomHelpers(doc) {
   const mk = (tag, text, cls) => {
@@ -7,11 +12,11 @@ function createDomHelpers(doc) {
     if (cls) node.className = cls;
     return node;
   };
-  const badge = (text, tone = 'zinc', extraCls = '') => mk(
-    'span',
-    text,
-    `st-badge st-badge-${tone}${extraCls ? ` ${extraCls}` : ''}`,
-  );
+  const badge = (text, tone = 'zinc', extraCls = '') => {
+    const node = createStatusBadgeNode(doc, text, tone);
+    if (extraCls) node.className += ` ${extraCls}`;
+    return node;
+  };
   return { mk, badge };
 }
 
@@ -104,15 +109,15 @@ function renderRolloutDetailInspector(doc, columns, rows, selectedRow, selectedC
 
   const evidenceBox = mk('div', null, 'st-lc-probe-box');
   evidenceBox.append(
-    mk('strong', '🔍 实时机器探针依据'),
-    mk('div', cell.detail || '暂无详细探针描述', 'st-lc-live-evidence'),
+    mk('strong', '实时机器探针依据'),
+    mk('div', stripUiEmoji(cell.detail || '暂无详细探针描述'), 'st-lc-live-evidence'),
   );
   panel.append(evidenceBox);
 
   const metricEntries = Object.entries(cell.metrics || {});
   if (metricEntries.length > 0) {
     const mCard = mk('div', null, 'st-lc-io-card');
-    mCard.append(mk('strong', '📏 指标明细'));
+    mCard.append(mk('strong', '指标明细'));
     const mGrid = mk('div', null, 'st-rollout-metrics-grid');
     for (const [k, v] of metricEntries) {
       if (Array.isArray(v)) continue;
@@ -129,7 +134,7 @@ function renderRolloutDetailInspector(doc, columns, rows, selectedRow, selectedC
 
   const paths = cell.evidencePaths || [];
   const pCard = mk('div', null, 'st-lc-io-card');
-  pCard.append(mk('strong', `📂 涉及相对路径 (${paths.length})`));
+  pCard.append(mk('strong', `涉及相对路径 (${paths.length})`));
   if (paths.length === 0) {
     pCard.append(mk('div', '未检出相关配置或证据文件路径', 'st-muted-xs'));
   } else {
@@ -180,28 +185,150 @@ export function renderRolloutMatrixSubView(doc, data, state, callbacks = {}) {
   addKpi(
     'AGY + DSH 双宿主实装进度',
     `${summary.dualHostReadyCount ?? 0}/${summary.dualHostApplicableCount ?? 0} 原生就绪`,
-    `另 ${summary.dualHostBridgedCount ?? 0} 个本机已桥接·待补源投影`,
+    `另 ${summary.dualHostBridgedCount ?? 0} 个本机已桥接 | 待补源投影`,
     (summary.dualHostReadyCount ?? 0) === (summary.dualHostApplicableCount ?? 0) && (summary.dualHostApplicableCount ?? 0) > 0
       ? 'emerald'
       : 'amber',
   );
   addKpi(
-    '🟢 已验证单元格',
+    '已验证单元格',
     `${summary.verifiedCells ?? 0}/${summary.applicableCells ?? 0}`,
     `矩阵闭环达成率 ${summary.completionPercent ?? 0}%`,
     (summary.completionPercent ?? 0) === 100 ? 'emerald' : 'indigo',
   );
   addKpi(
-    '🟡 已补待验 / 🔵 存量待重做',
-    `🟡 ${summary.partialCells ?? 0} · 🔵 ${summary.pendingCells ?? 0}`,
+    '已补待验 / 存量待重做',
+    `已补待验 ${summary.partialCells ?? 0} | 待重做 ${summary.pendingCells ?? 0}`,
     '点击下方矩阵任意单元格查看机器探针证据',
     (summary.pendingCells ?? 0) > 0 ? 'amber' : 'emerald',
   );
   wrap.append(kpiStrip);
 
-  // 2. 过滤工具栏
+  // 2. 过滤工具栏与局部结果区（搜索与单元格点击就地局部重绘，彻底保留搜索框焦点与滚动位）
   const toolbar = mk('div', null, 'st-card st-lc-matrix-toolbar');
   const filterControls = mk('div', null, 'st-graph-controls');
+  const ringButtons = new Map();
+  const statusButtons = new Map();
+  const countHint = mk('span', `显示 0/${allRows.length} 个活跃仓库`, 'st-muted-xs');
+  const resultsHost = mk('div', null, 'st-lc-section-stack');
+  resultsHost.dataset.role = 'rollout-results-host';
+
+  const syncFilterButtonStates = () => {
+    for (const [rk, btn] of ringButtons.entries()) {
+      btn.className = `st-btn st-btn-xs${state.lcRolloutRing === rk ? ' is-active' : ''}`;
+    }
+    for (const [sk, btn] of statusButtons.entries()) {
+      btn.className = `st-btn st-btn-xs${state.lcRolloutStatus === sk ? ' is-active' : ''}`;
+    }
+  };
+
+  const renderResults = () => {
+    const q = String(state.lcRolloutQuery || '').trim().toLowerCase();
+    const filteredRows = allRows.filter(row => {
+      if (state.lcRolloutRing === 'inner' && row.ring !== 'core' && row.ring !== 'method') return false;
+      if (state.lcRolloutRing === 'consumer' && row.ring !== 'consumer') return false;
+      if (state.lcRolloutStatus === 'gaps' && !(row.pendingCount > 0 || row.partialCount > 0)) return false;
+      if (state.lcRolloutStatus === 'verified' && !row.allVerified) return false;
+      if (q) {
+        const hay = `${row.publicName} ${row.archetypeLabel} ${row.ringBadge?.label || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    countHint.textContent = `显示 ${filteredRows.length}/${allRows.length} 个活跃仓库`;
+
+    let selectedRow = filteredRows.find(r => r.id === state.lcRolloutSelected?.repoId) || filteredRows[0] || null;
+    let selectedCol = columns.find(c => c.id === state.lcRolloutSelected?.columnId) || columns[0] || null;
+
+    const tableCard = mk('div', null, 'st-card st-lc-matrix-card');
+    const scrollWrap = mk('div', null, 'st-lc-matrix-scroll');
+    const prevHorizontalLeft = resultsHost.querySelector?.('.st-lc-matrix-scroll')?.scrollLeft || 0;
+    const tbl = mk('table', null, 'st-table st-rollout-table');
+    tbl.dataset.role = 'rollout-matrix-table';
+
+    const thead = mk('thead');
+    const headTr = mk('tr');
+    headTr.append(mk('th', '仓库 / 环属 / 项目画像', 'st-lc-sticky-col'));
+    for (const col of columns) {
+      const th = mk('th', null, 'st-rollout-col-th');
+      th.title = col.description || col.title;
+      th.append(mk('div', col.shortTitle || col.title), mk('div', col.title, 'st-muted-xs'));
+      headTr.append(th);
+    }
+    thead.append(headTr);
+
+    const tbody = mk('tbody');
+    if (filteredRows.length === 0) {
+      const emptyTr = mk('tr');
+      const emptyTd = mk('td', '没有匹配当前筛选条件的活跃仓库。', 'st-muted-xs');
+      emptyTd.colSpan = Math.max(1, columns.length + 1);
+      emptyTr.append(emptyTd);
+      tbody.append(emptyTr);
+    } else {
+      for (const row of filteredRows) {
+        const tr = mk('tr');
+        tr.dataset.rolloutRepo = row.publicName;
+        tr.dataset.rolloutRing = row.ring;
+
+        const tdRepo = mk('td', null, 'st-lc-sticky-col');
+        const repoHead = mk('div', null, 'st-repo-opt-head');
+        repoHead.append(
+          mk('strong', row.publicName, 'st-rollout-repo-name'),
+          badge(row.ringBadge?.label || row.ring, row.ringBadge?.tone || 'zinc'),
+        );
+        if (row.studioRepoId && typeof onSelectRepo === 'function') {
+          const jb = mk('button', '↗', 'st-jump-pill');
+          jb.type = 'button';
+          jb.title = `在工作台打开 ${row.publicName}`;
+          jb.addEventListener('click', () => onSelectRepo(row.studioRepoId));
+          repoHead.append(jb);
+        }
+        const metaLine = mk('div', null, 'st-lc-pill-row');
+        metaLine.append(
+          badge(row.archetypeLabel, ARCHETYPE_TONES[row.archetype] || 'zinc'),
+          badge(`${row.verifiedCount}/${row.applicableCount} 绿`, row.allVerified ? 'emerald' : 'zinc'),
+        );
+        if (row.version) metaLine.append(badge(`v${row.version}`, 'zinc'));
+        tdRepo.append(repoHead, metaLine);
+        tr.append(tdRepo);
+
+        for (const col of columns) {
+          const cell = row.cells?.[col.id];
+          const td = mk('td', null, 'st-rollout-cell-td');
+          const isSel = selectedRow?.id === row.id && selectedCol?.id === col.id;
+          const cellBtn = mk(
+            'button',
+            null,
+            `st-rollout-cell-btn is-${cell?.status || 'pending'}${isSel ? ' is-selected' : ''}`,
+          );
+          cellBtn.type = 'button';
+          cellBtn.dataset.rolloutCell = `${row.id}:${col.id}`;
+          cellBtn.title = cell?.detail || '';
+          cellBtn.append(badge(cell?.shortLabel || '—', cell?.badgeTone || 'zinc'));
+          cellBtn.addEventListener('click', () => {
+            state.lcRolloutSelected = { repoId: row.id, columnId: col.id };
+            renderResults();
+          });
+          td.append(cellBtn);
+          tr.append(td);
+        }
+
+        tbody.append(tr);
+      }
+    }
+
+    tbl.append(thead, tbody);
+    scrollWrap.append(tbl);
+    tableCard.append(scrollWrap);
+    resultsHost.replaceChildren(
+      tableCard,
+      renderRolloutDetailInspector(doc, columns, filteredRows, selectedRow, selectedCol, { onSelectRepo }),
+    );
+    if (prevHorizontalLeft > 0 && typeof scrollWrap.scrollLeft === 'number') {
+      scrollWrap.scrollLeft = prevHorizontalLeft;
+    }
+  };
 
   for (const [rk, rl] of [
     ['all', '全部活跃仓'],
@@ -213,8 +340,10 @@ export function renderRolloutMatrixSubView(doc, data, state, callbacks = {}) {
     b.dataset.rolloutRing = rk;
     b.addEventListener('click', () => {
       state.lcRolloutRing = rk;
-      onStateChange();
+      syncFilterButtonStates();
+      renderResults();
     });
+    ringButtons.set(rk, b);
     filterControls.append(b);
   }
 
@@ -228,8 +357,10 @@ export function renderRolloutMatrixSubView(doc, data, state, callbacks = {}) {
     b.dataset.rolloutStatus = sk;
     b.addEventListener('click', () => {
       state.lcRolloutStatus = sk;
-      onStateChange();
+      syncFilterButtonStates();
+      renderResults();
     });
+    statusButtons.set(sk, b);
     filterControls.append(b);
   }
 
@@ -241,115 +372,13 @@ export function renderRolloutMatrixSubView(doc, data, state, callbacks = {}) {
   searchInp.value = state.lcRolloutQuery || '';
   searchInp.addEventListener('input', () => {
     state.lcRolloutQuery = searchInp.value;
-    onStateChange();
+    renderResults();
   });
   filterControls.append(searchInp);
 
-  const q = String(state.lcRolloutQuery || '').trim().toLowerCase();
-  const filteredRows = allRows.filter(row => {
-    if (state.lcRolloutRing === 'inner' && row.ring !== 'core' && row.ring !== 'method') return false;
-    if (state.lcRolloutRing === 'consumer' && row.ring !== 'consumer') return false;
-    if (state.lcRolloutStatus === 'gaps' && !(row.pendingCount > 0 || row.partialCount > 0)) return false;
-    if (state.lcRolloutStatus === 'verified' && !row.allVerified) return false;
-    if (q) {
-      const hay = `${row.publicName} ${row.archetypeLabel} ${row.ringBadge?.label || ''}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
-
-  const countHint = mk('span', `显示 ${filteredRows.length}/${allRows.length} 个活跃仓库`, 'st-muted-xs');
   toolbar.append(filterControls, countHint);
-  wrap.append(toolbar);
-
-  // 确定当前高亮选中单元格
-  let selectedRow = filteredRows.find(r => r.id === state.lcRolloutSelected?.repoId) || filteredRows[0] || null;
-  let selectedCol = columns.find(c => c.id === state.lcRolloutSelected?.columnId) || columns[0] || null;
-
-  // 3. 7 列交互矩阵表格
-  const tableCard = mk('div', null, 'st-card st-lc-matrix-card');
-  const scrollWrap = mk('div', null, 'st-lc-matrix-scroll');
-  const tbl = mk('table', null, 'st-table st-rollout-table');
-  tbl.dataset.role = 'rollout-matrix-table';
-
-  const thead = mk('thead');
-  const headTr = mk('tr');
-  headTr.append(mk('th', '仓库 / 环属 / 项目画像', 'st-lc-sticky-col'));
-  for (const col of columns) {
-    const th = mk('th', null, 'st-rollout-col-th');
-    th.title = col.description || col.title;
-    th.append(mk('div', col.shortTitle || col.title), mk('div', col.title, 'st-muted-xs'));
-    headTr.append(th);
-  }
-  thead.append(headTr);
-
-  const tbody = mk('tbody');
-  if (filteredRows.length === 0) {
-    const emptyTr = mk('tr');
-    const emptyTd = mk('td', '没有匹配当前筛选条件的活跃仓库。', 'st-muted-xs');
-    emptyTd.colSpan = Math.max(1, columns.length + 1);
-    emptyTr.append(emptyTd);
-    tbody.append(emptyTr);
-  } else {
-    for (const row of filteredRows) {
-      const tr = mk('tr');
-      tr.dataset.rolloutRepo = row.publicName;
-      tr.dataset.rolloutRing = row.ring;
-
-      const tdRepo = mk('td', null, 'st-lc-sticky-col');
-      const repoHead = mk('div', null, 'st-repo-opt-head');
-      repoHead.append(
-        mk('strong', row.publicName, 'st-rollout-repo-name'),
-        badge(row.ringBadge?.label || row.ring, row.ringBadge?.tone || 'zinc'),
-      );
-      if (row.studioRepoId && typeof onSelectRepo === 'function') {
-        const jb = mk('button', '↗', 'st-jump-pill');
-        jb.type = 'button';
-        jb.title = `在工作台打开 ${row.publicName}`;
-        jb.addEventListener('click', () => onSelectRepo(row.studioRepoId));
-        repoHead.append(jb);
-      }
-      const metaLine = mk('div', null, 'st-lc-pill-row');
-      metaLine.append(
-        badge(row.archetypeLabel, ARCHETYPE_TONES[row.archetype] || 'zinc'),
-        badge(`${row.verifiedCount}/${row.applicableCount} 绿`, row.allVerified ? 'emerald' : 'zinc'),
-      );
-      if (row.version) metaLine.append(badge(`v${row.version}`, 'zinc'));
-      tdRepo.append(repoHead, metaLine);
-      tr.append(tdRepo);
-
-      for (const col of columns) {
-        const cell = row.cells?.[col.id];
-        const td = mk('td', null, 'st-rollout-cell-td');
-        const isSel = selectedRow?.id === row.id && selectedCol?.id === col.id;
-        const cellBtn = mk(
-          'button',
-          null,
-          `st-rollout-cell-btn is-${cell?.status || 'pending'}${isSel ? ' is-selected' : ''}`,
-        );
-        cellBtn.type = 'button';
-        cellBtn.dataset.rolloutCell = `${row.id}:${col.id}`;
-        cellBtn.title = cell?.detail || '';
-        cellBtn.append(badge(cell?.shortLabel || '—', cell?.badgeTone || 'zinc'));
-        cellBtn.addEventListener('click', () => {
-          state.lcRolloutSelected = { repoId: row.id, columnId: col.id };
-          onStateChange();
-        });
-        td.append(cellBtn);
-        tr.append(td);
-      }
-
-      tbody.append(tr);
-    }
-  }
-
-  tbl.append(thead, tbody);
-  scrollWrap.append(tbl);
-  tableCard.append(scrollWrap);
-  wrap.append(tableCard);
-
-  // 4. 选中单元格详情检查器卡片
-  wrap.append(renderRolloutDetailInspector(doc, columns, filteredRows, selectedRow, selectedCol, { onSelectRepo }));
+  wrap.append(toolbar, resultsHost);
+  renderResults();
 
   return wrap;
 }

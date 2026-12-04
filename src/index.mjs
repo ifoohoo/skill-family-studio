@@ -1,3 +1,8 @@
+// @requirement REQ-STUDIO-015
+// @requirement REQ-STUDIO-016
+// @requirement REQ-STUDIO-017
+// @requirement REQ-STUDIO-018
+// @requirement REQ-STUDIO-019
 // @feature STU001
 // @feature STU002
 // @feature STU003
@@ -8,6 +13,19 @@
 // @feature STU008
 // @feature STU009
 // @feature STU010
+// @feature STU011
+// @feature STU012
+// @feature STU013
+// @feature STU014
+// @feature STU015
+// @feature STU016
+// @feature STU017
+// @feature STU018
+// @feature STU019
+// @feature STU020
+// @feature STU021
+// @feature STU022
+// @scenario S-027
 
 export {
   DEFAULT_STUDIO_REVIEWS_PATH,
@@ -22,8 +40,11 @@ export {
   countUnresolvedAnnotationsForTarget,
   emptyReviewStore,
   findNextGuidedReviewItem,
+  markReviewRevisionCommitted,
+  markReviewRevisionDispatched,
   qualifyRepoTargetId,
   readStudioReviewStore,
+  revertReviewRevisionToChangesRequested,
   sortItemsForGuidedReview,
   splitQualifiedTargetId,
   summarizeRepoReviewProgress,
@@ -40,17 +61,36 @@ export {
 
 export {
   GROUP_LABELS,
+  buildRepoTestSuite,
   discoverStudioRepos,
   inspectProjectRepo,
+  listRepoDirectoryTree,
   loadStudioWorkspaceConfig,
   readRepoArchifyAsset,
   readRepoDocument,
+  readRepoPreviewFile,
   registerStudioRepo,
   resolveGroupLabel,
   resolveStudioScanRoots,
   unregisterStudioRepo,
   updateStudioRepoMeta,
 } from './ecosystem.mjs';
+
+export {
+  allocateNextRequirementId,
+  checkRequirementDuplicates,
+  createRequirementEntry,
+  listInteractiveRequirements,
+  updateRequirementDisposition,
+} from './requirements-manager.mjs';
+
+export {
+  StudioTestSuiteRunner,
+  computeRepoCompositeFingerprint,
+  computeRepoCompositeFingerprintDetails,
+  computeSourceFingerprint,
+  getRepoLiveTestStatus,
+} from './test-suite-runner.mjs';
 
 export {
   computeFoundationBaseline,
@@ -81,10 +121,12 @@ export {
 export {
   computePathDigest,
   initWorkspaceConfig,
+  inspectPreEntryReadiness,
   inspectSetup,
 } from './setup-advisor.mjs';
 
 export {
+  FLEET_DATA_SOURCE_ROLE,
   buildSandboxFleetSample,
   collectSessionFleet,
   parseAntigravityTranscript,
@@ -170,12 +212,257 @@ export {
 
 export {
   ALLOWED_PIPELINE_STAGES,
+  EXPLORE_CANONICAL_HOST_IDS,
+  EXPLORE_STREAM_EVENT_TYPES,
+  WorkspaceSessionRegistry,
   activateSkillToHosts,
+  buildDeterministicArtifactContextSummary,
   distillExploratoryToDraftSkill,
+  evaluateHeterogeneousReviewEligibility,
   getPipelineJobSnapshot,
   getStudioEnvironmentState,
+  listExploreMentions,
+  normalizeExploreHostId,
+  normalizeExploreSessionRecord,
+  pauseManagedPipelineJob,
+  resumeManagedPipelineJob,
   runExploratoryChatTurn,
   startManagedPipelineJob,
   subscribePipelineJob,
   updateStudioEnvironmentConfig,
 } from './stage-pipeline.mjs';
+
+export {
+  ALL_COMPLETENESS_DIMENSIONS,
+  CLARIFY_CANONICAL_DIM_IDS,
+  CLARIFY_STATE_SCHEMA_VERSION,
+  DEFAULT_PIPELINE_NODES,
+  DIMENSION_LABELS_ZH,
+  NON_REMOVABLE_PIPELINE_NODES,
+  OPTIONAL_PIPELINE_NODES,
+  PENDING_CONFIRM_SCHEMA_VERSION,
+  RUNTIME_STORE_ERROR_CODES,
+  STUDIO_RELEASE_POINTER_SCHEMA,
+  STUDIO_UI_STATE_SCHEMA_VERSION,
+  VersionLockQueue,
+  abandonClarifyState,
+  acquireDaemonLock,
+  applyGrillMeProposals,
+  assertNoSymlinkPath,
+  assertSafePathWithinBase,
+  bindExternalCredentialProfile,
+  bumpIterationVersionLabel,
+  clearPendingConfirmForTxn,
+  computeForwardImpactClosure,
+  computeUpstreamClosure,
+  confirmPendingTransaction,
+  createDefaultSliceState,
+  createEmptyUiState,
+  createPinnedBatchJob,
+  defaultVersionLockQueue,
+  deriveLifecycleAndSubpathTree,
+  discardIterationDraft,
+  enqueueForRoot,
+  enqueueReturnSample,
+  ensureStudioDaemon,
+  ensureStudioRuntimeDirs,
+  evaluateIterationDraft,
+  evaluateRollbackSafety,
+  importLegacyWorkspaceStudioReadOnly,
+  invalidateIterationDraftEvaluation,
+  listBoundCredentialProfiles,
+  listReturnSamples,
+  listSafeReclaimableReleases,
+  loadBoundCredentialSecrets,
+  migrateLegacySessionClarifyDraftOnce,
+  migrateUiStateV1ToV2,
+  normalizeSliceId,
+  parseGrillMeTailBlock,
+  prepareCleanStagingTree,
+  promoteIterationDraft,
+  publishReleaseSnapshot,
+  readBoundCredentialProfileSecret,
+  readClarifyState,
+  readCurrentReleasePointer,
+  readIterationDraft,
+  readPendingConfirmStore,
+  readPinnedBatchJob,
+  readReleaseManifest,
+  readUiState,
+  recordPendingConfirmForTxn,
+  recoverInterruptedJobs,
+  releaseDaemonLock,
+  resolveCanonicalWorkspaceRoot,
+  resolvePinnedReleaseSnapshot,
+  resolveReturnSample,
+  resolveStudioRuntimeLayout,
+  sanitizeUiStateForDisk,
+  startNextIterationDraft,
+  switchCurrentReleasePointer,
+  updateCredentialHealthStatus,
+  updateDaemonLockMetadata,
+  updatePinnedBatchJob,
+  validateAndNormalizeClarifyDraft,
+  validatePipelineAssembly,
+  writeAtomicWithFsync,
+  writeClarifyState,
+  writeUiState,
+} from './runtime-store.mjs';
+
+export {
+  SENSITIVE_HEADER_RE,
+  SHEET_GUARD_ERROR_CODES,
+  buildDeterministicZipBuffer,
+  buildSimpleXlsxBuffer,
+  computeHumanOracleDigest,
+  computeShannonEntropy,
+  evaluateGroupedInvoiceBundle,
+  exportSignoffAuditExcel,
+  extractLiteralsAndNegations,
+  generateSyntheticWorkbookSurrogate,
+  inspectPublicChatSensitivity,
+  inspectWorkbookSheets,
+  maskPublicCloudNumericLiterals,
+  maskSensitiveLiterals,
+  parseCoordinateAnchor,
+  pinSampleAsRegressionGate,
+  redactAndStoreEvalCase,
+  resolveHumanizeProvider,
+  resolveNumericThresholdSpec,
+  runBlindEvalWithGate,
+  runHumanizeRewriteWithGuard,
+  scanSelectedSheetsSensitivity,
+  storePrivateSample,
+  streamSheetPage,
+  unpinSampleFromRegressionGate,
+  validateBlindEvalGate,
+  verifyLiteralPreservation,
+} from './sheet-guard.mjs';
+
+export {
+  BLIND_EVAL_ERROR_CODES,
+  executeBlindEvalSuite,
+  formatBlindEvalTrackKey,
+  isPureDocsExemptRepo,
+  listEvalVaultCases,
+  readBlindEvalReceipt,
+  upsertEvalVaultCase,
+} from './blind-eval-runner.mjs';
+
+export {
+  AppDaemonSupervisor,
+  WEBAPP_ERROR_CODES,
+  createWebappSupervisor,
+} from './webapp-supervisor.mjs';
+
+export {
+  PROCESS_BRIDGE_ERROR_CODES,
+  buildProcessDraftWithOpenBreakpoints,
+  importMeetingPackageHtml,
+  mountProcessGovernanceProfile,
+  runL3ReleasePreflight,
+  runResidentE2eSession,
+  snapshotSourceChecksums,
+  verifySourceFilesUnchanged,
+} from './process-meeting-bridge.mjs';
+
+export {
+  RUNTIME_LLM_INSTALL_GUIDE,
+  SKILLPACK_ERROR_CODES,
+  SUPPORTED_RUNTIME_LLM_HOSTS,
+  VALID_RUNTIME_LLM_VALUES,
+  exportLockedConsumerFeedback,
+  inspectSkillpackBuffer,
+  packSkillpack,
+  resolveContainedPackPath,
+  syncSkillToLocalHosts,
+  unpackAndInstallSkillpack,
+  validateRuntimeLlmDeclaration,
+} from './skillpack-bundler.mjs';
+
+export {
+  ALLOWED_COMMERCIAL_SAFE_LICENSES,
+  FORBIDDEN_PACK_DEPENDENCIES,
+  OFFICIAL_UI_PACK_SPECS,
+  UI_PACK_ERROR_CODES,
+  assertZeroBareSpecifiers,
+  buildOfficialUiPackArchive,
+  buildUstarTarGz,
+  computeUiPackDigest,
+  evaluateSpdxExpression,
+  installUiPack,
+  listUiPacks,
+  parseUstarTarGz,
+  removeUiPack,
+  resolveUiPacksBaseDir,
+  validatePackLicenseAndDependencies,
+  verifyUiPack,
+} from './ui-packs-manager.mjs';
+
+export {
+  CANONICAL_HANDOFF_HOSTS,
+  HANDOFF_BUNDLE_SCHEMA_VERSION,
+  HANDOFF_OPEN_MODES,
+  HANDOFF_STATUS_ENUM,
+  adoptHandoffToSession,
+  collectHandoffBundle,
+  collectWorkbuddyContext,
+  ensureAntigravitySidecarConfig,
+  normalizeHandoffHostId,
+  startSidecarProxyServer,
+  writeLatestHandoffPointer,
+} from './handoff-collector.mjs';
+
+export {
+  CANONICAL_HOST_IDS,
+  DEFAULT_DND_WINDOW,
+  SOURCE_PRIORITY_ORDER,
+  TASK_SESSION_BINDINGS_SCHEMA,
+  VALID_MODEL_TIERS,
+  bindSessionToTask,
+  buildTaskSessionOrchestration,
+  computeTrueWindowMetrics,
+  deriveBusinessTaskTree,
+  executeFleetBatchAction,
+  normalizeCanonicalHostId,
+  readTaskBindingsStore,
+  reanchorOnMerge,
+  registerAnchorSession,
+  resolveAnchorSessionIndex,
+  resolveContextWindowTokens,
+  scoreSessionToTask,
+} from './task-session-binding.mjs';
+
+export {
+  classifyCapabilityModule,
+  cleanChangeReasonText,
+  computeDisambiguatedLabels,
+  describeDocumentIdentity,
+  disambiguateItems,
+  extractPathDisambiguator,
+  formatEntityHoverTooltip,
+  formatHumanStatus,
+  humanizeDocumentBaseTitle,
+  humanizeModelLabel,
+  humanizeReleaseLabel,
+  humanizeSessionDuty,
+  inferFileKindAndModuleArea,
+  stripLeadingMachineIdPrefix,
+  summarizePathsByCapability,
+  summarizeStructuredJsonForHumans,
+} from './human-semantic-summary.mjs';
+
+export {
+  DEFAULT_SKIP_DIRS,
+  DERIVED_PROTECTED_REL_PATHS,
+  TXN_SCHEMA_VERSION,
+  captureUnlimitedTreeSnapshot,
+  createWriteLeaseManager,
+  defaultWriteLeaseManager,
+  diffTreeSnapshots,
+  discardTransaction,
+  ensureFixedDraftWorktree,
+  executeWriteTransaction,
+  listTransactions,
+  syncDraftWorktreeToOverlay,
+} from './execution-txn-manager.mjs';

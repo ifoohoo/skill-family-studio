@@ -1,9 +1,21 @@
+// @requirement REQ-STUDIO-019
 // @feature STU002
+// @feature STU022
+// @scenario S-027
 
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { lstat, mkdir, readFile, realpath } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { readFileContained, resolveContained, writeFileAtomic } from 'skill-family-harness-node';
+import {
+  assertSafePathWithinBase,
+  ensureStudioRuntimeDirs,
+  loadBoundCredentialSecrets,
+  resolveStudioRuntimeLayout,
+  writeAtomicWithFsync,
+} from './runtime-store.mjs';
+import { maskSensitiveLiterals } from './sheet-guard.mjs';
 
 export const DEFAULT_STUDIO_REVIEWS_PATH = '.skill-family-studio/reviews.json';
 export const LEGACY_WORKBENCH_REVIEWS_PATH = 'artifacts/reviews/workbench-reviews.json';
@@ -158,6 +170,15 @@ function sanitizeParsedStore(parsed, defaultPrimaryRepoId = null) {
         status: VALID_DECISION_STATUSES.has(v.status) ? v.status : 'pending',
         dispositionIntent: VALID_DISPOSITIONS.has(v.dispositionIntent ?? '') ? (v.dispositionIntent ?? '') : '',
         note: cleanString(v.note, 1000),
+        ...(typeof v.pendingRevisionRunId === 'string' && v.pendingRevisionRunId.trim()
+          ? { pendingRevisionRunId: cleanString(v.pendingRevisionRunId, 120) }
+          : {}),
+        ...(typeof v.pendingRevisionTxnId === 'string' && v.pendingRevisionTxnId.trim()
+          ? { pendingRevisionTxnId: cleanString(v.pendingRevisionTxnId, 120) }
+          : {}),
+        ...(typeof v.lastCommittedTxnId === 'string' && v.lastCommittedTxnId.trim()
+          ? { lastCommittedTxnId: cleanString(v.lastCommittedTxnId, 120) }
+          : {}),
         updatedAt: v.updatedAt ?? null,
       };
     } catch {}
@@ -190,21 +211,69 @@ function sanitizeParsedStore(parsed, defaultPrimaryRepoId = null) {
   };
 }
 
+async function resolveExplicitReviewPath(root, reviewsPath) {
+  if (!isAbsolute(reviewsPath)) {
+    return {
+      isRootContained: true,
+      absPath: await resolveContained(root, reviewsPath),
+      baseDir: null,
+    };
+  }
+  const absTarget = resolve(reviewsPath);
+  const candidates = [resolve(root), tmpdir(), homedir()];
+  const realCandidates = await Promise.all(candidates.map(p => realpath(p).catch(() => resolve(p))));
+  for (const base of [...new Set([...candidates, ...realCandidates])]) {
+    try {
+      await assertSafePathWithinBase(base, absTarget);
+      return { isRootContained: false, absPath: absTarget, baseDir: base };
+    } catch {}
+  }
+  throw Object.assign(new Error(`审阅台账路径超出允许目录边界：${reviewsPath}`), { statusCode: 403 });
+}
+
 export async function readStudioReviewStore(
   root,
   {
-    reviewsPath = DEFAULT_STUDIO_REVIEWS_PATH,
+    reviewsPath = undefined,
+    homeDir = null,
+    runtimeBaseDir = null,
     legacyFallbackRoot = null,
     defaultPrimaryRepoId = null,
   } = {},
 ) {
-  try {
-    const abs = await resolveContained(root, reviewsPath);
-    await lstat(abs);
-    const raw = await readFileContained(root, reviewsPath, { encoding: 'utf8' });
-    return sanitizeParsedStore(JSON.parse(raw), defaultPrimaryRepoId);
-  } catch (error) {
-    if (error?.code !== 'ENOENT') throw error;
+  const useExplicitPath = Boolean(reviewsPath && reviewsPath !== DEFAULT_STUDIO_REVIEWS_PATH);
+  if (useExplicitPath) {
+    try {
+      const target = await resolveExplicitReviewPath(root, reviewsPath);
+      await lstat(target.absPath);
+      const raw = target.isRootContained
+        ? await readFileContained(root, reviewsPath, { encoding: 'utf8' })
+        : await readFile(target.absPath, 'utf8');
+      return sanitizeParsedStore(JSON.parse(raw), defaultPrimaryRepoId);
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
+  } else {
+    try {
+      const layout = await resolveStudioRuntimeLayout({ workspaceRoot: root, homeDir, runtimeBaseDir });
+      await assertSafePathWithinBase(layout.safeBaseBoundary, layout.reviewsFile);
+      const st = await lstat(layout.reviewsFile);
+      if (!st.isSymbolicLink() && st.isFile()) {
+        const raw = await readFile(layout.reviewsFile, 'utf8');
+        return sanitizeParsedStore(JSON.parse(raw), defaultPrimaryRepoId);
+      }
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
+
+    try {
+      const legacyStudioAbs = await resolveContained(root, DEFAULT_STUDIO_REVIEWS_PATH);
+      const lst = await lstat(legacyStudioAbs);
+      if (!lst.isSymbolicLink() && lst.isFile()) {
+        const raw = await readFileContained(root, DEFAULT_STUDIO_REVIEWS_PATH, { encoding: 'utf8' });
+        return sanitizeParsedStore(JSON.parse(raw), defaultPrimaryRepoId);
+      }
+    } catch {}
   }
 
   for (const candidateRoot of [root, legacyFallbackRoot].filter(Boolean)) {
@@ -218,26 +287,75 @@ export async function readStudioReviewStore(
   return emptyReviewStore();
 }
 
-export async function writeStudioReviewStore(root, store, { reviewsPath = DEFAULT_STUDIO_REVIEWS_PATH } = {}) {
-  const targetAbs = await resolveContained(root, reviewsPath);
-  await mkdir(dirname(targetAbs), { recursive: true });
+export async function writeStudioReviewStore(
+  root,
+  store,
+  {
+    reviewsPath = undefined,
+    homeDir = null,
+    runtimeBaseDir = null,
+    extraSecrets = [],
+  } = {},
+) {
+  const bound = await loadBoundCredentialSecrets({ homeDir, runtimeBaseDir }).catch(() => ({ secretLiterals: [] }));
+  const mergedSecrets = [...new Set([
+    ...(Array.isArray(extraSecrets) ? extraSecrets : []),
+    ...(bound.secretLiterals || []),
+  ])];
+  const maskText = val => (val === null || val === undefined
+    ? val
+    : maskSensitiveLiterals(String(val), { extraSecrets: mergedSecrets }));
+
   const plainDecisions = {};
   for (const [k, v] of Object.entries(store.decisions ?? {})) {
-    if (!FORBIDDEN_OBJECT_KEYS.has(k)) plainDecisions[k] = v;
+    if (FORBIDDEN_OBJECT_KEYS.has(k) || !v || typeof v !== 'object') continue;
+    plainDecisions[k] = {
+      ...v,
+      note: maskText(v.note ?? ''),
+    };
   }
+  const cleanAnnotations = (Array.isArray(store.annotations) ? store.annotations : []).map(ann => {
+    if (!ann || typeof ann !== 'object') return ann;
+    return {
+      ...ann,
+      ...(ann.anchor ? { anchor: maskText(ann.anchor) } : {}),
+      ...(ann.quote ? { quote: maskText(ann.quote) } : {}),
+      body: maskText(ann.body ?? ''),
+      author: maskText(ann.author || '审阅者'),
+    };
+  });
   const payload = {
     schemaVersion: 2,
     updatedAt: new Date().toISOString(),
     decisions: plainDecisions,
-    annotations: Array.isArray(store.annotations) ? store.annotations : [],
+    annotations: cleanAnnotations,
   };
-  await writeFileAtomic(root, reviewsPath, `${JSON.stringify(payload, null, 2)}\n`);
+  const serialized = `${JSON.stringify(payload, null, 2)}\n`;
+  const useExplicitPath = Boolean(reviewsPath && reviewsPath !== DEFAULT_STUDIO_REVIEWS_PATH);
+  if (useExplicitPath) {
+    const target = await resolveExplicitReviewPath(root, reviewsPath);
+    await mkdir(dirname(target.absPath), { recursive: true });
+    if (target.isRootContained) {
+      await writeFileAtomic(root, reviewsPath, serialized);
+    } else {
+      await writeAtomicWithFsync(target.absPath, serialized, { baseDir: target.baseDir });
+    }
+  } else {
+    const layout = await resolveStudioRuntimeLayout({ workspaceRoot: root, homeDir, runtimeBaseDir });
+    await ensureStudioRuntimeDirs(layout);
+    await writeAtomicWithFsync(layout.reviewsFile, serialized, { baseDir: layout.safeBaseBoundary });
+  }
   return payload;
 }
 
-export function applyAnnotationMutation(store, body, { repoId, now = new Date().toISOString() } = {}) {
+export function applyAnnotationMutation(
+  store,
+  body,
+  { repoId, now = new Date().toISOString(), extraSecrets = [] } = {},
+) {
   assertSafeObjectKeys(body, '批注请求体');
   const action = body.action ?? 'create';
+  const maskText = val => maskSensitiveLiterals(String(val ?? ''), { extraSecrets });
 
   const syncReviewingAfterAnnotationClear = qualifiedTarget => {
     const remainingUnresolved = countUnresolvedAnnotationsForTarget(store, qualifiedTarget);
@@ -255,17 +373,20 @@ export function applyAnnotationMutation(store, body, { repoId, now = new Date().
 
   if (action === 'create') {
     const qualifiedTarget = qualifyRepoTargetId(repoId, body.target);
-    const text = cleanString(body.body ?? body.text, 4000);
+    const text = maskText(cleanString(body.body ?? body.text, 4000));
     if (!text) {
       throw Object.assign(new Error('批注正文不能为空；请填写具体修改建议或审阅疑问。'), { statusCode: 400 });
     }
+    const cleanAnchor = cleanString(body.anchor, 160);
+    const cleanQuote = cleanString(body.quote, 1000);
+    const cleanAuthor = cleanString(body.author, 80) || '审阅者';
     const annotation = {
       id: `ann-${randomUUID().slice(0, 12)}`,
       target: qualifiedTarget,
-      anchor: cleanString(body.anchor, 160) || null,
-      quote: cleanString(body.quote, 1000) || null,
+      anchor: cleanAnchor ? maskText(cleanAnchor) : null,
+      quote: cleanQuote ? maskText(cleanQuote) : null,
       body: text,
-      author: cleanString(body.author, 80) || '审阅者',
+      author: maskText(cleanAuthor),
       resolved: false,
       createdAt: now,
       updatedAt: now,
@@ -299,7 +420,11 @@ export function applyAnnotationMutation(store, body, { repoId, now = new Date().
   );
 }
 
-export function applyDecisionMutation(store, body, { repoId, now = new Date().toISOString() } = {}) {
+export function applyDecisionMutation(
+  store,
+  body,
+  { repoId, now = new Date().toISOString(), extraSecrets = [] } = {},
+) {
   assertSafeObjectKeys(body, '审阅结论请求体');
   const qualifiedTarget = qualifyRepoTargetId(repoId, body.target);
   const status = body.status === undefined ? undefined : cleanString(body.status, 40);
@@ -319,14 +444,30 @@ export function applyDecisionMutation(store, body, { repoId, now = new Date().to
   const prev = Object.hasOwn(store.decisions, qualifiedTarget)
     ? store.decisions[qualifiedTarget]
     : { target: qualifiedTarget, status: 'pending', dispositionIntent: '', note: '' };
+  const rawNote = body.note !== undefined ? cleanString(body.note, 1000) : (prev.note ?? '');
   const next = {
     target: qualifiedTarget,
     status: status ?? prev.status ?? 'pending',
     dispositionIntent: dispositionIntent ?? prev.dispositionIntent ?? '',
-    note: body.note !== undefined ? cleanString(body.note, 1000) : (prev.note ?? ''),
+    note: maskSensitiveLiterals(String(rawNote), { extraSecrets }),
+    ...(body.pendingRevisionRunId !== undefined
+      ? (body.pendingRevisionRunId ? { pendingRevisionRunId: cleanString(body.pendingRevisionRunId, 120) } : {})
+      : (prev.pendingRevisionRunId ? { pendingRevisionRunId: prev.pendingRevisionRunId } : {})),
+    ...(body.pendingRevisionTxnId !== undefined
+      ? (body.pendingRevisionTxnId ? { pendingRevisionTxnId: cleanString(body.pendingRevisionTxnId, 120) } : {})
+      : (prev.pendingRevisionTxnId ? { pendingRevisionTxnId: prev.pendingRevisionTxnId } : {})),
+    ...(body.lastCommittedTxnId !== undefined
+      ? (body.lastCommittedTxnId ? { lastCommittedTxnId: cleanString(body.lastCommittedTxnId, 120) } : {})
+      : (prev.lastCommittedTxnId ? { lastCommittedTxnId: prev.lastCommittedTxnId } : {})),
     updatedAt: now,
   };
-  if (next.status === 'pending' && next.dispositionIntent === '' && next.note === '') {
+  if (
+    next.status === 'pending'
+    && next.dispositionIntent === ''
+    && next.note === ''
+    && !next.pendingRevisionRunId
+    && !next.pendingRevisionTxnId
+  ) {
     delete store.decisions[qualifiedTarget];
   } else {
     store.decisions[qualifiedTarget] = next;
@@ -334,6 +475,161 @@ export function applyDecisionMutation(store, body, { repoId, now = new Date().to
   return {
     decision: next,
     effectiveStatus: computeEffectiveReviewStatus(qualifiedTarget, store),
+  };
+}
+
+/**
+ * 派发审阅修订执行任务前，落盘标记 changes_requested 并登记 pendingRevisionRunId / pendingRevisionTxnId。
+ */
+export function markReviewRevisionDispatched(
+  store,
+  {
+    repoId = null,
+    target,
+    runId,
+    txnId = null,
+    note = undefined,
+    now = new Date().toISOString(),
+    extraSecrets = [],
+  } = {},
+) {
+  const qualifiedTarget = qualifyRepoTargetId(repoId, target);
+  const cleanRunId = cleanString(runId, 120);
+  if (!cleanRunId) {
+    throw Object.assign(new Error('缺少修订执行编号 runId。'), { statusCode: 400 });
+  }
+  return applyDecisionMutation(
+    store,
+    {
+      target: qualifiedTarget,
+      status: 'changes_requested',
+      ...(note !== undefined ? { note } : {}),
+      pendingRevisionRunId: cleanRunId,
+      ...(txnId ? { pendingRevisionTxnId: cleanString(txnId, 120) } : {}),
+    },
+    { repoId: null, now, extraSecrets },
+  );
+}
+
+function resolveMatchingReviewDecisionKeys(store, { repoId = null, target = null, targets = null, runId = null, txnId = null } = {}) {
+  const decisions = store?.decisions && typeof store.decisions === 'object' ? store.decisions : {};
+  const matched = new Set();
+  const rawTargets = [
+    ...(target ? [target] : []),
+    ...(Array.isArray(targets) ? targets : []),
+  ];
+  for (const raw of rawTargets) {
+    try {
+      const q = qualifyRepoTargetId(repoId, raw);
+      if (Object.hasOwn(decisions, q)) {
+        matched.add(q);
+        continue;
+      }
+      if (Object.hasOwn(decisions, raw)) {
+        matched.add(raw);
+        continue;
+      }
+      const rawParsed = splitQualifiedTargetId(raw);
+      for (const key of Object.keys(decisions)) {
+        const keyParsed = splitQualifiedTargetId(key);
+        if (keyParsed.rawTarget === rawParsed.rawTarget) {
+          if (!rawParsed.repoId || !keyParsed.repoId || keyParsed.repoId === rawParsed.repoId) {
+            matched.add(key);
+          }
+        }
+      }
+    } catch {}
+  }
+  const cleanRunId = runId ? cleanString(runId, 120) : '';
+  const cleanTxnId = txnId ? cleanString(txnId, 120) : '';
+  if (cleanRunId || cleanTxnId) {
+    for (const [key, dec] of Object.entries(decisions)) {
+      if (!dec || typeof dec !== 'object') continue;
+      if (cleanRunId && dec.pendingRevisionRunId === cleanRunId) matched.add(key);
+      if (cleanTxnId && (dec.pendingRevisionTxnId === cleanTxnId || dec.lastCommittedTxnId === cleanTxnId)) {
+        matched.add(key);
+      }
+    }
+  }
+  return [...matched];
+}
+
+/**
+ * L2 事务提交后，将关联的 changes_requested 审阅项自动流转为 reviewing（待人工确认通过）。
+ */
+export function markReviewRevisionCommitted(
+  store,
+  {
+    repoId = null,
+    target = null,
+    targets = null,
+    runId = null,
+    txnId = null,
+    now = new Date().toISOString(),
+  } = {},
+) {
+  const keys = resolveMatchingReviewDecisionKeys(store, { repoId, target, targets, runId, txnId });
+  const updatedTargets = [];
+  const decisions = {};
+  for (const key of keys) {
+    const prev = store.decisions[key];
+    if (!prev) continue;
+    if (prev.status !== 'changes_requested' && !prev.pendingRevisionRunId) continue;
+    const next = {
+      ...prev,
+      status: 'reviewing',
+      updatedAt: now,
+    };
+    delete next.pendingRevisionRunId;
+    if (txnId) {
+      next.pendingRevisionTxnId = cleanString(txnId, 120);
+      next.lastCommittedTxnId = cleanString(txnId, 120);
+    }
+    store.decisions[key] = next;
+    updatedTargets.push(key);
+    decisions[key] = next;
+  }
+  return {
+    updatedTargets,
+    decisions,
+  };
+}
+
+/**
+ * 修订执行失败、中止或用户放弃修订时：清除 pendingRevisionRunId/TxnId，
+ * 将审阅项恢复为 changes_requested 且 100% 保留全部未决批注不丢失。
+ */
+export function revertReviewRevisionToChangesRequested(
+  store,
+  {
+    repoId = null,
+    target = null,
+    targets = null,
+    runId = null,
+    txnId = null,
+    now = new Date().toISOString(),
+  } = {},
+) {
+  const keys = resolveMatchingReviewDecisionKeys(store, { repoId, target, targets, runId, txnId });
+  const revertedTargets = [];
+  const decisions = {};
+  for (const key of keys) {
+    const prev = store.decisions[key];
+    if (!prev) continue;
+    const next = {
+      ...prev,
+      status: 'changes_requested',
+      updatedAt: now,
+    };
+    delete next.pendingRevisionRunId;
+    delete next.pendingRevisionTxnId;
+    store.decisions[key] = next;
+    revertedTargets.push(key);
+    decisions[key] = next;
+  }
+  return {
+    revertedTargets,
+    decisions,
   };
 }
 
@@ -498,8 +794,8 @@ export function buildStudioReviewSummary(store, { repos = [], generatedAt = new 
     '# Skill Family Studio 设计与制品审阅验收单',
     '',
     `- **导出时间**：${generatedAt}`,
-    `- **审阅状态汇总**：已通过 **${counts.approved}** · 审阅中 **${counts.reviewing}** · 需修改 **${counts.changesRequested}** · 暂缓 **${counts.deferred}**（全生态受审条目基数：${counts.totalCatalogItems}）`,
-    `- **批注处理统计**：共 **${counts.totalAnnotations}** 条（待解决 **${counts.unresolvedAnnotations}** · 已解决 **${counts.resolvedAnnotations}**）`,
+    `- **审阅状态汇总**：已通过 **${counts.approved}** | 审阅中 **${counts.reviewing}** | 需修改 **${counts.changesRequested}** | 暂缓 **${counts.deferred}**（全生态受审条目基数：${counts.totalCatalogItems}）`,
+    `- **批注处理统计**：共 **${counts.totalAnnotations}** 条（待解决 **${counts.unresolvedAnnotations}** | 已解决 **${counts.resolvedAnnotations}**）`,
     '- **零侵入保证**：全部结论与批注集中保存在 Studio 本地台账，未修改任何受审仓库的 Git 跟踪文件。',
     '',
   ];
@@ -507,7 +803,7 @@ export function buildStudioReviewSummary(store, { repos = [], generatedAt = new 
     md.push('当前尚无已记录的审阅结论或批注。', '');
   } else {
     for (const bucket of groupedRepos) {
-      md.push(`## ${bucket.groupLabel} · ${bucket.repoName} (\`${bucket.repoId}\`)`, '');
+      md.push(`## ${bucket.groupLabel} | ${bucket.repoName} (\`${bucket.repoId}\`)`, '');
       for (const item of bucket.items) {
         const displayHead = item.title
           ? `${item.title} (\`${item.rawTarget}\`)`

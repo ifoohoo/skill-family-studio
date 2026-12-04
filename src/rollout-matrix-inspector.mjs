@@ -31,7 +31,7 @@ export const ROLLOUT_MATRIX_COLUMNS = Object.freeze([
   }),
   Object.freeze({
     id: 'story_scenario_chain',
-    title: '诉求·故事·GWT场景',
+    title: '诉求、故事与 GWT 场景',
     shortTitle: '4. 诉求故事场景',
     description: '核验入图制品中的需求、用户故事与 GWT 验收场景链路',
   }),
@@ -640,7 +640,7 @@ async function evaluateDualHostMount(repoReal, publicName, skillDiscovery, homeD
     status = 'partial';
     dot = '🟡';
     badgeTone = 'amber';
-    shortLabel = '🟡 本机已桥接·待补源投影';
+    shortLabel = '🟡 本机已桥接 — 待补源投影';
   }
 
   const evidencePaths = [
@@ -656,7 +656,7 @@ async function evaluateDualHostMount(repoReal, publicName, skillDiscovery, homeD
     dot,
     badgeTone,
     shortLabel,
-    detail: `源技能 ${skills.length} 项 · 源包原生双齐=${sourceNativeReady ? '是' : '否'} · AGY插件挂载=${agyMounted ? `是(${agyMatchedPlugin})` : '否'} · DSH技能挂载=${dshMountedCount}/${skills.length}。`,
+    detail: `源技能 ${skills.length} 项 | 源包原生双齐=${sourceNativeReady ? '是' : '否'} | AGY插件挂载=${agyMounted ? `是(${agyMatchedPlugin})` : '否'} | DSH技能挂载=${dshMountedCount}/${skills.length}。`,
     metrics: {
       totalSkills: skills.length,
       sourceNativeReady,
@@ -702,12 +702,12 @@ function evaluateActiveProfileClean(repoReal, graphInfo, lockPresentFromLive) {
     status = 'verified';
     dot = '🟢';
     badgeTone = 'emerald';
-    shortLabel = `🟢 图谱净·已接画像（${n} 篇）`;
+    shortLabel = `🟢 图谱净 — 已接画像（${n} 篇）`;
   } else if (graphInfo.configValid && legacyShellHits.length === 0 && lockPresent) {
     status = 'partial';
     dot = '🟡';
     badgeTone = 'amber';
-    shortLabel = `🟡 图谱净·待配画像（${n} 篇）`;
+    shortLabel = `🟡 图谱净 — 待配画像（${n} 篇）`;
   }
 
   const evidencePaths = ['artifact-graph.config.yaml'];
@@ -721,7 +721,7 @@ function evaluateActiveProfileClean(repoReal, graphInfo, lockPresentFromLive) {
     dot,
     badgeTone,
     shortLabel,
-    detail: `图谱配置=${graphInfo.configValid ? '有效' : '缺失'} · 入图制品=${n} 篇 · 旧壳残留=${legacyShellHits.length} 篇 · 版本锁=${lockPresent ? '已建' : '缺失'} · 项目画像=${graphInfo.hasProjectProfile ? '已配置' : '待补充'}。`,
+    detail: `图谱配置=${graphInfo.configValid ? '有效' : '缺失'} | 入图制品=${n} 篇 | 旧壳残留=${legacyShellHits.length} 篇 | 版本锁=${lockPresent ? '已建' : '缺失'} | 项目画像=${graphInfo.hasProjectProfile ? '已配置' : '待补充'}。`,
     metrics: {
       configValid: graphInfo.configValid,
       graphMdCount: n,
@@ -857,12 +857,12 @@ async function evaluateStoryScenarioChain(repoReal, graphInfo) {
     status = 'verified';
     dot = '🟢';
     badgeTone = 'emerald';
-    shortLabel = `🟢 诉求${req}·故事${st}·场景${gwt}`;
+    shortLabel = `🟢 诉求${req} | 故事${st} | 场景${gwt}`;
   } else if (req >= 1 || st >= 1 || gwt >= 1) {
     status = 'partial';
     dot = '🟡';
     badgeTone = 'amber';
-    shortLabel = `🟡 故事${st}·GWT${gwt}`;
+    shortLabel = `🟡 故事${st} | GWT${gwt}`;
   }
 
   return makeCell({
@@ -871,7 +871,7 @@ async function evaluateStoryScenarioChain(repoReal, graphInfo) {
     dot,
     badgeTone,
     shortLabel,
-    detail: `入图需求 ${req} 篇 · 用户故事 ${st} 篇 · 具备完整 GWT（前提条件/触发动作/预期结果）场景 ${gwt} 篇。`,
+    detail: `入图需求 ${req} 篇 | 用户故事 ${st} 篇 | 具备完整 GWT（前提条件/触发动作/预期结果）场景 ${gwt} 篇。`,
     metrics: { requirements: req, stories: st, gwtScenarios: gwt },
     evidencePaths,
   });
@@ -1170,11 +1170,11 @@ async function evaluateTestDesignReceipt(repoReal, archetype, liveLocksAndReceip
     dot = '🟡';
     badgeTone = 'amber';
     if (requiresWebE2e && !hasWebE2e && !hasTestDesign) {
-      shortLabel = '🟡 有收据·缺方案与Web端E2E';
+      shortLabel = '🟡 有收据 — 缺方案与Web端E2E';
     } else if (requiresWebE2e && !hasWebE2e) {
-      shortLabel = '🟡 有收据·缺Web端E2E';
+      shortLabel = '🟡 有收据 — 缺Web端E2E';
     } else {
-      shortLabel = '🟡 有收据·缺测试设计制品';
+      shortLabel = '🟡 有收据 — 缺测试设计制品';
     }
   }
 
@@ -1184,7 +1184,7 @@ async function evaluateTestDesignReceipt(repoReal, archetype, liveLocksAndReceip
     dot,
     badgeTone,
     shortLabel,
-    detail: `测试设计制品=${hasTestDesign ? '已就绪' : '缺失'} · 确定性执行收据=${hasPassedReceipt ? '通过' : '缺失'}${requiresWebE2e ? ` · 混合Web端E2E=${hasWebE2e ? '就绪' : '待补 artifacts/e2e/'}` : ''}。`,
+    detail: `测试设计制品=${hasTestDesign ? '已就绪' : '缺失'} | 确定性执行收据=${hasPassedReceipt ? '通过' : '缺失'}${requiresWebE2e ? ` | 混合Web端E2E=${hasWebE2e ? '就绪' : '待补 artifacts/e2e/'}` : ''}。`,
     metrics: { hasTestDesign, hasPassedReceipt, requiresWebE2e, hasWebE2e },
     evidencePaths: [...designEvidence.slice(0, 4), ...receiptEvidence.slice(0, 3), ...e2eEvidence.slice(0, 3)],
   });
@@ -1248,7 +1248,7 @@ function evaluateIndependentReview(reviewSummary) {
     dot,
     badgeTone,
     shortLabel,
-    detail: `审阅收据 ${reviewFiles.length} 份 · 目标基数 ${denom} 篇（设计/规格 ${designTotal} 篇）· 哈希对齐 ${matchedCount}/${denom} 篇（全部对齐目标 ${matchedAllCount} 项）· 摘要漂移 ${driftCount} 项 · 未通过 ${failedTargetCount} 项。`,
+    detail: `审阅收据 ${reviewFiles.length} 份 | 目标基数 ${denom} 篇（设计/规格 ${designTotal} 篇）| 哈希对齐 ${matchedCount}/${denom} 篇（全部对齐目标 ${matchedAllCount} 项）| 摘要漂移 ${driftCount} 项 | 未通过 ${failedTargetCount} 项。`,
     metrics: {
       reviewFilesCount: reviewFiles.length,
       designTotal: denom,

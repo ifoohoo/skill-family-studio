@@ -1,14 +1,34 @@
 // @feature STU006
 // @feature STU003
 
-import { lstat, open, readdir } from 'node:fs/promises';
+import { lstat, open, readdir, readFile, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { cleanInlinePlain, sanitizePublicText } from './markdown-render.mjs';
+
+const AG_WRITE_TOOLS = new Set([
+  'edit_file',
+  'write_file',
+  'multi_edit',
+  'replace_file_content',
+  'multi_replace_file_content',
+  'create_file',
+  'delete_file',
+]);
+const CLAUDE_WRITE_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
+const UUID_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const GENERIC_PATH_SEGMENTS_RE = /^(?:Volumes|Users|home|source|private|tmp|var|Library|System|src|test|tests|bin|dist|lib|docs|artifacts|packages|node_modules)$/i;
 
 const MAX_FLEET_JSON_BYTES = 8 * 1024 * 1024;
 const SENSITIVE_PATH_RE = /(?:^|[\\/])(?:\.ssh|\.gnupg|\.aws|\.kube|\.docker|\.netrc|\.npmrc|\.pypirc|\.git-credentials|keychains|\.env(?:\.[^\\/]+)?)(?:$|[\\/])/i;
 const SECRET_TOKEN_RE = /(?:-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----|[A-Za-z0-9+/=\r\n]{16,})?|[Aa]uthorization:\s*[Bb]asic\s+[A-Za-z0-9+/=]{6,}|(?:https?|wss?):\/\/[^\s/@:]+:[^\s/@]+@|(?:AKIA|ASIA)[0-9A-Z]{16}|sk_live_[A-Za-z0-9_-]{12,}|glpat-[A-Za-z0-9_-]{12,}|sk-(?:proj|ant|svcacct)-[A-Za-z0-9_-]{16,}|sk-(?=[A-Za-z0-9_-]*(?:\d|[A-Z]|_))[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9]{16,}|npm_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|AIza[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{12,}|[Bb]earer\s+[A-Za-z0-9._~+/=-]{12,})/g;
+
+/**
+ * 外部 IDE 只读编队数据源标识：
+ * 明确限定 session-fleet.mjs 仅用于扫描外部 IDE（Antigravity / Claude / Codex / Kimi）只读轨迹，
+ * 严禁混入 Studio 左栏可续聊 Session 列表；接管为可续聊会话须显式经 L3 adoptHandoffToSession 派生。
+ */
+export const FLEET_DATA_SOURCE_ROLE = 'external_ide_readonly_fleet';
 
 export function sanitizeFleetText(value) {
   return sanitizePublicText(String(value ?? '')).replace(SECRET_TOKEN_RE, '<REDACTED_TOKEN>');
@@ -121,6 +141,49 @@ async function readJsonlLinesBounded(filePath, maxBytes = 2_500_000, maxLines = 
   }
 }
 
+function normalizeExtractedPath(rawVal, cwd = '') {
+  let s = tryUnwrapJsonString(rawVal);
+  if (typeof s !== 'string') return '';
+  s = s.trim().replace(/^["'`]+|["'`]+$/g, '').trim();
+  if (!s || /^https?:\/\//i.test(s) || s.startsWith('<')) return '';
+  s = s.replace(/\\+/g, '/');
+  if (SENSITIVE_PATH_RE.test(s)) return '';
+  if (/\.gemini\/antigravity\/brain\//i.test(s)) return '';
+  if (cwd && !isAbsolute(s)) {
+    const cleanCwd = String(cwd).trim();
+    if (cleanCwd && !cleanCwd.startsWith('<')) {
+      s = resolve(cleanCwd, s).replace(/\\+/g, '/');
+    }
+  }
+  return s;
+}
+
+function collectHintSegmentsFromPath(rawPath, workspaceHints) {
+  const clean = String(rawPath || '').replace(/\\+/g, '/').replace(/["'`),.;:\]]+$/, '');
+  const parts = clean.split('/').map(s => s.trim()).filter(Boolean);
+  let best = '';
+  for (let i = 0; i < parts.length; i += 1) {
+    const seg = parts[i];
+    if (GENERIC_PATH_SEGMENTS_RE.test(seg) || seg.startsWith('.')) continue;
+    if (i === parts.length - 1 && /\.[a-z0-9]{1,8}$/i.test(seg)) continue;
+    if (/^[A-Za-z0-9._-]+$/.test(seg)) {
+      workspaceHints.add(seg);
+      best = seg;
+    }
+  }
+  return best;
+}
+
+function toIsoTimestamp(val) {
+  if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+    return new Date(val).toISOString();
+  }
+  if (typeof val === 'string' && val.trim()) {
+    return val.trim();
+  }
+  return null;
+}
+
 export function parseAntigravityTranscript(rawLines, conversationId) {
   const lines = Array.isArray(rawLines) ? rawLines : String(rawLines ?? '').split(/\r?\n/).filter(Boolean);
   let model = '';
@@ -130,22 +193,18 @@ export function parseAntigravityTranscript(rawLines, conversationId) {
   let inputTokens = 0;
   let cacheReadTokens = 0;
   let outputTokens = 0;
+  let lastTurnUsage = null;
+  let sawPlannerResponse = false;
   let lastStepStatus = 'DONE';
   let userPrompt = '';
   let callerId = null;
   let workspaceHint = '';
   const workspaceHints = new Set();
+  const rawWritePaths = new Set();
 
   const addHintSegments = rawPath => {
-    const clean = String(rawPath || '').replace(/\\+/g, '/').replace(/["'`),.;:\]]+$/, '');
-    const parts = clean.split('/').map(s => s.trim()).filter(Boolean);
-    for (const seg of parts.slice(-3)) {
-      if (!/^(?:Volumes|Users|home|source|private|tmp|var)$/i.test(seg) && /^[A-Za-z0-9._-]+$/.test(seg)) {
-        workspaceHints.add(seg);
-      }
-    }
-    const tail = parts[parts.length - 1];
-    if (tail && /^[A-Za-z0-9._-]+$/.test(tail)) workspaceHint = tail;
+    const seg = collectHintSegmentsFromPath(rawPath, workspaceHints);
+    if (seg) workspaceHint = seg;
   };
 
   const pendingSubagentInvokes = [];
@@ -163,10 +222,29 @@ export function parseAntigravityTranscript(rawLines, conversationId) {
       updatedAt = rec.created_at;
     }
     if (rec.status) lastStepStatus = String(rec.status).toUpperCase();
-    if (rec.model && !model) model = String(rec.model);
-    if (Number.isFinite(rec.input_tokens)) inputTokens += rec.input_tokens;
-    if (Number.isFinite(rec.cache_read_tokens)) cacheReadTokens += rec.cache_read_tokens;
-    if (Number.isFinite(rec.output_tokens)) outputTokens += rec.output_tokens;
+    if (rec.model) model = String(rec.model);
+    if (rec.type === 'PLANNER_RESPONSE') sawPlannerResponse = true;
+
+    const hasIn = Number.isFinite(rec.input_tokens);
+    const hasCache = Number.isFinite(rec.cache_read_tokens);
+    const hasOut = Number.isFinite(rec.output_tokens);
+    if (hasIn) inputTokens += rec.input_tokens;
+    if (hasCache) cacheReadTokens += rec.cache_read_tokens;
+    if (hasOut) outputTokens += rec.output_tokens;
+    if (hasIn || hasCache || hasOut) {
+      const turnIn = hasIn ? Math.max(0, rec.input_tokens) : 0;
+      const turnCache = hasCache ? Math.max(0, rec.cache_read_tokens) : 0;
+      const turnOut = hasOut ? Math.max(0, rec.output_tokens) : 0;
+      const turnOcc = turnIn + turnCache + turnOut;
+      if (turnOcc > 0) {
+        lastTurnUsage = {
+          inputTokens: turnIn,
+          cacheReadTokens: turnCache,
+          outputTokens: turnOut,
+          occupancyTokens: turnOcc,
+        };
+      }
+    }
 
     const content = typeof rec.content === 'string' ? rec.content : '';
     if (content) {
@@ -184,9 +262,10 @@ export function parseAntigravityTranscript(rawLines, conversationId) {
       for (const m of msgMatches) {
         const sender = m[2].trim();
         const bodyText = sanitizeFleetText(m[3].trim());
-        if (!callerId && !userPrompt && steps <= 2) {
+        const isKnownChild = spawnedChildren.some(ch => ch.childId === sender);
+        if (!callerId && !sawPlannerResponse && !isKnownChild && (steps <= 2 || !userPrompt)) {
           callerId = sender;
-          userPrompt = bodyText.slice(0, 2000);
+          if (!userPrompt) userPrompt = bodyText.slice(0, 2000);
         } else {
           receivedMessages.push({
             seq: rec.step_index ?? steps,
@@ -206,7 +285,7 @@ export function parseAntigravityTranscript(rawLines, conversationId) {
       const args = tc?.args && typeof tc.args === 'object' ? tc.args : {};
       if (name === 'invoke_subagent') {
         const promptText = sanitizeFleetText(tryUnwrapJsonString(args.Prompt || args.Task || ''));
-        const explicitName = cleanFleetTitleText(tryUnwrapJsonString(args.Name || args.SubagentName || ''));
+        const explicitName = cleanFleetTitleText(tryUnwrapJsonString(args.Role || args.Name || args.SubagentName || ''));
         pendingSubagentInvokes.push({
           seq: rec.step_index ?? steps,
           time: rec.created_at || updatedAt,
@@ -228,6 +307,13 @@ export function parseAntigravityTranscript(rawLines, conversationId) {
             body: body.slice(0, 4000),
           });
         }
+      } else if (AG_WRITE_TOOLS.has(name)) {
+        const rawTarget = args.Path ?? args.TargetFile ?? args.file_path ?? args.path ?? '';
+        const wp = normalizeExtractedPath(rawTarget);
+        if (wp) {
+          rawWritePaths.add(wp);
+          addHintSegments(wp);
+        }
       }
     }
 
@@ -246,7 +332,7 @@ export function parseAntigravityTranscript(rawLines, conversationId) {
               duty: '派生子会话任务',
               prompt: '',
             };
-            const wsUris = Array.isArray(info.workspaceUris) ? info.workspaceUris.map(u => sanitizeFleetText(u)) : [];
+            const wsUris = Array.isArray(info.workspaceUris) ? info.workspaceUris.map(u => String(u ?? '')) : [];
             if (wsUris[0]) {
               try { addHintSegments(decodeURIComponent(wsUris[0])); } catch { addHintSegments(wsUris[0]); }
             }
@@ -268,6 +354,7 @@ export function parseAntigravityTranscript(rawLines, conversationId) {
   const endMs = updatedAt ? Date.parse(updatedAt) : NaN;
   const durationMs = Number.isFinite(startMs) && Number.isFinite(endMs) ? Math.max(0, endMs - startMs) : 0;
   const totalTokens = inputTokens + cacheReadTokens + outputTokens;
+  const occupancyTokens = lastTurnUsage?.occupancyTokens ?? 0;
   const status = lastStepStatus === 'RUNNING' ? 'running' : 'completed';
 
   return {
@@ -280,6 +367,9 @@ export function parseAntigravityTranscript(rawLines, conversationId) {
     steps,
     status,
     tokens: { input: inputTokens, cacheRead: cacheReadTokens, output: outputTokens, total: totalTokens },
+    occupancyTokens,
+    latestTurnUsage: lastTurnUsage,
+    writePaths: [...rawWritePaths],
     callerId,
     workspaceHint,
     workspaceHints: [...workspaceHints],
@@ -296,14 +386,17 @@ function buildFamilyFromParsedSessions(rootSess, byId) {
   const delegations = [];
   const events = [];
   const visited = new Set();
+  const aggregatedHints = new Set(rootSess.workspaceHints || []);
 
   const walk = (sess, parentId, depth, idxHue, inheritedDuty, inheritedPrompt) => {
     if (!sess || visited.has(sess.id)) return;
     visited.add(sess.id);
+    for (const h of sess.workspaceHints || []) aggregatedHints.add(h);
     const isRoot = parentId === null;
     const displayTitle = isRoot ? (sess.duty || '主控协调会话') : (inheritedDuty || sess.duty || `子会话 ${sess.id.slice(0, 6)}`);
     const isReviewer = /审阅|复核|review|audit/i.test(displayTitle);
     const role = isRoot ? 'coordinator' : (isReviewer ? 'reviewer' : 'subagent');
+    const sessWritePaths = Array.isArray(sess.writePaths) ? [...sess.writePaths] : [];
     agents.push({
       id: sess.id,
       parentId,
@@ -319,6 +412,9 @@ function buildFamilyFromParsedSessions(rootSess, byId) {
       durationMs: sess.durationMs || 0,
       steps: sess.steps || 0,
       tokens: sess.tokens || { input: 0, cacheRead: 0, output: 0, total: 0 },
+      occupancyTokens: sess.occupancyTokens ?? sess.latestTurnUsage?.occupancyTokens ?? 0,
+      latestTurnUsage: sess.latestTurnUsage || null,
+      writePaths: sessWritePaths,
       loadPercent: 0,
       duty: sanitizeFleetText(displayTitle),
       prompt: sanitizeFleetText(inheritedPrompt || sess.prompt || ''),
@@ -372,6 +468,9 @@ function buildFamilyFromParsedSessions(rootSess, byId) {
           durationMs: 0,
           steps: 1,
           tokens: { input: 0, cacheRead: 0, output: 0, total: 0 },
+          occupancyTokens: 0,
+          latestTurnUsage: null,
+          writePaths: [],
           loadPercent: 0,
           duty: sanitizeFleetText(ch.duty),
           prompt: sanitizeFleetText(ch.prompt),
@@ -428,6 +527,7 @@ function buildFamilyFromParsedSessions(rootSess, byId) {
     host: 'antigravity',
     title: sanitizeFleetText(rootSess.duty || `Antigravity 会话 ${rootSess.id.slice(0, 8)}`),
     repoHint: sanitizeFleetText(rootSess.workspaceHint || ''),
+    workspaceHints: [...aggregatedHints],
     startedAt: rootSess.startedAt,
     updatedAt: rootSess.updatedAt,
     summary: {
@@ -451,7 +551,7 @@ export function buildSandboxFleetSample(nowIso = new Date().toISOString()) {
       id: 'coord-main',
       parentId: null,
       depth: 0,
-      name: '主控协调会话 · 波次调度',
+      name: '主控协调会话 | 波次调度',
       role: 'coordinator',
       roleShort: '主控',
       hueIndex: 0,
@@ -678,15 +778,19 @@ export function parseClaudeSessionJsonl(rawLines, sessionId, subagentLinesMap = 
   let startedAt = null;
   let updatedAt = null;
   let model = '';
+  let rawCwd = '';
   let repoHint = '';
   let steps = 0;
   let inTok = 0, cacheTok = 0, outTok = 0;
+  let lastTurnUsage = null;
   let duty = 'Claude Code 会话';
   let prompt = '';
   const delegations = [];
   const events = [];
   const agents = [];
   const toolResults = new Map();
+  const workspaceHints = new Set();
+  const mainWritePaths = new Set();
 
   for (const raw of lines) {
     let rec;
@@ -694,13 +798,31 @@ export function parseClaudeSessionJsonl(rawLines, sessionId, subagentLinesMap = 
     if (!rec || typeof rec !== 'object') continue;
     steps += 1;
     if (rec.timestamp) { if (!startedAt) startedAt = rec.timestamp; updatedAt = rec.timestamp; }
-    if (rec.cwd && !repoHint) repoHint = sanitizeFleetText(basename(String(rec.cwd)));
+    if (rec.cwd && !rawCwd) {
+      rawCwd = String(rec.cwd);
+      repoHint = sanitizeFleetText(basename(rawCwd));
+      collectHintSegmentsFromPath(rawCwd, workspaceHints);
+    }
     const msg = rec.message && typeof rec.message === 'object' ? rec.message : null;
-    if (msg?.model && !model) model = String(msg.model);
+    if (msg?.model) model = String(msg.model);
     if (msg?.usage) {
-      inTok += Number(msg.usage.input_tokens || 0);
-      cacheTok += Number(msg.usage.cache_read_input_tokens || 0);
-      outTok += Number(msg.usage.output_tokens || 0);
+      const turnIn = Number(msg.usage.input_tokens || 0);
+      const turnCacheRead = Number(msg.usage.cache_read_input_tokens || 0);
+      const turnCacheCreate = Number(msg.usage.cache_creation_input_tokens || 0);
+      const turnOut = Number(msg.usage.output_tokens || 0);
+      inTok += turnIn;
+      cacheTok += turnCacheRead;
+      outTok += turnOut;
+      const turnOcc = turnIn + turnCacheRead + turnCacheCreate + turnOut;
+      if (turnOcc > 0) {
+        lastTurnUsage = {
+          inputTokens: turnIn,
+          cacheReadTokens: turnCacheRead,
+          cacheWriteTokens: turnCacheCreate,
+          outputTokens: turnOut,
+          occupancyTokens: turnOcc,
+        };
+      }
     }
     if (rec.type === 'user' && !prompt) {
       let rawUserText = '';
@@ -748,6 +870,13 @@ export function parseClaudeSessionJsonl(rawLines, sessionId, subagentLinesMap = 
           body: subPrompt.slice(0, 4000),
           note: '来自 Claude Code 会话日志中的 Agent/Task 委派记录。',
         });
+      } else if (blk?.type === 'tool_use' && CLAUDE_WRITE_TOOLS.has(blk.name)) {
+        const rawTarget = blk.input?.file_path ?? blk.input?.path ?? '';
+        const wp = normalizeExtractedPath(rawTarget, rawCwd);
+        if (wp) {
+          mainWritePaths.add(wp);
+          collectHintSegmentsFromPath(wp, workspaceHints);
+        }
       } else if (blk?.type === 'tool_result' && blk.tool_use_id) {
         const resRaw = typeof blk.content === 'string'
           ? blk.content
@@ -776,6 +905,9 @@ export function parseClaudeSessionJsonl(rawLines, sessionId, subagentLinesMap = 
     durationMs: startedAt && updatedAt ? Math.max(0, Date.parse(updatedAt) - Date.parse(startedAt)) : 0,
     steps,
     tokens: { input: inTok, cacheRead: cacheTok, output: outTok, total: inTok + cacheTok + outTok },
+    occupancyTokens: lastTurnUsage?.occupancyTokens ?? 0,
+    latestTurnUsage: lastTurnUsage,
+    writePaths: [...mainWritePaths],
     loadPercent: 0,
     duty,
     prompt,
@@ -784,18 +916,49 @@ export function parseClaudeSessionJsonl(rawLines, sessionId, subagentLinesMap = 
 
   let idx = 1;
   for (const [subName, subRaw] of subagentLinesMap.entries()) {
-    let sSteps = 0, sIn = 0, sOut = 0, sModel = model, sStart = null, sEnd = null, sPrompt = '';
+    let sSteps = 0, sIn = 0, sCache = 0, sOut = 0, sModel = model, sStart = null, sEnd = null, sPrompt = '';
+    let sLastTurnUsage = null;
+    let sCwd = rawCwd;
+    const sWritePaths = new Set();
     for (const raw of subRaw) {
       let rec;
       try { rec = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch { continue; }
       sSteps += 1;
       if (rec.timestamp) { if (!sStart) sStart = rec.timestamp; sEnd = rec.timestamp; }
-      if (rec.message?.model && !sModel) sModel = rec.message.model;
-      if (rec.message?.usage) { sIn += Number(rec.message.usage.input_tokens || 0); sOut += Number(rec.message.usage.output_tokens || 0); }
+      if (rec.cwd && !sCwd) sCwd = String(rec.cwd);
+      if (rec.message?.model) sModel = rec.message.model;
+      if (rec.message?.usage) {
+        const tIn = Number(rec.message.usage.input_tokens || 0);
+        const tCacheRead = Number(rec.message.usage.cache_read_input_tokens || 0);
+        const tCacheCreate = Number(rec.message.usage.cache_creation_input_tokens || 0);
+        const tOut = Number(rec.message.usage.output_tokens || 0);
+        sIn += tIn;
+        sCache += tCacheRead;
+        sOut += tOut;
+        const tOcc = tIn + tCacheRead + tCacheCreate + tOut;
+        if (tOcc > 0) {
+          sLastTurnUsage = {
+            inputTokens: tIn,
+            cacheReadTokens: tCacheRead,
+            cacheWriteTokens: tCacheCreate,
+            outputTokens: tOut,
+            occupancyTokens: tOcc,
+          };
+        }
+      }
       if (rec.type === 'user' && !sPrompt) {
         const mc = rec.message?.content;
         const txt = typeof mc === 'string' ? mc : (Array.isArray(mc) ? mc.filter(b => b?.type === 'text').map(b => b.text).join('\n') : '');
         if (txt.trim()) sPrompt = sanitizeFleetText(txt.trim().slice(0, 1200));
+      }
+      for (const blk of Array.isArray(rec.message?.content) ? rec.message.content : []) {
+        if (blk?.type === 'tool_use' && CLAUDE_WRITE_TOOLS.has(blk.name)) {
+          const wp = normalizeExtractedPath(blk.input?.file_path ?? blk.input?.path ?? '', sCwd);
+          if (wp) {
+            sWritePaths.add(wp);
+            collectHintSegmentsFromPath(wp, workspaceHints);
+          }
+        }
       }
     }
     const delMatch = delegations[idx - 1];
@@ -816,7 +979,10 @@ export function parseClaudeSessionJsonl(rawLines, sessionId, subagentLinesMap = 
       updatedAt: sEnd || updatedAt,
       durationMs: sStart && sEnd ? Math.max(0, Date.parse(sEnd) - Date.parse(sStart)) : 0,
       steps: sSteps,
-      tokens: { input: sIn, cacheRead: 0, output: sOut, total: sIn + sOut },
+      tokens: { input: sIn, cacheRead: sCache, output: sOut, total: sIn + sCache + sOut },
+      occupancyTokens: sLastTurnUsage?.occupancyTokens ?? 0,
+      latestTurnUsage: sLastTurnUsage,
+      writePaths: [...sWritePaths],
       loadPercent: 0,
       duty: label,
       prompt: delMatch?.prompt || sPrompt,
@@ -871,6 +1037,9 @@ export function parseClaudeSessionJsonl(rawLines, sessionId, subagentLinesMap = 
         durationMs: del.time && tr?.time ? Math.max(0, Date.parse(tr.time) - Date.parse(del.time)) : 0,
         steps: tr ? 2 : 1,
         tokens: { input: 0, cacheRead: 0, output: 0, total: 0 },
+        occupancyTokens: 0,
+        latestTurnUsage: null,
+        writePaths: [],
         loadPercent: 0,
         duty: del.label || del.to,
         prompt: del.prompt || '',
@@ -903,6 +1072,8 @@ export function parseClaudeSessionJsonl(rawLines, sessionId, subagentLinesMap = 
     host: 'claude',
     title: duty,
     repoHint,
+    workspaceHints: [...workspaceHints],
+    _rawCwd: rawCwd,
     startedAt,
     updatedAt,
     summary: {
@@ -924,14 +1095,19 @@ export function parseCodexSessionJsonl(rawLines, fileId) {
   let parentId = null;
   let agentNickname = '';
   let agentPath = '';
-  let cwd = '';
+  let rawCwd = '';
   let startedAt = null;
   let updatedAt = null;
   let steps = 0;
   let totalTokens = 0;
+  let occupancyTokens = null;
+  let lastTurnUsage = null;
+  let contextWindowTokens = null;
   let model = 'codex';
   let prompt = '';
   const spawned = [];
+  const workspaceHints = new Set();
+  const rawWritePaths = new Set();
 
   for (const raw of lines) {
     let rec;
@@ -941,32 +1117,88 @@ export function parseCodexSessionJsonl(rawLines, fileId) {
     if (rec.timestamp) { if (!startedAt) startedAt = rec.timestamp; updatedAt = rec.timestamp; }
     if (rec.type === 'session_meta' && rec.payload) {
       if (rec.payload.id) id = String(rec.payload.id);
-      if (rec.payload.cwd) cwd = sanitizeFleetText(rec.payload.cwd);
+      if (rec.payload.cwd) {
+        rawCwd = String(rec.payload.cwd);
+        collectHintSegmentsFromPath(rawCwd, workspaceHints);
+      }
       const sp = rec.payload.source?.subagent?.thread_spawn;
       parentId = rec.payload.parent_thread_id || rec.payload.forked_from_id || sp?.parent_thread_id || null;
       if (sp?.agent_nickname) agentNickname = sanitizeFleetText(sp.agent_nickname);
       if (sp?.agent_path) agentPath = sanitizeFleetText(basename(String(sp.agent_path)));
       if (rec.payload.model) model = sanitizeFleetText(rec.payload.model);
+    } else if (rec.type === 'turn_context' && rec.payload?.model) {
+      model = sanitizeFleetText(rec.payload.model);
     } else if (rec.type === 'event_msg' && rec.payload?.type === 'token_count') {
       const info = rec.payload.info?.total_token_usage;
       if (info && Number.isFinite(info.total_tokens)) totalTokens = Math.max(totalTokens, info.total_tokens);
+      const lastInfo = rec.payload.info?.last_token_usage;
+      if (lastInfo && typeof lastInfo === 'object') {
+        const lIn = Number(lastInfo.input_tokens || 0);
+        const lCache = Number(lastInfo.cached_input_tokens || 0);
+        const lOut = Number(lastInfo.output_tokens || 0);
+        const lOcc = Number.isFinite(lastInfo.total_tokens) && lastInfo.total_tokens > 0
+          ? Number(lastInfo.total_tokens)
+          : (Math.max(lIn, lCache) + lOut);
+        if (lOcc > 0) {
+          occupancyTokens = lOcc;
+          lastTurnUsage = {
+            inputTokens: lIn,
+            cacheReadTokens: lCache,
+            outputTokens: lOut,
+            occupancyTokens: lOcc,
+          };
+        }
+      }
+      const win = Number(rec.payload.info?.model_context_window);
+      if (Number.isFinite(win) && win > 0) contextWindowTokens = Math.round(win);
     } else if (rec.type === 'response_item' && rec.payload) {
       if (rec.payload.role === 'user' && !prompt && Array.isArray(rec.payload.content)) {
         const txt = rec.payload.content.map(c => c?.text || '').join(' ').trim();
         if (txt) prompt = sanitizeFleetText(txt.slice(0, 1200));
       }
-      if (rec.payload.type === 'function_call' && rec.payload.name === 'spawn_agent') {
-        spawned.push({ seq: steps, time: rec.timestamp || updatedAt, rawArgs: sanitizeFleetText(String(rec.payload.arguments || '').slice(0, 2000)) });
+      if (rec.payload.type === 'function_call' || rec.payload.type === 'custom_tool_call') {
+        const cName = String(rec.payload.name || '');
+        const rawArgs = rec.payload.arguments ?? rec.payload.input ?? '';
+        if (cName === 'spawn_agent') {
+          spawned.push({ seq: steps, time: rec.timestamp || updatedAt, rawArgs: sanitizeFleetText(String(rawArgs).slice(0, 2000)) });
+        } else if (cName === 'apply_patch') {
+          let patchBody = typeof rawArgs === 'string' ? tryUnwrapJsonString(rawArgs) : JSON.stringify(rawArgs);
+          if (typeof patchBody === 'string' && patchBody.trim().startsWith('{')) {
+            try {
+              const parsedPatch = JSON.parse(patchBody);
+              patchBody = String(parsedPatch.patch ?? parsedPatch.input ?? patchBody);
+            } catch {}
+          }
+          for (const pm of String(patchBody).matchAll(/\*\*\*\s+(?:Update|Add|Delete)\s+File:\s*([^\r\n]+)/g)) {
+            const wp = normalizeExtractedPath(pm[1], rawCwd);
+            if (wp) {
+              rawWritePaths.add(wp);
+              collectHintSegmentsFromPath(wp, workspaceHints);
+            }
+          }
+        } else if (['write_file', 'edit_file', 'replace_file_content', 'multi_edit', 'create_file', 'delete_file'].includes(cName)) {
+          try {
+            const parsedArgs = typeof rawArgs === 'string' ? JSON.parse(rawArgs) : rawArgs;
+            const target = parsedArgs?.file_path ?? parsedArgs?.path ?? parsedArgs?.Path ?? parsedArgs?.TargetFile ?? '';
+            const wp = normalizeExtractedPath(target, rawCwd);
+            if (wp) {
+              rawWritePaths.add(wp);
+              collectHintSegmentsFromPath(wp, workspaceHints);
+            }
+          } catch {}
+        }
       }
     }
   }
-  const tagFallback = [agentNickname, agentPath].filter(Boolean).join(' · ') || `Codex 会话 ${String(id).slice(0, 8)}`;
+  const tagFallback = [agentNickname, agentPath].filter(Boolean).join(' | ') || `Codex 会话 ${String(id).slice(0, 8)}`;
   return {
     id: String(id),
     parentId: parentId ? String(parentId) : null,
     agentNickname,
     agentPath,
-    workspaceHint: cwd ? basename(cwd) : '',
+    workspaceHint: rawCwd ? sanitizeFleetText(basename(rawCwd)) : '',
+    workspaceHints: [...workspaceHints],
+    _rawCwd: rawCwd,
     startedAt,
     updatedAt,
     durationMs: startedAt && updatedAt ? Math.max(0, Date.parse(updatedAt) - Date.parse(startedAt)) : 0,
@@ -975,7 +1207,145 @@ export function parseCodexSessionJsonl(rawLines, fileId) {
     duty: agentPath || summarizeDutyFromPrompt(prompt, tagFallback),
     prompt,
     totalTokens,
+    occupancyTokens: occupancyTokens ?? 0,
+    latestTurnUsage: lastTurnUsage,
+    contextWindowTokens,
+    writePaths: [...rawWritePaths],
     spawned,
+  };
+}
+
+export function parseKimiSession(stateDoc, wireLines = [], fallbackId = '') {
+  const state = stateDoc && typeof stateDoc === 'object' ? stateDoc : {};
+  const id = String(state.id || fallbackId || 'kimi-session');
+  const rawCwd = String(state.cwd || '');
+  const startedAt = toIsoTimestamp(state.createdAt);
+  let updatedAt = toIsoTimestamp(state.updatedAt) || startedAt;
+  let model = 'kimi-code';
+  let prompt = '';
+  let steps = 0;
+  let inTok = 0;
+  let cacheTok = 0;
+  let outTok = 0;
+  let lastTurnUsage = null;
+  let measuredTokens = 0;
+  const workspaceHints = new Set();
+  const rawWritePaths = new Set();
+  if (rawCwd) collectHintSegmentsFromPath(rawCwd, workspaceHints);
+
+  const lines = Array.isArray(wireLines) ? wireLines : String(wireLines ?? '').split(/\r?\n/).filter(Boolean);
+  for (const raw of lines) {
+    let rec;
+    try { rec = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch { continue; }
+    if (!rec || typeof rec !== 'object') continue;
+    steps += 1;
+    const recIso = toIsoTimestamp(rec.time);
+    if (recIso) updatedAt = recIso;
+    if (rec.type === 'profile.bind' && rec.modelAlias) {
+      model = sanitizeFleetText(String(rec.modelAlias));
+    } else if (rec.type === 'turn.prompt' && !prompt) {
+      let text = '';
+      if (typeof rec.input === 'string') text = rec.input;
+      else if (Array.isArray(rec.input)) {
+        text = rec.input.filter(x => x && typeof x.text === 'string').map(x => x.text).join('\n');
+      }
+      if (text.trim()) prompt = sanitizeFleetText(text.trim().slice(0, 1200));
+    } else if (rec.type === 'usage.record' && rec.usage) {
+      if (rec.model) model = sanitizeFleetText(String(rec.model));
+      const u = rec.usage;
+      const tIn = Number(u.inputOther || 0);
+      const tCacheRead = Number(u.inputCacheRead || 0);
+      const tCacheCreate = Number(u.inputCacheCreation || 0);
+      const tOut = Number(u.output || 0);
+      inTok += tIn;
+      cacheTok += tCacheRead + tCacheCreate;
+      outTok += tOut;
+      const tOcc = tIn + tCacheRead + tCacheCreate + tOut;
+      if (tOcc > 0) {
+        lastTurnUsage = {
+          inputTokens: tIn,
+          cacheReadTokens: tCacheRead,
+          cacheWriteTokens: tCacheCreate,
+          outputTokens: tOut,
+          occupancyTokens: tOcc,
+        };
+      }
+    } else if (rec.type === 'token_counting.measured' && Number.isFinite(rec.tokens)) {
+      measuredTokens = Math.max(measuredTokens, Math.round(rec.tokens));
+    } else if (rec.type === 'file_history.tracked') {
+      const wp = normalizeExtractedPath(rec.path ?? rec.filePath ?? '', rawCwd);
+      if (wp) {
+        rawWritePaths.add(wp);
+        collectHintSegmentsFromPath(wp, workspaceHints);
+      }
+    } else if (rec.type === 'context.append_message') {
+      const tcs = rec.message?.tool_calls || rec.tool_calls || [];
+      for (const tc of Array.isArray(tcs) ? tcs : []) {
+        const fn = tc?.function?.name || tc?.name || '';
+        if (!['Write', 'Edit', 'MultiEdit', 'write_file', 'edit_file'].includes(fn)) continue;
+        let args = tc?.function?.arguments || tc?.args || tc?.input || {};
+        if (typeof args === 'string') {
+          try { args = JSON.parse(args); } catch { args = {}; }
+        }
+        const wp = normalizeExtractedPath(args?.path ?? args?.file_path ?? args?.Path ?? '', rawCwd);
+        if (wp) {
+          rawWritePaths.add(wp);
+          collectHintSegmentsFromPath(wp, workspaceHints);
+        }
+      }
+    }
+  }
+
+  const totalTokens = inTok + cacheTok + outTok;
+  const occupancyTokens = lastTurnUsage?.occupancyTokens ?? measuredTokens ?? 0;
+  const duty = summarizeDutyFromPrompt(prompt, `Kimi 会话 ${id.slice(0, 12)}`);
+  const startMs = startedAt ? Date.parse(startedAt) : NaN;
+  const endMs = updatedAt ? Date.parse(updatedAt) : NaN;
+  const durationMs = Number.isFinite(startMs) && Number.isFinite(endMs) ? Math.max(0, endMs - startMs) : 0;
+
+  return {
+    id: `km:${id}`,
+    host: 'kimi-code',
+    title: duty,
+    repoHint: rawCwd ? sanitizeFleetText(basename(rawCwd)) : '',
+    workspaceHints: [...workspaceHints],
+    _rawCwd: rawCwd,
+    startedAt,
+    updatedAt,
+    summary: {
+      totalAgents: 1,
+      runningAgents: 0,
+      totalDelegations: 0,
+      totalMessages: 0,
+      totalTokens,
+    },
+    agents: [
+      {
+        id,
+        parentId: null,
+        depth: 0,
+        name: duty,
+        role: 'coordinator',
+        roleShort: '主控',
+        hueIndex: 0,
+        model,
+        status: 'completed',
+        startedAt,
+        updatedAt,
+        durationMs,
+        steps: Math.max(steps, prompt ? 1 : 0),
+        tokens: { input: inTok, cacheRead: cacheTok, output: outTok, total: totalTokens },
+        occupancyTokens,
+        latestTurnUsage: lastTurnUsage,
+        writePaths: [...rawWritePaths],
+        loadPercent: totalTokens > 0 ? 100 : 0,
+        duty,
+        prompt,
+        executionMode: 'Kimi Code 主会话',
+      },
+    ],
+    delegations: [],
+    events: [],
   };
 }
 
@@ -983,27 +1353,92 @@ export async function collectSessionFleet({
   root = '.',
   catalog = null,
   sandboxActive = false,
-  maxAntigravityDirs = 18,
+  maxAntigravityDirs = 60,
+  hostHomeDir = null,
   env = process.env,
 } = {}) {
-  const home = env?.HOME || homedir();
-  const brainDir = env?.STUDIO_ANTIGRAVITY_BRAIN_DIR || join(home, '.gemini', 'antigravity', 'brain');
-  const claudeDir = env?.STUDIO_CLAUDE_PROJECTS_DIR || join(home, '.claude', 'projects');
-  const codexDir = env?.STUDIO_CODEX_SESSIONS_DIR || join(home, '.codex', 'sessions');
-  const localFleetDir = join(root, '.skill-family-studio', 'fleet');
-  const cacheKey = `${root}|${sandboxActive ? '1' : '0'}|${brainDir}|${claudeDir}|${codexDir}`;
+  const hostHome = hostHomeDir || env?.STUDIO_HOST_HOME_DIR || env?.HOME || homedir();
+  const rootReal = await realpath(root).catch(() => resolve(String(root || '.')));
+  const rootName = basename(rootReal);
+  const brainDir = env?.STUDIO_ANTIGRAVITY_BRAIN_DIR || join(hostHome, '.gemini', 'antigravity', 'brain');
+  const claudeDir = env?.STUDIO_CLAUDE_PROJECTS_DIR || join(hostHome, '.claude', 'projects');
+  const codexDir = env?.STUDIO_CODEX_SESSIONS_DIR || join(hostHome, '.codex', 'sessions');
+  const hasExplicitCustomDirsWithoutHome = !hostHomeDir
+    && !env?.STUDIO_HOST_HOME_DIR
+    && !env?.HOME
+    && Boolean(env?.STUDIO_ANTIGRAVITY_BRAIN_DIR || env?.STUDIO_CLAUDE_PROJECTS_DIR || env?.STUDIO_CODEX_SESSIONS_DIR);
+  const kimiDirs = env?.STUDIO_KIMI_SESSIONS_DIR
+    ? [env.STUDIO_KIMI_SESSIONS_DIR]
+    : (hasExplicitCustomDirsWithoutHome ? [] : [join(hostHome, '.kimi-code', 'sessions'), join(hostHome, '.kimi', 'sessions')]);
+
+  const localFleetDir = join(rootReal, '.skill-family-studio', 'fleet');
+  const cacheKey = `${rootReal}|${hostHome}|${sandboxActive ? '1' : '0'}|${maxAntigravityDirs}|${brainDir}|${claudeDir}|${codexDir}|${kimiDirs.join(',')}`;
   if (!sandboxActive && fleetCache.key === cacheKey && Date.now() - fleetCache.at < 5000 && fleetCache.result) {
     return fleetCache.result;
   }
 
+  const knownRepos = [
+    { name: rootName, realPath: rootReal, isCurrentRoot: true },
+    ...(catalog?.repos || [])
+      .filter(r => r && (r.realPath || r.path))
+      .map(r => ({
+        name: r.name || basename(String(r.realPath || r.path)),
+        realPath: resolve(String(r.realPath || r.path)),
+        isCurrentRoot: resolve(String(r.realPath || r.path)) === rootReal,
+      })),
+  ].sort((a, b) => b.realPath.length - a.realPath.length);
+  const repoNames = new Set([basename(root), rootName, ...(catalog?.repos || []).map(r => r.name)].filter(Boolean));
+
+  const evaluateRepoMatch = (fam, rawCwd = '') => {
+    const cleanCwd = String(rawCwd || '').replace(/\\+/g, '/');
+    const allWritePaths = (fam.agents || []).flatMap(a => a.writePaths || []);
+    let matchedCurrentRoot = false;
+    let matchedName = '';
+
+    if (cleanCwd && (cleanCwd === rootReal || cleanCwd.startsWith(`${rootReal}/`))) {
+      matchedCurrentRoot = true;
+      matchedName = rootName;
+    } else if (allWritePaths.some(wp => wp === rootReal || wp.startsWith(`${rootReal}/`))) {
+      matchedCurrentRoot = true;
+      matchedName = rootName;
+    } else if (cleanCwd || allWritePaths.length > 0) {
+      const hitRepo = knownRepos.find(kr => (
+        (cleanCwd && (cleanCwd === kr.realPath || cleanCwd.startsWith(`${kr.realPath}/`)))
+        || allWritePaths.some(wp => wp.startsWith(`${kr.realPath}/`))
+      ));
+      if (hitRepo) {
+        matchedCurrentRoot = hitRepo.isCurrentRoot;
+        matchedName = hitRepo.name;
+      }
+    }
+
+    if (!matchedName) {
+      const hintCandidates = new Set([
+        fam.repoHint,
+        ...(fam.workspaceHints || []),
+        cleanCwd ? basename(cleanCwd) : '',
+      ].filter(Boolean));
+      matchedName = [...repoNames].find(rn => hintCandidates.has(rn) || [...hintCandidates].some(h => h.includes(rn))) || '';
+      if (matchedName && (matchedName === rootName || matchedName === basename(root))) {
+        matchedCurrentRoot = true;
+      }
+    }
+
+    if (matchedName && (!fam.repoHint || !repoNames.has(fam.repoHint))) {
+      fam.repoHint = matchedName;
+    }
+    fam.repoMatched = Boolean(matchedName);
+    fam._matchedCurrentRoot = matchedCurrentRoot;
+  };
+
   const families = [];
-  const sourcesScanned = { antigravity: 0, claude: 0, codex: 0, local: 0 };
+  const sourcesScanned = { antigravity: 0, claude: 0, codex: 0, kimi: 0, local: 0 };
 
   if (sandboxActive) {
     families.push(buildSandboxFleetSample());
   }
 
-  // 1. 扫描 Antigravity 多智能体会话日志（只读、按更新时间降序且限制扫描规模）
+  // 1. 扫描 Antigravity 多智能体会话日志（只读、按更新时间降序，且补读跨窗父子会话链）
   try {
     const dirEnts = await readdir(brainDir, { withFileTypes: true });
     const withStats = [];
@@ -1021,29 +1456,69 @@ export async function collectSessionFleet({
       const lines = await readJsonlLinesBounded(item.logPath, 2_200_000, 1800);
       return parseAntigravityTranscript(lines, item.id);
     }));
-    sourcesScanned.antigravity = parsedList.length;
 
     const byId = new Map(parsedList.map(p => [p.id, p]));
+    const missingRelatedIds = [];
+    const seenMissing = new Set();
+    const queueMissing = rawId => {
+      const cleanId = String(rawId || '').trim();
+      if (!cleanId || byId.has(cleanId) || seenMissing.has(cleanId)) return;
+      if (!UUID_ID_RE.test(cleanId)) return;
+      seenMissing.add(cleanId);
+      missingRelatedIds.push(cleanId);
+    };
+    for (const p of parsedList) {
+      if (p.callerId) queueMissing(p.callerId);
+      for (const ch of p.spawnedChildren || []) queueMissing(ch.childId);
+    }
+
+    let extraReadCount = 0;
+    for (const relId of missingRelatedIds) {
+      if (extraReadCount >= 24) break;
+      const relLogPath = join(brainDir, relId, '.system_generated', 'logs', 'transcript.jsonl');
+      try {
+        const st = await lstat(relLogPath);
+        if (!st.isFile() || st.isSymbolicLink()) continue;
+        const lines = await readJsonlLinesBounded(relLogPath, 2_200_000, 1800);
+        const parsedRel = parseAntigravityTranscript(lines, relId);
+        byId.set(relId, parsedRel);
+        parsedList.push(parsedRel);
+        extraReadCount += 1;
+      } catch {}
+    }
+    sourcesScanned.antigravity = parsedList.length;
+
     const childIds = new Set();
     for (const p of parsedList) {
       for (const ch of p.spawnedChildren) childIds.add(ch.childId);
     }
-    const repoNames = new Set([basename(root), ...(catalog?.repos || []).map(r => r.name)].filter(Boolean));
+    for (const p of parsedList) {
+      if (p.callerId && byId.has(p.callerId) && p.callerId !== p.id) {
+        const parent = byId.get(p.callerId);
+        if (!parent.spawnedChildren.some(ch => ch.childId === p.id)) {
+          parent.spawnedChildren.push({
+            childId: p.id,
+            seq: 1,
+            time: p.startedAt || parent.updatedAt,
+            model: p.model || '',
+            duty: p.duty || `派生子会话 ${p.id.slice(0, 6)}`,
+            prompt: p.prompt || '',
+          });
+        }
+        childIds.add(p.id);
+      }
+    }
     for (const p of parsedList) {
       if (childIds.has(p.id)) continue;
       if (p.spawnedChildren.length === 0 && p.steps < 3) continue;
       const fam = buildFamilyFromParsedSessions(p, byId);
-      const hintCandidates = new Set([p.workspaceHint, ...(p.workspaceHints || []), fam.repoHint].filter(Boolean));
-      const matchedName = [...repoNames].find(rn => hintCandidates.has(rn) || [...hintCandidates].some(h => h.includes(rn)));
-      if (matchedName && (!fam.repoHint || !repoNames.has(fam.repoHint))) fam.repoHint = matchedName;
-      fam.repoMatched = Boolean(matchedName);
+      evaluateRepoMatch(fam);
       families.push(fam);
     }
   } catch {}
 
-  // 2. 扫描 Claude Code 项目会话与 subagents 目录（有界只读）
+  // 2. 扫描 Claude Code 项目会话与 subagents 目录（有界只读，支持单会话 >= 3 步）
   try {
-    const repoNames = new Set([basename(root), ...(catalog?.repos || []).map(r => r.name)].filter(Boolean));
     const projDirs = await readdir(claudeDir, { withFileTypes: true });
     const candFiles = [];
     for (const pd of projDirs.slice(0, 60)) {
@@ -1077,20 +1552,23 @@ export async function collectSessionFleet({
       } catch {}
       sourcesScanned.claude += 1;
       const fam = parseClaudeSessionJsonl(lines, cf.id, subMap);
-      const matchedName = [...repoNames].find(rn => fam.repoHint === rn || cf.proj.endsWith(rn.replace(/[/.]/g, '-')) || cf.proj.includes(rn));
-      if (matchedName) {
-        if (!fam.repoHint) fam.repoHint = matchedName;
-        fam.repoMatched = true;
-      } else {
-        fam.repoMatched = false;
+      evaluateRepoMatch(fam, fam._rawCwd);
+      if (!fam.repoMatched) {
+        const projHit = [...repoNames].find(rn => cf.proj.endsWith(rn.replace(/[/.]/g, '-')) || cf.proj.includes(rn));
+        if (projHit) {
+          if (!fam.repoHint) fam.repoHint = projHit;
+          fam.repoMatched = true;
+          fam._matchedCurrentRoot = projHit === rootName || projHit === basename(root);
+        }
       }
-      if (fam.agents.length > 1 || fam.delegations.length > 0) families.push(fam);
+      if (fam.agents.length > 1 || fam.delegations.length > 0 || (fam.agents[0]?.steps || 0) >= 3) {
+        families.push(fam);
+      }
     }
   } catch {}
 
-  // 3. 扫描 Codex 最近会话日志并关联 parent_thread_id / spawned（有界只读）
+  // 3. 扫描 Codex 最近会话日志并关联 parent_thread_id / spawned（有界只读，支持单线程 >= 3 步）
   try {
-    const repoNames = new Set([basename(root), ...(catalog?.repos || []).map(r => r.name)].filter(Boolean));
     const codexFiles = [];
     const walkCodex = async (dir, depth = 0) => {
       if (depth > 3 || codexFiles.length >= 48) return;
@@ -1122,20 +1600,58 @@ export async function collectSessionFleet({
     }
     const buildCodexFamily = (rootInfo, kids) => {
       const agents = [{
-        id: rootInfo.id, parentId: null, depth: 0, name: rootInfo.duty, role: 'coordinator', roleShort: '主控',
-        hueIndex: 0, model: rootInfo.model || 'codex', status: 'completed', startedAt: rootInfo.startedAt, updatedAt: rootInfo.updatedAt,
-        durationMs: rootInfo.durationMs || 0, steps: rootInfo.steps || 0, tokens: { input: 0, cacheRead: 0, output: 0, total: rootInfo.totalTokens || 0 },
-        loadPercent: 0, duty: rootInfo.duty, prompt: rootInfo.prompt || '', executionMode: 'Codex 主线程',
+        id: rootInfo.id,
+        parentId: null,
+        depth: 0,
+        name: rootInfo.duty,
+        role: 'coordinator',
+        roleShort: '主控',
+        hueIndex: 0,
+        model: rootInfo.model || 'codex',
+        status: 'completed',
+        startedAt: rootInfo.startedAt,
+        updatedAt: rootInfo.updatedAt,
+        durationMs: rootInfo.durationMs || 0,
+        steps: rootInfo.steps || 0,
+        tokens: { input: 0, cacheRead: 0, output: 0, total: rootInfo.totalTokens || 0 },
+        occupancyTokens: rootInfo.occupancyTokens ?? 0,
+        latestTurnUsage: rootInfo.latestTurnUsage || null,
+        contextWindowTokens: rootInfo.contextWindowTokens ?? null,
+        writePaths: Array.isArray(rootInfo.writePaths) ? [...rootInfo.writePaths] : [],
+        loadPercent: 0,
+        duty: rootInfo.duty,
+        prompt: rootInfo.prompt || '',
+        executionMode: 'Codex 主线程',
       }];
       const delegations = [];
       const events = [];
+      const mergedHints = new Set(rootInfo.workspaceHints || []);
       kids.forEach((k, i) => {
-        const kName = k.agentNickname ? `${k.agentNickname} · ${k.duty}` : k.duty;
+        for (const h of k.workspaceHints || []) mergedHints.add(h);
+        const kName = k.agentNickname ? `${k.agentNickname} | ${k.duty}` : k.duty;
         agents.push({
-          id: k.id, parentId: rootInfo.id, depth: 1, name: kName, role: 'subagent', roleShort: inferRoleBadge(kName, false, /review|audit|审阅|复核/i.test(kName)),
-          hueIndex: (i + 1) % 8, model: k.model, status: 'completed', startedAt: k.startedAt, updatedAt: k.updatedAt,
-          durationMs: k.durationMs, steps: k.steps, tokens: { input: 0, cacheRead: 0, output: 0, total: k.totalTokens },
-          loadPercent: 0, duty: kName, prompt: k.prompt, executionMode: 'Codex 派生线程',
+          id: k.id,
+          parentId: rootInfo.id,
+          depth: 1,
+          name: kName,
+          role: 'subagent',
+          roleShort: inferRoleBadge(kName, false, /review|audit|审阅|复核/i.test(kName)),
+          hueIndex: (i + 1) % 8,
+          model: k.model,
+          status: 'completed',
+          startedAt: k.startedAt,
+          updatedAt: k.updatedAt,
+          durationMs: k.durationMs,
+          steps: k.steps,
+          tokens: { input: 0, cacheRead: 0, output: 0, total: k.totalTokens },
+          occupancyTokens: k.occupancyTokens ?? 0,
+          latestTurnUsage: k.latestTurnUsage || null,
+          contextWindowTokens: k.contextWindowTokens ?? null,
+          writePaths: Array.isArray(k.writePaths) ? [...k.writePaths] : [],
+          loadPercent: 0,
+          duty: kName,
+          prompt: k.prompt,
+          executionMode: 'Codex 派生线程',
         });
         delegations.push({ id: `cx-del-${k.id}`, seq: i + 1, time: k.startedAt, from: rootInfo.id, to: k.id, label: kName, mode: 'subagent', status: 'completed', prompt: k.prompt });
         events.push({ id: `cx-ev-${k.id}`, seq: i + 1, time: k.startedAt, kind: 'delegation', kindLabel: '子会话委派', from: rootInfo.id, to: k.id, duty: kName, executionMode: 'Codex 派生线程', summary: kName, body: k.prompt, note: '来自 Codex 会话 thread_spawn / parent_thread_id 树归并。' });
@@ -1149,10 +1665,28 @@ export async function collectSessionFleet({
             if (parsedArgs.message || parsedArgs.prompt) spLabel = summarizeDutyFromPrompt(parsedArgs.message || parsedArgs.prompt, spLabel);
           } catch {}
           agents.push({
-            id: spId, parentId: rootInfo.id, depth: 1, name: spLabel, role: 'subagent', roleShort: inferRoleBadge(spLabel, false, false),
-            hueIndex: (i + 1) % 8, model: rootInfo.model || 'codex', status: 'completed', startedAt: sp.time || rootInfo.startedAt, updatedAt: sp.time || rootInfo.updatedAt,
-            durationMs: 0, steps: 1, tokens: { input: 0, cacheRead: 0, output: 0, total: 0 },
-            loadPercent: 0, duty: spLabel, prompt: sp.rawArgs, executionMode: 'Codex 派生线程',
+            id: spId,
+            parentId: rootInfo.id,
+            depth: 1,
+            name: spLabel,
+            role: 'subagent',
+            roleShort: inferRoleBadge(spLabel, false, false),
+            hueIndex: (i + 1) % 8,
+            model: rootInfo.model || 'codex',
+            status: 'completed',
+            startedAt: sp.time || rootInfo.startedAt,
+            updatedAt: sp.time || rootInfo.updatedAt,
+            durationMs: 0,
+            steps: 1,
+            tokens: { input: 0, cacheRead: 0, output: 0, total: 0 },
+            occupancyTokens: 0,
+            latestTurnUsage: null,
+            contextWindowTokens: null,
+            writePaths: [],
+            loadPercent: 0,
+            duty: spLabel,
+            prompt: sp.rawArgs,
+            executionMode: 'Codex 派生线程',
           });
           delegations.push({ id: `cx-del-sp-${i + 1}`, seq: sp.seq, time: sp.time, from: rootInfo.id, to: spId, label: spLabel, mode: 'subagent', status: 'completed', prompt: sp.rawArgs });
           events.push({ id: `cx-ev-sp-${i + 1}`, seq: sp.seq, time: sp.time, kind: 'delegation', kindLabel: '子会话委派', from: rootInfo.id, to: spId, duty: spLabel, executionMode: 'Codex 派生线程', summary: spLabel, body: sp.rawArgs, note: '来自 Codex 会话 spawn_agent 工具调用。' });
@@ -1161,18 +1695,27 @@ export async function collectSessionFleet({
       const sumTok = agents.reduce((s, a) => s + a.tokens.total, 0);
       for (const a of agents) a.loadPercent = sumTok > 0 ? Number(((a.tokens.total / sumTok) * 100).toFixed(1)) : 0;
       const hint = rootInfo.workspaceHint || kids[0]?.workspaceHint || '';
-      families.push({
-        id: `cx:${rootInfo.id}`, host: 'codex', title: rootInfo.duty, repoHint: hint,
-        repoMatched: Boolean(hint && repoNames.has(hint)),
-        startedAt: rootInfo.startedAt, updatedAt: rootInfo.updatedAt,
+      const rawCwd = rootInfo._rawCwd || kids.find(k => k._rawCwd)?._rawCwd || '';
+      const fam = {
+        id: `cx:${rootInfo.id}`,
+        host: 'codex',
+        title: rootInfo.duty,
+        repoHint: hint,
+        workspaceHints: [...mergedHints],
+        startedAt: rootInfo.startedAt,
+        updatedAt: rootInfo.updatedAt,
         summary: { totalAgents: agents.length, runningAgents: 0, totalDelegations: delegations.length, totalMessages: events.length, totalTokens: sumTok },
-        agents, delegations, events,
-      });
+        agents,
+        delegations,
+        events,
+      };
+      evaluateRepoMatch(fam, rawCwd);
+      families.push(fam);
     };
     const builtCodexRoots = new Set();
     for (const rootC of parsedCodex) {
       const kids = codexChildren.get(rootC.id) || [];
-      if (rootC.parentId || (kids.length === 0 && rootC.spawned.length === 0)) continue;
+      if (rootC.parentId || (kids.length === 0 && rootC.spawned.length === 0 && (rootC.steps || 0) < 3)) continue;
       builtCodexRoots.add(rootC.id);
       buildCodexFamily(rootC, kids);
     }
@@ -1182,19 +1725,67 @@ export async function collectSessionFleet({
       const latestKid = sortedKids[sortedKids.length - 1];
       buildCodexFamily({
         id: parentId,
-        duty: `Codex 编队主线程 · ${kids[0].workspaceHint || parentId.slice(0, 8)}`,
+        duty: `Codex 编队主线程 | ${kids[0].workspaceHint || parentId.slice(0, 8)}`,
         workspaceHint: kids.find(k => k.workspaceHint)?.workspaceHint || '',
+        workspaceHints: [],
+        _rawCwd: kids.find(k => k._rawCwd)?._rawCwd || '',
         model: sortedKids[0].model || 'codex',
         startedAt: sortedKids[0].startedAt,
         updatedAt: latestKid.updatedAt || latestKid.startedAt,
         steps: sortedKids.length,
         totalTokens: 0,
+        occupancyTokens: 0,
+        latestTurnUsage: null,
+        contextWindowTokens: null,
+        writePaths: [],
         spawned: [],
       }, sortedKids);
     }
   } catch {}
 
-  // 2. 读取本地 .skill-family-studio/fleet/*.json（支持外部或测试注入编队快照）
+  // 4. 轻量有界只读扫描 Kimi Code 会话（最多 12 个）
+  try {
+    const kimiCandidates = [];
+    for (const kRoot of kimiDirs) {
+      let wdEnts = [];
+      try { wdEnts = await readdir(kRoot, { withFileTypes: true }); } catch { continue; }
+      for (const wd of wdEnts) {
+        if (!wd.isDirectory() || wd.name.startsWith('.')) continue;
+        const wdAbs = join(kRoot, wd.name);
+        try {
+          const wdSt = await lstat(wdAbs);
+          if (!wdSt.isDirectory() || wdSt.isSymbolicLink()) continue;
+        } catch { continue; }
+        let sessEnts = [];
+        try { sessEnts = await readdir(wdAbs, { withFileTypes: true }); } catch { continue; }
+        for (const se of sessEnts) {
+          if (!se.isDirectory() || se.name.startsWith('.')) continue;
+          const sessAbs = join(wdAbs, se.name);
+          const statePath = join(sessAbs, 'state.json');
+          const wirePath = join(sessAbs, 'agents', 'main', 'wire.jsonl');
+          try {
+            const st = await lstat(statePath);
+            if (!st.isFile() || st.isSymbolicLink() || st.size > 512 * 1024) continue;
+            kimiCandidates.push({ id: se.name, statePath, wirePath, mtimeMs: st.mtimeMs });
+          } catch {}
+        }
+      }
+    }
+    kimiCandidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    for (const kc of kimiCandidates.slice(0, 12)) {
+      try {
+        const stateDoc = JSON.parse(await readFile(kc.statePath, 'utf8'));
+        const wireLines = await readJsonlLinesBounded(kc.wirePath, 600_000, 500);
+        sourcesScanned.kimi += 1;
+        const fam = parseKimiSession(stateDoc, wireLines, kc.id);
+        if ((fam.agents[0]?.steps || 0) < 3 && !fam.agents[0]?.prompt) continue;
+        evaluateRepoMatch(fam, fam._rawCwd);
+        families.push(fam);
+      } catch {}
+    }
+  } catch {}
+
+  // 5. 读取本地 .skill-family-studio/fleet/*.json（支持外部或测试注入编队快照）
   try {
     const localEnts = await readdir(localFleetDir, { withFileTypes: true });
     for (const ent of localEnts) {
@@ -1217,11 +1808,11 @@ export async function collectSessionFleet({
       const doc = JSON.parse(rawText);
       if (doc && Array.isArray(doc.agents)) {
         sourcesScanned.local += 1;
-        families.push({
+        const localFam = {
           id: sanitizeFleetText(doc.id || basename(ent.name, '.json')),
           host: sanitizeFleetText(doc.host || 'local'),
           title: sanitizeFleetText(doc.title || basename(ent.name, '.json')),
-          repoHint: sanitizeFleetText(doc.repoHint || basename(root)),
+          repoHint: sanitizeFleetText(doc.repoHint || rootName),
           startedAt: doc.startedAt || null,
           updatedAt: doc.updatedAt || null,
           summary: doc.summary || {
@@ -1234,12 +1825,14 @@ export async function collectSessionFleet({
           agents: doc.agents.map(a => ({ ...a, name: sanitizeFleetText(a.name), duty: sanitizeFleetText(a.duty), prompt: sanitizeFleetText(a.prompt) })),
           delegations: (doc.delegations || []).map(d => ({ ...d, label: sanitizeFleetText(d.label), prompt: sanitizeFleetText(d.prompt) })),
           events: (doc.events || []).map(e => ({ ...e, summary: sanitizeFleetText(e.summary), body: sanitizeFleetText(e.body) })),
-        });
+        };
+        evaluateRepoMatch(localFam);
+        families.push(localFam);
       }
     }
   } catch {}
 
-  // 多智能体协作编队优先，跨宿主保底配额防止单宿主单会话挤出其他宿主（Codex / Claude）编队
+  // 多智能体协作编队优先，跨宿主保底配额防止单宿主挤出其他宿主（Claude / Codex / Kimi）编队
   const isMultiAgent = f => (f.agents?.length || 0) > 1 || (f.delegations?.length || 0) > 0;
   const compareFamily = (a, b) => {
     if (a.host === 'sandbox' && b.host !== 'sandbox') return -1;
@@ -1247,11 +1840,12 @@ export async function collectSessionFleet({
     const am = isMultiAgent(a), bm = isMultiAgent(b);
     if (am !== bm) return am ? -1 : 1;
     if (Boolean(a.repoMatched) !== Boolean(b.repoMatched)) return a.repoMatched ? -1 : 1;
+    if (Boolean(a._matchedCurrentRoot) !== Boolean(b._matchedCurrentRoot)) return a._matchedCurrentRoot ? -1 : 1;
     return Date.parse(b.updatedAt || 0) - Date.parse(a.updatedAt || 0);
   };
   families.sort(compareFamily);
 
-  const MAX_RETURNED = 16;
+  const MAX_RETURNED = 32;
   const PER_HOST_RESERVE = 4;
   const selected = [];
   const pickedIds = new Set();
@@ -1265,7 +1859,7 @@ export async function collectSessionFleet({
     if (fam.host === 'sandbox') pushFam(fam);
   }
   const hostCounts = new Map();
-  for (const hostName of ['claude', 'codex', 'antigravity', 'local']) {
+  for (const hostName of ['claude', 'codex', 'kimi-code', 'antigravity', 'local']) {
     for (const fam of families) {
       if (fam.host !== hostName) continue;
       const cur = hostCounts.get(hostName) || 0;
@@ -1280,7 +1874,22 @@ export async function collectSessionFleet({
   }
   selected.sort(compareFamily);
 
-  const HOST_ZH = { sandbox: '沙箱演练', antigravity: 'Antigravity', claude: 'Claude Code', codex: 'Codex', local: '本地快照' };
+  const relativizeOrSanitizeWritePath = rawPath => {
+    const norm = String(rawPath ?? '').replace(/\\+/g, '/').trim();
+    if (!norm) return '';
+    if (norm === rootReal) return '';
+    if (norm.startsWith(`${rootReal}/`)) {
+      return norm.slice(rootReal.length + 1);
+    }
+    for (const kr of knownRepos) {
+      if (norm.startsWith(`${kr.realPath}/`)) {
+        return `${kr.name}/${norm.slice(kr.realPath.length + 1)}`;
+      }
+    }
+    return isAbsolute(norm) ? sanitizeFleetText(norm) : norm;
+  };
+
+  const HOST_ZH = { sandbox: '沙箱演练', antigravity: 'Antigravity', claude: 'Claude Code', codex: 'Codex', 'kimi-code': 'Kimi Code', local: '本地快照' };
   const stripSystemTags = raw => String(raw ?? '')
     .replace(/<\/?(?:CONTEXT_SUMMARY|subagent_reminder|user_rules|messaging|artifacts|guidelines|instructions|system|task)[^>]*>/gi, ' ')
     .replace(/^(?:RESUMING MY OWN TASK IN PROGRESS\.?|The user requests above[^.]*\.)/i, ' ')
@@ -1305,7 +1914,7 @@ export async function collectSessionFleet({
     }
     const singleClean = cleanInlinePlain(stripSystemTags(raw));
     if (baseTitle && singleClean.startsWith(baseTitle)) {
-      const tail = singleClean.slice(baseTitle.length).replace(/^[：:，,。；;·\-\s]+/, '').trim();
+      const tail = singleClean.slice(baseTitle.length).replace(/^[：:，,。；;\u00b7\-\s]+/, '').trim();
       if (tail.length >= 14) {
         return tail.length > 96 ? `${tail.slice(0, 92).replace(/[，、；：,\s*]+$/, '')}…` : tail;
       }
@@ -1314,18 +1923,23 @@ export async function collectSessionFleet({
     return enrichSummaryText(raw, fallback);
   };
   for (const fam of selected) {
+    delete fam._rawCwd;
+    delete fam._matchedCurrentRoot;
     const coord = (fam.agents || []).find(a => !a.parentId) || fam.agents?.[0];
     const cleanTitle = cleanFleetTitleText(fam.title) || enrichSummaryText(fam.title, `${HOST_ZH[fam.host] || fam.host} 会话编队`);
     fam.title = cleanTitle.length > 56 ? `${cleanTitle.slice(0, 52).replace(/\*{1,2}$/, '').trim()}…` : cleanTitle;
     const totalTok = fam.summary?.totalTokens || 0;
     const delCnt = fam.summary?.totalDelegations ?? (fam.delegations?.length || 0);
-    const fallbackBrief = `${HOST_ZH[fam.host] || fam.host} 协作编队 · 共 ${fam.agents?.length || 0} 个会话、${delCnt} 次任务委派${totalTok > 0 ? `，累计 ${totalTok.toLocaleString()} Tokens` : ''}。`;
+    const fallbackBrief = `${HOST_ZH[fam.host] || fam.host} 协作编队 | 共 ${fam.agents?.length || 0} 个会话、${delCnt} 次任务委派${totalTok > 0 ? `，累计 ${totalTok.toLocaleString()} Tokens` : ''}。`;
     fam.briefSummary = extractDistinctFollowup(coord?.prompt || '', fam.title, fallbackBrief);
     for (const a of fam.agents || []) {
       a.name = cleanFleetTitleText(a.name) || a.id;
       a.duty = cleanFleetTitleText(a.duty) || a.name;
-      const aFallback = `${a.executionMode || '会话节点'} · ${a.steps || 0} 步`;
+      const aFallback = `${a.executionMode || '会话节点'} | ${a.steps || 0} 步`;
       a.briefSummary = extractDistinctFollowup(a.prompt || '', a.name, aFallback);
+      if (Array.isArray(a.writePaths)) {
+        a.writePaths = [...new Set(a.writePaths.map(relativizeOrSanitizeWritePath).filter(Boolean))];
+      }
     }
     for (const d of fam.delegations || []) {
       d.label = cleanFleetTitleText(d.label) || '子任务委派';
@@ -1339,6 +1953,8 @@ export async function collectSessionFleet({
   const result = {
     schemaVersion: 1,
     ok: true,
+    dataSourceRole: FLEET_DATA_SOURCE_ROLE,
+    readOnlyExternalFleet: true,
     generatedAt: new Date().toISOString(),
     sourcesScanned,
     totalDiscoveredFamilies: families.length,

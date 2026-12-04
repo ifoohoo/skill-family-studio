@@ -1,10 +1,14 @@
+// @requirement REQ-STUDIO-019
 // @feature STU006
 // @feature STU004
+// @feature STU022
+// @scenario S-027
 
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, readdir, realpath } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
+import { probeAvailableHosts } from 'skill-family-execution-driver';
 import { readFileContained, writeFileAtomic } from 'skill-family-harness-node';
 import { loadStudioWorkspaceConfig, readQuickRepoMeta, resolveGroupLabel } from './ecosystem.mjs';
 import { sanitizePublicText } from './markdown-render.mjs';
@@ -122,7 +126,7 @@ export async function inspectSetup({ root = '.', env = process.env } = {}) {
       roleLabel = '高阶规划仓';
     } else if (hasUpstreamFile) {
       role = 'subproject';
-      roleLabel = '详设子仓';
+      roleLabel = '子技能项目';
     } else {
       role = 'standalone';
       roleLabel = '单技能族仓';
@@ -331,5 +335,103 @@ export async function initWorkspaceConfig({
     ok: true,
     configPath: '.studio-workspace.json',
     config: cfg,
+  };
+}
+
+/**
+ * 全场景进门前置环境就绪度探测：
+ * 统一汇总本地受支持智能体 CLI 可用态与当前项目/目录配置状态。
+ */
+export async function inspectPreEntryReadiness({
+  root = '.',
+  env = process.env,
+  customPaths = {},
+  probeHostsFn = null,
+} = {}) {
+  const [setup, cliProbes] = await Promise.all([
+    inspectSetup({ root, env }),
+    (typeof probeHostsFn === 'function'
+      ? probeHostsFn({ customPaths })
+      : probeAvailableHosts({ customPaths })).catch(() => []),
+  ]);
+
+  const hostList = Array.isArray(cliProbes) ? cliProbes : [];
+  const availableCliHosts = hostList.filter(h => h && h.available);
+  const hasAvailableCli = availableCliHosts.length > 0;
+
+  const healthy = hasAvailableCli;
+  const engineReady = hasAvailableCli;
+  const degraded = false;
+
+  let readinessKind = 'ready';
+  if (!hasAvailableCli && setup.role === 'uninitialized') {
+    readinessKind = 'no_engine_and_unconfigured';
+  } else if (!hasAvailableCli) {
+    readinessKind = 'no_engine';
+  } else if (setup.role === 'uninitialized') {
+    readinessKind = 'unconfigured_project';
+  }
+
+  const installGuidance = hasAvailableCli
+    ? null
+    : {
+        summary: '当前本机未检测到可驱动的智能体 CLI，请安装 Claude Code、Codex、Kimi Code 或 DeepSeek Harness (DSH) 后重新检测。',
+        supportedHosts: [
+          {
+            hostId: 'claude-code',
+            label: 'Claude Code',
+            cliBinary: 'claude',
+            installHint: '安装 Claude Code CLI（claude）并完成本地登录',
+          },
+          {
+            hostId: 'codex',
+            label: 'Codex',
+            cliBinary: 'codex',
+            installHint: '安装 OpenAI Codex CLI（codex）并完成本地登录',
+          },
+          {
+            hostId: 'kimi-code',
+            label: 'Kimi Code',
+            cliBinary: 'kimi',
+            installHint: '安装 Kimi Code CLI（kimi）并完成本地登录',
+          },
+          {
+            hostId: 'deepseek-harness',
+            label: 'DeepSeek Harness (DSH)',
+            cliBinary: 'dsh',
+            installHint: '安装 @deepseek-ai/dsh（dsh）并确保 Node >= 24.9 运行时就绪',
+          },
+        ],
+      };
+
+  return {
+    ok: true,
+    readinessKind,
+    healthy,
+    degraded,
+    engineReady,
+    hasAvailableCli,
+    recommendedEngine: hasAvailableCli ? availableCliHosts[0].hostId : null,
+    installGuidance,
+    cliHosts: hostList,
+    availableCliHosts,
+    fleetDetected: setup.fleetDetected,
+    projectConfig: {
+      ok: setup.ok,
+      rootName: setup.rootName,
+      pathDigest: setup.pathDigest,
+      role: setup.role,
+      roleLabel: setup.roleLabel,
+      hasArtifactGraph: setup.hasArtifactGraph,
+      hasStudioConfig: setup.hasStudioConfig,
+      hasPortfolioFile: setup.hasPortfolioFile,
+      hasUpstreamFile: setup.hasUpstreamFile,
+      hasVersionLock: setup.hasVersionLock,
+      recommendedMode: setup.recommendedMode,
+      recommendedTab: setup.recommendedTab,
+      recommendedScanRoots: setup.recommendedScanRoots,
+      needsUserChoice: setup.needsUserChoice,
+    },
+    setup,
   };
 }

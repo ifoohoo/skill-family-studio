@@ -1,6 +1,10 @@
 // @feature STU008
 // @scenario S-013
 
+import {
+  createStatusBadgeNode,
+} from './tri-shell-state.mjs';
+
 function mkEl(doc, tag, text, cls) {
   const n = doc.createElement(tag);
   if (text !== undefined && text !== null) n.textContent = String(text);
@@ -25,6 +29,11 @@ export function mountTemplateWizardPanel(host, {
   host.replaceChildren();
   const root = mkEl(doc, 'section', null, 'st-wizard-panel');
   root.dataset.testid = 'studio-template-wizard';
+  if (isModal) {
+    root.setAttribute('role', 'dialog');
+    root.setAttribute('aria-modal', 'true');
+    root.setAttribute('aria-label', '从模板新建技能族项目');
+  }
 
   const templates = Array.isArray(catalog?.templates) ? catalog.templates : [];
   const licensingProfiles = Array.isArray(catalog?.licensingProfiles) ? catalog.licensingProfiles : [];
@@ -48,22 +57,22 @@ export function mountTemplateWizardPanel(host, {
   const headLeft = mkEl(doc, 'div');
   const titleRow = mkEl(doc, 'div', null, 'st-graph-controls');
   titleRow.append(
-    mkEl(doc, 'span', 'CAP-P1-02 · Hub 模板起步', 'st-badge st-badge-indigo'),
-    mkEl(doc, 'h3', '✨ Web 化 Hub 模板项目新建向导', 'st-lc-detail-title'),
-    mkEl(doc, 'span', `Foundation v${catalog?.foundationVersion || '0.39.2'} 官方脚手架驱动`, 'st-badge st-badge-emerald'),
+    mkEl(doc, 'span', '模板起步', 'st-badge st-badge-indigo'),
+    mkEl(doc, 'h3', '从模板新建技能族项目', 'st-lc-detail-title'),
+    mkEl(doc, 'span', `基于工程骨架规范 v${catalog?.foundationVersion || '0.39.2'}`, 'st-badge st-badge-emerald'),
   );
   headLeft.append(
     titleRow,
     mkEl(
       doc,
       'p',
-      '100% 委托 skill-family-engineering-kit 官方脚手架生成闭世界工程骨架，叠加 Hub 起步编排蓝图，仅允许写入空目录并经 planDigest 摘要确认后原子落盘。',
+      '使用官方脚手架生成闭世界工程骨架，叠加起步编排蓝图，仅允许写入空目录并经摘要确认后原子落盘。',
       'st-muted-xs',
     ),
   );
   headBar.append(headLeft);
   if (isModal && typeof onCancel === 'function') {
-    const closeBtn = mkEl(doc, 'button', '关闭 ✕', 'st-btn');
+    const closeBtn = mkEl(doc, 'button', '关闭', 'st-btn');
     closeBtn.type = 'button';
     closeBtn.addEventListener('click', () => onCancel());
     headBar.append(closeBtn);
@@ -201,7 +210,7 @@ export function mountTemplateWizardPanel(host, {
     leftCol.append(optStack);
 
     const previewBtnRow = mkEl(doc, 'div', null, 'st-graph-controls');
-    const prevBtn = mkEl(doc, 'button', '🔍 预演写集与 planDigest（零磁盘写入）', 'st-btn');
+    const prevBtn = mkEl(doc, 'button', '预演写集与摘要（零磁盘写入）', 'st-btn');
     prevBtn.type = 'button';
     prevBtn.dataset.testid = 'wizard-preview-btn';
     prevBtn.addEventListener('click', () => triggerPreview());
@@ -211,10 +220,10 @@ export function mountTemplateWizardPanel(host, {
 
   const renderRightPreview = () => {
     rightCol.replaceChildren();
-    rightCol.append(mkEl(doc, 'h4', '③ 零落盘写集预演与 HITL 摘要确认', 'st-stb-subtitle'));
+    rightCol.append(mkEl(doc, 'h4', '③ 零落盘写集预演与摘要确认', 'st-stb-subtitle'));
 
     if (wizState.previewLoading) {
-      rightCol.append(mkEl(doc, 'p', '正在调用 describeSkeletonFiles 计算确定性写集与 SHA-256 摘要…', 'st-muted-xs'));
+      rightCol.append(mkEl(doc, 'p', '正在计算确定性写集与内容摘要…', 'st-muted-xs'));
       return;
     }
 
@@ -230,7 +239,7 @@ export function mountTemplateWizardPanel(host, {
         mkEl(
           doc,
           'p',
-          '修改左侧项目标识或模板后，点击「🔍 预演写集与 planDigest」即可查看完整拟生成文件清单与目标空目录状态。',
+          '修改左侧项目标识或模板后，点击「预演写集与摘要」即可查看完整拟生成文件清单与目标空目录状态。',
           'st-muted-xs',
         ),
       );
@@ -240,13 +249,15 @@ export function mountTemplateWizardPanel(host, {
     const summaryStrip = mkEl(doc, 'div', null, 'st-stb-kpi-grid');
     const targetOk = Boolean(pv.target?.ready);
     for (const [k, v, tone] of [
-      ['目标路径状态', targetOk ? `🟢 可安全创建 (${pv.target.displayPath})` : `🔴 非空或不可用 (${pv.target?.state})`, targetOk ? 'emerald' : 'rose'],
+      ['目标路径状态', targetOk ? `可安全创建 (${pv.target.displayPath})` : `非空或不可用 (${pv.target?.state})`, targetOk ? 'emerald' : 'rose'],
       ['拟写入文件总数', `${pv.counts?.totalFiles ?? 0} 个文件`, 'indigo'],
-      ['受管契约 / 手写源', `受管 ${pv.counts?.foundationManaged ?? 0} · 手写 ${pv.counts?.handwritten ?? 0}`, 'zinc'],
+      ['受管契约 / 手写源', `受管 ${pv.counts?.foundationManaged ?? 0} | 手写 ${pv.counts?.handwritten ?? 0}`, 'zinc'],
       ['planDigest 预演摘要', `sha256:${shortDigest(pv.planDigest, 16)}`, 'indigo'],
     ]) {
       const item = mkEl(doc, 'div', null, `st-stb-kpi-item is-${tone}`);
-      item.append(mkEl(doc, 'div', k, 'st-muted-xs'), mkEl(doc, 'div', v, 'st-stb-kpi-val'));
+      item.append(mkEl(doc, 'div', k, 'st-muted-xs'));
+      if (k === '目标路径状态') item.append(createStatusBadgeNode(doc, v, tone, { withDot: true }));
+      else item.append(mkEl(doc, 'div', v, 'st-stb-kpi-val'));
       summaryStrip.append(item);
     }
     rightCol.append(summaryStrip);
@@ -254,7 +265,7 @@ export function mountTemplateWizardPanel(host, {
     if (pv.template?.blueprintDigestSha256) {
       const bpBar = mkEl(doc, 'div', null, 'st-lc-probe-box');
       bpBar.append(
-        mkEl(doc, 'strong', `📐 已绑定 Hub 编排蓝图契约：${pv.template.title}`),
+        mkEl(doc, 'strong', `已绑定编排蓝图契约：${pv.template.title}`),
         mkEl(doc, 'div', `blueprintRef = sha256:${pv.template.blueprintDigestSha256}`, 'st-lc-probe-source st-tabular'),
       );
       rightCol.append(bpBar);
@@ -273,8 +284,8 @@ export function mountTemplateWizardPanel(host, {
       const tr = mkEl(doc, 'tr');
       tr.append(
         mkEl(doc, 'td', f.path, 'st-tabular'),
-        mkEl(doc, 'td', f.fileClass === 'managed' ? '🔒 受管锁绑定' : '✍️ 手写源事实'),
-        mkEl(doc, 'td', f.source === 'foundation-scaffold' ? 'Foundation 官方骨架' : 'Hub 蓝图与图谱种子'),
+        mkEl(doc, 'td', f.fileClass === 'managed' ? '受管锁绑定' : '手写源事实'),
+        mkEl(doc, 'td', f.source === 'foundation-scaffold' ? '官方工程骨架' : '蓝图与图谱种子'),
         mkEl(doc, 'td', shortDigest(f.sha256, 14), 'st-tabular'),
       );
       tbody.append(tr);
@@ -293,7 +304,7 @@ export function mountTemplateWizardPanel(host, {
     const submitBtn = mkEl(
       doc,
       'button',
-      wizState.submitting ? '正在执行官方脚手架与闭世界重锁…' : '✨ 确认创建项目骨架',
+      wizState.submitting ? '正在执行脚手架与版本锁对齐…' : '确认创建项目骨架',
       'st-btn st-btn-primary',
     );
     submitBtn.type = 'button';

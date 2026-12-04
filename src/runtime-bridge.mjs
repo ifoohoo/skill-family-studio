@@ -22,6 +22,12 @@ import {
   writeSnapshot,
 } from 'skill-family-harness-node';
 import { cleanInlinePlain, extractArtifactBrief, sanitizePublicText } from './markdown-render.mjs';
+import {
+  assertSafePathWithinBase,
+  ensureStudioRuntimeDirs,
+  resolveStudioRuntimeLayout,
+  writeAtomicWithFsync,
+} from './runtime-store.mjs';
 
 export const STUDIO_RUNTIME_REGISTRY_PATH = '.skill-family-studio/runtime-registry.json';
 export const FOUNDATION_RUNTIME_REGISTRY_PATH = '.artifacts/runtime-monitor/registry.json';
@@ -151,7 +157,7 @@ function cleanMarkdownInline(text) {
     .replace(/`([^`]+)`/g, '$1')
     .replace(/\*\*([^*]+)\*\*/g, '$1')
     .replace(/\*([^*]+)\*/g, '$1')
-    .replace(/<br\s*\/?>/gi, ' · ')
+    .replace(/<br\s*\/?>/gi, ' | ')
     .replace(/<[^>]+>/g, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -401,15 +407,18 @@ export function parsePlanSummary(content, ext = '.md', sourceLabel = 'plan') {
             const status = (it.passed === true || it.verdict === 'passed' || it.disposition === 'explicitly_skipped' || it.disposition === 'not_applicable')
               ? 'done'
               : (it.verdict === 'failed' || it.disposition === 'failed' ? 'blocked' : 'todo');
+            const reasonStr = String(it.reason ?? '').trim();
+            const firstClause = reasonStr.split(/[。；！？]/)[0]?.trim() || '';
+            const humanTitle = it.title ? String(it.title) : (firstClause || rawId);
             return {
               id: rawId,
-              title: sanitizePublicText(reqId ? `${rawId} · ${reqId}` : String(it.title ?? rawId)),
+              title: sanitizePublicText(humanTitle),
               kind: 'step',
               depth: 0,
               status,
               rawStatus: String(it.verdict ?? it.disposition ?? status),
               group: '测试与门禁运行项',
-              detail: sanitizePublicText(String(it.reason ?? (it.disposition === 'explicitly_skipped' ? '按约定显式跳过' : ''))),
+              detail: sanitizePublicText(reqId ? `[${reqId}] ${reasonStr || (it.disposition === 'explicitly_skipped' ? '已按约定跳过' : '')}`.trim() : (reasonStr || (it.disposition === 'explicitly_skipped' ? '已按约定跳过' : ''))),
               blockedBy: [],
               sourceType: 'json',
               sourceLabel,
@@ -425,13 +434,13 @@ export function parsePlanSummary(content, ext = '.md', sourceLabel = 'plan') {
             const status = typeof r.exitCode === 'number' ? (r.exitCode === 0 ? 'done' : 'blocked') : 'done';
             return {
               id: rawId,
-              title: sanitizePublicText(reqId ? `${rawId} · ${reqId}` : rawId),
+              title: sanitizePublicText(String(r.title ?? r.label ?? rawId)),
               kind: 'step',
               depth: 0,
               status,
               rawStatus: typeof r.exitCode === 'number' ? `exit=${r.exitCode}` : status,
               group: '实测命令执行记录',
-              detail: sanitizePublicText(String(r.command ?? '')),
+              detail: sanitizePublicText(reqId ? `[${reqId}] ${String(r.command ?? '')}`.trim() : String(r.command ?? '')),
               blockedBy: [],
               sourceType: 'json',
               sourceLabel,
@@ -560,7 +569,7 @@ export function parsePlanSummary(content, ext = '.md', sourceLabel = 'plan') {
               status: detectedStatus,
               rawStatus: rawStatusText || detectedStatus,
               group: currentGroup,
-              detail: sanitizePublicText(cells.slice(1).filter(Boolean).slice(0, 2).join(' · ')),
+              detail: sanitizePublicText(cells.slice(1).filter(Boolean).slice(0, 2).join(' | ')),
               blockedBy: [],
               sourceType: 'markdown-table',
               sourceLabel,
@@ -903,34 +912,88 @@ async function scanProcessesReadOnly(resolvedTarget) {
   }
   return processes;
 }
-export async function loadMonitorRegistry(root = '.', registryPath = STUDIO_RUNTIME_REGISTRY_PATH, { allowedRoots = [] } = {}) {
-  const base = resolve(root);
-  const abs = isAbsolute(registryPath)
-    ? resolveRuntimeTargetPath(base, registryPath, { allowedRoots, strict: true })
-    : await resolveContained(base, registryPath);
+async function readDirectMonitorRegistry(base, candPath, { allowedRoots = [] } = {}) {
+  const abs = isAbsolute(candPath)
+    ? resolveRuntimeTargetPath(base, candPath, { allowedRoots, strict: true })
+    : await resolveContained(base, candPath);
   const st = await safeLstat(abs);
-  if (!st?.isFile()) return { schemaVersion: 1, updatedAt: null, targets: [] };
+  if (!st?.isFile() || st.isSymbolicLink()) return { schemaVersion: 1, updatedAt: null, targets: [] };
   const parsed = await safeJson(abs);
-  return { schemaVersion: 1, updatedAt: parsed.value?.updatedAt ?? null, targets: Array.isArray(parsed.value?.targets) ? parsed.value.targets : [] };
+  return {
+    schemaVersion: 1,
+    updatedAt: parsed.value?.updatedAt ?? null,
+    targets: Array.isArray(parsed.value?.targets) ? parsed.value.targets : [],
+  };
 }
 
-export async function loadMergedMonitorTargets(root = '.', { registryPath = STUDIO_RUNTIME_REGISTRY_PATH, allowedRoots = [] } = {}) {
+export async function loadMonitorRegistry(
+  root = '.',
+  registryPath = undefined,
+  { allowedRoots = [], homeDir = null, runtimeBaseDir = null } = {},
+) {
   const base = resolve(root);
+  const useExplicit = Boolean(registryPath && registryPath !== STUDIO_RUNTIME_REGISTRY_PATH);
+  if (useExplicit) {
+    return readDirectMonitorRegistry(base, registryPath, { allowedRoots });
+  }
+  try {
+    const layout = await resolveStudioRuntimeLayout({ workspaceRoot: base, homeDir, runtimeBaseDir });
+    await assertSafePathWithinBase(layout.safeBaseBoundary, layout.runtimeRegistryFile);
+    const st = await safeLstat(layout.runtimeRegistryFile);
+    if (st?.isFile() && !st.isSymbolicLink()) {
+      const parsed = await safeJson(layout.runtimeRegistryFile);
+      return {
+        schemaVersion: 1,
+        updatedAt: parsed.value?.updatedAt ?? null,
+        targets: Array.isArray(parsed.value?.targets) ? parsed.value.targets : [],
+      };
+    }
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+  }
+  return { schemaVersion: 1, updatedAt: null, targets: [] };
+}
+
+export async function loadMergedMonitorTargets(
+  root = '.',
+  { registryPath = undefined, allowedRoots = [], homeDir = null, runtimeBaseDir = null } = {},
+) {
+  const base = resolve(root);
+  const useExplicit = Boolean(registryPath && registryPath !== STUDIO_RUNTIME_REGISTRY_PATH);
+  const merged = [];
+  const seenIds = new Set();
+
+  if (useExplicit) {
+    try {
+      const primaryReg = await readDirectMonitorRegistry(base, registryPath, { allowedRoots });
+      const isUserReg = registryPath !== FOUNDATION_RUNTIME_REGISTRY_PATH && registryPath !== LEGACY_RUNTIME_REGISTRY_PATH;
+      for (const t of primaryReg.targets ?? []) {
+        if (!t?.id || seenIds.has(t.id)) continue;
+        seenIds.add(t.id);
+        merged.push({ ...t, ...(isUserReg ? { isUserRegistered: true } : {}) });
+      }
+    } catch {}
+  } else {
+    try {
+      const outReg = await loadMonitorRegistry(base, undefined, { allowedRoots, homeDir, runtimeBaseDir });
+      for (const t of outReg.targets ?? []) {
+        if (!t?.id || seenIds.has(t.id)) continue;
+        seenIds.add(t.id);
+        merged.push({ ...t, isUserRegistered: true });
+      }
+    } catch {}
+  }
+
   const candidatePaths = [...new Set([
-    registryPath || STUDIO_RUNTIME_REGISTRY_PATH,
     STUDIO_RUNTIME_REGISTRY_PATH,
     FOUNDATION_RUNTIME_REGISTRY_PATH,
     LEGACY_RUNTIME_REGISTRY_PATH,
   ])];
-  const primaryCustomPath = registryPath || STUDIO_RUNTIME_REGISTRY_PATH;
-  const merged = [];
-  const seenIds = new Set();
   for (const cand of candidatePaths) {
+    if (useExplicit && cand === registryPath) continue;
     try {
-      const reg = await loadMonitorRegistry(base, cand, { allowedRoots });
-      const isUserReg = cand === primaryCustomPath
-        && cand !== FOUNDATION_RUNTIME_REGISTRY_PATH
-        && cand !== LEGACY_RUNTIME_REGISTRY_PATH;
+      const reg = await readDirectMonitorRegistry(base, cand, { allowedRoots });
+      const isUserReg = cand !== FOUNDATION_RUNTIME_REGISTRY_PATH && cand !== LEGACY_RUNTIME_REGISTRY_PATH;
       for (const t of reg.targets ?? []) {
         if (!t?.id || seenIds.has(t.id)) continue;
         seenIds.add(t.id);
@@ -941,8 +1004,14 @@ export async function loadMergedMonitorTargets(root = '.', { registryPath = STUD
   return merged;
 }
 
-export async function registerMonitorTarget(root = '.', input = {}, registryPath = STUDIO_RUNTIME_REGISTRY_PATH, { allowedRoots = [] } = {}) {
+export async function registerMonitorTarget(
+  root = '.',
+  input = {},
+  registryPath = undefined,
+  { allowedRoots = [], homeDir = null, runtimeBaseDir = null } = {},
+) {
   const base = resolve(root);
+  const useExplicit = Boolean(registryPath && registryPath !== STUDIO_RUNTIME_REGISTRY_PATH);
   const id = String(input.id ?? '').trim();
   if (!id || FORBIDDEN_KEYS.has(id) || !/^[A-Za-z0-9_.:-]+$/.test(id)) {
     throw Object.assign(new Error('监控目标 id 须为合法字符且不得使用保留原型属性名。'), { statusCode: 400 });
@@ -961,7 +1030,7 @@ export async function registerMonitorTarget(root = '.', input = {}, registryPath
     if (c) resolveRuntimeTargetPath(base, c, { allowedRoots, strict: true });
   }
 
-  const current = await loadMonitorRegistry(base, registryPath, { allowedRoots });
+  const current = await loadMonitorRegistry(base, registryPath, { allowedRoots, homeDir, runtimeBaseDir });
   const now = new Date().toISOString();
   const entry = {
     id,
@@ -979,26 +1048,41 @@ export async function registerMonitorTarget(root = '.', input = {}, registryPath
   else current.targets.unshift(entry);
 
   const payload = { schemaVersion: 1, updatedAt: now, targets: current.targets };
-  if (isAbsolute(registryPath)) {
+  const serialized = `${JSON.stringify(payload, null, 2)}\n`;
+  let storagePath;
+  if (!useExplicit) {
+    const layout = await resolveStudioRuntimeLayout({ workspaceRoot: base, homeDir, runtimeBaseDir });
+    await ensureStudioRuntimeDirs(layout);
+    await writeAtomicWithFsync(layout.runtimeRegistryFile, serialized, { baseDir: layout.safeBaseBoundary });
+    storagePath = `~/.skill-family-studio/runtime/${layout.rootDigest}/runtime-registry.json`;
+  } else if (isAbsolute(registryPath)) {
     const safeRegAbs = resolveRuntimeTargetPath(base, registryPath, { allowedRoots, strict: true });
     await mkdir(dirname(safeRegAbs), { recursive: true });
-    await writeFile(safeRegAbs, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+    await writeAtomicWithFsync(safeRegAbs, serialized, { baseDir: dirname(safeRegAbs) });
+    storagePath = safeRegAbs;
   } else {
     const absReg = await resolveContained(base, registryPath);
     await mkdir(dirname(absReg), { recursive: true });
-    await writeFileAtomic(base, registryPath, `${JSON.stringify(payload, null, 2)}\n`);
+    await writeFileAtomic(base, registryPath, serialized);
+    storagePath = registryPath;
   }
-  return { entry, registry: payload };
+  return { entry, registry: payload, storagePath };
 }
 
-export async function removeMonitorTarget(root = '.', inputOrId = '', registryPath = STUDIO_RUNTIME_REGISTRY_PATH, { allowedRoots = [] } = {}) {
+export async function removeMonitorTarget(
+  root = '.',
+  inputOrId = '',
+  registryPath = undefined,
+  { allowedRoots = [], homeDir = null, runtimeBaseDir = null } = {},
+) {
   const base = resolve(root);
+  const useExplicit = Boolean(registryPath && registryPath !== STUDIO_RUNTIME_REGISTRY_PATH);
   const rawId = typeof inputOrId === 'string' ? inputOrId : inputOrId?.id;
   const id = String(rawId ?? '').trim();
   if (!id || FORBIDDEN_KEYS.has(id) || !/^[A-Za-z0-9_.:-]+$/.test(id)) {
     throw Object.assign(new Error('监控目标 id 须为合法字符且不得使用保留原型属性名。'), { statusCode: 400 });
   }
-  const current = await loadMonitorRegistry(base, registryPath, { allowedRoots });
+  const current = await loadMonitorRegistry(base, registryPath, { allowedRoots, homeDir, runtimeBaseDir });
   const idx = current.targets.findIndex(t => t.id === id);
   if (idx < 0) {
     throw Object.assign(new Error(`未在自定义挂载清单找到运行源：${id}（仅支持移除用户手动挂载的运行源）`), { statusCode: 404 });
@@ -1006,14 +1090,19 @@ export async function removeMonitorTarget(root = '.', inputOrId = '', registryPa
   const remaining = current.targets.filter(t => t.id !== id);
   const now = new Date().toISOString();
   const payload = { schemaVersion: 1, updatedAt: now, targets: remaining };
-  if (isAbsolute(registryPath)) {
+  const serialized = `${JSON.stringify(payload, null, 2)}\n`;
+  if (!useExplicit) {
+    const layout = await resolveStudioRuntimeLayout({ workspaceRoot: base, homeDir, runtimeBaseDir });
+    await ensureStudioRuntimeDirs(layout);
+    await writeAtomicWithFsync(layout.runtimeRegistryFile, serialized, { baseDir: layout.safeBaseBoundary });
+  } else if (isAbsolute(registryPath)) {
     const safeRegAbs = resolveRuntimeTargetPath(base, registryPath, { allowedRoots, strict: true });
     await mkdir(dirname(safeRegAbs), { recursive: true });
-    await writeFile(safeRegAbs, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+    await writeAtomicWithFsync(safeRegAbs, serialized, { baseDir: dirname(safeRegAbs) });
   } else {
     const absReg = await resolveContained(base, registryPath);
     await mkdir(dirname(absReg), { recursive: true });
-    await writeFileAtomic(base, registryPath, `${JSON.stringify(payload, null, 2)}\n`);
+    await writeFileAtomic(base, registryPath, serialized);
   }
   return { removedId: id, registry: payload };
 }
@@ -1032,7 +1121,7 @@ export async function runSandboxExercise({ holdLock = true, simulateTimeout = tr
     [
       '# 隔离沙箱演练计划',
       '',
-      '## Wave 1 · 沙箱三层长任务推进树',
+      '## Wave 1 — 沙箱三层长任务推进树',
       '',
       '### 阶段一：并发写集锁与哈希链初始化',
       '- [x] [SBX-01] 获取 Foundation 令牌排他锁 (`token-lock`)',
@@ -1140,18 +1229,25 @@ export async function collectStudioRuntimeView({
   root = '.',
   catalog,
   selectedRepoId = null,
-  registryPath = STUDIO_RUNTIME_REGISTRY_PATH,
+  registryPath = undefined,
   extraTargets = [],
   hasActiveSandboxLock = false,
   lockWarnMs = DEFAULT_LOCK_WARN_MS,
   allowedRoots = [],
   workbenchUrl = null,
+  homeDir = null,
+  runtimeBaseDir = null,
 } = {}) {
   const base = resolve(root);
   const repoRoots = catalog?.byId ? [...catalog.byId.values()].map(r => r.realPath) : [];
   const effectiveRoots = [base, ...repoRoots, ...allowedRoots, tmpdir()];
 
-  const regTargets = (await loadMergedMonitorTargets(base, { registryPath, allowedRoots: effectiveRoots }))
+  const regTargets = (await loadMergedMonitorTargets(base, {
+    registryPath,
+    allowedRoots: effectiveRoots,
+    homeDir,
+    runtimeBaseDir,
+  }))
     .map(t => ({ ...t, repoId: t.repoId || catalog?.primaryRepoId || selectedRepoId || null }));
   const autoTargets = [];
   if (catalog?.byId) {
@@ -1167,7 +1263,7 @@ export async function collectStudioRuntimeView({
           ...stItem,
           id: `${rec.name}:${stItem.id}`,
           repoId: rec.id,
-          title: `${rec.name} · ${stItem.title || stItem.id}`,
+          title: `${rec.name} | ${stItem.title || stItem.id}`,
           stateDir: relToAbs(stItem.stateDir),
           planPath: relToAbs(stItem.planPath),
           runsDir: relToAbs(stItem.runsDir),
@@ -1187,7 +1283,7 @@ export async function collectStudioRuntimeView({
         autoTargets.push({
           id: `auto:${rec.id}`,
           repoId: rec.id,
-          title: `${rec.name} · 默认运行目录`,
+          title: `${rec.name} | 默认运行目录`,
           badge: '自动发现',
           runsDir: (await safeLstat(runsDir)) ? runsDir : undefined,
           stateDir,
@@ -1434,7 +1530,7 @@ async function discoverExecutionPlans(base, catalog, liveInspected = [], maxHist
     }
     if (!summary) {
       summary = !t.planPath && hasLiveTelemetry
-        ? `活跃排他锁 ${t.activeLockCount || 0} 把 · 子进程调用 ${t.processCount || 0} 条 · 状态事件 ${t.eventCount || 0} 条`
+        ? `活跃排他锁 ${t.activeLockCount || 0} 把 | 子进程调用 ${t.processCount || 0} 条 | 状态事件 ${t.eventCount || 0} 条`
         : `${t.badge || '运行计划'}：共 ${ts.total} 步，已完成 ${ts.done} 步（${ts.percent}%）。`;
     }
     const st = t.planPath ? await safeLstat(t.planPath) : null;
@@ -1494,14 +1590,14 @@ async function discoverExecutionPlans(base, catalog, liveInspected = [], maxHist
       r.id,
       rName,
       '发布测试收据',
-      { repoRoot: r.realPath, defaultTitle: `${rName} · 发布测试运行收据` },
+      { repoRoot: r.realPath, defaultTitle: `${rName} | 发布测试运行收据` },
     );
     const hasSftReceipt = await addCandidate(
       join(r.realPath, 'artifacts/tests/sft-runs.json'),
       r.id,
       rName,
       '测试运行收据',
-      { repoRoot: r.realPath, defaultTitle: `${rName} · 门禁测试运行收据` },
+      { repoRoot: r.realPath, defaultTitle: `${rName} | 门禁测试运行收据` },
     );
     if (!hasReleaseReceipt && !hasSftReceipt) {
       await addCandidate(
@@ -1509,7 +1605,7 @@ async function discoverExecutionPlans(base, catalog, liveInspected = [], maxHist
         r.id,
         rName,
         '测试执行证据',
-        { repoRoot: r.realPath, defaultTitle: `${rName} · 最新测试执行记录` },
+        { repoRoot: r.realPath, defaultTitle: `${rName} | 最新测试执行记录` },
       );
     }
     for (const sub of ['.runs', '.artifacts', 'docs/plans', 'artifacts/plans']) {
@@ -1522,7 +1618,7 @@ async function discoverExecutionPlans(base, catalog, liveInspected = [], maxHist
         const isReceipt = /^results\.json$/i.test(basename(f));
         await addCandidate(f, r.id, rName, isReceipt ? '测试运行收据' : '历史运行/规划', {
           repoRoot: r.realPath,
-          defaultTitle: isReceipt ? `${rName} · 测试运行收据` : '',
+          defaultTitle: isReceipt ? `${rName} | 测试运行收据` : '',
         });
       }
     }

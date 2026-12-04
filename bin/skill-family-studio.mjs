@@ -1,8 +1,11 @@
 #!/usr/bin/env node
+// @requirement REQ-STUDIO-017
 // @feature STU003
 // @feature STU004
 // @feature STU006
 // @feature STU010
+// @feature STU020
+// @scenario S-025
 
 import { existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -21,8 +24,20 @@ import {
   resolveDefaultStudioPaths,
   uninstallDesktopApp,
 } from '../src/app-installer.mjs';
-import { DEFAULT_STUDIO_REVIEWS_PATH } from '../src/review-state.mjs';
-import { DEFAULT_LOCK_WARN_MS, STUDIO_RUNTIME_REGISTRY_PATH } from '../src/runtime-bridge.mjs';
+import { DEFAULT_LOCK_WARN_MS } from '../src/runtime-bridge.mjs';
+import {
+  HANDOFF_OPEN_MODES,
+  collectHandoffBundle,
+  ensureAntigravitySidecarConfig,
+  normalizeHandoffHostId,
+  startSidecarProxyServer,
+  writeLatestHandoffPointer,
+} from '../src/handoff-collector.mjs';
+import {
+  ensureStudioRuntimeDirs,
+  resolveStudioRuntimeLayout,
+  writeAtomicWithFsync,
+} from '../src/runtime-store.mjs';
 import { collectStudioSnapshot, createStudioServer, normalizeStudioTab, runStudioDoctor } from '../src/server.mjs';
 import { computePathDigest, initWorkspaceConfig, inspectSetup } from '../src/setup-advisor.mjs';
 
@@ -45,8 +60,10 @@ function printHelp() {
   install-app    跨平台一键安装桌面应用入口并初始化默认托管工作区
   status-app     只读检查桌面应用安装状态与 Node.js 运行时寻址
   uninstall-app  安全移除 Studio 桌面入口（绝不删除 ~/SkillStudio/Projects 项目文件）
-  snapshot       离线采集设计态制品图、审阅汇总与运行态 JSON 快照
-  doctor         核验本地 Node.js 版本、离线宽屏前端资产与生态仓库扫描状态
+  snapshot            离线采集设计态制品图、审阅汇总与运行态 JSON 快照
+  doctor              核验本地 Node.js 版本、离线宽屏前端资产与生态仓库扫描状态
+  handoff             只读采集跨宿主上下文并装配四卡核对台（支持 sidebar / browser 双模式）
+  serve-sidecar-proxy 启动 Sidecar 本地回环代理并转发至当前活动 Studio 端口
 
 常用参数：
   --root <dir>            工作区根目录（默认当前目录）
@@ -54,6 +71,12 @@ function printHelp() {
   --scan-roots <dirs>     逗号分隔的生态扫描目录（传 none 仅扫描 --root）
   --tab <tab>             默认打开页签：workbench（引导向导）| guide（兼容 overview）| lifecycle | graph | review | runtime（兼容 monitor）
   --repo <id>             默认选中的仓库标识
+  --from-host <host>      handoff 来源宿主：auto|antigravity|claude-code|codex|workbuddy|qoder|kimi-code（兼容 claude/kimi）
+  --open <mode>           handoff 打开方式：sidebar | browser（默认 browser）
+  --session-id <id>       指定需要接力的外部宿主会话 ID
+  --workbuddy-db <path>   指定 WorkBuddy SQLite 数据库路径（默认按主目录标准路径只读探测）
+  --no-browser            handoff browser 模式下仅输出 URL 与 JSON，不自动调用系统浏览器
+  --target-port <port>    serve-sidecar-proxy 指定转发目标 Studio 端口
   --target-dir <dir>      install-app / status-app / uninstall-app 指定应用安装目录
   --desktop-shortcut      install-app 额外创建桌面快捷入口
   --no-native-compile     install-app 在 macOS 上跳过 swiftc 原生窗口编译，仅生成脚本壳
@@ -61,8 +84,11 @@ function printHelp() {
   --mode <mode>           init-workspace 模式：single | related | custom
   --title <text>          init-workspace 工作区标题
   --role <role>           init-workspace 角色（portfolio | workspace）
-  --reviews-file <path>   审阅台账保存路径（相对于 --root，默认 .skill-family-studio/reviews.json）
+  --reviews-file <path>   审阅台账保存路径（默认仓外 ~/.skill-family-studio/runtime/<digest>/reviews.json）
   --registry <path>       运行态监控注册表路径（兼容 Foundation check monitor 委托）
+  --home-dir <dir>        覆盖仓外运行态与偏好目录根（用于沙箱隔离测试）
+  --runtime-dir <dir>     显式指定仓外运行态写目录根（映射为 runtimeBaseDir，与宿主会话目录解耦）
+  --host-home-dir <dir>   显式指定只读扫描多宿主会话的主目录根（默认读取系统 HOME）
   --lock-warn-ms <ms>     令牌锁持锁超时预警阈值毫秒数（默认 30000）
   --allowed-root <dir>    额外允许运行态监控读取的根目录（可重复传入）
   --workbench-url <url>   兼容传入的外部工作台关联地址
@@ -114,8 +140,11 @@ export function parseStudioCliArgs(argv = []) {
       'scan-roots': { type: 'string' },
       tab: { type: 'string' },
       repo: { type: 'string' },
-      'reviews-file': { type: 'string', default: DEFAULT_STUDIO_REVIEWS_PATH },
+      'reviews-file': { type: 'string' },
       registry: { type: 'string' },
+      'home-dir': { type: 'string' },
+      'runtime-dir': { type: 'string' },
+      'host-home-dir': { type: 'string' },
       'lock-warn-ms': { type: 'string' },
       'allowed-root': { type: 'string', multiple: true },
       'workbench-url': { type: 'string' },
@@ -126,6 +155,12 @@ export function parseStudioCliArgs(argv = []) {
       mode: { type: 'string' },
       title: { type: 'string' },
       role: { type: 'string' },
+      'from-host': { type: 'string' },
+      open: { type: 'string' },
+      'session-id': { type: 'string' },
+      'workbuddy-db': { type: 'string' },
+      'no-browser': { type: 'boolean', default: false },
+      'target-port': { type: 'string' },
       out: { type: 'string' },
       writable: { type: 'boolean' },
       readonly: { type: 'boolean', default: false },
@@ -137,12 +172,27 @@ export function parseStudioCliArgs(argv = []) {
   if (values.writable === true && values.readonly === true) {
     throw new Error('--writable 与 --readonly 互斥，不能同时传入。');
   }
+  const subcommand = positionals[0] || (values.help ? 'help' : (values.version ? 'version' : 'serve'));
   const effectiveWritable = values.readonly ? false : (values.writable !== undefined ? Boolean(values.writable) : true);
   const rawTab = values.tab || (values.registry ? 'runtime' : null);
   const normalizedTab = normalizeStudioTab(rawTab);
-  const port = values.port !== undefined ? Number.parseInt(values.port, 10) : DEFAULT_STUDIO_PORT;
+  const defaultPortForCmd = subcommand === 'serve-sidecar-proxy'
+    ? (Number.parseInt(process.env.PORT || '0', 10) || 0)
+    : DEFAULT_STUDIO_PORT;
+  const port = values.port !== undefined ? Number.parseInt(values.port, 10) : defaultPortForCmd;
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
     throw new Error(`无效的 --port 参数 "${values.port}"；须为 0 至 65535 之间的整数。`);
+  }
+  const targetPort = values['target-port'] !== undefined ? Number.parseInt(values['target-port'], 10) : null;
+  if (targetPort !== null && (!Number.isInteger(targetPort) || targetPort <= 0 || targetPort > 65535)) {
+    throw new Error(`无效的 --target-port 参数 "${values['target-port']}"；须为 1 至 65535 之间的整数。`);
+  }
+  const fromHost = values['from-host'] !== undefined
+    ? normalizeHandoffHostId(values['from-host'], { allowAuto: true })
+    : 'auto';
+  const openMode = values.open !== undefined ? String(values.open).trim().toLowerCase() : 'browser';
+  if (!HANDOFF_OPEN_MODES.includes(openMode)) {
+    throw new Error(`无效的 --open 参数 "${values.open}"；允许值：sidebar | browser。`);
   }
   const lockWarnMs = values['lock-warn-ms'] !== undefined
     ? Number.parseInt(values['lock-warn-ms'], 10)
@@ -153,18 +203,27 @@ export function parseStudioCliArgs(argv = []) {
     .filter(Boolean);
 
   return {
-    subcommand: positionals[0] || (values.help ? 'help' : (values.version ? 'version' : 'serve')),
+    subcommand,
     help: Boolean(values.help),
     version: Boolean(values.version),
     json: Boolean(values.json),
     explicitRoot: values.root !== undefined,
     root: resolve(values.root || '.'),
     port,
+    targetPort,
+    fromHost,
+    openMode,
+    sessionId: values['session-id'] || null,
+    workbuddyDbPath: values['workbuddy-db'] || null,
+    noBrowser: Boolean(values['no-browser']),
     scanRoots: values['scan-roots'],
     tab: normalizedTab,
     repo: values.repo || null,
-    reviewsPath: values['reviews-file'] || DEFAULT_STUDIO_REVIEWS_PATH,
-    runtimeRegistryPath: values.registry || STUDIO_RUNTIME_REGISTRY_PATH,
+    reviewsPath: values['reviews-file'] || null,
+    runtimeRegistryPath: values.registry || null,
+    homeDir: values['home-dir'] || undefined,
+    runtimeBaseDir: values['runtime-dir'] ? resolve(values['runtime-dir']) : null,
+    hostHomeDir: values['host-home-dir'] ? resolve(values['host-home-dir']) : null,
     lockWarnMs: Number.isFinite(lockWarnMs) && lockWarnMs > 0 ? lockWarnMs : DEFAULT_LOCK_WARN_MS,
     allowedRoots,
     workbenchUrl: values['workbench-url'] || null,
@@ -187,8 +246,11 @@ export async function ensureStudioDaemon({
   tab,
   repo,
   writable = true,
-  reviewsPath = DEFAULT_STUDIO_REVIEWS_PATH,
-  runtimeRegistryPath = STUDIO_RUNTIME_REGISTRY_PATH,
+  reviewsPath = null,
+  runtimeRegistryPath = null,
+  homeDir = undefined,
+  runtimeBaseDir = null,
+  hostHomeDir = null,
   lockWarnMs = DEFAULT_LOCK_WARN_MS,
   allowedRoots = [],
   workbenchUrl = null,
@@ -232,9 +294,10 @@ export async function ensureStudioDaemon({
     }
   }
 
-  const stateDir = join(resolvedRoot, '.skill-family-studio');
-  await mkdir(stateDir, { recursive: true });
-  const logFd = await open(join(stateDir, 'studio.log'), 'a');
+  const layout = await resolveStudioRuntimeLayout({ workspaceRoot: resolvedRoot, homeDir, runtimeBaseDir });
+  await ensureStudioRuntimeDirs(layout);
+  const studioLogPath = join(layout.logsDir, 'studio.log');
+  const logFd = await open(studioLogPath, 'a');
   const readyDir = await mkdtemp(join(await realpath(tmpdir()), 'sfs-ensure-ready-'));
   const readyFile = join(readyDir, 'ready.json');
 
@@ -242,11 +305,14 @@ export async function ensureStudioDaemon({
     CLI_PATH, 'serve',
     '--root', resolvedRoot,
     '--port', String(spawnPort),
-    '--reviews-file', reviewsPath,
-    '--registry', runtimeRegistryPath,
     '--lock-warn-ms', String(lockWarnMs),
     ...(writable ? ['--writable'] : ['--readonly']),
   ];
+  if (reviewsPath) childArgs.push('--reviews-file', reviewsPath);
+  if (runtimeRegistryPath) childArgs.push('--registry', runtimeRegistryPath);
+  if (homeDir) childArgs.push('--home-dir', String(homeDir));
+  if (runtimeBaseDir) childArgs.push('--runtime-dir', String(runtimeBaseDir));
+  if (hostHomeDir) childArgs.push('--host-home-dir', String(hostHomeDir));
   if (scanRoots) childArgs.push('--scan-roots', String(scanRoots));
   if (normalizedTab) childArgs.push('--tab', normalizedTab);
   if (repo) childArgs.push('--repo', String(repo));
@@ -276,10 +342,16 @@ export async function ensureStudioDaemon({
         const ready = await probeStudioHealth(actualPort, 800);
         if (ready) {
           const finalUrl = buildUrl(actualPort);
-          await writeFileAtomic(
-            resolvedRoot,
-            '.skill-family-studio/daemon.json',
-            `${JSON.stringify({ pid: child.pid, port: actualPort, url: finalUrl, startedAt: new Date().toISOString() }, null, 2)}\n`,
+          await writeAtomicWithFsync(
+            layout.daemonIndexFile,
+            `${JSON.stringify({
+              pid: child.pid,
+              port: actualPort,
+              rootDigest: layout.rootDigest,
+              url: finalUrl,
+              startedAt: new Date().toISOString(),
+            }, null, 2)}\n`,
+            { baseDir: layout.safeBaseBoundary },
           );
           return {
             ok: true,
@@ -296,7 +368,7 @@ export async function ensureStudioDaemon({
       }
       await new Promise(r => setTimeout(r, 90));
     }
-    throw new Error(`后台启动 skill-family-studio 超时（端口 ${spawnPort} 未在 6 秒内就绪）；请检查 .skill-family-studio/studio.log。`);
+    throw new Error(`后台启动 skill-family-studio 超时（端口 ${spawnPort} 未在 6 秒内就绪）；请检查 ${studioLogPath}。`);
   } finally {
     await rm(readyDir, { recursive: true, force: true }).catch(() => {});
   }
@@ -375,6 +447,9 @@ async function main(argv = process.argv.slice(2)) {
       readonlyLocked: Boolean(!opts.writable),
       reviewsPath: opts.reviewsPath,
       runtimeRegistryPath: opts.runtimeRegistryPath,
+      homeDir: opts.homeDir,
+      runtimeBaseDir: opts.runtimeBaseDir,
+      hostHomeDir: opts.hostHomeDir,
       lockWarnMs: opts.lockWarnMs,
       allowedRoots: opts.allowedRoots,
       workbenchUrl: opts.workbenchUrl,
@@ -408,6 +483,9 @@ async function main(argv = process.argv.slice(2)) {
       repo: opts.repo,
       reviewsPath: opts.reviewsPath,
       runtimeRegistryPath: opts.runtimeRegistryPath,
+      homeDir: opts.homeDir,
+      runtimeBaseDir: opts.runtimeBaseDir,
+      hostHomeDir: opts.hostHomeDir,
     });
     const text = `${JSON.stringify(snap, null, 2)}\n`;
     if (opts.out) {
@@ -444,7 +522,103 @@ async function main(argv = process.argv.slice(2)) {
     return;
   }
 
-  throw new Error(`未知子命令 "${opts.subcommand}"；请运行 skill-family-studio --help 查看支持的命令（inspect-setup / init-workspace / serve / ensure / open / app / install-app / status-app / uninstall-app / snapshot / doctor）。`);
+  if (opts.subcommand === 'handoff') {
+    const collected = await collectHandoffBundle({
+      workspaceRoot: opts.root,
+      fromHost: opts.fromHost,
+      openMode: opts.openMode,
+      sessionId: opts.sessionId,
+      homeDir: opts.homeDir,
+      runtimeBaseDir: opts.runtimeBaseDir,
+      workbuddyDbPath: opts.workbuddyDbPath,
+    });
+    const ensured = await ensureStudioDaemon({
+      ...opts,
+      root: collected.layout.rootReal,
+    });
+    await writeLatestHandoffPointer({
+      homeDir: opts.homeDir,
+      handoffId: collected.bundle.handoffId,
+      rootDigest: collected.bundle.rootDigest,
+      port: ensured.port,
+    });
+
+    const handoffParam = encodeURIComponent(collected.bundle.handoffId);
+    const browserUrl = `http://127.0.0.1:${ensured.port}/?handoff=${handoffParam}`;
+    const embedUrl = `http://127.0.0.1:${ensured.port}/?embed=1&handoff=${handoffParam}`;
+    const sidecarUrl = `sidecar://skill-family-studio-pane/?embed=1&handoff=${handoffParam}`;
+    const capsuleMarkdown = `[打开 Studio 伴随工作台](${sidecarUrl})`;
+
+    const sidecarResult = opts.openMode === 'sidebar'
+      ? await ensureAntigravitySidecarConfig({
+          homeDir: opts.homeDir,
+          sourceHost: collected.bundle.sourceHost,
+          openMode: 'sidebar',
+          cliPath: CLI_PATH,
+        })
+      : { written: false, reason: 'open_mode_not_sidebar', sidecarConfigPath: null };
+
+    if (
+      opts.openMode === 'browser' &&
+      !opts.noBrowser &&
+      !opts.json &&
+      process.env.STUDIO_NO_BROWSER !== '1'
+    ) {
+      try {
+        const opener = process.platform === 'darwin'
+          ? { cmd: 'open', args: [browserUrl] }
+          : process.platform === 'win32'
+            ? { cmd: 'cmd', args: ['/c', 'start', '', browserUrl] }
+            : { cmd: 'xdg-open', args: [browserUrl] };
+        const child = spawn(opener.cmd, opener.args, { detached: true, stdio: 'ignore' });
+        child.on('error', () => {});
+        child.unref();
+      } catch {}
+    }
+
+    process.stdout.write(`${JSON.stringify({
+      ok: true,
+      handoffId: collected.bundle.handoffId,
+      rootDigest: collected.bundle.rootDigest,
+      sourceHost: collected.bundle.sourceHost,
+      handoffStatus: collected.bundle.handoffStatus,
+      openMode: opts.openMode,
+      port: ensured.port,
+      pid: ensured.pid,
+      reused: ensured.reused,
+      url: opts.openMode === 'sidebar' ? embedUrl : browserUrl,
+      browserUrl,
+      embedUrl,
+      sidecarUrl,
+      capsuleMarkdown,
+      sidecarWritten: Boolean(sidecarResult.written),
+      sidecarConfigPath: sidecarResult.sidecarConfigPath,
+      bundleFilePath: collected.bundleFilePath,
+      handoffBundle: collected.bundle,
+    }, null, 2)}\n`);
+    return;
+  }
+
+  if (opts.subcommand === 'serve-sidecar-proxy') {
+    const proxySrv = await startSidecarProxyServer({
+      port: opts.port,
+      targetPort: opts.targetPort,
+      homeDir: opts.homeDir,
+    });
+    process.stdout.write(`${JSON.stringify({
+      ok: true,
+      mode: 'serve-sidecar-proxy',
+      port: proxySrv.port,
+      targetPort: proxySrv.targetPort,
+      url: proxySrv.url,
+    })}\n`);
+    const shutdown = () => proxySrv.close().then(() => process.exit(0));
+    process.once('SIGINT', shutdown);
+    process.once('SIGTERM', shutdown);
+    return;
+  }
+
+  throw new Error(`未知子命令 "${opts.subcommand}"；请运行 skill-family-studio --help 查看支持的命令（inspect-setup / init-workspace / serve / ensure / open / app / install-app / status-app / uninstall-app / snapshot / doctor / handoff / serve-sidecar-proxy）。`);
 }
 
 function resolveEntryRealPath(targetPath) {

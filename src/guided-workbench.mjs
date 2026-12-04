@@ -1,9 +1,13 @@
+// @requirement REQ-STUDIO-019
 // @feature STU009
+// @feature STU022
 // @scenario S-014
+// @scenario S-027
 
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -28,7 +32,14 @@ import {
 import { readFileContained, resolveContained, writeFileAtomic } from 'skill-family-harness-node';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { inspectDownstreamExecutionReceipt, inspectDownstreamLockFreshness } from './alignment-inspector.mjs';
+import {
+  formatHumanStatus,
+  humanizeDocumentBaseTitle,
+  summarizePathsByCapability,
+} from './human-semantic-summary.mjs';
 import { sanitizePublicText } from './markdown-render.mjs';
+import { computePathDigest, defaultVersionLockQueue } from './runtime-store.mjs';
+import { maskSensitiveLiterals } from './sheet-guard.mjs';
 import {
   collectGraphTrackedMarkdown,
   probeBootstrapRolloutMatrix,
@@ -98,6 +109,20 @@ const PROFILE_QA_QUESTIONS = Object.freeze([
     hint: '不用背专业术语，按最接近的研发形态选一项即可。',
     options: [
       {
+        id: 'software-web',
+        title: '通用业务研发 / 数据分析与 Web 工程',
+        summary: '无需 SKILL.md 技能包，面向业务系统、数据分析看板与前后端服务的标准需求—设计—测试闭环。',
+        specs: ['software-engineering:web'],
+        answers: { hasWebUi: true, hasApi: true },
+      },
+      {
+        id: 'software-cli',
+        title: '命令行脚本 / 数据处理与后端库工程',
+        summary: '无浏览器界面，聚焦脚本工具、数据处理管线、接口契约与自动化单元测试闭环。',
+        specs: ['software-engineering:cli'],
+        answers: { hasCli: true },
+      },
+      {
         id: 'skill-l1',
         title: '轻量单技能包（L1 快速闭环）',
         summary: '适合 1–2 个 SKILL.md 技能快速成稿、GWT 场景与基础测试闭环。',
@@ -113,24 +138,10 @@ const PROFILE_QA_QUESTIONS = Object.freeze([
       },
       {
         id: 'hybrid-skill-web',
-        title: '技能族 + Web 控制台混合工程（推荐）',
-        summary: '既有 SKILL.md 多宿主技能，又带浏览器前端与 HTTP 接口（自动分离 skill-family-test 与 e2e-test）。',
+        title: '技能族 + Web 控制台混合工程',
+        summary: '既有 SKILL.md 多宿主技能，又带浏览器前端与 HTTP 接口（自动分离技能测试与浏览器端到端测试）。',
         specs: ['skill-family:L2', 'software-engineering:web'],
         answers: { hasSkill: true, hasWebUi: true, hasApi: true, isMultiHostSkillFamily: true },
-      },
-      {
-        id: 'software-web',
-        title: '通用 Web 应用 / 前后端服务',
-        summary: '面向浏览器 UI 与服务端 API 的标准工程，内置接口契约、界面契约与 Web E2E 门禁。',
-        specs: ['software-engineering:web'],
-        answers: { hasWebUi: true, hasApi: true },
-      },
-      {
-        id: 'software-cli',
-        title: 'CLI 命令行工具 / API 库工程',
-        summary: '无浏览器界面，聚焦命令行参数、JSON 输出契约与确定性单测集成。',
-        specs: ['software-engineering:cli'],
-        answers: { hasCli: true },
       },
       {
         id: 'portfolio-gov',
@@ -160,12 +171,14 @@ const MAX_JOBS = 40;
 const MAX_EXECUTION_SSE_CLIENTS = 16;
 const executionJobs = new Map();
 
-function redactAbsoluteRepoPaths(text, repoReal = '') {
+function redactAbsoluteRepoPaths(text, repoReal = '', extraPaths = []) {
   let out = String(text ?? '');
-  if (repoReal) {
-    const normReal = String(repoReal).replace(/\\/g, '/');
-    const resolved = resolve(repoReal).replace(/\\/g, '/');
-    for (const candidate of [repoReal, normReal, resolved]) {
+  const targets = [repoReal, ...(Array.isArray(extraPaths) ? extraPaths : [extraPaths])].filter(Boolean);
+  for (const rawTarget of targets) {
+    const strTarget = String(rawTarget);
+    const normReal = strTarget.replace(/\\/g, '/');
+    const resolved = resolve(strTarget).replace(/\\/g, '/');
+    for (const candidate of [strTarget, normReal, resolved]) {
       if (candidate && candidate.length > 1) {
         out = out.split(candidate).join('.');
       }
@@ -174,11 +187,11 @@ function redactAbsoluteRepoPaths(text, repoReal = '') {
   return sanitizePublicText(out);
 }
 
-function sanitizeProfileCheckReport(rawReport, repoReal = '') {
+function sanitizeProfileCheckReport(rawReport, repoReal = '', extraPaths = []) {
   const sanitizeEntries = arr => (Array.isArray(arr) ? arr : []).map(item => ({
     ...(item && typeof item === 'object' ? item : {}),
-    ...(item?.path !== undefined ? { path: redactAbsoluteRepoPaths(item.path, repoReal) } : {}),
-    ...(item?.message !== undefined ? { message: redactAbsoluteRepoPaths(item.message, repoReal) } : {}),
+    ...(item?.path !== undefined ? { path: redactAbsoluteRepoPaths(item.path, repoReal, extraPaths) } : {}),
+    ...(item?.message !== undefined ? { message: redactAbsoluteRepoPaths(item.message, repoReal, extraPaths) } : {}),
   }));
   return {
     ...(rawReport && typeof rawReport === 'object' ? rawReport : {}),
@@ -186,6 +199,122 @@ function sanitizeProfileCheckReport(rawReport, repoReal = '') {
     errors: sanitizeEntries(rawReport?.errors),
     warnings: sanitizeEntries(rawReport?.warnings),
   };
+}
+
+const WORKBENCH_SANDBOX_SKIP_DIRS = new Set([
+  '.git',
+  'node_modules',
+  '.worktrees',
+  '.tmp',
+  '.cache',
+  '.skill-family-studio',
+  '.runs',
+  '_archives',
+  '_worktrees',
+  '_runs',
+]);
+
+async function resolveWorkbenchOverlayDir(draftFilesOverlayDir, { createIfMissing = false } = {}) {
+  if (typeof draftFilesOverlayDir !== 'string' || !draftFilesOverlayDir.trim()) {
+    return null;
+  }
+  const abs = resolve(draftFilesOverlayDir.trim());
+  let st = null;
+  try {
+    st = await lstat(abs);
+  } catch (err) {
+    if (err?.code !== 'ENOENT') {
+      throw Object.assign(new Error(`无法安全访问草稿叠加目录：${err?.message || abs}`), {
+        statusCode: 400,
+        code: 'SYMLINK_FORBIDDEN',
+      });
+    }
+  }
+  if (st) {
+    if (st.isSymbolicLink() || !st.isDirectory()) {
+      throw Object.assign(new Error('草稿叠加目录不能为符号链接或非目录路径。'), {
+        statusCode: 400,
+        code: 'SYMLINK_FORBIDDEN',
+      });
+    }
+    return realpath(abs);
+  }
+  if (!createIfMissing) return null;
+  // 创建前检查已存在祖先段不含软链（跳过系统级 /tmp、/var 根目录别名）
+  let parentCursor = dirname(abs);
+  while (parentCursor && parentCursor !== dirname(parentCursor)) {
+    try {
+      const pSt = await lstat(parentCursor);
+      if (pSt.isSymbolicLink()) {
+        const realP = await realpath(parentCursor);
+        if (realP !== parentCursor && !parentCursor.startsWith('/tmp') && !parentCursor.startsWith('/var')) {
+          throw Object.assign(new Error(`草稿叠加目录祖先包含符号链接：${parentCursor}`), {
+            statusCode: 400,
+            code: 'SYMLINK_FORBIDDEN',
+          });
+        }
+      }
+      break;
+    } catch (err) {
+      if (err?.code === 'ENOENT') {
+        parentCursor = dirname(parentCursor);
+        continue;
+      }
+      throw err;
+    }
+  }
+  await mkdir(abs, { recursive: true });
+  return realpath(abs);
+}
+
+async function copyTreeRejectingSymlinks(srcDir, destDir) {
+  const entries = await readdir(srcDir, { withFileTypes: true }).catch(() => []);
+  for (const ent of entries) {
+    if (WORKBENCH_SANDBOX_SKIP_DIRS.has(ent.name) || ent.name === '.DS_Store') continue;
+    const srcPath = join(srcDir, ent.name);
+    const st = await lstat(srcPath);
+    if (st.isSymbolicLink()) {
+      throw Object.assign(new Error(`沙箱合并拒绝符号链接文件：${ent.name}`), {
+        statusCode: 400,
+        code: 'SYMLINK_FORBIDDEN',
+      });
+    }
+    const destPath = join(destDir, ent.name);
+    if (st.isDirectory()) {
+      await mkdir(destPath, { recursive: true });
+      await copyTreeRejectingSymlinks(srcPath, destPath);
+    } else if (st.isFile()) {
+      await copyFile(srcPath, destPath);
+    }
+  }
+}
+
+async function prepareWorkbenchDraftSandbox(repoReal, overlayReal) {
+  const sandboxContainer = await realpath(await mkdtemp(join(tmpdir(), 'sfs-wb-draft-')));
+  const sandboxWorkDir = join(sandboxContainer, basename(repoReal) || 'repo');
+  try {
+    await mkdir(sandboxWorkDir, { recursive: true });
+    await copyTreeRejectingSymlinks(repoReal, sandboxWorkDir);
+    if (overlayReal) {
+      await copyTreeRejectingSymlinks(overlayReal, sandboxWorkDir);
+    }
+    const nmSrc = join(repoReal, 'node_modules');
+    const nmDest = join(sandboxWorkDir, 'node_modules');
+    if (existsSync(nmSrc) && !existsSync(nmDest)) {
+      const nmReal = await realpath(nmSrc).catch(() => null);
+      if (nmReal) {
+        await symlink(nmReal, nmDest, process.platform === 'win32' ? 'junction' : 'dir').catch(() => {});
+      }
+    }
+    return {
+      sandboxContainer,
+      sandboxWorkDir,
+      cleanup: () => rm(sandboxContainer, { recursive: true, force: true }).catch(() => {}),
+    };
+  } catch (err) {
+    await rm(sandboxContainer, { recursive: true, force: true }).catch(() => {});
+    throw err;
+  }
 }
 
 function sanitizeSafeSegment(raw, fallback) {
@@ -469,6 +598,21 @@ function summarizeReverseArtifacts({ reqMd, storyJsonRaw, scenMd, reverseScanRaw
   };
 }
 
+function maskWorkbenchValueDeep(val, extraSecrets = [], seen = new Set()) {
+  if (typeof val === 'string') {
+    return extraSecrets.length > 0 ? maskSensitiveLiterals(val, { extraSecrets }) : val;
+  }
+  if (!val || typeof val !== 'object') return val;
+  if (seen.has(val)) return null;
+  seen.add(val);
+  if (Array.isArray(val)) return val.map(v => maskWorkbenchValueDeep(v, extraSecrets, seen));
+  const out = {};
+  for (const [k, v] of Object.entries(val)) {
+    out[k] = maskWorkbenchValueDeep(v, extraSecrets, seen);
+  }
+  return out;
+}
+
 /**
  * 入口 ①：探索对话 / 初始 SOP 草稿逆推（先在临时隔离区 scan + validate，确认后再落盘至 artifacts/）。
  */
@@ -480,11 +624,16 @@ export async function runSopReverseEngineering({
   reqId = 'REQ-CAND-001',
   writeToRepo = false,
   targetSubdir = null,
+  draftFilesOverlayDir = null,
+  extraSecrets = [],
   env = process.env,
 } = {}) {
   if (!repoReal) {
     throw Object.assign(new Error('缺少目标项目根目录，无法执行 SOP 草稿逆推。'), { statusCode: 400 });
   }
+  const overlayReal = await resolveWorkbenchOverlayDir(draftFilesOverlayDir, {
+    createIfMissing: Boolean(writeToRepo),
+  });
   const safeOrig = sanitizeSafeSegment(candidateId, 'ORIG-CAND-001').toUpperCase();
   const safeReq = sanitizeSafeSegment(reqId, 'REQ-CAND-001').toUpperCase();
   const cleanInputPath = inputPath ? normalizeRelPath(inputPath) : null;
@@ -497,10 +646,12 @@ export async function runSopReverseEngineering({
   let inputContent = rawText;
   let inputDisplayPath = 'inbox/draft-sop.md';
   if (cleanInputPath) {
-    if (!(await isContainedNonSymlinkFile(repoReal, cleanInputPath))) {
+    const readFromOverlay = overlayReal ? await isContainedNonSymlinkFile(overlayReal, cleanInputPath) : false;
+    const readRoot = readFromOverlay ? overlayReal : repoReal;
+    if (!readFromOverlay && !(await isContainedNonSymlinkFile(repoReal, cleanInputPath))) {
       throw Object.assign(new Error(`无法读取受审仓库内的输入文件（路径不存在或为符号链接）：${cleanInputPath}`), { statusCode: 400 });
     }
-    inputContent = await readFileContained(repoReal, cleanInputPath, { encoding: 'utf8' });
+    inputContent = await readFileContained(readRoot, cleanInputPath, { encoding: 'utf8' });
     inputDisplayPath = cleanInputPath;
   }
 
@@ -589,6 +740,10 @@ export async function runSopReverseEngineering({
       validateResult = { ok: true, candidateDir: candidateRelDir, summary: { sourceCount: 1, scenarioCount: 1, errorCount: 0 }, errors: [] };
     }
 
+    const cleanSecrets = Array.isArray(extraSecrets) ? extraSecrets.filter(Boolean) : [];
+    const maskedFiles = cleanSecrets.length > 0
+      ? maskWorkbenchValueDeep(files, cleanSecrets)
+      : files;
     const writtenPaths = [];
     if (writeToRepo) {
       const defaultRelOut = `artifacts/user-stories/${safeOrig.startsWith('ORIG-') ? safeOrig : `ORIG-${safeOrig}`}`;
@@ -608,9 +763,10 @@ export async function runSopReverseEngineering({
         throw Object.assign(new Error(`仅允许写入受审仓库的 artifacts/ 安全子目录（收到：${rawOut || ''}）。`), { statusCode: 400 });
       }
       const cleanOut = segs.join('/');
-      for (const [fileName, content] of Object.entries(files)) {
+      const writeTargetRoot = overlayReal || repoReal;
+      for (const [fileName, content] of Object.entries(maskedFiles)) {
         const relFile = `${cleanOut}/${fileName}`;
-        const absFile = await assertNoSymlinkAncestors(repoReal, relFile);
+        const absFile = await assertNoSymlinkAncestors(writeTargetRoot, relFile);
         try {
           const st = await lstat(absFile);
           if (st.isSymbolicLink() || !st.isFile()) {
@@ -619,31 +775,32 @@ export async function runSopReverseEngineering({
         } catch (err) {
           if (err?.code !== 'ENOENT') throw err;
         }
-        await writeFileAtomic(repoReal, relFile, content);
+        await writeFileAtomic(writeTargetRoot, relFile, content);
         writtenPaths.push(relFile);
       }
     }
 
     const parsedSummary = summarizeReverseArtifacts({
-      reqMd: files['requirements.candidate.md'],
-      storyJsonRaw: files['story-source.candidate.json'],
-      scenMd: files['scenarios.candidate.md'],
-      reverseScanRaw: files['reverse-scan.json'],
+      reqMd: maskedFiles['requirements.candidate.md'],
+      storyJsonRaw: maskedFiles['story-source.candidate.json'],
+      scenMd: maskedFiles['scenarios.candidate.md'],
+      reverseScanRaw: maskedFiles['reverse-scan.json'],
       validation: validateResult,
     });
 
-    return {
+    return maskWorkbenchValueDeep({
       ok: true,
       engine,
       inputPath: sanitizePublicText(inputDisplayPath),
       candidateId: safeOrig,
       reqId: safeReq,
       wroteToRepo: Boolean(writeToRepo),
+      writtenToDraftOverlay: Boolean(writeToRepo && overlayReal),
       writtenPaths,
       scanSummary: scanResult?.summary || parsedSummary.summary,
-      files,
+      files: maskedFiles,
       ...parsedSummary,
-    };
+    }, cleanSecrets);
   } finally {
     await rm(stageDir, { recursive: true, force: true }).catch(() => {});
   }
@@ -826,10 +983,10 @@ export function composeWorkbenchProfiles({ specs = [], answers = null, projectId
   const composed = composeProfilePacks(uniqueSpecs);
 
   const dimensionLabels = {
-    value: { id: 'value', title: '价值维 (Value)', subtitle: '为什么做 · 解决谁的痛点' },
+    value: { id: 'value', title: '价值维 (Value)', subtitle: '为什么做 — 解决谁的痛点' },
     ontology: { id: 'ontology', title: '本体维 (Ontology)', subtitle: '有哪些对象、边界与接口契约' },
-    epistemology: { id: 'epistemology', title: '认识维 (Epistemology)', subtitle: '怎么验证成立 · 场景与测试收据' },
-    methodology: { id: 'methodology', title: '方法维 (Methodology)', subtitle: '怎么落地实现 · 技能/设计/源码' },
+    epistemology: { id: 'epistemology', title: '认识维 (Epistemology)', subtitle: '怎么验证成立 — 场景与测试收据' },
+    methodology: { id: 'methodology', title: '方法维 (Methodology)', subtitle: '怎么落地实现 — 技能/设计/源码' },
   };
   const fourDimensions = ['value', 'ontology', 'epistemology', 'methodology'].map(dim => ({
     ...dimensionLabels[dim],
@@ -909,10 +1066,14 @@ export async function applyWorkbenchProfile({
   projectId = null,
   projectName = null,
   syncGraphConfig = true,
+  draftFilesOverlayDir = null,
 } = {}) {
   if (!repoReal) {
     throw Object.assign(new Error('缺少目标项目根目录，无法写入项目画像。'), { statusCode: 400 });
   }
+  const overlayReal = await resolveWorkbenchOverlayDir(draftFilesOverlayDir, { createIfMissing: true });
+  const writeTargetRoot = overlayReal || repoReal;
+
   const uniqueSpecs = [...new Set((Array.isArray(specs) ? specs : []).map(s => String(s || '').trim()).filter(Boolean))];
   if (uniqueSpecs.length === 0) {
     throw Object.assign(new Error('请至少选择一个画像包规格（如 skill-family:L2）。'), { statusCode: 400 });
@@ -921,22 +1082,23 @@ export async function applyWorkbenchProfile({
   const effectiveId = normalizeWorkflowProfileProjectId(projectId || basename(repoReal), 'studio-project');
   const effectiveName = String(projectName || projectId || basename(repoReal) || effectiveId).trim() || effectiveId;
 
-  const projYamlAbs = await assertNoSymlinkAncestors(repoReal, 'artifact-profiles/project.yaml');
-  let projYamlState = 'missing';
+  const projYamlTargetAbs = await assertNoSymlinkAncestors(writeTargetRoot, 'artifact-profiles/project.yaml');
   try {
-    const st = await lstat(projYamlAbs);
+    const st = await lstat(projYamlTargetAbs);
     if (st.isSymbolicLink() || !st.isFile()) {
       throw Object.assign(new Error('artifact-profiles/project.yaml 为符号链接或非常规文件，已拒绝修改。'), { statusCode: 400 });
     }
-    projYamlState = 'file';
   } catch (err) {
     if (err?.code !== 'ENOENT') throw err;
   }
 
   let rawExistingProjYaml = null;
   let parsedExistingProjYaml = null;
-  if (projYamlState === 'file') {
-    rawExistingProjYaml = await readFileContained(repoReal, 'artifact-profiles/project.yaml', { encoding: 'utf8' });
+  const projYamlReadRoot = (overlayReal && await isContainedNonSymlinkFile(overlayReal, 'artifact-profiles/project.yaml'))
+    ? overlayReal
+    : ((await isContainedNonSymlinkFile(repoReal, 'artifact-profiles/project.yaml')) ? repoReal : null);
+  if (projYamlReadRoot) {
+    rawExistingProjYaml = await readFileContained(projYamlReadRoot, 'artifact-profiles/project.yaml', { encoding: 'utf8' });
     try {
       parsedExistingProjYaml = parseYaml(rawExistingProjYaml);
     } catch {
@@ -979,44 +1141,58 @@ export async function applyWorkbenchProfile({
       language: resolvedLanguage,
       workflows: existingWorkflows,
     });
-    await writeFileAtomic(repoReal, 'artifact-profiles/project.yaml', yamlText);
+    await writeFileAtomic(writeTargetRoot, 'artifact-profiles/project.yaml', yamlText);
     updatedFiles.push('artifact-profiles/project.yaml');
   }
   if (syncGraphConfig) {
-    const cfgAbs = await assertNoSymlinkAncestors(repoReal, 'artifact-graph.config.yaml');
-    let cfgState = 'missing';
+    const cfgTargetAbs = await assertNoSymlinkAncestors(writeTargetRoot, 'artifact-graph.config.yaml');
     try {
-      const st = await lstat(cfgAbs);
+      const st = await lstat(cfgTargetAbs);
       if (st.isSymbolicLink() || !st.isFile()) {
         throw Object.assign(new Error('artifact-graph.config.yaml 为符号链接或非常规文件，已拒绝修改。'), { statusCode: 400 });
       }
-      cfgState = 'file';
     } catch (err) {
       if (err?.code !== 'ENOENT') throw err;
     }
 
-    if (cfgState === 'file') {
-      const rawCfg = await readFileContained(repoReal, 'artifact-graph.config.yaml', { encoding: 'utf8' });
+    const cfgReadRoot = (overlayReal && await isContainedNonSymlinkFile(overlayReal, 'artifact-graph.config.yaml'))
+      ? overlayReal
+      : ((await isContainedNonSymlinkFile(repoReal, 'artifact-graph.config.yaml')) ? repoReal : null);
+    if (cfgReadRoot) {
+      const rawCfg = await readFileContained(cfgReadRoot, 'artifact-graph.config.yaml', { encoding: 'utf8' });
       const parsedCfg = parseYaml(rawCfg) || {};
       if (parsedCfg && typeof parsedCfg === 'object' && !Array.isArray(parsedCfg)) {
         parsedCfg.profilePacks = uniqueSpecs;
-        await writeFileAtomic(repoReal, 'artifact-graph.config.yaml', stringifyYaml(parsedCfg));
+        await writeFileAtomic(writeTargetRoot, 'artifact-graph.config.yaml', stringifyYaml(parsedCfg));
         updatedFiles.push('artifact-graph.config.yaml');
       }
     } else {
       const seededCfg = buildMinimalGraphConfigFromComposed(uniqueSpecs, composed);
-      await writeFileAtomic(repoReal, 'artifact-graph.config.yaml', stringifyYaml(seededCfg));
+      await writeFileAtomic(writeTargetRoot, 'artifact-graph.config.yaml', stringifyYaml(seededCfg));
       updatedFiles.push('artifact-graph.config.yaml');
     }
   }
 
-  const checkReport = await checkProjectProfilePacks(repoReal);
+  let checkReport;
+  let extraRedactPaths = [];
+  if (overlayReal) {
+    const sandbox = await prepareWorkbenchDraftSandbox(repoReal, overlayReal);
+    extraRedactPaths = [sandbox.sandboxWorkDir, sandbox.sandboxContainer];
+    try {
+      checkReport = await checkProjectProfilePacks(sandbox.sandboxWorkDir);
+    } finally {
+      await sandbox.cleanup();
+    }
+  } else {
+    checkReport = await checkProjectProfilePacks(repoReal);
+  }
   return {
     ok: true,
     specs: uniqueSpecs,
     updatedFiles,
+    writtenToDraftOverlay: Boolean(overlayReal),
     projectProfileYaml: yamlText,
-    projectCheck: sanitizeProfileCheckReport(checkReport, repoReal),
+    projectCheck: sanitizeProfileCheckReport(checkReport, repoReal, extraRedactPaths),
   };
 }
 
@@ -1090,7 +1266,7 @@ export async function buildOrderedRemediationQueue({
       why: 'artifact-graph.config.yaml 是制品入图与上下游追溯的唯一入口；图谱校验报错会阻断版本锁、对齐总览与测试收据核验。',
       howAiHelps: '点击右侧立即运行 `artifact-graph validate` 定位精确路径与错误码，或通过入口 ② 一键写入标准 profilePacks 配置。',
       lightsUpColumn: '2. 图谱与画像',
-      lightsUpLabel: '🟢 图谱净·已接画像',
+      lightsUpLabel: '🟢 图谱净 — 已接画像',
       actionId: 'artifact_validate',
       entryJump: cfgDiag.exists ? null : 'profiles',
       evidencePaths: errorValidateIssues.slice(0, 4).map(i => sanitizePublicText(i.path || 'artifact-graph.config.yaml')),
@@ -1115,7 +1291,7 @@ export async function buildOrderedRemediationQueue({
         ? '切到「入口 ② 问答式画像选型」回答 2 个大白话问题即可生成并应用画像；随后一键在执行抽屉刷新版本锁。'
         : '点击按钮在当前窗口执行 `artifact-graph version-lock refresh --root . --worktree` 自动重算 SHA-256 摘要锁。',
       lightsUpColumn: '2. 图谱与画像',
-      lightsUpLabel: '🟢 图谱净·已接画像',
+      lightsUpLabel: '🟢 图谱净 — 已接画像',
       actionId: missingLock ? 'version_lock_refresh' : 'artifact_validate',
       entryJump: missingProfile ? 'profiles' : null,
       evidencePaths: [
@@ -1168,14 +1344,14 @@ export async function buildOrderedRemediationQueue({
   if (!storyCell || storyCell.status !== 'verified') {
     pushStep({
       id: 'remediate-story-scenario',
-      title: '补齐「需求 · 用户故事 · GWT 验收场景」三层链路',
+      title: '补齐「需求、用户故事与 GWT 验收场景」三层链路',
       columnId: 'story_scenario_chain',
       status: storyCell?.status || 'pending',
       priority: 'P1',
       why: '没有用户故事与 Given-When-Then 场景，后续测试与审阅就没有客观业务判据，无法证明做对了用户要的功能。',
       howAiHelps: '切到「入口 ① SOP/对话草稿逆推」，粘贴草稿或选择现有 `SKILL.md`，一键生成并写入规范化候选需求、故事与 GWT 场景。',
       lightsUpColumn: '4. 诉求故事场景',
-      lightsUpLabel: '🟢 诉求·故事·场景齐备',
+      lightsUpLabel: '🟢 诉求、故事与场景齐备',
       actionId: 'sop_reverse_preview',
       entryJump: 'sop-reverse',
       evidencePaths: storyCell?.evidencePaths || [],
@@ -1392,6 +1568,59 @@ export async function buildSlicesBoardPayload({ repoReal, repoRecord = null } = 
   }
 
   const nodeByUid = new Map((graph.nodes || []).map(n => [n.uid, n]));
+  const nodeByPath = new Map();
+  for (const n of graph.nodes || []) {
+    if (n?.path && !nodeByPath.has(n.path)) nodeByPath.set(n.path, n);
+  }
+  const SLICE_NODE_TYPE_LABELS = {
+    requirement: '业务需求',
+    user_story: '用户故事',
+    story_source: '故事原件',
+    story: '用户故事',
+    scenario: '验证场景',
+    design: '架构设计',
+    spec: '实施规格',
+    domain_model: '领域模型',
+    api_contract: '接口契约',
+    ui_contract: '界面契约',
+    implementation: '代码实现',
+    agent_skill: '技能指令',
+    test: '自动化测试',
+    e2e_test: '端到端验证',
+    skill_test_plan: '测试方案',
+    feature: '产品特性',
+  };
+
+  for (const f of triageReport.files || []) {
+    const directNode = (f.directNodeUids || []).map(u => nodeByUid.get(u)).find(Boolean)
+      || nodeByPath.get(f.filePath)
+      || null;
+    f.displayTitle = humanizeDocumentBaseTitle(f.filePath || '', directNode?.title || '');
+    const cleanReasons = (f.reasons || [])
+      .map(r => String(r || '').replace(/\u00b7/g, ' ').trim())
+      .filter(Boolean);
+    f.changeWhyAndWhat = f.classification === 'cosmetic_prose'
+      ? (cleanReasons[0] || '仅调整措辞或版式，未改变业务规则，可直接刷新版本锁')
+      : (cleanReasons.join('；') || `${summarizePathsByCapability([f.filePath], { verb: '更新' })}，需同步核对下游关联制品`);
+    f.downstreamSyncItems = (f.downstreamSyncRequired || []).map(d => {
+      const dn = (d.uid && nodeByUid.get(d.uid)) || (d.path && nodeByPath.get(d.path)) || null;
+      return {
+        uid: d.uid || dn?.uid || '',
+        code: dn?.code || d.code || '',
+        path: d.path || dn?.path || '',
+        title: humanizeDocumentBaseTitle(d.path || dn?.path || '', dn?.title || d.title || ''),
+      };
+    });
+  }
+  triageReport.downstreamSyncItems = (triageReport.downstreamSyncRequired || []).map(d => {
+    const dn = (d.uid && nodeByUid.get(d.uid)) || (d.path && nodeByPath.get(d.path)) || null;
+    return {
+      uid: d.uid || dn?.uid || '',
+      code: dn?.code || d.code || '',
+      path: d.path || dn?.path || '',
+      title: humanizeDocumentBaseTitle(d.path || dn?.path || '', dn?.title || d.title || ''),
+    };
+  });
   const neighborsOf = new Map();
   for (const e of graph.edges || []) {
     if (!neighborsOf.has(e.from)) neighborsOf.set(e.from, new Set());
@@ -1436,34 +1665,45 @@ export async function buildSlicesBoardPayload({ repoReal, repoRecord = null } = 
 
     const makeStageCell = (colId, nodes, extra = {}) => {
       const paths = [...new Set(nodes.map(n => sanitizePublicText(n.path)).filter(Boolean))];
+      const items = nodes.map(n => {
+        const cleanP = sanitizePublicText(n.path || '');
+        return {
+          uid: n.uid || '',
+          code: n.code || '',
+          path: cleanP,
+          title: humanizeDocumentBaseTitle(cleanP, n.title || '') || n.title || n.code || '受管制品',
+          typeLabel: n.typeLabel || SLICE_NODE_TYPE_LABELS[n.type] || '受管制品',
+          statusLabel: formatHumanStatus(n.status || 'active'),
+        };
+      });
       if (extra.forceState) {
-        return { columnId: colId, state: extra.forceState, ...WORKBENCH_SLICE_STATES[extra.forceState], count: nodes.length, paths, detail: extra.detail };
+        return { columnId: colId, state: extra.forceState, ...WORKBENCH_SLICE_STATES[extra.forceState], count: nodes.length, paths, items, detail: extra.detail };
       }
       if (checkGroupSync(nodes)) {
-        return { columnId: colId, state: 'needs_sync', ...WORKBENCH_SLICE_STATES.needs_sync, count: nodes.length, paths, detail: '检测到上游或本层实质变更，需增量同步并复审。' };
+        return { columnId: colId, state: 'needs_sync', ...WORKBENCH_SLICE_STATES.needs_sync, count: nodes.length, paths, items, detail: '检测到上游或本层实质变更，需增量同步并复审。' };
       }
       if (checkGroupDrift(nodes)) {
-        return { columnId: colId, state: 'pending_review', ...WORKBENCH_SLICE_STATES.pending_review, count: nodes.length, paths, detail: '审阅摘要已漂移或未通过，等待独立复审。' };
+        return { columnId: colId, state: 'pending_review', ...WORKBENCH_SLICE_STATES.pending_review, count: nodes.length, paths, items, detail: '审阅摘要已漂移或未通过，等待独立复审。' };
       }
       if (nodes.length === 0) {
-        return { columnId: colId, state: 'planned', ...WORKBENCH_SLICE_STATES.planned, count: 0, paths: [], detail: '尚未绑定该阶段制品。' };
+        return { columnId: colId, state: 'planned', ...WORKBENCH_SLICE_STATES.planned, count: 0, paths: [], items: [], detail: '尚未绑定该阶段制品。' };
       }
       const allDraft = nodes.every(n => ['planned', 'proposed', 'captured'].includes(String(n.status || '').toLowerCase()));
       if (allDraft) {
-        return { columnId: colId, state: 'in_progress', ...WORKBENCH_SLICE_STATES.in_progress, count: nodes.length, paths, detail: `${nodes.length} 项进行中（草稿/规划态）。` };
+        return { columnId: colId, state: 'in_progress', ...WORKBENCH_SLICE_STATES.in_progress, count: nodes.length, paths, items, detail: `${nodes.length} 项进行中（草稿/规划态）。` };
       }
       const anyMatchedReview = nodes.some(n => matchedReviewPaths.has(n.path));
       if (extra.requireReceipt) {
         if (execReceipt.passed) {
-          return { columnId: colId, state: 'verified', ...WORKBENCH_SLICE_STATES.verified, count: nodes.length, paths, detail: `${nodes.length} 项测试关联且实测收据通过。` };
+          return { columnId: colId, state: 'verified', ...WORKBENCH_SLICE_STATES.verified, count: nodes.length, paths, items, detail: `${nodes.length} 项测试关联且实测收据通过。` };
         }
-        return { columnId: colId, state: 'in_progress', ...WORKBENCH_SLICE_STATES.in_progress, count: nodes.length, paths, detail: `${nodes.length} 项已绑定测试，待补实测通过收据。` };
+        return { columnId: colId, state: 'in_progress', ...WORKBENCH_SLICE_STATES.in_progress, count: nodes.length, paths, items, detail: `${nodes.length} 项已绑定测试，待补实测通过收据。` };
       }
       if (colId === 'impl_skill') {
         if (lockFreshness.fresh) {
-          return { columnId: colId, state: 'verified', ...WORKBENCH_SLICE_STATES.verified, count: nodes.length, paths, detail: `${nodes.length} 项代码/技能实现已入锁核验。` };
+          return { columnId: colId, state: 'verified', ...WORKBENCH_SLICE_STATES.verified, count: nodes.length, paths, items, detail: `${nodes.length} 项代码/技能实现已入锁核验。` };
         }
-        return { columnId: colId, state: 'in_progress', ...WORKBENCH_SLICE_STATES.in_progress, count: nodes.length, paths, detail: `${nodes.length} 项实现已绑定，待刷新版本锁。` };
+        return { columnId: colId, state: 'in_progress', ...WORKBENCH_SLICE_STATES.in_progress, count: nodes.length, paths, items, detail: `${nodes.length} 项实现已绑定，待刷新版本锁。` };
       }
       if (anyMatchedReview || nodes.every(n => ['active', 'approved', 'verified', 'accepted', 'done'].includes(String(n.status || '').toLowerCase()))) {
         const stKey = anyMatchedReview || colId === 'story_req' ? 'verified' : 'pending_review';
@@ -1473,10 +1713,11 @@ export async function buildSlicesBoardPayload({ repoReal, repoRecord = null } = 
           ...WORKBENCH_SLICE_STATES[stKey],
           count: nodes.length,
           paths,
+          items,
           detail: stKey === 'verified' ? `${nodes.length} 项已定稿核验。` : `${nodes.length} 项已定稿，待独立审阅收据覆盖。`,
         };
       }
-      return { columnId: colId, state: 'in_progress', ...WORKBENCH_SLICE_STATES.in_progress, count: nodes.length, paths, detail: `${nodes.length} 项推进中。` };
+      return { columnId: colId, state: 'in_progress', ...WORKBENCH_SLICE_STATES.in_progress, count: nodes.length, paths, items, detail: `${nodes.length} 项推进中。` };
     };
 
     const reviewTargets = scenDesign.filter(n => n.type === 'design' || n.type === 'spec');
@@ -1509,11 +1750,14 @@ export async function buildSlicesBoardPayload({ repoReal, repoRecord = null } = 
     else if (cellVals.some(c => c.state === 'pending_review')) overallState = 'pending_review';
     else if (cellVals.every(c => c.state === 'planned')) overallState = 'planned';
 
+    const cleanSliceTitle = humanizeDocumentBaseTitle(seed.path || '', seed.title || '') || seed.title || seed.code;
+
     return {
       uid: seed.uid,
       code: seed.code,
       type: seed.type,
-      title: seed.title || seed.code,
+      title: cleanSliceTitle,
+      displayTitle: cleanSliceTitle,
       path: sanitizePublicText(seed.path),
       overallState,
       overallMeta: WORKBENCH_SLICE_STATES[overallState],
@@ -1613,6 +1857,7 @@ export async function startStageExecutionJob({
   params = {},
   env = process.env,
   onWriteComplete = null,
+  draftFilesOverlayDir = null,
 } = {}) {
   const spec = ALLOWED_STAGE_ACTIONS[actionId];
   if (!spec) {
@@ -1627,6 +1872,10 @@ export async function startStageExecutionJob({
   if (params && (params.command || params.shell || params.rawCommand)) {
     throw Object.assign(new Error('严禁注入自定义 command/shell 参数，已拦截。'), { statusCode: 400 });
   }
+  const overlayInput = draftFilesOverlayDir || params?.draftFilesOverlayDir || null;
+  const overlayReal = await resolveWorkbenchOverlayDir(overlayInput, {
+    createIfMissing: actionId === 'version_lock_refresh',
+  });
 
   if (executionJobs.size >= MAX_JOBS) {
     const oldestKey = executionJobs.keys().next().value;
@@ -1659,60 +1908,97 @@ export async function startStageExecutionJob({
       independentReview: job.independentReview,
     });
 
+    let sandbox = null;
     const emitLines = (kind, chunk) => {
-      const clean = sanitizePublicText(chunk);
-      if (clean) recordJobEvent(job, kind, { text: clean });
+      const rawChunk = sandbox
+        ? redactAbsoluteRepoPaths(chunk, sandbox.sandboxWorkDir, [sandbox.sandboxContainer, repoReal])
+        : sanitizePublicText(chunk);
+      if (rawChunk) recordJobEvent(job, kind, { text: rawChunk });
     };
 
     try {
+      let execRoot = repoReal;
+      if (
+        overlayReal
+        && (
+          actionId === 'artifact_validate'
+          || actionId === 'version_lock_refresh'
+          || actionId === 'semantic_triage'
+          || actionId === 'sft_validate_plan'
+        )
+      ) {
+        sandbox = await prepareWorkbenchDraftSandbox(repoReal, overlayReal);
+        execRoot = sandbox.sandboxWorkDir;
+      }
+
       let exitCode = 0;
       let summary = '';
       if (actionId === 'artifact_validate' || actionId === 'version_lock_refresh') {
         let cliPath = await resolveBundledArtifactGraphCliPath();
         if (!cliPath) {
           try {
-            const cli = await resolveArtifactGraphCli(repoReal);
+            const cli = await resolveArtifactGraphCli(execRoot);
             cliPath = cli?.cliPath || null;
           } catch {}
         }
         if (!cliPath) {
           throw new Error('未能定位 artifact-graph CLI 可执行入口。');
         }
-        const hasLock = await isContainedNonSymlinkFile(repoReal, VERSION_LOCK_PATH);
-        const args = actionId === 'artifact_validate'
-          ? [cliPath, 'validate', '--root', repoReal]
-          : (hasLock
-            ? [cliPath, 'version-lock', 'refresh', '--changed-only', '--worktree', '--root', repoReal]
-            : [cliPath, 'version-lock', 'refresh', '--all', '--root', repoReal]);
-        emitLines('stdout', `$ artifact-graph ${args[1]} --root .\n`);
-        const runProc = await resolveStreamingProcessRunner();
-        const proc = await runProc({
-          command: process.execPath,
-          args,
-          cwd: repoReal,
-          env: { PATH: process.env.PATH || '', HOME: process.env.HOME || '' },
-          timeoutMs: 60000,
-          onStdoutChunk: txt => emitLines('stdout', txt),
-          onStderrChunk: txt => emitLines('stderr', txt),
-        });
+        const runCliInsideExecRoot = async () => {
+          const hasLock = await isContainedNonSymlinkFile(execRoot, VERSION_LOCK_PATH);
+          const args = actionId === 'artifact_validate'
+            ? [cliPath, 'validate', '--root', execRoot]
+            : (hasLock
+              ? [cliPath, 'version-lock', 'refresh', '--changed-only', '--worktree', '--root', execRoot]
+              : [cliPath, 'version-lock', 'refresh', '--all', '--root', execRoot]);
+          emitLines('stdout', `$ artifact-graph ${args[1]} --root .\n`);
+          const runProc = await resolveStreamingProcessRunner();
+          const proc = await runProc({
+            command: process.execPath,
+            args,
+            cwd: execRoot,
+            env: { PATH: process.env.PATH || '', HOME: process.env.HOME || '' },
+            timeoutMs: 60000,
+            onStdoutChunk: txt => emitLines('stdout', txt),
+            onStderrChunk: txt => emitLines('stderr', txt),
+          });
+          if (actionId === 'version_lock_refresh' && proc.exitCode === 0 && overlayReal) {
+            if (await isContainedNonSymlinkFile(execRoot, VERSION_LOCK_PATH)) {
+              const lockText = await readFileContained(execRoot, VERSION_LOCK_PATH, { encoding: 'utf8' });
+              await assertNoSymlinkAncestors(overlayReal, VERSION_LOCK_PATH);
+              await writeFileAtomic(overlayReal, VERSION_LOCK_PATH, lockText);
+            }
+          }
+          return proc;
+        };
+
+        const proc = actionId === 'version_lock_refresh'
+          ? await defaultVersionLockQueue.enqueue(computePathDigest(repoReal), runCliInsideExecRoot)
+          : await runCliInsideExecRoot();
         exitCode = proc.exitCode;
         summary = exitCode === 0 ? `${spec.title} 执行通过` : `${spec.title} 返回退出码 ${exitCode}`;
         if (actionId === 'version_lock_refresh' && exitCode === 0) {
-          try { await onWriteComplete?.({ actionId, repoReal }); } catch {}
+          try {
+            await onWriteComplete?.({
+              actionId,
+              repoReal,
+              ...(overlayReal ? { draftFilesOverlayDir: overlayReal } : {}),
+            });
+          } catch {}
         }
       } else if (actionId === 'semantic_triage') {
         emitLines('stdout', '正在运行 artifact-graph@1.3.0 triageRepositoryChanges ...\n');
-        const report = await triageRepositoryChanges({ root: repoReal });
-        emitLines('stdout', `变更文件总计: ${report.summary.totalChangedFiles} · 纯润色(🟢免重审): ${report.summary.cosmeticProseCount} · 实质语义: ${report.summary.substantiveSemanticCount} · 结构关系: ${report.summary.structuralRelationCount}\n`);
+        const report = await triageRepositoryChanges({ root: execRoot });
+        emitLines('stdout', `变更文件总计: ${report.summary.totalChangedFiles} | 纯润色(🟢免重审): ${report.summary.cosmeticProseCount} | 实质语义: ${report.summary.substantiveSemanticCount} | 结构关系: ${report.summary.structuralRelationCount}\n`);
         for (const f of (report.files || []).slice(0, 20)) {
           emitLines('stdout', `  ${f.statusBadge} ${sanitizePublicText(f.filePath)} [${f.classification}] (${(f.reasons || []).join('；')})\n`);
         }
         summary = `已分流 ${report.summary.totalChangedFiles} 项变更（润色 ${report.summary.cosmeticProseCount} / 待同步 ${report.summary.downstreamSyncRequiredCount}）`;
       } else if (actionId === 'sft_validate_plan') {
         emitLines('stdout', '正在核验测试方案与执行收据 (sft-test-plan.json / sft-runs.json) ...\n');
-        const hasPlan = await isContainedNonSymlinkFile(repoReal, 'artifacts/tests/sft-test-plan.json')
-          || await isContainedNonSymlinkFile(repoReal, 'test-plan.json');
-        const receipt = await inspectDownstreamExecutionReceipt(repoReal);
+        const hasPlan = await isContainedNonSymlinkFile(execRoot, 'artifacts/tests/sft-test-plan.json')
+          || await isContainedNonSymlinkFile(execRoot, 'test-plan.json');
+        const receipt = await inspectDownstreamExecutionReceipt(execRoot);
         emitLines('stdout', `测试方案存在: ${hasPlan ? '是' : '否'}\n`);
         emitLines('stdout', `执行收据核验: ${receipt.passed ? '通过' : '未通过/缺失'} (${sanitizePublicText(receipt.receiptPath || receipt.reason || '未检出')})\n`);
         exitCode = hasPlan && receipt.passed ? 0 : 1;
@@ -1724,9 +2010,10 @@ export async function startStageExecutionJob({
           inputPath: params?.inputPath || null,
           rawMarkdown: params?.rawMarkdown || '# 示例草稿\n1. 读取需求\n2. 生成 GWT 场景\n',
           writeToRepo: false,
+          draftFilesOverlayDir: overlayReal,
           env,
         });
-        emitLines('stdout', `引擎: ${res.engine} · 提取故事 ${res.userStories.length} 条 · 校验通过: ${res.validation?.ok ? '是' : '否'}\n`);
+        emitLines('stdout', `引擎: ${res.engine} | 提取故事 ${res.userStories.length} 条 | 校验通过: ${res.validation?.ok ? '是' : '否'}\n`);
         exitCode = res.validation?.ok === false ? 1 : 0;
         summary = `逆推预演完成（${res.userStories.length} 条候选故事）`;
       } else if (actionId === 'dsh_headless_trial') {
@@ -1738,7 +2025,7 @@ export async function startStageExecutionJob({
           promptText: params?.promptText,
           hitlConfirmed: true,
         });
-        emitLines('stdout', `试跑完成: trialId=${trialOut.trial?.trialId || 'ok'} · verdict=${trialOut.stbEntry?.verdict || 'PASS'}\n`);
+        emitLines('stdout', `试跑完成: trialId=${trialOut.trial?.trialId || 'ok'} | verdict=${trialOut.stbEntry?.verdict || 'PASS'}\n`);
         summary = `最小样例试跑完成 (${trialOut.stbEntry?.verdict || 'PASS'})`;
       }
 
@@ -1747,7 +2034,7 @@ export async function startStageExecutionJob({
       job.deterministicCheck = exitCode === 0
         ? { status: 'passed', label: '🟢 确定性校验通过', detail: summary }
         : { status: 'failed', label: `🔴 确定性校验未通过 (exit ${exitCode})`, detail: summary };
-      job.independentReview = await resolveIndependentReviewStatus(repoReal).catch(() => ({
+      job.independentReview = await resolveIndependentReviewStatus(execRoot).catch(() => ({
         status: 'pending_independent_review',
         label: '🔵 待独立只读审阅',
         tone: 'indigo',
@@ -1770,10 +2057,12 @@ export async function startStageExecutionJob({
     } catch (err) {
       job.exitCode = 1;
       job.status = 'failed';
-      const msg = sanitizePublicText(err?.message || '受控执行发生未知错误');
+      const msg = sandbox
+        ? redactAbsoluteRepoPaths(err?.message || '受控执行发生未知错误', sandbox.sandboxWorkDir, [sandbox.sandboxContainer, repoReal])
+        : sanitizePublicText(err?.message || '受控执行发生未知错误');
       emitLines('stderr', `${msg}\n`);
       job.deterministicCheck = { status: 'failed', label: '🔴 确定性校验中断', detail: msg };
-      job.independentReview = await resolveIndependentReviewStatus(repoReal).catch(() => ({
+      job.independentReview = await resolveIndependentReviewStatus(sandbox?.sandboxWorkDir || repoReal).catch(() => ({
         status: 'pending_independent_review',
         label: '🔵 待独立只读审阅',
         tone: 'indigo',
@@ -1792,6 +2081,10 @@ export async function startStageExecutionJob({
         deterministicCheck: job.deterministicCheck,
         independentReview: job.independentReview,
       });
+    } finally {
+      if (sandbox) {
+        await sandbox.cleanup();
+      }
     }
   };
 

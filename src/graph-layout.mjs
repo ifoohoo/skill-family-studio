@@ -81,25 +81,28 @@ export function computeAdaptiveGraphLayout(
     .filter(b => b.nodes.length > 0)
     .sort((a, b) => a.order - b.order);
 
-  const safeContainerW = Math.max(640, Math.round(Number(containerWidth) || 1600));
-  const padX = 24;
+  const safeContainerW = Math.max(360, Math.round(Number(containerWidth) || 1600));
+  const isCompactContainer = safeContainerW < 560;
+  const padX = isCompactContainer ? 12 : 24;
   const padY = 20;
-  const bandPadX = 16;
+  const bandPadX = isCompactContainer ? 10 : 16;
   const bandHeadH = 46;
   const bandPadBottom = 16;
   const bandGapY = 30;
   const isUltrawide = safeContainerW >= 3000;
   const is2K = safeContainerW >= 2200;
-  const minCardW = isUltrawide ? 260 : (is2K ? 240 : 204);
-  const maxCardW = isUltrawide ? 460 : (is2K ? 420 : 360);
-  const cardH = 62;
-  const gapX = is2K ? 18 : 16;
+  const minCardW = isUltrawide ? 260 : 240;
+  const maxCardW = isUltrawide ? 460 : (is2K ? 420 : 380);
+  const cardH = 68;
+  const gapX = is2K ? 18 : (isCompactContainer ? 10 : 16);
   const gapY = 14;
 
-  const innerAvailW = Math.max(minCardW, safeContainerW - padX * 2 - bandPadX * 2);
-  const maxColsPerRow = wrapGrid
-    ? Math.max(1, Math.floor((innerAvailW + gapX) / (minCardW + gapX)))
-    : Math.max(1, ...activeLayers.map(l => l.nodes.length));
+  const innerAvailW = Math.max(isCompactContainer ? 200 : minCardW, safeContainerW - padX * 2 - bandPadX * 2);
+  const maxColsPerRow = isCompactContainer
+    ? 1
+    : (wrapGrid
+      ? Math.max(1, Math.floor((innerAvailW + gapX) / (minCardW + gapX)))
+      : Math.max(1, ...activeLayers.map(l => l.nodes.length)));
 
   const bands = [];
   const positionedNodes = [];
@@ -124,7 +127,10 @@ export function computeAdaptiveGraphLayout(
     let stepX = minCardW + gapX;
 
     if (wrapGrid && fitWidth) {
-      cardW = Math.max(minCardW, Math.min(maxCardW, Math.floor((innerAvailW - (cols - 1) * gapX) / cols)));
+      cardW = Math.min(
+        innerAvailW,
+        Math.max(minCardW, Math.min(maxCardW, Math.floor((innerAvailW - (cols - 1) * gapX) / cols))),
+      );
       const occupiedW = cols * cardW + (cols - 1) * gapX;
       const leftover = Math.max(0, innerAvailW - occupiedW);
       if (cols === 1) {

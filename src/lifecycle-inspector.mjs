@@ -18,7 +18,7 @@ import {
   inspectPortfolioAllocations,
   parseSemverTuple,
 } from './alignment-inspector.mjs';
-import { loadStudioWorkspaceConfig } from './ecosystem.mjs';
+import { checkRepoOwnsLifecycleMatrix, loadStudioWorkspaceConfig } from './ecosystem.mjs';
 import { sanitizePublicText } from './markdown-render.mjs';
 import { probeBootstrapRolloutMatrix } from './rollout-matrix-inspector.mjs';
 
@@ -399,7 +399,7 @@ async function probeFoundationTrack(repoReal, repoEntry) {
     packages,
     hasLegacy022,
     alignedWithExpected,
-    probeSource: uniqueSources.join(' · '),
+    probeSource: uniqueSources.join(' | '),
   };
 }
 
@@ -525,7 +525,7 @@ async function probeLocksAndReceipt(repoReal) {
       ? '✅ SHA-256 实测收据+版本锁'
       : (execReceipt.passed
         ? '✅ SHA-256 实测收据通过'
-        : (lockRel ? '🔗 已建追溯锁·缺实测收据' : '⚪ 未建锁与收据')),
+        : (lockRel ? '🔗 已建追溯锁 — 缺实测收据' : '⚪ 未建锁与收据')),
     badgeTone: execReceipt.passed ? 'emerald' : (lockRel ? 'indigo' : 'zinc'),
     probeSource: sources.join(' + '),
   };
@@ -781,6 +781,10 @@ export function buildLifecycleRingMap(registry) {
   return { ringDefs, ringByRepoName };
 }
 
+async function checkRepoOwnsLifecycleCollection(targetRepoReal) {
+  return checkRepoOwnsLifecycleMatrix(targetRepoReal);
+}
+
 export async function discoverLifecycleCollection(workspaceRoot, catalog = null, requestedRepoId = null) {
   const candidateRecords = [];
   const seenPaths = new Set();
@@ -790,16 +794,20 @@ export async function discoverLifecycleCollection(workspaceRoot, catalog = null,
     candidateRecords.push({ realPath, repoId, repoName: repoName || basename(realPath) });
   };
 
+  let targetRec = null;
   if (requestedRepoId && catalog?.byId?.has(requestedRepoId)) {
-    const rec = catalog.byId.get(requestedRepoId);
-    await pushCandidate(rec.realPath, rec.id, rec.name);
+    targetRec = catalog.byId.get(requestedRepoId);
+    await pushCandidate(targetRec.realPath, targetRec.id, targetRec.name);
   }
 
+  let rootReal = null;
   try {
-    const rootReal = await realpath(resolve(workspaceRoot));
+    rootReal = await realpath(resolve(workspaceRoot));
     const matchedInCat = catalog?.byId ? [...catalog.byId.values()].find(r => r.realPath === rootReal) : null;
     await pushCandidate(rootReal, matchedInCat?.id || null, matchedInCat?.name || basename(rootReal));
   } catch {}
+
+  const ownedByCurrentRepo = await checkRepoOwnsLifecycleCollection(targetRec?.realPath || rootReal);
 
   if (catalog?.byId) {
     const allRecs = [...catalog.byId.values()];
@@ -826,6 +834,7 @@ export async function discoverLifecycleCollection(workspaceRoot, catalog = null,
         : 'artifacts/specs/SPEC-LC-migration-roadmap.md';
       return {
         found: true,
+        ownedByCurrentRepo,
         hostRepoReal: cand.realPath,
         hostRepoId: cand.repoId,
         hostRepoName: cand.repoName,
@@ -839,21 +848,22 @@ export async function discoverLifecycleCollection(workspaceRoot, catalog = null,
     }
   }
 
-  return { found: false };
+  return { found: false, ownedByCurrentRepo: false };
 }
 
 export async function loadLifecycleSummary({ root = '.', catalog = null, repoId = null } = {}) {
   const disc = await discoverLifecycleCollection(root, catalog, repoId);
   if (!disc.found) {
-    return { available: false, ringByRepoName: {} };
+    return { available: false, ownedByCurrentRepo: false, ringByRepoName: {} };
   }
   const registry = await readJsonContainedSafe(disc.hostRepoReal, disc.registryRel);
   if (!registry || !Array.isArray(registry.phases) || !Array.isArray(registry.repositories)) {
-    return { available: false, ringByRepoName: {} };
+    return { available: false, ownedByCurrentRepo: false, ringByRepoName: {} };
   }
   const { ringByRepoName } = buildLifecycleRingMap(registry);
   return {
     available: true,
+    ownedByCurrentRepo: Boolean(disc.ownedByCurrentRepo),
     hostRepoId: disc.hostRepoId,
     hostRepoName: disc.hostRepoName,
     sourceMode: disc.sourceMode,
@@ -1013,9 +1023,9 @@ function evaluateCapabilityCatalog(rawCatalog, probedByKey) {
         verificationBadge: '🔍 机器探针实测',
         verificationTone: 'indigo',
         liveProbeDetail: ownerSnippets.length > 0
-          ? `在盘实测：${ownerSnippets.join(' · ')}`
+          ? `在盘实测：${ownerSnippets.join(' | ')}`
           : '归属仓尚未在本地落盘',
-        probeSource: srcList.join(' · ') || cap.probeRule || '仓库磁盘探针',
+        probeSource: srcList.join(' | ') || cap.probeRule || '仓库磁盘探针',
       };
     }
     return {
@@ -1074,7 +1084,7 @@ async function evaluateRoadmapMilestones(rawRoadmap, ctx) {
           badgeTone = 'emerald';
         } else if (withBoth.length > 0 || withLock.length > 0) {
           status = 'partial';
-          badgeLabel = `🔵 就绪 ${withBoth.length}/${onDisk.length} 收据 · ${withLock.length}/${onDisk.length} 锁`;
+          badgeLabel = `🔵 就绪 ${withBoth.length}/${onDisk.length} 收据 | ${withLock.length}/${onDisk.length} 锁`;
           badgeTone = 'indigo';
         }
         liveDetail = `目标仓 ${withBoth.length}/${onDisk.length} 具备 SHA-256 实测收据与追溯锁`;
@@ -1098,7 +1108,7 @@ async function evaluateRoadmapMilestones(rawRoadmap, ctx) {
           badgeTone = 'emerald';
         } else if (drReady || siteReady.length > 0) {
           status = 'partial';
-          badgeLabel = `🔵 引擎 v${docRender?.live?.sourceVersion?.version || '—'} · ${siteReady.length}/${targets.length} 仓已切 -site`;
+          badgeLabel = `🔵 引擎 v${docRender?.live?.sourceVersion?.version || '—'} | ${siteReady.length}/${targets.length} 仓已切 -site`;
           badgeTone = 'indigo';
         }
         liveDetail = `渲染引擎 v${docRender?.live?.sourceVersion?.version || '未知'}；独立 -site 就绪仓：${siteReady.map(r => r.publicName).join('、') || '暂无'}`;
@@ -1213,7 +1223,7 @@ async function evaluateRoadmapMilestones(rawRoadmap, ctx) {
           badgeLabel = '🔵 部分落盘';
           badgeTone = 'indigo';
         }
-        liveDetail = `ACP Driver 包：${driverReady ? driverPkgHits[0] : '待建'} · STB Schema：${stbHits[0] || '待建'} · SFA 封存对账实证：${verifiedSampleReady ? '已就绪' : '待核验'}`;
+        liveDetail = `ACP Driver 包：${driverReady ? driverPkgHits[0] : '待建'} | STB Schema：${stbHits[0] || '待建'} | SFA 封存对账实证：${verifiedSampleReady ? '已就绪' : '待核验'}`;
         probeSource = 'packages/execution-driver + session-trace-bundle.schema.json + SFA 封存对账结论探针';
       } else if (ms.probeCheck === 'blueprint_canvas_and_mocks') {
         const studioRepo = lookupProbedRepo(probedByKey, 'skill-family-studio')
@@ -1271,7 +1281,7 @@ async function evaluateRoadmapMilestones(rawRoadmap, ctx) {
           badgeLabel = '🔵 部分落盘';
           badgeTone = 'indigo';
         }
-        liveDetail = `编排蓝图画布：${bpSemanticReady ? bpHits[0] : (bpHits[0] ? `${bpHits[0]} (语义探针未齐)` : '待建设')} · sft 工具替身回放：${replaySemanticReady ? replayHits[0] : (replayHits[0] ? `${replayHits[0]} (导出未齐)` : '待建设')}`;
+        liveDetail = `编排蓝图画布：${bpSemanticReady ? bpHits[0] : (bpHits[0] ? `${bpHits[0]} (语义探针未齐)` : '待建设')} | sft 工具替身回放：${replaySemanticReady ? replayHits[0] : (replayHits[0] ? `${replayHits[0]} (导出未齐)` : '待建设')}`;
         probeSource = 'skill-family-studio/blueprint-canvas.mjs + skill-family-test/tool-mock-replay.mjs 内容语义探针';
       } else if (ms.probeCheck === 'skill_eval_scorecard_engine') {
         const evalRepo = lookupProbedRepo(probedByKey, 'skill-family-eval')
@@ -1475,7 +1485,7 @@ async function evaluateRoadmapMilestones(rawRoadmap, ctx) {
           badgeLabel = '🔵 模块已落盘（待补齐语义契约或实测收据）';
           badgeTone = 'indigo';
         }
-        liveDetail = `Studio Server：${collectorSemanticReady ? srvHits[0] : (srvHits[0] ? `${srvHits[0]} (语义未齐)` : '远期规划')} · OTel/SIEM ≥180天等保留存：${otelSemanticReady ? otelHits[0] : (otelHits[0] ? `${otelHits[0]} (语义未齐)` : '远期规划')}${requiresM32Governance ? ` · RBAC/HITL/FB-2：${governanceSemanticReady && sfaExportReady ? '已就绪' : '待核验'}` : ''}`;
+        liveDetail = `Studio Server：${collectorSemanticReady ? srvHits[0] : (srvHits[0] ? `${srvHits[0]} (语义未齐)` : '远期规划')} | OTel/SIEM ≥180天等保留存：${otelSemanticReady ? otelHits[0] : (otelHits[0] ? `${otelHits[0]} (语义未齐)` : '远期规划')}${requiresM32Governance ? ` | RBAC/HITL/FB-2：${governanceSemanticReady && sfaExportReady ? '已就绪' : '待核验'}` : ''}`;
         probeSource = 'studio-collector-server.mjs + otel-siem-exporter.mjs 语义探针 + sft-runs.json';
       }
 
@@ -1507,6 +1517,7 @@ export async function inspectLifecycleCollaboration({ root = '.', catalog = null
     return {
       ok: true,
       available: false,
+      ownedByCurrentRepo: false,
       reason: 'registry_not_found',
       ringByRepoName: {},
     };
@@ -1522,6 +1533,7 @@ export async function inspectLifecycleCollaboration({ root = '.', catalog = null
     return {
       ok: true,
       available: false,
+      ownedByCurrentRepo: false,
       reason: 'invalid_registry_payload',
       ringByRepoName: {},
     };
@@ -1651,6 +1663,7 @@ export async function inspectLifecycleCollaboration({ root = '.', catalog = null
   return {
     ok: true,
     available: true,
+    ownedByCurrentRepo: Boolean(disc.ownedByCurrentRepo),
     probedAt: new Date().toISOString(),
     hostRepoId: disc.hostRepoId,
     hostRepoName: disc.hostRepoName,

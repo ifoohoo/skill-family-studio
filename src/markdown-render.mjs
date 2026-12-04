@@ -2,6 +2,12 @@
 // @feature STU002
 
 import { homedir } from 'node:os';
+import {
+  formatEntityHoverTooltip,
+  formatHumanStatus,
+  humanizeDocumentBaseTitle,
+  summarizeStructuredJsonForHumans,
+} from './human-semantic-summary.mjs';
 
 export const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
   '&': '&amp;',
@@ -101,7 +107,8 @@ export function extractArtifactBrief({
 
   const fileFallback = path ? String(path).split('/').pop().replace(/\.[^.]+$/, '') : '';
   const rawTitle = cleanInlinePlain(fmParsed.title || h1Title || fallbackTitle || code || fileFallback || '未命名制品');
-  const title = rawTitle || cleanInlinePlain(code || fileFallback || '未命名制品');
+  const humanizedTitle = humanizeDocumentBaseTitle(path, rawTitle);
+  const title = humanizedTitle || rawTitle || cleanInlinePlain(code || fileFallback || '未命名制品');
 
   const isJsonPath = /\.json$/i.test(String(path || ''));
   const isCsvPath = /\.csv$/i.test(String(path || ''));
@@ -109,14 +116,16 @@ export function extractArtifactBrief({
   if (summary.length < 10 && isJsonPath) {
     try {
       const parsedJson = JSON.parse(sanitized);
-      if (parsedJson && typeof parsedJson === 'object' && !Array.isArray(parsedJson)) {
-        const strSum = parsedJson.summary || parsedJson.description || parsedJson.reason || parsedJson.title || '';
+      if (parsedJson && typeof parsedJson === 'object') {
+        const strSum = !Array.isArray(parsedJson)
+          ? (parsedJson.summary || parsedJson.description || parsedJson.reason || '')
+          : '';
         if (typeof strSum === 'string' && cleanInlinePlain(strSum).length >= 10 && cleanInlinePlain(strSum) !== title) {
           summary = cleanInlinePlain(strSum);
         } else {
-          const topKeys = Object.keys(parsedJson).filter(k => !k.startsWith('_')).slice(0, 5);
-          if (topKeys.length > 0) {
-            summary = `JSON 结构化数据与状态记录（包含字段：${topKeys.join('、')}）。`;
+          const humanSummary = summarizeStructuredJsonForHumans(parsedJson, title);
+          if (humanSummary?.headline) {
+            summary = cleanInlinePlain(humanSummary.headline);
           }
         }
       }
@@ -146,25 +155,54 @@ export function extractArtifactBrief({
   return { title, summary };
 }
 
-function renderDocHeroHtml({ title, summary, code, typeLabel, path, status, frontmatter } = {}) {
+const HUMAN_FM_KEY_LABELS = Object.freeze({
+  owner: '负责人',
+  author: '作者',
+  priority: '优先级',
+  version: '版本',
+  category: '业务分类',
+  domain: '业务领域',
+});
+
+function renderDocHeroHtml({ title, summary, code, typeLabel, path, status, frontmatter, resolvedRelations } = {}) {
+  const cleanTitle = humanizeDocumentBaseTitle(path || '', title || '') || title || '制品文档';
   const badges = [];
   if (typeLabel) badges.push(`<span class="st-badge st-badge-indigo">${escapeHtml(typeLabel)}</span>`);
-  if (code) badges.push(`<span class="st-badge st-badge-zinc">${escapeHtml(code)}</span>`);
   const stVal = status || frontmatter?.status;
-  if (stVal) badges.push(`<span class="st-badge st-badge-emerald">状态：${escapeHtml(String(stVal))}</span>`);
-  const extraKeys = [];
-  if (frontmatter && typeof frontmatter === 'object') {
-    for (const [fk, fv] of Object.entries(frontmatter)) {
-      if (['id', 'title', 'summary', 'description', 'status', '__proto__', 'constructor', 'prototype'].includes(fk)) continue;
-      if (Array.isArray(fv) && fv.length > 0) extraKeys.push(`${fk}: ${fv.slice(0, 3).join(', ')}${fv.length > 3 ? ` +${fv.length - 3}` : ''}`);
-      else if ((typeof fv === 'string' || typeof fv === 'number') && String(fv).trim()) extraKeys.push(`${fk}: ${fv}`);
+  if (stVal) {
+    badges.push(`<span class="st-badge st-badge-emerald">状态：${escapeHtml(formatHumanStatus(String(stVal)))}</span>`);
+  }
+  const chipHtmlList = [];
+  if (Array.isArray(resolvedRelations) && resolvedRelations.length > 0) {
+    for (const rel of resolvedRelations.slice(0, 6)) {
+      if (!rel?.title) continue;
+      const chipTip = formatEntityHoverTooltip({ title: rel.title, id: rel.code || '', path: rel.path || '' });
+      chipHtmlList.push(
+        `<span class="st-doc-hero-chip"${rel.code ? ` data-rel-code="${escapeHtml(rel.code)}"` : ''}${chipTip ? ` title="${escapeHtml(chipTip)}"` : ''}>${escapeHtml(rel.label ? `${rel.label}：${rel.title}` : rel.title)}</span>`,
+      );
     }
   }
-  const metaChips = extraKeys.slice(0, 4).map(m => `<span class="st-doc-hero-chip">${escapeHtml(m)}</span>`).join('');
+  if (frontmatter && typeof frontmatter === 'object') {
+    for (const [fk, fv] of Object.entries(frontmatter)) {
+      const humanKey = HUMAN_FM_KEY_LABELS[String(fk).toLowerCase()];
+      if (!humanKey) continue;
+      if ((typeof fv === 'string' || typeof fv === 'number') && String(fv).trim()) {
+        chipHtmlList.push(`<span class="st-doc-hero-chip">${escapeHtml(`${humanKey}：${String(fv).trim()}`)}</span>`);
+      }
+    }
+  }
+  const metaChips = chipHtmlList.slice(0, 6).join('');
+  const hoverTip = formatEntityHoverTooltip({ title: cleanTitle, id: code || '', path: path || '' });
+  const heroAttrs = [
+    'class="st-doc-hero"',
+    code ? `data-doc-code="${escapeHtml(String(code))}"` : '',
+    path ? `data-doc-path="${escapeHtml(String(path))}"` : '',
+    hoverTip ? `title="${escapeHtml(hoverTip)}"` : '',
+  ].filter(Boolean).join(' ');
   return [
-    '<header class="st-doc-hero">',
-    `<div class="st-doc-hero-top"><div class="st-graph-controls">${badges.join('')}</div>${path ? `<span class="st-doc-hero-path">${escapeHtml(path)}</span>` : ''}</div>`,
-    `<h1 class="st-doc-hero-title">${escapeHtml(title || '制品文档')}</h1>`,
+    `<header ${heroAttrs}>`,
+    badges.length ? `<div class="st-doc-hero-top"><div class="st-graph-controls">${badges.join('')}</div></div>` : '',
+    `<h1 class="st-doc-hero-title">${escapeHtml(cleanTitle)}</h1>`,
     summary ? `<p class="st-doc-hero-summary">${escapeHtml(summary)}</p>` : '',
     metaChips ? `<div class="st-doc-hero-meta">${metaChips}</div>` : '',
     '</header>',
@@ -358,7 +396,7 @@ export function renderMermaidOffline(rawLines) {
     ? `<ol class="st-mermaid-steps">${steps.slice(0, 40).map(s => `<li><span class="st-chip">${escapeHtml(nodeLabels.get(s.from) || s.from)}</span><span class="st-mermaid-rel">${escapeHtml(s.rel || '→')}</span><span class="st-chip">${escapeHtml(nodeLabels.get(s.to) || s.to)}</span></li>`).join('')}</ol>`
     : '';
   const codeHtml = `<pre class="st-code-block" data-lang="mermaid"><code>${rawLines.map(escapeHtml).join('\n')}</code></pre>`;
-  return `<div class="st-mermaid-card"><div class="st-mermaid-head"><span class="st-badge st-badge-indigo">Mermaid ${escapeHtml(kindLabel)}（离线可视化图）</span><span class="st-muted-xs">${steps.length ? `共 ${nodeOrder.length} 个节点 · ${steps.length} 条流转边` : '源码预览'}</span></div>${svgHtml}${steps.length ? `<details class="st-mermaid-raw"><summary class="st-muted-xs">展开关系明细与 Mermaid 源码</summary>${stepsHtml}${codeHtml}</details>` : codeHtml}</div>`;
+  return `<div class="st-mermaid-card"><div class="st-mermaid-head"><span class="st-badge st-badge-indigo">Mermaid ${escapeHtml(kindLabel)}（离线可视化图）</span><span class="st-muted-xs">${steps.length ? `共 ${nodeOrder.length} 个节点 | ${steps.length} 条流转边` : '源码预览'}</span></div>${svgHtml}${steps.length ? `<details class="st-mermaid-raw"><summary class="st-muted-xs">展开关系明细与 Mermaid 源码</summary>${stepsHtml}${codeHtml}</details>` : codeHtml}</div>`;
 }
 
 export function renderMarkdownToHtml(markdown, { idPrefix = 'sec', stripNavLine = false, heroMeta = null } = {}) {
@@ -371,11 +409,11 @@ export function renderMarkdownToHtml(markdown, { idPrefix = 'sec', stripNavLine 
   let title = '';
 
   const CALLOUT_LABELS = {
-    NOTE: ['note', '💡 备注说明'],
-    TIP: ['tip', '✨ 实用建议'],
-    IMPORTANT: ['important', '📌 核心要求'],
-    WARNING: ['warning', '⚠️ 边界预警'],
-    CAUTION: ['caution', '🚨 风险红线'],
+    NOTE: ['note', '备注说明'],
+    TIP: ['tip', '实用建议'],
+    IMPORTANT: ['important', '核心要求'],
+    WARNING: ['warning', '边界预警'],
+    CAUTION: ['caution', '风险红线'],
   };
 
   while (i < lines.length) {
@@ -451,7 +489,7 @@ export function renderMarkdownToHtml(markdown, { idPrefix = 'sec', stripNavLine 
       const firstLine = q[0] || '';
       const alertMatch = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(.*)$/i.exec(firstLine);
       if (alertMatch) {
-        const [kindCls, badgeLabel] = CALLOUT_LABELS[alertMatch[1].toUpperCase()] || ['note', '💡 提示'];
+        const [kindCls, badgeLabel] = CALLOUT_LABELS[alertMatch[1].toUpperCase()] || ['note', '提示'];
         const rest = [alertMatch[2], ...q.slice(1)].filter(Boolean).join(' ');
         blocks.push(`<div class="st-callout st-callout-${kindCls}"><div class="st-callout-title">${badgeLabel}</div><div class="st-callout-body"><p>${renderInlineMarkdown(rest || '说明')}</p></div></div>`);
       } else {
@@ -540,7 +578,7 @@ export function renderMarkdownToHtml(markdown, { idPrefix = 'sec', stripNavLine 
     );
     if (isHeroDuplicateLead) continue;
     if (/^(?:\*\*)?(?:作为|作为一名)[^。]{2,}(?:我希望|我想|需要)[^。]+/.test(paraText)) {
-      blocks.push(`<div class="st-story-card"><span class="st-story-pill">👤 用户故事诉求</span><p>${renderInlineMarkdown(paraText)}</p></div>`);
+      blocks.push(`<div class="st-story-card"><span class="st-story-pill">用户故事诉求</span><p>${renderInlineMarkdown(paraText)}</p></div>`);
     } else if (/^(?:\*\*)?(?:前提条件|触发动作|预期结果|验收标准|场景[一二三四五六七八九十0-9]+)[：:\s\*]/.test(paraText)) {
       blocks.push(`<div class="st-scenario-step"><p>${renderInlineMarkdown(paraText)}</p></div>`);
     } else {
@@ -556,6 +594,7 @@ export function renderMarkdownToHtml(markdown, { idPrefix = 'sec', stripNavLine 
       path: heroMeta.path,
       status: heroMeta.status,
       frontmatter: heroMeta.frontmatter,
+      resolvedRelations: heroMeta.resolvedRelations,
     })
     : '';
   return { title, headings, html: heroHtml + blocks.join('\n') };

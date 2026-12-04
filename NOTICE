@@ -8,3 +8,16 @@ Licensed under the Apache License, Version 2.0.
 Existing NOTICE entries, third-party license notices, and historical
 copyright statements must be preserved. Unresolved attribution is reported
 for human review and is never deleted or reassigned automatically.
+
+Runtime Dependency License Election Statement
+---------------------------------------------
+
+- dompurify@3.5.0 (upstream dual-licensed under MPL-2.0 OR Apache-2.0):
+  Skill Family Studio explicitly elects the Apache-2.0 license branch.
+- markdown-it@15.0.3: consumed as an npm runtime dependency under MIT.
+- @agentclientprotocol/sdk@2.12.0: consumed as an npm runtime dependency under Apache-2.0.
+- zod@4.6.7: consumed as an npm runtime dependency under MIT.
+- Optional out-of-repo UI packs (runtime/ui-packs/, each carrying its own THIRD_PARTY_NOTICES.txt):
+  studio-pack-code-and-diff (shiki@4.6.0 MIT, diff2html@3.5.0 MIT, diff@9.0.0 BSD-3-Clause),
+  studio-pack-diagram-and-math (@dagrejs/dagre@3.1.4 MIT, cytoscape@3.35.0 MIT, katex@0.19.1 MIT),
+  studio-pack-data-workbench (ag-grid-community@36.3.0 MIT).

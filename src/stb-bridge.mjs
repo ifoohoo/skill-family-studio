@@ -1,11 +1,14 @@
+// @requirement REQ-STUDIO-019
 // @feature STU003
 // @feature STU008
+// @feature STU022
 // @scenario S-013
+// @scenario S-027
 
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync } from 'node:fs';
-import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
@@ -13,6 +16,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { sealSessionTraceBundle, verifySessionTraceBundleSeal } from 'skill-family-contracts';
 import { appendEvent, closeStateStore, openStateStore, writeFileAtomic } from 'skill-family-harness-node';
+import { resolveDefaultStudioPaths } from './app-installer.mjs';
+import { maskSensitiveLiterals } from './sheet-guard.mjs';
+import { loadBoundCredentialSecrets } from './runtime-store.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -658,6 +664,12 @@ export async function runSampleTrial({
   subjectId = '',
   promptText = '',
   hitlConfirmed = false,
+  extraSecrets = [],
+  hostId = null,
+  profileId = null,
+  homeDir = null,
+  runtimeBaseDir = null,
+  endpointTier = 'public_cloud',
 }) {
   if (hitlConfirmed !== true) {
     throw new Error('缺少人工显式确认（hitlConfirmed: true），已拒绝启动最小样例试跑沙箱。');
@@ -669,16 +681,43 @@ export async function runSampleTrial({
   const rootReal = await realpath(path.resolve(root));
   const drv = resolveWorkspaceDriverPaths(rootReal);
   if (!drv.available) {
-    throw new Error('当前环境未检出 skill-family-execution-driver 执行驱动入口。');
+    throw Object.assign(
+      new Error('当前环境未检出 skill-family-execution-driver 执行驱动入口。'),
+      { statusCode: 503, code: 'NO_AVAILABLE_HOST' },
+    );
   }
 
-  const cleanSubject = typeof subjectId === 'string' && subjectId.trim()
+  const boundSecrets = await loadBoundCredentialSecrets({ homeDir, runtimeBaseDir }).catch(() => ({
+    profiles: [],
+    secretLiterals: [],
+  }));
+  const mergedSecrets = [...new Set([
+    ...(Array.isArray(extraSecrets) ? extraSecrets : []),
+    ...(Array.isArray(boundSecrets?.secretLiterals) ? boundSecrets.secretLiterals : []),
+  ].filter(v => typeof v === 'string' && v.length > 0))];
+  const scrubText = raw => maskSensitiveLiterals(String(raw ?? ''), {
+    extraSecrets: mergedSecrets,
+    endpointTier: endpointTier === 'intranet_private' ? 'intranet_private' : 'public_cloud',
+  });
+
+  if (hostId === 'loopback-api-key') {
+    throw Object.assign(
+      new Error('宿主 loopback-api-key 已退役，请改用受支持的本机 CLI 宿主（Claude Code / Codex / Kimi Code / DeepSeek Harness）。'),
+      { statusCode: 400, code: 'UNSUPPORTED_HOST_ID' },
+    );
+  }
+
+  const driverMod = await import(pathToFileURL(drv.driverEntry).href);
+  const { runDshHeadlessAcpSession } = driverMod;
+
+  const cleanSubjectRaw = typeof subjectId === 'string' && subjectId.trim()
     ? subjectId.trim().replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80)
     : `sample-${preset.id}`;
-  const cleanPrompt = (typeof promptText === 'string' && promptText.trim() ? promptText.trim() : preset.defaultPrompt)
+  const cleanSubject = scrubText(cleanSubjectRaw);
+  const cleanPromptRaw = (typeof promptText === 'string' && promptText.trim() ? promptText.trim() : preset.defaultPrompt)
     .slice(0, 500);
+  const cleanPrompt = scrubText(cleanPromptRaw);
 
-  const { runDshHeadlessAcpSession } = await import(pathToFileURL(drv.driverEntry).href);
   const tmpBase = await realpath(tmpdir());
   const wsDir = await mkdtemp(path.join(tmpBase, 'studio-trial-ws-'));
   const trDir = await mkdtemp(path.join(tmpBase, 'studio-trial-tr-'));
@@ -920,8 +959,9 @@ export async function runSampleTrial({
       ranAt: new Date(stamp).toISOString(),
       presetId: preset.id,
       presetTitle: preset.title,
-      subjectId: cleanSubject,
-      promptSnippet: cleanPrompt.slice(0, 180),
+      ...(hostId ? { hostId: String(hostId) } : {}),
+      subjectId: scrubText(cleanSubject),
+      promptSnippet: scrubText(cleanPrompt.slice(0, 180)),
       stbEntryId: stbSummary.id,
       bundleId: boundBundle.bundleId,
       bundleDigestSha256: boundBundle.seal.bundleDigestSha256,
@@ -934,7 +974,7 @@ export async function runSampleTrial({
       toolCalls: (boundBundle.toolCalls || []).map(tc => ({
         callId: tc.callId,
         toolName: tc.toolName,
-        target: tc.sanitizedCommandOrTarget || '',
+        target: scrubText(tc.sanitizedCommandOrTarget || ''),
         exitCode: tc.exitCode,
         status: tc.status,
       })),
@@ -949,6 +989,11 @@ export async function runSampleTrial({
       trial: trialReceipt,
       stbEntry: stbSummary,
     };
+  } catch (err) {
+    throw Object.assign(
+      new Error(scrubErrorText(err?.message || '最小样例试跑沙箱执行失败')),
+      { statusCode: err?.statusCode || 500, ...(err?.code ? { code: err.code } : {}) },
+    );
   } finally {
     await rm(wsDir, { recursive: true, force: true });
     await rm(trDir, { recursive: true, force: true });

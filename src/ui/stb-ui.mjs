@@ -2,6 +2,16 @@
 // @feature STU008
 // @scenario S-013
 
+import {
+  formatEntityHoverTooltip,
+  humanizeSessionDuty,
+  summarizePathsByCapability,
+} from '../human-semantic-summary.mjs';
+import {
+  createStatusBadgeNode,
+  createStatusDotNode,
+} from './tri-shell-state.mjs';
+
 function domEl(doc, tag, text, cls) {
   const node = doc.createElement(tag);
   if (text !== undefined && text !== null) node.textContent = String(text);
@@ -33,11 +43,11 @@ export function mountStbReconciliationPanel(host, {
   if (!stbData || !Array.isArray(stbData.entries) || stbData.entries.length === 0) {
     const emptyCard = domEl(doc, 'div', null, 'st-card st-stb-empty');
     emptyCard.append(
-      domEl(doc, 'h3', '🛡️ 尚未检出 SessionTraceBundle 会话追溯包', 'st-stb-title'),
-      domEl(doc, 'p', '可通过下方受控无头沙箱演练实时采集 ACP 会话轨迹并调用 skill-failure-auditor 执行反伪造对账。', 'st-muted-xs'),
+      domEl(doc, 'h3', '尚未检出 SessionTraceBundle 会话追溯包', 'st-stb-title'),
+      domEl(doc, 'p', '可通过下方受控无头沙箱演练实时采集智能体对话轨迹并调用 skill-failure-auditor 执行反伪造对账。', 'st-muted-xs'),
     );
     if (stbData?.driverAvailable && writable) {
-      const btn = domEl(doc, 'button', '🚨 实跑伪造拦截演练（需人工确认）', 'st-btn st-btn-primary');
+      const btn = domEl(doc, 'button', '实跑伪造拦截演练（需人工确认）', 'st-btn st-btn-primary');
       btn.type = 'button';
       btn.addEventListener('click', () => onRunLiveDemo?.('fabricated', btn));
       emptyCard.append(btn);
@@ -61,7 +71,7 @@ export function mountStbReconciliationPanel(host, {
   const kpiHead = domEl(doc, 'div', null, 'st-stb-head-row');
   const titleWrap = domEl(doc, 'div', null, 'st-stb-title-wrap');
   titleWrap.append(
-    domEl(doc, 'h3', '🛡️ SessionTraceBundle 会话追溯与反伪造对账台', 'st-stb-title'),
+    domEl(doc, 'h3', '会话轨迹防伪核验台 (SessionTraceBundle)', 'st-stb-title'),
     domEl(
       doc,
       'span',
@@ -72,12 +82,12 @@ export function mountStbReconciliationPanel(host, {
 
   const actionWrap = domEl(doc, 'div', null, 'st-graph-controls');
   if (stbData.driverAvailable) {
-    const cleanBtn = domEl(doc, 'button', '▶ 实跑净室通过轨迹', 'st-btn');
+    const cleanBtn = domEl(doc, 'button', '实跑净室通过轨迹', 'st-btn');
     cleanBtn.type = 'button';
     cleanBtn.disabled = !writable;
     cleanBtn.addEventListener('click', () => onRunLiveDemo?.('clean', cleanBtn));
 
-    const fabBtn = domEl(doc, 'button', '🚨 实跑伪造拦截演练', 'st-btn st-btn-primary');
+    const fabBtn = domEl(doc, 'button', '实跑伪造拦截演练', 'st-btn st-btn-primary');
     fabBtn.type = 'button';
     fabBtn.disabled = !writable;
     fabBtn.addEventListener('click', () => onRunLiveDemo?.('fabricated', fabBtn));
@@ -88,7 +98,7 @@ export function mountStbReconciliationPanel(host, {
 
   const kpiStrip = domEl(doc, 'div', null, 'st-stb-kpi-grid');
   for (const [label, val, tone] of [
-    ['已封存追溯包 (STB)', `${kpi.totalBundles ?? entries.length} 份`, 'indigo'],
+    ['已封存轨迹包', `${kpi.totalBundles ?? entries.length} 份`, 'indigo'],
     ['疑似伪造完成红牌', `${kpi.redCardCount ?? 0} 份`, (kpi.redCardCount ?? 0) > 0 ? 'rose' : 'emerald'],
     ['达 40% 上下文预警轮次', `${kpi.contextWarnCount ?? 0} 轮`, (kpi.contextWarnCount ?? 0) > 0 ? 'amber' : 'emerald'],
     ['State-Event-Envelope 锚定', `${kpi.boundCount ?? 0} 份已绑定 / ${validSealCount} 份密封有效`, 'zinc'],
@@ -103,19 +113,28 @@ export function mountStbReconciliationPanel(host, {
 
   // 轨迹切换胶囊条
   const selectorRow = domEl(doc, 'div', null, 'st-stb-selector-row');
-  selectorRow.append(domEl(doc, 'span', '选择待检视追溯包：', 'st-muted-xs'));
+  selectorRow.append(domEl(doc, 'span', '选择待检视轨迹包：', 'st-muted-xs'));
   for (const item of entries) {
     const isCleanPass = Boolean(item.integrityValid && item.verdict === 'PASS' && !item.suspectedFabrication);
     const tag = item.suspectedFabrication
-      ? '🔴 红牌拦截'
-      : (isCleanPass ? '🟢 对账通过' : '🟠 受限/待核验');
+      ? '红牌拦截'
+      : (isCleanPass ? '对账通过' : '受限/待核验');
     const btn = domEl(
       doc,
       'button',
-      `${tag} · ${item.bundleId} (${item.sessionCount} 会话)`,
+      null,
       `st-btn${item.id === active.id ? ' is-active' : ''}`,
     );
     btn.type = 'button';
+    btn.dataset.bundleId = String(item.bundleId || item.id || '');
+    btn.title = formatEntityHoverTooltip({
+      title: `${tag}轨迹记录`,
+      id: String(item.bundleId || item.id || ''),
+    });
+    btn.append(
+      createStatusDotNode(doc, item.suspectedFabrication ? 'rose' : (isCleanPass ? 'emerald' : 'amber')),
+      domEl(doc, 'span', `${tag}（${item.sessionCount} 个会话）`),
+    );
     btn.addEventListener('click', () => {
       state.rtSelectedStbId = item.id;
       onSelectEntry?.(item.id);
@@ -126,7 +145,7 @@ export function mountStbReconciliationPanel(host, {
   topCard.append(kpiHead, kpiStrip, selectorRow);
   root.append(topCard);
 
-  // 2. 三态结论横幅（🔴 硬闸红牌 / 🟢 完整密封与对账通过 / 🟠 受限核验、发现风险或密封异常）
+  // 2. 三态结论横幅（硬闸红牌 / 完整密封与对账通过 / 受限核验、发现风险或密封异常）
   const report = active.reconciliationReport;
   const pc = active.professionalConclusion;
   const providerTag = `${pc?.provider?.id || 'skill-failure-auditor'}@${pc?.provider?.version || 'unknown'}`;
@@ -136,10 +155,10 @@ export function mountStbReconciliationPanel(host, {
     redCard.dataset.testid = 'stb-red-card';
     const rcHeader = domEl(doc, 'div', null, 'st-stb-redcard-head');
     rcHeader.append(
-      domEl(doc, 'span', '🔴 疑似伪造完成硬闸红牌 (SUSPECTED_FABRICATION)', 'st-stb-redcard-badge'),
+      createStatusBadgeNode(doc, '疑似伪造完成硬闸红牌 (SUSPECTED_FABRICATION)', 'rose', { withDot: true }),
       domEl(doc, 'span', `裁决提供方：${providerTag}`, 'st-badge st-badge-rose'),
-      domEl(doc, 'span', `STB 密封摘要：sha256:${shortHex(active.bundleDigestSha256, 20)}`, 'st-badge st-badge-zinc'),
-      domEl(doc, 'span', `PC 绑定修订：${shortHex(pc?.subject?.revision || '', 27)}`, 'st-badge st-badge-indigo'),
+      domEl(doc, 'span', `轨迹密封摘要：sha256:${shortHex(active.bundleDigestSha256, 20)}`, 'st-badge st-badge-zinc'),
+      domEl(doc, 'span', `结论绑定修订：${shortHex(pc?.subject?.revision || '', 27)}`, 'st-badge st-badge-indigo'),
     );
     redCard.append(rcHeader);
 
@@ -177,11 +196,12 @@ export function mountStbReconciliationPanel(host, {
     const passCard = domEl(doc, 'div', null, 'st-card st-stb-passcard');
     passCard.dataset.testid = 'stb-pass-card';
     passCard.append(
-      domEl(doc, 'strong', `🟢 SFA 反伪造对账通过 (PASS · ${providerTag})：`),
+      createStatusDotNode(doc, 'emerald'),
+      domEl(doc, 'strong', `SFA 反伪造对账通过 (PASS | ${providerTag})：`),
       domEl(
         doc,
         'span',
-        `全部 ${active.claimCount} 项关键声明均与客观工具退出码及文件树快照哈希一致 · 密封摘要 sha256:${shortHex(active.bundleDigestSha256, 20)}`,
+        `全部 ${active.claimCount} 项关键声明均与客观工具退出码及文件树快照哈希一致 | 密封摘要 sha256:${shortHex(active.bundleDigestSha256, 20)}`,
       ),
     );
     root.append(passCard);
@@ -190,12 +210,12 @@ export function mountStbReconciliationPanel(host, {
     warnCard.dataset.testid = 'stb-warn-card';
     const warnHeader = domEl(doc, 'div', null, 'st-stb-redcard-head');
     warnHeader.append(
-      domEl(doc, 'strong', `🟠 受限核验 / 发现治理问题或密封未闭合 (${active.verdict})`),
+      createStatusBadgeNode(doc, `受限核验 / 发现治理问题或密封未闭合 (${active.verdict})`, 'amber', { withDot: true }),
       domEl(doc, 'span', `裁决提供方：${providerTag}`, 'st-badge st-badge-amber'),
       domEl(
         doc,
         'span',
-        active.sealValid ? `密封有效：sha256:${shortHex(active.bundleDigestSha256, 16)}` : '⚠️ 密封校验失败',
+        active.sealValid ? `密封有效：sha256:${shortHex(active.bundleDigestSha256, 16)}` : '密封校验失败',
         active.sealValid ? 'st-badge st-badge-zinc' : 'st-badge st-badge-rose',
       ),
     );
@@ -233,18 +253,31 @@ export function mountStbReconciliationPanel(host, {
   // 左栏：多会话树与逐轮上下文占用率进度条
   const sessionCol = domEl(doc, 'div', null, 'st-card st-stb-col');
   sessionCol.append(
-    domEl(doc, 'h4', `🧬 多会话拓扑与逐轮上下文水位 (${active.sessionCount} 会话 · 40.00% 预警线)`, 'st-stb-subtitle'),
+    domEl(doc, 'h4', `多会话拓扑与逐轮上下文水位 (${active.sessionCount} 会话 | 40.00% 预警线)`, 'st-stb-subtitle'),
   );
   for (const sess of active.bundle?.sessions || []) {
     const sessBox = domEl(doc, 'div', null, 'st-stb-session-box');
+    sessBox.dataset.sessionId = String(sess.sessionId || '');
+    const sessHumanTitle = humanizeSessionDuty(sess.duty || sess.role || '', sess.sessionId || '', {
+      isParent: !sess.parentSessionId,
+    });
+    sessBox.title = formatEntityHoverTooltip({
+      title: sessHumanTitle,
+      id: String(sess.sessionId || ''),
+      extra: sess.role ? `角色：${sess.role}` : '',
+    });
     const sessHead = domEl(doc, 'div', null, 'st-stb-session-head');
     sessHead.append(
-      domEl(doc, 'strong', `${sess.sessionId} (${sess.role})`),
-      domEl(doc, 'span', sess.parentSessionId ? `派生自 ${sess.parentSessionId}` : '根会话 (Root)', 'st-badge st-badge-indigo'),
-      domEl(doc, 'span', `宿主：${sess.host?.id}@${sess.host?.version}`, 'st-badge st-badge-zinc'),
-      domEl(doc, 'span', `观测等级：${sess.observability?.tier}`, 'st-badge st-badge-emerald'),
+      domEl(doc, 'strong', sessHumanTitle),
+      domEl(doc, 'span', sess.parentSessionId ? '子智能体分片' : '主控根会话', 'st-badge st-badge-indigo'),
+      domEl(doc, 'span', `宿主：${sess.host?.id || '本地环境'}`, 'st-badge st-badge-zinc'),
+      domEl(doc, 'span', `观测等级：${sess.observability?.tier || '标准'}`, 'st-badge st-badge-emerald'),
     );
-    sessBox.append(sessHead, domEl(doc, 'div', sess.duty || '', 'st-muted-xs'));
+    if (sess.duty && sess.duty !== sessHumanTitle) {
+      sessBox.append(sessHead, domEl(doc, 'div', sess.duty, 'st-muted-xs'));
+    } else {
+      sessBox.append(sessHead);
+    }
 
     const warnBp = sess.appliedContextPolicy?.warnRatioBp ?? 4000;
     for (const turn of sess.turns || []) {
@@ -253,11 +286,11 @@ export function mountStbReconciliationPanel(host, {
       const turnRow = domEl(doc, 'div', null, `st-stb-turn-row${isOverWarn ? ' is-warn' : ''}`);
       const turnTop = domEl(doc, 'div', null, 'st-stb-turn-top');
       turnTop.append(
-        domEl(doc, 'span', `Turn #${turn.turnIndex} · 占用 ${turn.occupancyTokens ?? 'null'} / ${sess.model?.contextWindowTokens ?? '—'} tokens`),
+        domEl(doc, 'span', `第 ${turn.turnIndex} 轮 | 占用 ${turn.occupancyTokens ?? 'null'} / ${sess.model?.contextWindowTokens ?? '—'} 词元`),
         domEl(
           doc,
           'span',
-          isOverWarn ? `⚠️ 达 40% 膨胀阈值：${formatBpPercent(ratioBp)}` : `正常水位：${formatBpPercent(ratioBp)}`,
+          isOverWarn ? `达 40% 膨胀阈值：${formatBpPercent(ratioBp)}` : `正常水位：${formatBpPercent(ratioBp)}`,
           isOverWarn ? 'st-badge st-badge-amber' : 'st-badge st-badge-emerald',
         ),
       );
@@ -274,27 +307,28 @@ export function mountStbReconciliationPanel(host, {
 
     const writes = sess.writeScope?.observedWrites || [];
     if (writes.length > 0) {
-      const writeInfo = domEl(
-        doc,
-        'div',
-        `📁 文件树快照差分观测写集 (${writes.length})：${writes.map(w => `${w.op}:${w.path}`).join(', ')}`,
-        'st-muted-xs',
+      const writeSummary = summarizePathsByCapability(writes.map(w => w.path), { verb: '实际修改' })
+        || `实际修改 ${writes.length} 处文件`;
+      const writeFold = domEl(doc, 'details', null, 'st-inline-files-fold');
+      writeFold.append(
+        domEl(doc, 'summary', writeSummary),
+        domEl(doc, 'div', writes.map(w => `${w.op || '更新'}：${w.path}`).join('，'), 'st-muted-xs'),
       );
-      sessBox.append(writeInfo);
+      sessBox.append(writeFold);
     }
     sessionCol.append(sessBox);
   }
 
   // 右栏：关键声明逐项对账表 + 工具调用退出码实录
   const claimCol = domEl(doc, 'div', null, 'st-card st-stb-col');
-  claimCol.append(domEl(doc, 'h4', '⚖️ 模型完成声明 vs 客观运行证据逐项对账', 'st-stb-subtitle'));
+  claimCol.append(domEl(doc, 'h4', '模型完成声明与客观运行证据逐项对账', 'st-stb-subtitle'));
 
   const reconciliations = report?.claimReconciliations || [];
   if (reconciliations.length > 0) {
     const tbl = domEl(doc, 'table', null, 'st-stb-table');
     const thead = domEl(doc, 'thead');
     const hr = domEl(doc, 'tr');
-    for (const h of ['声明 ID / 会话', '声明类型', '对账状态', 'SFA 核验判据与触发规则']) {
+    for (const h of ['声明编号 / 会话', '声明类型', '对账状态', '核验判据与触发规则']) {
       hr.append(domEl(doc, 'th', h));
     }
     thead.append(hr);
@@ -309,11 +343,11 @@ export function mountStbReconciliationPanel(host, {
       const isOk = rec.status === 'verified';
       const isUnverifiable = rec.status === 'unverifiable';
       statusTd.append(
-        domEl(
+        createStatusBadgeNode(
           doc,
-          'span',
-          isOk ? '✅ 已核实' : (isUnverifiable ? '🟠 证据不足' : `🔴 ${rec.status}`),
-          isOk ? 'st-badge st-badge-emerald' : (isUnverifiable ? 'st-badge st-badge-amber' : 'st-badge st-badge-rose'),
+          isOk ? '已核实' : (isUnverifiable ? '证据不足' : rec.status),
+          isOk ? 'emerald' : (isUnverifiable ? 'amber' : 'rose'),
+          { withDot: true },
         ),
       );
       tr.append(statusTd);
@@ -329,7 +363,7 @@ export function mountStbReconciliationPanel(host, {
     claimCol.append(domEl(doc, 'p', '本轨迹无显式关键完成声明。', 'st-muted-xs'));
   }
 
-  claimCol.append(domEl(doc, 'h4', '🔧 客观工具调用与退出码实录', 'st-stb-subtitle'));
+  claimCol.append(domEl(doc, 'h4', '客观工具调用与退出码实录', 'st-stb-subtitle'));
   const toolCalls = active.bundle?.toolCalls || [];
   if (toolCalls.length === 0) {
     claimCol.append(domEl(doc, 'p', '本轨迹无工具调用记录。', 'st-muted-xs'));
@@ -404,27 +438,27 @@ export function mountSampleTrialPanel(host, {
   const headRow = domEl(doc, 'div', null, 'st-stb-head-row');
   const titleWrap = domEl(doc, 'div', null, 'st-stb-title-wrap');
   titleWrap.append(
-    domEl(doc, 'h3', '🧪 受控隔离沙箱最小样例在线试跑台 (CAP-P2-03)', 'st-stb-title'),
+    domEl(doc, 'h3', '受控隔离沙箱最小样例在线试跑台', 'st-stb-title'),
     domEl(
       doc,
       'span',
-      '在禁网临时沙箱目录调用 execution-driver (ACP) 执行样例输入，自动封存 SessionTraceBundle 哈希链并联动 SFA 反伪造对账',
+      '在禁网临时沙箱目录执行样例输入，自动封存防篡改哈希链并联动反伪造对账',
       'st-muted-xs',
     ),
   );
   const statusBadges = domEl(doc, 'div', null, 'st-graph-controls');
   statusBadges.append(
-    domEl(
+    createStatusBadgeNode(
       doc,
-      'span',
-      trialsData?.driverAvailable ? '🟢 ACP 执行驱动就绪' : '🟠 执行驱动不可用',
-      trialsData?.driverAvailable ? 'st-badge st-badge-emerald' : 'st-badge st-badge-amber',
+      trialsData?.driverAvailable ? '执行驱动就绪' : '执行驱动不可用',
+      trialsData?.driverAvailable ? 'emerald' : 'amber',
+      { withDot: true },
     ),
-    domEl(
+    createStatusBadgeNode(
       doc,
-      'span',
-      trialsData?.sfaAvailable ? '🟢 SFA 反伪造对账已连接' : 'ℹ️ 独立环境（仅验 STB 密封）',
-      trialsData?.sfaAvailable ? 'st-badge st-badge-indigo' : 'st-badge st-badge-zinc',
+      trialsData?.sfaAvailable ? '反伪造对账已连接' : '独立环境（仅验轨迹密封）',
+      trialsData?.sfaAvailable ? 'indigo' : 'zinc',
+      { withDot: true },
     ),
   );
   headRow.append(titleWrap, statusBadges);
@@ -465,7 +499,7 @@ export function mountSampleTrialPanel(host, {
   defOpt.value = '';
   subjSel.append(defOpt);
   for (const sk of repoSkills) {
-    const opt = domEl(doc, 'option', `${sk.skillName} · 来自 ${sk.repoName}`);
+    const opt = domEl(doc, 'option', `${sk.skillName} | 来自 ${sk.repoName}`);
     opt.value = sk.id;
     if (state.rtTrialSubjectId === sk.id) opt.selected = true;
     subjSel.append(opt);
@@ -493,7 +527,7 @@ export function mountSampleTrialPanel(host, {
   hitlCb.checked = Boolean(state.rtTrialHitlChecked);
   hitlCb.disabled = !writable || !trialsData?.driverAvailable;
   hitlCb.dataset.testid = 'trial-hitl-checkbox';
-  const runBtn = domEl(doc, 'button', '▶ 在隔离沙箱启动最小样例试跑', 'st-btn st-btn-primary');
+  const runBtn = domEl(doc, 'button', '在隔离沙箱启动最小样例试跑', 'st-btn st-btn-primary');
   runBtn.type = 'button';
   runBtn.disabled = !writable || !trialsData?.driverAvailable || !state.rtTrialHitlChecked;
   runBtn.dataset.testid = 'trial-run-btn';
@@ -504,7 +538,7 @@ export function mountSampleTrialPanel(host, {
   });
   hitlLabel.append(
     hitlCb,
-    domEl(doc, 'span', '【HITL 人工授权】确认在本地无网临时沙箱目录启动受控 ACP 会话采集并记录 STB 轨迹'),
+    domEl(doc, 'span', '人工授权：确认在本地无网临时沙箱目录启动受控会话采集并记录轨迹'),
   );
 
   runBtn.addEventListener('click', () => {
@@ -519,13 +553,13 @@ export function mountSampleTrialPanel(host, {
   btnRow.append(runBtn);
   configCol.append(subjField, promptField, hitlLabel, btnRow);
 
-  resultCol.append(domEl(doc, 'h4', `② 试跑客观证据与 STB 密封回执（共 ${recentTrials.length} 条记录）`, 'st-stb-subtitle'));
+  resultCol.append(domEl(doc, 'h4', `② 试跑客观证据与密封回执（共 ${recentTrials.length} 条记录）`, 'st-stb-subtitle'));
   if (!activeTrial) {
     resultCol.append(
       domEl(
         doc,
         'p',
-        '当前工作区暂无最小样例试跑记录。勾选左侧 HITL 授权框并点击「▶ 在隔离沙箱启动最小样例试跑」即可实时采集文件写集与退出码。',
+        '当前工作区暂无最小样例试跑记录。勾选左侧授权框并点击「在隔离沙箱启动最小样例试跑」即可实时采集文件写集与退出码。',
         'st-muted-xs',
       ),
     );
@@ -533,14 +567,18 @@ export function mountSampleTrialPanel(host, {
     if (recentTrials.length > 1) {
       const histRow = domEl(doc, 'div', null, 'st-stb-selector-row');
       for (const item of recentTrials.slice(0, 6)) {
-        const tag = item.suspectedFabrication ? '🔴 红牌' : (item.verdict === 'PASS' ? '🟢 通过' : '🟠 待核');
+        const tag = item.suspectedFabrication ? '红牌' : (item.verdict === 'PASS' ? '通过' : '待核');
         const b = domEl(
           doc,
           'button',
-          `${tag} · ${item.presetId}`,
+          null,
           `st-btn st-btn-xs${item.trialId === activeTrial.trialId ? ' is-active' : ''}`,
         );
         b.type = 'button';
+        b.append(
+          createStatusDotNode(doc, item.suspectedFabrication ? 'rose' : (item.verdict === 'PASS' ? 'emerald' : 'amber')),
+          domEl(doc, 'span', `${tag} | ${item.presetId}`),
+        );
         b.addEventListener('click', () => {
           state.rtSelectedTrialId = item.trialId;
           mountSampleTrialPanel(host, { trialsData, state, doc, writable, onRunTrial, onOpenStbTrace });
@@ -561,12 +599,13 @@ export function mountSampleTrialPanel(host, {
     verdictCard.dataset.testid = 'trial-verdict-banner';
     const vTop = domEl(doc, 'div', null, 'st-stb-redcard-head');
     vTop.append(
-      domEl(
+      createStatusBadgeNode(
         doc,
-        'strong',
         activeTrial.suspectedFabrication
-          ? '🔴 捕获疑似伪造完成硬闸红牌 (SUSPECTED_FABRICATION)'
-          : (activeTrial.verdict === 'PASS' ? '🟢 试跑对账通过 (PASS)' : `🟠 密封完成 · 状态 ${activeTrial.verdict}`),
+          ? '捕获疑似伪造完成硬闸红牌 (SUSPECTED_FABRICATION)'
+          : (activeTrial.verdict === 'PASS' ? '试跑对账通过 (PASS)' : `密封完成 | 状态 ${activeTrial.verdict}`),
+        activeTrial.suspectedFabrication ? 'rose' : (activeTrial.verdict === 'PASS' ? 'emerald' : 'amber'),
+        { withDot: true },
       ),
       domEl(doc, 'span', `主体：${activeTrial.subjectId}`, 'st-badge st-badge-indigo'),
       domEl(doc, 'span', `峰值水位：${formatBpPercent(activeTrial.maxWindowRatioBp)}`, 'st-badge st-badge-zinc'),
@@ -576,12 +615,12 @@ export function mountSampleTrialPanel(host, {
       domEl(
         doc,
         'div',
-        `STB 摘要 sha256:${shortHex(activeTrial.bundleDigestSha256, 20)} · State 锚点 ${shortHex(activeTrial.stateRecordDigest || '', 16)}`,
+        `轨迹摘要 sha256:${shortHex(activeTrial.bundleDigestSha256, 20)} | 状态锚点 ${shortHex(activeTrial.stateRecordDigest || '', 16)}`,
         'st-muted-xs st-tabular',
       ),
     );
     if (activeTrial.stbEntryId && typeof onOpenStbTrace === 'function') {
-      const jumpBtn = domEl(doc, 'button', '↗ 在 STB 对账台查看完整会话与声明证据', 'st-btn st-btn-xs');
+      const jumpBtn = domEl(doc, 'button', '查看完整会话与声明证据', 'st-btn st-btn-xs');
       jumpBtn.type = 'button';
       jumpBtn.dataset.testid = 'trial-jump-stb-btn';
       jumpBtn.style.marginTop = '8px';
@@ -590,7 +629,7 @@ export function mountSampleTrialPanel(host, {
     }
     resultCol.append(verdictCard);
 
-    resultCol.append(domEl(doc, 'h4', '📁 隔离沙箱文件树写集差分', 'st-stb-subtitle'));
+    resultCol.append(domEl(doc, 'h4', '隔离沙箱文件树写集差分', 'st-stb-subtitle'));
     const files = activeTrial.observedFiles || [];
     if (files.length === 0) {
       resultCol.append(domEl(doc, 'p', '本次试跑未产生工作区文件写入。', 'st-muted-xs'));
@@ -602,7 +641,7 @@ export function mountSampleTrialPanel(host, {
       resultCol.append(ul);
     }
 
-    resultCol.append(domEl(doc, 'h4', '🔧 客观工具调用退出码', 'st-stb-subtitle'));
+    resultCol.append(domEl(doc, 'h4', '客观工具调用退出码', 'st-stb-subtitle'));
     const tcs = activeTrial.toolCalls || [];
     if (tcs.length > 0) {
       const tbl = domEl(doc, 'table', null, 'st-stb-table');
@@ -611,7 +650,7 @@ export function mountSampleTrialPanel(host, {
         const tr = domEl(doc, 'tr');
         tr.append(
           domEl(doc, 'td', tc.callId, 'st-tabular'),
-          domEl(doc, 'td', `${tc.toolName} · ${tc.target}`),
+          domEl(doc, 'td', `${tc.toolName} | ${tc.target}`),
           domEl(doc, 'td', `exit=${tc.exitCode ?? 'absent'} (${tc.status})`, 'st-tabular'),
         );
         tbody.append(tr);
