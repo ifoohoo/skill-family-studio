@@ -2066,6 +2066,9 @@ export function mountEnvironmentPopover(host, opts = {}) {
     onPatchEnv = null,
     onSwitchSecurityTier = null,
     onCreateBlankSkill = null,
+    isReadOnlyConsumer = false,
+    onReplayOnboarding = null,
+    onOpenSetupInstaller = null,
   } = opts;
   const applyEnvPatch = patch => (onPatchEnv || onSwitchEnv)?.(patch);
   const { mk, badge } = createDom(doc);
@@ -2084,6 +2087,7 @@ export function mountEnvironmentPopover(host, opts = {}) {
   );
   host.append(header);
 
+  const canMutateEnv = !isReadOnlyConsumer && (envState?.writable ?? writable) !== false && !Boolean(envState?.readonlyLocked);
   // 区块一：数据隐私保护档位
   const tierSec = mk('div', null, 'st-env-section st-env-tier-section');
   tierSec.append(mk('div', '数据隐私保护档位', 'st-env-sec-title'));
@@ -2098,6 +2102,7 @@ export function mountEnvironmentPopover(host, opts = {}) {
     const selected = activeTier === tierKey;
     const tBtn = mk('button', null, `st-env-tier-btn${selected ? ' is-selected' : ''}`);
     tBtn.type = 'button';
+    tBtn.disabled = !canMutateEnv;
     tBtn.setAttribute('role', 'radio');
     tBtn.setAttribute('aria-checked', String(selected));
     tBtn.setAttribute('data-testid', testId);
@@ -2106,6 +2111,7 @@ export function mountEnvironmentPopover(host, opts = {}) {
       ...(selected ? [badge('当前使用 ✓', 'emerald')] : []),
     );
     tBtn.addEventListener('click', () => {
+      if (!canMutateEnv) return;
       void onSwitchSecurityTier?.(tierKey);
     });
     tierList.append(tBtn);
@@ -2121,9 +2127,9 @@ export function mountEnvironmentPopover(host, opts = {}) {
     mk('div', '工作台统一通过本机已登录的受支持 CLI（Claude Code、Codex、Kimi Code、DSH）编排对话澄清、修订与独立复核。', 'st-muted-xs'),
   );
 
-  const detected = Array.isArray(envState?.availableHosts)
-    ? envState.availableHosts
-    : (Array.isArray(envState?.preEntryReadiness?.cliHosts) ? envState.preEntryReadiness.cliHosts : []);
+  const detected = Array.isArray(envState?.preEntryReadiness?.cliHosts) && envState.preEntryReadiness.cliHosts.length > 0
+    ? envState.preEntryReadiness.cliHosts
+    : (Array.isArray(envState?.availableHosts) ? envState.availableHosts : []);
   const preferred = envState?.preferredHostId || 'auto';
   const preferredReviewer = readPreferredReviewerHostId(envState);
   const hostGrid = mk('div', null, 'st-env-host-grid');
@@ -2131,12 +2137,16 @@ export function mountEnvironmentPopover(host, opts = {}) {
   const autoSelected = preferred === 'auto';
   const autoBtn = mk('button', null, `st-env-host-btn${autoSelected ? ' is-selected' : ''}`);
   autoBtn.type = 'button';
+  autoBtn.disabled = !canMutateEnv;
   autoBtn.dataset.hostOption = 'auto';
   autoBtn.append(
     mk('span', '自动优选可用 CLI'),
     autoSelected ? badge('当前主执行 ✓', 'emerald') : badge('推荐', 'indigo'),
   );
-  autoBtn.addEventListener('click', () => applyEnvPatch({ preferredHostId: 'auto' }));
+  autoBtn.addEventListener('click', () => {
+    if (!canMutateEnv) return;
+    applyEnvPatch({ preferredHostId: 'auto' });
+  });
   hostGrid.append(autoBtn);
 
   const mergedHosts = [];
@@ -2163,7 +2173,7 @@ export function mountEnvironmentPopover(host, opts = {}) {
     const hb = mk('button', null, `st-env-host-btn${active ? ' is-selected' : ''}`);
     hb.type = 'button';
     hb.dataset.hostOption = h.id;
-    hb.disabled = !ready;
+    hb.disabled = !ready || !canMutateEnv;
     const ver = h.version ? ` v${String(h.version).replace(/^v/i, '')}` : '';
     const badgesWrap = mk('span', null, 'st-env-host-badges');
     badgesWrap.append(
@@ -2175,7 +2185,7 @@ export function mountEnvironmentPopover(host, opts = {}) {
       badgesWrap,
     );
     hb.addEventListener('click', () => {
-      if (!ready) return;
+      if (!ready || !canMutateEnv) return;
       applyEnvPatch({ preferredHostId: h.id });
     });
     hostGrid.append(hb);
@@ -2199,8 +2209,9 @@ export function mountEnvironmentPopover(host, opts = {}) {
     if (preferredReviewer === h.id) opt.selected = true;
     reviewerSel.append(opt);
   }
-  reviewerSel.disabled = readyHosts.length === 0;
+  reviewerSel.disabled = readyHosts.length === 0 || !canMutateEnv;
   reviewerSel.addEventListener('change', () => {
+    if (!canMutateEnv) return;
     writePreferredReviewerHostId(reviewerSel.value);
     applyEnvPatch({ preferredReviewerHostId: reviewerSel.value });
   });
@@ -2241,12 +2252,16 @@ export function mountEnvironmentPopover(host, opts = {}) {
       const isCur = mpPath && envState?.activeRoot && mpPath === envState.activeRoot;
       const btn = mk('button', null, `st-env-proj-item${isCur ? ' is-active' : ''}`);
       btn.type = 'button';
+      btn.disabled = !canMutateEnv;
       btn.dataset.managedProject = mp.slug || mp.name || mpPath;
       btn.append(
         mk('span', mp.title || mp.name || mp.slug),
         badge(isCur ? '当前' : '切换', isCur ? 'emerald' : 'zinc'),
       );
-      btn.addEventListener('click', () => applyEnvPatch({ lastWorkspaceRoot: mpPath }));
+      btn.addEventListener('click', () => {
+        if (!canMutateEnv) return;
+        applyEnvPatch({ lastWorkspaceRoot: mpPath });
+      });
       list.append(btn);
     }
     projSec.append(list);
@@ -2258,12 +2273,16 @@ export function mountEnvironmentPopover(host, opts = {}) {
   const newNameInp = mk('input', null, 'st-input');
   newNameInp.id = 'st-env-new-skill-name';
   newNameInp.type = 'text';
+  newNameInp.disabled = !canMutateEnv;
   newNameInp.placeholder = '输入新技能名称，如：报销单核查助手';
+  const effWritable = canMutateEnv;
+  const locked = Boolean(envState?.readonlyLocked) || Boolean(isReadOnlyConsumer);
   const createBtn = mk('button', '＋ 新建空白技能', 'st-btn st-btn-primary st-btn-xs');
   createBtn.type = 'button';
   createBtn.id = 'st-env-create-skill-btn';
-  createBtn.disabled = !((envState?.writable ?? writable) !== false);
+  createBtn.disabled = !effWritable;
   createBtn.addEventListener('click', () => {
+    if (!effWritable) return;
     const nm = String(newNameInp.value || '').trim();
     if (!nm) return;
     onCreateBlankSkill?.(nm);
@@ -2280,10 +2299,13 @@ export function mountEnvironmentPopover(host, opts = {}) {
   dirInp.type = 'text';
   dirInp.value = envState?.activeRoot || '';
   dirInp.placeholder = '输入本地工程目录路径…';
+  dirInp.disabled = !canMutateEnv;
   const dirBtn = mk('button', '热切换目录', 'st-btn st-btn-xs');
   dirBtn.type = 'button';
   dirBtn.id = 'st-env-apply-root-btn';
+  dirBtn.disabled = !canMutateEnv;
   dirBtn.addEventListener('click', () => {
+    if (!canMutateEnv) return;
     const p = String(dirInp.value || '').trim();
     if (!p) return;
     applyEnvPatch({ lastWorkspaceRoot: p });
@@ -2293,8 +2315,6 @@ export function mountEnvironmentPopover(host, opts = {}) {
   advFold.append(dirSec);
 
   const footSec = mk('div', null, 'st-env-section');
-  const effWritable = (envState?.writable ?? writable) !== false;
-  const locked = Boolean(envState?.readonlyLocked);
   const rwRow = mk('div', null, 'st-env-rw-row');
   const rwBtn = mk(
     'button',
@@ -2304,8 +2324,11 @@ export function mountEnvironmentPopover(host, opts = {}) {
   rwBtn.type = 'button';
   rwBtn.id = 'st-env-rw-toggle-btn';
   rwBtn.disabled = locked;
-  if (locked) rwBtn.title = '当前服务由 CLI --readonly 锁定只读模式';
-  rwBtn.addEventListener('click', () => applyEnvPatch({ writable: !effWritable }));
+  if (locked) rwBtn.title = isReadOnlyConsumer ? '同事只读运行视角禁止切换读写模式' : '当前服务由 CLI --readonly 锁定只读模式';
+  rwBtn.addEventListener('click', () => {
+    if (locked) return;
+    applyEnvPatch({ writable: !effWritable });
+  });
   rwRow.append(rwBtn);
   footSec.append(rwRow);
 
@@ -2332,4 +2355,42 @@ export function mountEnvironmentPopover(host, opts = {}) {
   footSec.append(appCard);
   advFold.append(footSec);
   host.append(advFold);
+
+  // 两步工作流扩展摘要与新手引导重播入口（同事只读视角严格隐藏）
+  const closure = envState?.preEntryReadiness?.pluginClosure || null;
+  if (closure || (!isReadOnlyConsumer && typeof onReplayOnboarding === 'function')) {
+    const pluginSec = mk('div', null, 'st-env-section');
+    pluginSec.setAttribute('data-testid', 'env-popover-plugin-closure');
+    if (closure) {
+      const plugHead = mk('div', null, 'st-env-rw-row');
+      const plugTone = closure.status === 'ready' || closure.status === 'missing_recommended' ? 'emerald' : 'amber';
+      const plugLabel = closure.status === 'no_host'
+        ? '工作流核心扩展：待先安装智能体'
+        : (closure.status === 'missing_required'
+            ? `工作流核心扩展：缺少 ${Number(closure.requiredMissingCount || 0) + Number(closure.companionMissingCount || 0)} 项必装组件`
+            : '工作流核心扩展：必装项已就绪');
+      plugHead.append(createStatusBadgeNode(doc, plugLabel, plugTone, { withDot: true }));
+      if (effWritable && (closure.status === 'no_host' || closure.status === 'missing_required') && typeof onOpenSetupInstaller === 'function') {
+        const goInstBtn = mk('button', '前往一键安装', 'st-btn st-btn-xs');
+        goInstBtn.type = 'button';
+        goInstBtn.setAttribute('data-testid', 'env-popover-open-installer-btn');
+        goInstBtn.addEventListener('click', () => onOpenSetupInstaller());
+        plugHead.append(goInstBtn);
+      }
+      pluginSec.append(plugHead);
+    }
+    if (!isReadOnlyConsumer && typeof onReplayOnboarding === 'function') {
+      const replayRow = mk('div', null, 'st-env-rw-row');
+      const replayBtn = mk('button', '重新看新手引导', 'st-btn st-btn-xs');
+      replayBtn.type = 'button';
+      replayBtn.setAttribute('data-testid', 'onboarding-replay-btn');
+      replayBtn.addEventListener('click', () => {
+        onClose?.();
+        onReplayOnboarding();
+      });
+      replayRow.append(replayBtn);
+      pluginSec.append(replayRow);
+    }
+    host.append(pluginSec);
+  }
 }

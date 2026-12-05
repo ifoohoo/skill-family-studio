@@ -320,11 +320,16 @@ export async function ensureStudioDaemon({
   for (const ar of allowedRoots) childArgs.push('--allowed-root', String(ar));
 
   try {
+    const hasProxyEnv = Boolean(process.env.https_proxy || process.env.HTTPS_PROXY || process.env.http_proxy || process.env.HTTP_PROXY);
     const child = spawn(process.execPath, childArgs, {
       cwd: resolvedRoot,
       detached: true,
       stdio: ['ignore', logFd.fd, logFd.fd],
-      env: { ...process.env, SF_MONITOR_READY_FILE: readyFile },
+      env: {
+        ...process.env,
+        ...(hasProxyEnv && !process.env.NODE_USE_ENV_PROXY ? { NODE_USE_ENV_PROXY: '1' } : {}),
+        SF_MONITOR_READY_FILE: readyFile,
+      },
     });
     child.unref();
     await logFd.close();
@@ -516,7 +521,12 @@ async function main(argv = process.argv.slice(2)) {
   }
 
   if (opts.subcommand === 'doctor') {
-    const report = await runStudioDoctor({ root: opts.root, scanRoots: opts.scanRoots });
+    const report = await runStudioDoctor({
+      root: opts.root,
+      scanRoots: opts.scanRoots,
+      homeDir: opts.homeDir,
+      env: process.env,
+    });
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
     if (!report.ok) process.exitCode = 1;
     return;

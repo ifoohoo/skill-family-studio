@@ -13,7 +13,7 @@ description: 当用户说“打开工作台”“带我看设计”“帮我审�
 - **不做边界**：
   - 默认浏览、体检与 `--readonly` 模式严格只读；不越权自动执行 `git commit`、`git push`、`git tag` 或远端包发布。
   - **跨宿主接力零侵入边界**：`handoff` 对目标项目工作区保持零写入，采集结果原子保存在用户主目录下的 `.skill-family-studio/runtime/<rootDigest>/handoffs/`；采集 WorkBuddy 会话时仅使用 Node 内置 `node:sqlite` 以 `readOnly: true` 原位只读查询，绝不拷贝 `.db`/`.wal`/`.shm` 文件或加写锁。仅当执行 `--open sidebar` 且检测到用户主目录下的 `.gemini/config` 或来源为 `antigravity` 时，才幂等写入用户主目录下的 `.gemini/config/sidecars/skill-family-studio-pane/sidecar.json`（均经路径越界与非软链校验）。
-  - **桌面安装与安全卸载边界**：`install-app` 仅在用户主目录应用入口、`SkillStudio/Projects` 及主目录 `.skill-family-studio` 偏好文件中初始化桌面壳与默认工作区；`uninstall-app` 仅移除受管应用入口标记文件，绝不删除 `SkillStudio/Projects` 中的用户项目，也绝不改动各编程宿主的全局配置文件。
+  - **桌面安装、受控一键装机与安全卸载边界**：`install-app` 仅在用户主目录应用入口、`SkillStudio/Projects` 及主目录 `.skill-family-studio` 偏好文件中初始化桌面壳与默认工作区；常规启动与浏览全程离线，绝不静默修改宿主配置；仅当用户在界面主动点击「一键安装缺失组件」并经确认条批准（`hitlConfirmed: true` + 一次性 `csrfToken`）后，才按硬编码官方白名单联网安装缺失的智能体 CLI、伴随命令或核心工作流扩展；`uninstall-app` 仅移除受管应用入口标记文件，绝不删除 `SkillStudio/Projects` 中的用户项目，也绝不删除已安装的工作流扩展。
   - **受控写入与隔离审阅边界**：常规审阅批注、项目说明覆写与运行监控挂载保存在主目录运行态或启动根目录 `.skill-family-studio` 下；仅在用户明确触发「🚀 引导向导」「✨ 专注创作向导」或「⚡ 执行抽屉」并经人工确认与一次性 `csrfToken` 校验后，才按白名单写入目标仓 `artifacts` 业务草稿、`artifact-profiles/project.yaml`、`artifact-graph.config.yaml` 或刷新 `artifacts/traceability-version-lock.json`；受管流水线中 Worker 严禁触碰 `artifacts/reviews` 目录，`.review.json` 仅在独立只读 Reviewer 通过后由服务端按磁盘真实字节 SHA-256 封签写入。
 
 ## 二、核心对象与输入输出契约

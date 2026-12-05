@@ -828,7 +828,7 @@ function renderWebappSubView(doc, state, navState, extra, opts) {
       },
     ),
     testBtn('导出部门公共电脑常驻包', 'webapp-export-resident-pack-btn', 'st-btn st-btn-xs', async () => {
-      const selectedRuntimeLlm = opts.state?.cleanShell?.release?.runtimeLlm || extra.skillpackOptions?.runtimeLlm || 'none';
+      const selectedRuntimeLlm = opts.state?._cleanShell?.release?.runtimeLlm || extra.skillpackOptions?.runtimeLlm || 'none';
       await callV1ApiWithFallback(
         fetchFn,
         '/api/studio/webapp/export-resident',
@@ -1264,7 +1264,7 @@ function renderDailyModals(doc, state, navState, extra, opts) {
           body: JSON.stringify({
             lockRules: extra.skillpackOptions.lockRules,
             includeIntranetPreset: extra.skillpackOptions.includeIntranet,
-            runtimeLlm: opts.state?.cleanShell?.release?.runtimeLlm || extra.skillpackOptions?.runtimeLlm || 'none',
+            runtimeLlm: opts.state?._cleanShell?.release?.runtimeLlm || extra.skillpackOptions?.runtimeLlm || 'none',
             csrfToken: opts.csrfToken || null,
           }),
         },

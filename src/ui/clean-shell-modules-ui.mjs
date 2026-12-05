@@ -138,7 +138,9 @@ export function renderCanonicalPageSummaryStrip(doc, {
       acts.append(b);
     }
     if (primaryAction) {
-      const pbCls = isExitReady ? 'st-btn st-btn-xs st-btn-primary' : 'st-btn st-btn-xs';
+      const pbCls = isExitReady
+        ? 'st-btn st-btn-xs st-btn-primary'
+        : (primaryAction.accentClass ? `st-btn st-btn-xs ${primaryAction.accentClass}` : 'st-btn st-btn-xs');
       const pb = testBtn(
         primaryAction.label,
         primaryAction.testId || null,
@@ -508,17 +510,17 @@ export function sanitizeHtmlSrcdocForPreview(htmlText) {
   return detectClientProprietaryPriceWindow(maskedText).maskedText;
 }
 
-function formatFriendlyCredentialError(rawMsg, { status = 0, code = '', probeStatus = '', fallback = '外部密钥校验失败' } = {}) {
+function formatFriendlyCredentialError(rawMsg, { status = 0, code = '', probeStatus = '', fallback = '外部访问口令校验失败' } = {}) {
   const msg = String(rawMsg ?? '').trim();
   if (/api\s*key\s*mismatch|invalid_api_key|incorrect\s+api\s+key/i.test(msg)) {
-    return '模型密钥校验未通过（401 未授权），请核对密钥或切换智能体';
+    return '模型访问口令校验未通过（401 未授权），请核对登录状态或切换智能体';
   }
   if (!msg) {
     if (status === 401 || code === 'PROXY_UNAUTHORIZED' || probeStatus === 'auth_expired') {
-      return '模型密钥校验未通过（401 未授权），请核对密钥或切换智能体';
+      return '模型访问口令校验未通过（401 未授权），请核对登录状态或切换智能体';
     }
     if (status === 429 || code === 'QUOTA_EXHAUSTED' || probeStatus === 'quota_exhausted') {
-      return '外部模型额度已耗尽（429），请切换智能体或更换可用密钥';
+      return '外部模型额度已耗尽（429），请切换智能体或稍后重试';
     }
     return fallback;
   }
@@ -1300,34 +1302,45 @@ function renderPreEntryReadinessCard(doc, { state, dlg, opts, apiPost, onToast, 
     : cliHosts.filter(h => h && (h.available || h.ready))).filter(h => h && (h.hostId || h.id));
 
   const hasAvailableCli = pre ? Boolean(pre.hasAvailableCli) : availableCliHosts.length > 0;
+  const pluginClosure = pre?.pluginClosure || null;
   const isZeroEngine = !hasAvailableCli;
+  const isMissingRequiredPlugins = pluginClosure?.status === 'missing_required';
   const isSingleCli = availableCliHosts.length === 1;
   const isAuthOrQuotaWarn = Boolean(pre?.degraded);
   const mustExpandReadiness = isZeroEngine || isAuthOrQuotaWarn;
-  const isReadinessExpanded = mustExpandReadiness || Boolean(dlg.readinessExpanded);
-  const shouldShowReadiness = mustExpandReadiness || Boolean(dlg.readinessExpanded);
+  const isReadinessExpanded = mustExpandReadiness
+    || (isMissingRequiredPlugins && !dlg.readinessUserCollapsed)
+    || Boolean(dlg.readinessExpanded);
+  const shouldShowReadiness = mustExpandReadiness || isMissingRequiredPlugins || Boolean(dlg.readinessExpanded);
+  const canInstallOneClick = opts.writable !== false && !Boolean(opts.isReadOnlyConsumer) && typeof apiPost === 'function';
 
-  const card = mk('section', null, `st-card st-wb-panel-card${isAuthOrQuotaWarn || isZeroEngine ? ' is-warn' : ''}${!isReadinessExpanded ? ' is-compact' : ''}`);
+  const card = mk('section', null, `st-card st-wb-panel-card${isAuthOrQuotaWarn || isZeroEngine || isMissingRequiredPlugins ? ' is-warn' : ''}${!isReadinessExpanded ? ' is-compact' : ''}`);
   card.setAttribute('data-testid', 'clean-preentry-readiness-card');
   card.hidden = !shouldShowReadiness;
 
   const head = mk('div', null, 'st-focus-card-head');
   const titleWrap = mk('div', null, 'st-graph-controls');
-  titleWrap.append(mk('strong', '多智能体 CLI 池连通状态'));
+  titleWrap.append(mk('strong', '环境与工作流扩展就绪检查'));
   if (isZeroEngine) {
     titleWrap.append(badge('未检测到可用本机 CLI', 'amber', { withDot: true }));
+  } else if (isMissingRequiredPlugins) {
+    const missCount = Number(pluginClosure?.requiredMissingCount || 0) + Number(pluginClosure?.companionMissingCount || 0);
+    titleWrap.append(
+      badge(`已连上 ${formatStudioHostLabel(pluginClosure?.hostId || availableCliHosts[0]?.hostId)}`, 'emerald', { withDot: true }),
+      badge(`缺 ${missCount || 1} 项必装组件`, 'amber', { withDot: true }),
+    );
   } else if (isAuthOrQuotaWarn) {
-    titleWrap.append(badge('CLI 探查异常待核查', 'amber', { withDot: true }));
+    titleWrap.append(badge('环境探查异常待核查', 'amber', { withDot: true }));
   } else if (isSingleCli) {
-    titleWrap.append(badge(`已就绪 1 个 CLI（${formatStudioHostLabel(availableCliHosts[0]?.hostId || availableCliHosts[0]?.id)}）`, 'indigo', { withDot: true }));
+    titleWrap.append(badge(`已就绪 1 个智能体（${formatStudioHostLabel(availableCliHosts[0]?.hostId || availableCliHosts[0]?.id)}）`, 'indigo', { withDot: true }));
   } else {
-    titleWrap.append(badge(`多 CLI 池就绪 (${availableCliHosts.length} 个可用)`, 'emerald', { withDot: true }));
+    titleWrap.append(badge(`多智能体池就绪 (${availableCliHosts.length} 个可用)`, 'emerald', { withDot: true }));
   }
 
   const headBtns = mk('div', null, 'st-graph-controls');
   if (isReadinessExpanded) {
     headBtns.append(testBtn(
-      dlg.envRecheckBusy ? '重检中…' : '↻ 重新检测本机 CLI',
+      dlg.envRecheckBusy ? '重检中…' : (isZeroEngine ? '↻ 重新检测本机 CLI' : '↻ 重新检测'),
       'clean-recheck-agents-btn',
       'st-btn st-btn-xs',
       async () => {
@@ -1337,11 +1350,11 @@ function renderPreEntryReadinessCard(doc, { state, dlg, opts, apiPost, onToast, 
         try {
           const res = await apiPost('/api/studio/agents/recheck', {});
           syncEnvDataOverride(state, dlg, opts, res);
-          dlg.credProbeMessage = '已完成本机受支持 CLI 健康复检。';
+          dlg.credProbeMessage = '已完成本机智能体与工作流扩展复检。';
           await opts.onRefreshEnvAndRail?.();
           onToast?.(dlg.credProbeMessage, { tone: 'emerald' });
         } catch (err) {
-          dlg.credProbeMessage = err?.message || '重检本机 CLI 失败';
+          dlg.credProbeMessage = err?.message || '重新检测环境失败';
           onToast?.(dlg.credProbeMessage, { tone: 'warn' });
         } finally {
           dlg.envRecheckBusy = false;
@@ -1353,11 +1366,19 @@ function renderPreEntryReadinessCard(doc, { state, dlg, opts, apiPost, onToast, 
   }
   if (!mustExpandReadiness) {
     headBtns.append(testBtn(
-      isReadinessExpanded ? '收起设置 ▴' : '展开 CLI 池设置 ▾',
+      isMissingRequiredPlugins
+        ? (isReadinessExpanded ? '暂不安装，先收起 ▴' : '展开缺件提醒与一键安装 ▾')
+        : (isReadinessExpanded ? '收起设置 ▴' : '展开环境设置 ▾'),
       'clean-toggle-readiness-btn',
       'st-btn st-btn-xs',
       () => {
-        dlg.readinessExpanded = !isReadinessExpanded;
+        if (isMissingRequiredPlugins) {
+          const nextCollapsed = isReadinessExpanded;
+          dlg.readinessUserCollapsed = nextCollapsed;
+          if (nextCollapsed) dlg.readinessExpanded = false;
+        } else {
+          dlg.readinessExpanded = !isReadinessExpanded;
+        }
         onRerender();
       },
     ));
@@ -1365,24 +1386,277 @@ function renderPreEntryReadinessCard(doc, { state, dlg, opts, apiPost, onToast, 
   head.append(titleWrap, headBtns);
   card.append(head);
 
-  if (isZeroEngine) {
-    const guide = mk('div', null, 'st-notice-banner is-warn st-env-cli-guide');
-    guide.setAttribute('data-testid', 'clean-zero-cli-guide');
-    guide.append(
-      mk('strong', '当前环境未检测到可用本机智能体 CLI'),
-      mk('div', '请安装并登录以下任意受支持 CLI，完成后点击「重新检测本机 CLI」即可开始协作：', 'st-muted-xs'),
-      ...SUPPORTED_CLI_POOL.map(item => mk('div', `${item.short}：${item.installHint}`, 'st-muted-xs')),
+  if (isReadinessExpanded && (isZeroEngine || isMissingRequiredPlugins)) {
+    const instState = dlg.setupInstallState || {
+      planLoading: false,
+      plan: null,
+      running: false,
+      status: null,
+      error: null,
+      selectedCliId: 'claude-code',
+    };
+    dlg.setupInstallState = instState;
+    const hasPendingConfirmPlan = Boolean(
+      canInstallOneClick && instState.plan && !instState.running && Array.isArray(instState.plan.items) && instState.plan.items.length > 0,
     );
+
+    const guide = mk('div', null, 'st-notice-banner is-warn st-env-cli-guide');
+    guide.setAttribute('data-testid', isZeroEngine ? 'clean-zero-cli-guide' : 'clean-missing-plugins-guide');
+    if (isZeroEngine) {
+      guide.append(
+        mk('strong', '未检测到可用本机 CLI（尚未发现已安装的智能体引擎）'),
+        mk(
+          'div',
+          hasPendingConfirmPlan
+            ? '请核对下方官方白名单与目标安装目录；经你确认后才会联网安装到本机命令目录，全程不修改当前项目文件夹内的任何文档与代码。'
+            : '请先安装 Claude Code、Codex、Kimi Code 或 DeepSeek Harness 里的任意一个。你可点击下方「一键安装缺失组件」预览官方白名单与目标目录，经你确认后联网安装到本机命令目录，全程不修改当前项目文件夹内的任何文档与代码；装好后点「重新检测」即可开始使用。',
+          'st-muted-xs',
+        ),
+      );
+    } else {
+      const hostLabel = formatStudioHostLabel(pluginClosure?.hostId || availableCliHosts[0]?.hostId);
+      const missPlug = (pluginClosure?.plugins || []).filter(p => p.tier === 'required' && !p.ok);
+      const missComp = (pluginClosure?.companionClis || []).filter(c => c.tier === 'required' && !c.available);
+      const formatPlugMissingReason = reason => {
+        if (reason === 'disabled') return '已安装但被禁用';
+        if (reason === 'other_project_scope') return '仅安装在其他项目作用域';
+        if (reason === 'broken_install_path') return '安装目录已失效';
+        return '尚未安装';
+      };
+      guide.append(
+        mk('strong', `已连上 ${hostLabel}，还缺少 ${missPlug.length + missComp.length} 项必装工作流组件`),
+        mk(
+          'div',
+          hasPendingConfirmPlan
+            ? '请核对下方官方白名单与目标安装目录；仅本次联网拉取至本机命令目录或智能体插件目录，全程不修改当前项目文件夹内的任何项目文件。'
+            : '用于需求对齐与自动测试签收（点「一键安装缺失组件」先看清单再安装，绝不改动你的任何项目文件）。',
+          'st-muted-xs',
+        ),
+      );
+      if (!hasPendingConfirmPlan) {
+        // 与 buildSetupInstallPlan 保持完全一致顺序：先配套命令行工具，再工作流扩展
+        const missList = mk('div', null, 'st-setup-missing-list');
+        for (const c of missComp) {
+          const row = mk('div', `• 命令：${c.displayName}（未装）`, 'st-muted-xs');
+          row.dataset.companionBin = c.bin;
+          missList.append(row);
+        }
+        for (const p of missPlug) {
+          const reasonShort = p.missingReason ? formatPlugMissingReason(p.missingReason) : '未装';
+          const row = mk('div', `• 扩展：${p.displayName}（${reasonShort === '尚未安装' ? '未装' : reasonShort}）`, 'st-muted-xs');
+          row.dataset.pluginId = p.pluginId;
+          missList.append(row);
+        }
+        guide.append(missList);
+      }
+    }
+
+    if (Array.isArray(pluginClosure?.runtimeNotes) && pluginClosure.runtimeNotes.length > 0) {
+      for (const note of pluginClosure.runtimeNotes) {
+        guide.append(mk('div', note, 'st-muted-xs'));
+      }
+    }
+
+    // 底部默认折叠的离线/手动兜底入口（不在主画面突出“复制命令”）
+    const fallbackSteps = Array.isArray(pluginClosure?.manualFallbackSteps) && pluginClosure.manualFallbackSteps.length > 0
+      ? pluginClosure.manualFallbackSteps
+      : SUPPORTED_CLI_POOL.map(item => `${item.short}：${item.installHint}`);
+    let fbFoldEl = null;
+    if (fallbackSteps.length > 0) {
+      fbFoldEl = mk('details', null, 'st-setup-manual-fold');
+      fbFoldEl.setAttribute('data-testid', 'setup-manual-fallback-fold');
+      fbFoldEl.append(mk('summary', '离线或安装失败？查看手动方式'));
+      for (const s of fallbackSteps) {
+        fbFoldEl.append(mk('div', s, 'st-muted-xs'));
+      }
+    }
+
+    // 受控一键安装主按钮 + 明示确认条 + 实时轮询进度
+    if (canInstallOneClick) {
+      if (!hasPendingConfirmPlan) {
+        const actRow = mk('div', null, 'st-graph-controls st-setup-act-row');
+        if (isZeroEngine) {
+          const cliSel = mk('select', null, 'st-select');
+          cliSel.style.maxWidth = '210px';
+          cliSel.setAttribute('data-testid', 'setup-cli-choice-select');
+          for (const [cid, lbl] of [['claude-code', 'Claude Code（一键安装）'], ['codex', 'Codex（一键安装）']]) {
+            const o = mk('option', lbl);
+            o.value = cid;
+            if (instState.selectedCliId === cid) o.selected = true;
+            cliSel.append(o);
+          }
+          cliSel.addEventListener('change', () => {
+            instState.selectedCliId = cliSel.value;
+            instState.plan = null;
+            onRerender();
+          });
+          actRow.append(cliSel);
+        }
+
+        actRow.append(testBtn(
+          instState.planLoading
+            ? '正在生成安装清单…'
+            : (instState.running ? '正在安装中…' : '一键安装缺失组件'),
+          'setup-oneclick-install-btn',
+          'st-btn st-btn-xs st-btn-install-cta',
+          async () => {
+            if (instState.planLoading || instState.running) return;
+            instState.planLoading = true;
+            instState.error = null;
+            onRerender();
+            try {
+              const planRes = await apiPost('/api/studio/setup/install-plan', {
+                selectedCliId: instState.selectedCliId,
+              });
+              if (planRes?.preEntryReadiness && envData) {
+                syncEnvDataOverride(state, dlg, opts, {
+                  ...envData,
+                  preEntryReadiness: planRes.preEntryReadiness,
+                });
+              }
+              if (Array.isArray(planRes?.items) && planRes.items.length > 0) {
+                instState.plan = planRes;
+              } else {
+                instState.plan = null;
+                await opts.onRefreshEnvAndRail?.();
+                onToast?.(planRes?.summary || '必需组件已全部就绪，无需额外安装。', { tone: 'emerald' });
+              }
+            } catch (err) {
+              instState.error = err?.message || '生成安装清单失败';
+              onToast?.(instState.error, { tone: 'warn' });
+            } finally {
+              instState.planLoading = false;
+              onRerender();
+            }
+          },
+          instState.planLoading || instState.running,
+        ));
+        if (instState.running) {
+          actRow.append(testBtn('取消安装', 'setup-install-abort-btn', 'st-btn st-btn-xs', async () => {
+            try {
+              const cRes = await apiPost('/api/studio/setup/install/cancel', {});
+              instState.status = cRes;
+              instState.running = false;
+              onRerender();
+            } catch (err) {
+              instState.error = err?.message || '取消安装请求失败，请稍后重试';
+              onToast?.(instState.error, { tone: 'warn' });
+              onRerender();
+            }
+          }));
+        }
+        if (fbFoldEl) {
+          actRow.append(fbFoldEl);
+          fbFoldEl = null;
+        }
+        guide.append(actRow);
+      }
+
+      if (instState.error) {
+        guide.append(mk('div', instState.error, 'st-guard-error'));
+      }
+
+      if (instState.plan && !instState.running && Array.isArray(instState.plan.items) && instState.plan.items.length > 0) {
+        const confirmBox = mk('div', null, 'st-setup-confirm-strip');
+        confirmBox.setAttribute('data-testid', 'setup-install-confirm-strip');
+        confirmBox.append(mk('strong', '确认安装以下官方白名单组件（仅本次联网拉取）'));
+        for (const item of instState.plan.items) {
+          const r = mk('div', `• ${item.displayName}（来源：${item.sourceLabel}；目录：${item.targetSummary}）`, 'st-muted-xs');
+          r.dataset.installItemId = item.itemId;
+          confirmBox.append(r);
+          if (item.postInstallNote) {
+            confirmBox.append(mk('div', `提示：${item.postInstallNote}`, 'st-muted-xs'));
+          }
+        }
+        const cBtns = mk('div', null, 'st-graph-controls');
+        cBtns.append(
+          testBtn('确认并开始安装', 'setup-install-confirm-btn', 'st-btn st-btn-xs st-btn-install-cta', async () => {
+            if (instState.running) return;
+            instState.running = true;
+            instState.error = null;
+            onRerender();
+            try {
+              const startRes = await apiPost('/api/studio/setup/install', {
+                planDigest: instState.plan.planDigest,
+                itemIds: instState.plan.items.map(it => it.itemId),
+                hitlConfirmed: true,
+              });
+              instState.status = startRes;
+              instState.plan = null;
+              onRerender();
+
+              const poll = async () => {
+                for (let round = 0; round < 600; round += 1) {
+                  await new Promise(r => setTimeout(r, 600));
+                  const st = typeof opts.apiJson === 'function'
+                    ? await opts.apiJson('/api/studio/setup/install/status', { cache: 'no-store' }).catch(() => null)
+                    : null;
+                  if (!st) break;
+                  instState.status = st;
+                  if (st.state !== 'running') {
+                    instState.running = false;
+                    if (st.state === 'succeeded') {
+                      const rec = await apiPost('/api/studio/agents/recheck', {}).catch(() => null);
+                      if (rec) syncEnvDataOverride(state, dlg, opts, rec);
+                      await opts.onRefreshEnvAndRail?.();
+                      onToast?.('缺失组件已全部安装并复检通过', { tone: 'emerald' });
+                    } else if (st.state === 'failed') {
+                      const failedItems = (st.items || []).filter(it => it.status === 'failed');
+                      const firstReason = failedItems[0]?.errorMessage || failedItems[0]?.errorCode || '请展开下方手动方式或检查网络代理';
+                      instState.error = `安装未全部成功（${failedItems.length} 项失败）：${firstReason}`;
+                      onToast?.(instState.error, { tone: 'warn' });
+                    }
+                    onRerender();
+                    return;
+                  }
+                  onRerender();
+                }
+                instState.running = false;
+                onRerender();
+              };
+              void poll();
+            } catch (err) {
+              instState.running = false;
+              instState.error = err?.message || '启动安装失败';
+              onRerender();
+            }
+          }),
+          testBtn('取消', 'setup-install-cancel-plan-btn', 'st-btn st-btn-xs', () => {
+            instState.plan = null;
+            onRerender();
+          }),
+        );
+        confirmBox.append(cBtns);
+        guide.append(confirmBox);
+      }
+
+      if (instState.status && Array.isArray(instState.status.items) && instState.status.items.length > 0) {
+        const progBox = mk('div', null, 'st-setup-progress-list');
+        progBox.setAttribute('data-testid', 'setup-install-progress');
+        for (const it of instState.status.items) {
+          const stLabel = it.status === 'succeeded'
+            ? '已完成'
+            : (it.status === 'running' ? '安装中…' : (it.status === 'failed' ? `失败：${it.errorMessage || it.errorCode || '请查看手动方式'}` : '排队中'));
+          progBox.append(mk('div', `${it.displayName}：${stLabel}`, 'st-muted-xs'));
+        }
+        guide.append(progBox);
+      }
+    }
+
+    if (fbFoldEl) {
+      guide.append(fbFoldEl);
+    }
+
     card.append(guide);
   } else if (isSingleCli && isReadinessExpanded) {
     card.append(mk(
       'div',
-      '当前仅检测到 1 个可用 CLI。同模型自审不计入独立审阅门禁，建议再安装第二个受支持 CLI 以支持异构独立复核。',
+      '当前仅检测到 1 个可用智能体。同模型自审不计入独立审阅门禁，建议再安装第二个受支持智能体以支持异构独立复核。',
       'st-notice-banner is-warn',
     ));
   }
 
-  if (isReadinessExpanded && availableCliHosts.length > 0) {
+  if (isReadinessExpanded && availableCliHosts.length > 0 && (!isMissingRequiredPlugins || Boolean(dlg.readinessExpanded))) {
     const hostRow = mk('div', null, 'st-graph-controls');
     const hostLbl = mk('span', '默认主执行者：', 'st-muted-xs');
     const sel = mk('select', null, 'st-select');
@@ -1433,6 +1707,8 @@ function renderInlinePreviewDrawer(doc, {
   dlg,
   curRepoId,
   activePreviewPath,
+  activePreviewTitle = '',
+  suppressAutoPreview = false,
   apiPost,
   onEnableUiPack,
   onToast,
@@ -1442,8 +1718,10 @@ function renderInlinePreviewDrawer(doc, {
   onRerender,
 }) {
   const { mk, badge, testBtn } = createDom(doc);
-  const isPreviewExpanded = Boolean(activePreviewPath ? !dlg.previewCollapsed : dlg.previewManualOpen);
-  const shouldShowPreviewDrawer = Boolean(activePreviewPath || dlg.previewManualOpen);
+  const isAutoOnlyHidden = Boolean(dlg.previewAutoSelectedByRepo?.[curRepoId] && dlg.previewCollapsed && !dlg.previewManualOpen);
+  const isAutoSuppressed = Boolean((suppressAutoPreview || isAutoOnlyHidden) && dlg.previewAutoSelectedByRepo?.[curRepoId] && !dlg.previewManualOpen);
+  const isPreviewExpanded = Boolean(activePreviewPath ? (!dlg.previewCollapsed && !isAutoSuppressed) : dlg.previewManualOpen);
+  const shouldShowPreviewDrawer = Boolean((activePreviewPath && !isAutoSuppressed) || dlg.previewManualOpen);
   const drawer = mk('section', null, `st-wb-subcard clean-inline-preview-drawer${!isPreviewExpanded ? ' is-compact' : ''}`);
   drawer.setAttribute('data-testid', 'clean-inline-preview-drawer');
   drawer.hidden = !shouldShowPreviewDrawer;
@@ -1457,8 +1735,13 @@ function renderInlinePreviewDrawer(doc, {
 
   const pHead = mk('div', null, 'st-focus-card-head');
   const titleRow = mk('div', null, 'st-graph-controls');
+  const previewHumanTitle = activePreviewPath
+    ? (activePreviewTitle || humanizeDocumentBaseTitle(activePreviewPath, pData?.title || '') || activePreviewPath)
+    : '';
+  const previewTitleEl = mk('strong', activePreviewPath ? `内联预览：${previewHumanTitle}` : '内联文件预览（点选左侧文件即可展开）');
+  if (activePreviewPath) previewTitleEl.title = `文件路径：${activePreviewPath}`;
   titleRow.append(
-    mk('strong', activePreviewPath ? `内联预览：${activePreviewPath}` : '内联文件预览（点选左侧文件即可展开）'),
+    previewTitleEl,
     ...(isSpreadsheet ? [badge('流式表格分页', 'emerald')] : []),
   );
   const acts = mk('div', null, 'st-graph-controls');
@@ -2037,8 +2320,9 @@ function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable, apiJs
         await refreshRail?.();
       }
     },
-    be.busy || !writable,
+    be.busy || !writable || cases.length === 0,
   );
+  runBtn.title = cases.length === 0 ? '请先在下方录入至少 1 条盲测样本后再运行' : '运行单源无小抄盲测';
   head.append(hLeft, runBtn);
   card.append(head);
 
@@ -2427,7 +2711,11 @@ export function mountCleanDialogueModule(host, opts = {}) {
   const dlg = cleanState.dialogue;
   const curRepoId = repoId || state.repoId || 'default';
   const curRepoName = repo?.displayName || repo?.name || snap?.repoName || '当前项目';
-  const rerenderDialogue = () => mountCleanDialogueModule(host, opts);
+  const rerenderDialogue = () => {
+    if (state?.cleanTab && state.cleanTab !== 'dialogue') return;
+    if (state?.repoId && curRepoId && state.repoId !== curRepoId) return;
+    mountCleanDialogueModule(host, opts);
+  };
 
   const canRemountHostSafely = () => {
     const ae = doc?.activeElement;
@@ -2498,7 +2786,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
           || Boolean(dlg.txnsByRepo[curRepoId])
         );
         if (changed && canRemountHostSafely() && (!state.cleanTab || state.cleanTab === 'dialogue') && (!state.repoId || state.repoId === curRepoId)) {
-          mountCleanDialogueModule(host, opts);
+          rerenderDialogue();
         }
       });
   }
@@ -2516,7 +2804,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
       .finally(() => {
         dlg._envLoading = false;
         if (canRemountHostSafely() && (!state.cleanTab || state.cleanTab === 'dialogue') && (!state.repoId || state.repoId === curRepoId)) {
-          mountCleanDialogueModule(host, opts);
+          rerenderDialogue();
         }
       });
   }
@@ -2538,7 +2826,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
           if (liveUpdaters?.isMounted?.()) {
             liveUpdaters.repaintTree();
           } else if (canRemountHostSafely()) {
-            mountCleanDialogueModule(host, opts);
+            rerenderDialogue();
           }
         }
       });
@@ -2598,7 +2886,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
           if (liveUpdaters?.isMounted?.()) {
             liveUpdaters.repaintPreview();
           } else if (canRemountHostSafely()) {
-            mountCleanDialogueModule(host, opts);
+            rerenderDialogue();
           }
         }
       });
@@ -2650,7 +2938,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
           if (liveUpdaters?.isMounted?.()) {
             liveUpdaters.repaintPreview();
           } else if (canRemountHostSafely()) {
-            mountCleanDialogueModule(host, opts);
+            rerenderDialogue();
           }
         }
       });
@@ -2689,7 +2977,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
         dlg._profilesLoading = false;
       }
       if (state.cleanTab === 'dialogue' && state.repoId === curRepoId) {
-        mountCleanDialogueModule(host, opts);
+        rerenderDialogue();
       }
     } else if (toolKey === 'remediation' && !state.wbRemediation && !dlg._remediationLoading && typeof apiJson === 'function') {
       dlg._remediationLoading = true;
@@ -2699,7 +2987,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
         dlg._remediationLoading = false;
       }
       if (state.cleanTab === 'dialogue' && state.repoId === curRepoId) {
-        mountCleanDialogueModule(host, opts);
+        rerenderDialogue();
       }
     } else if (toolKey === 'handoff' && !dlg.handoffLoadingByRepo[curRepoId] && typeof apiJson === 'function') {
       dlg.handoffLoadingByRepo[curRepoId] = true;
@@ -2709,7 +2997,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
         .finally(() => {
           dlg.handoffLoadingByRepo[curRepoId] = false;
           if (state.cleanTab === 'dialogue' && state.repoId === curRepoId) {
-            mountCleanDialogueModule(host, opts);
+            rerenderDialogue();
           }
         });
     }
@@ -2772,6 +3060,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
   let clarifyFoldCardEl = null;
 
   preserveScrollAndFocus(host, () => {
+    opts.onBeforeReplace?.();
     host.replaceChildren();
     const isUnconfigured = snap?.configStatus === 'unconfigured';
     const clarifyDraft = dlg.clarifyStateByRepo?.[curRepoId]?.clarify
@@ -2807,6 +3096,18 @@ export function mountCleanDialogueModule(host, opts = {}) {
     const pageRoot = mk('div', null, 'st-wb-section-stack st-clean-page-stack');
     pageRoot.setAttribute('data-testid', 'clean-panel-dialogue');
 
+    const vwNow = typeof window !== 'undefined' && Number(window.innerWidth) > 0 ? Number(window.innerWidth) : 0;
+    const hostRectW = Number(host?.getBoundingClientRect?.()?.width) || 0;
+    const hostW = hostRectW > 0
+      ? hostRectW
+      : (vwNow > 0 ? vwNow - 308 : 1200);
+    const savedTreePref = readDialogueTreePref(dlg);
+    let treeCollapsedNow = savedTreePref === 'collapsed'
+      ? true
+      : (savedTreePref === 'open'
+          ? false
+          : (vwNow > 0 && vwNow < 1024 ? true : !(isUnconfigured || hostW >= 1200 || vwNow >= 1680)));
+
     // Tier 1: 统一内联副标题与标签栏操作（全页唯一实心主按钮）
     if (isUnconfigured) {
       pageRoot.append(renderCanonicalPageSummaryStrip(doc, {
@@ -2827,7 +3128,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
             if (!writable) return;
             dlg.activeToolDrawer = 'profiles';
             void loadWorkbenchToolData('profiles');
-            mountCleanDialogueModule(host, opts);
+            rerenderDialogue();
             if (typeof requestAnimationFrame === 'function') {
               requestAnimationFrame(() => {
                 const drawer = host.querySelector?.('.clean-tool-drawer') || host.querySelector?.('[data-testid="dialogue-unconfigured-guide-card"]');
@@ -2842,11 +3143,12 @@ export function mountCleanDialogueModule(host, opts = {}) {
       const dlgExitPassed = !isUnconfigured
         && allFourConfirmed
         && areModuleExitAssertionsAllPassed(state, snap, opts, 'dialogue', true);
+      const citeHint = treeCollapsedNow ? '点击「项目文件」选择文档 @引用' : '点击左侧文件 @引用';
       pageRoot.append(renderCanonicalPageSummaryStrip(doc, {
         pageId: 'dialogue',
         statusTone: allFourConfirmed ? 'emerald' : 'indigo',
         exitAssertionsPassed: dlgExitPassed,
-        conclusionText: `正在梳理「${curRepoName}」的目标与验收边界（已确认 ${confirmedDims}/4 个维度），可在下方直接输入诉求或点击左侧文件 @引用。`,
+        conclusionText: `正在梳理「${curRepoName}」的目标与验收边界（已确认 ${confirmedDims}/4 个维度），可在下方直接输入诉求或${citeHint}。`,
         primaryAction: allFourConfirmed
           ? {
               label: '前往需求清单 ›',
@@ -2865,7 +3167,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
                     : (d?.status === 'completed' || Boolean(d?.confirmed));
                   return !done;
                 })?.id || 'C1';
-                mountCleanDialogueModule(host, opts);
+                rerenderDialogue();
                 if (typeof requestAnimationFrame === 'function') {
                   requestAnimationFrame(() => {
                     const healthBar = host.querySelector?.('[data-testid="clean-clarify-health-bar"]');
@@ -2881,15 +3183,6 @@ export function mountCleanDialogueModule(host, opts = {}) {
     }
 
     // Tier 2: 两列主画布（自适应折叠项目文件树 + 头部显式切换开关）
-    const vwNow = typeof window !== 'undefined' && Number(window.innerWidth) > 0 ? Number(window.innerWidth) : 0;
-    const hostRectW = Number(host?.getBoundingClientRect?.()?.width) || 0;
-    const hostW = hostRectW > 0
-      ? hostRectW
-      : (vwNow > 0 ? vwNow - 308 : 1200);
-    const savedTreePref = readDialogueTreePref(dlg);
-    let treeCollapsedNow = savedTreePref === 'collapsed'
-      ? true
-      : (savedTreePref === 'open' ? false : !(isUnconfigured || hostW >= 1200 || vwNow >= 1680));
 
     const shell = mk(
       'div',
@@ -2935,7 +3228,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
       treeTitleEl,
       testBtn('刷新', 'dialogue-tree-refresh-btn', 'st-btn st-btn-xs', () => {
         delete dlg.treeByRepo[curRepoId];
-        mountCleanDialogueModule(host, opts);
+        rerenderDialogue();
       }),
     );
     const treeSearch = mk('input', null, 'st-input');
@@ -3066,7 +3359,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
             dlg.previewAutoSelectedByRepo[curRepoId] = false;
             dlg.previewCollapsed = false;
           }
-          mountCleanDialogueModule(host, opts);
+          rerenderDialogue();
         });
 
         rovingEntries.push({
@@ -3300,43 +3593,69 @@ export function mountCleanDialogueModule(host, opts = {}) {
             dlg.previewCollapsed = true;
             void loadWorkbenchToolData(tKey);
           }
-          mountCleanDialogueModule(host, opts);
+          rerenderDialogue();
         },
       );
       toolPills.append(b);
     }
 
+    // Pre-entry local CLI readiness card（缺环境或必装组件时优先置顶展示，确保 800px 窄屏一键安装也在首屏内）
+    const preEntryCardEl = renderPreEntryReadinessCard(doc, {
+      state,
+      dlg,
+      opts,
+      apiPost,
+      onToast,
+      onRerender: rerenderDialogue,
+    });
+    if (!preEntryCardEl.hidden) {
+      centerPane.append(preEntryCardEl);
+    }
+
+    const isReadinessBannerExpandedNow = Boolean(!preEntryCardEl.hidden && !preEntryCardEl.classList?.contains?.('is-compact'));
     const showToolsInline = isUnconfigured || Boolean(dlg.activeToolDrawer);
     if (showToolsInline) {
+      const useSlimUnconf = isUnconfigured && !dlg.activeToolDrawer;
       const guideBar = mk(
         'div',
         null,
-        isUnconfigured ? 'st-notice-banner is-info clean-unconf-guide' : 'clean-tool-strip',
+        isUnconfigured
+          ? `st-notice-banner is-info clean-unconf-guide${useSlimUnconf ? ' is-slim-unconf' : ''}`
+          : 'clean-tool-strip',
       );
       if (isUnconfigured) {
         guideBar.setAttribute('data-testid', 'dialogue-unconfigured-guide-card');
       }
-      const gTop = mk('div', null, 'st-focus-card-head');
-      gTop.append(
-        mk(
-          'strong',
-          isUnconfigured
-            ? `快速起步工具（${curRepoName}）`
-            : '存量收编与规范辅助工具',
-        ),
-        (() => {
-          const rightMeta = mk('div', null, 'st-graph-controls');
-          if (isUnconfigured && typeof apiPost === 'function') {
-            rightMeta.append(testBtn('移出此目录', 'dialogue-unregister-repo-btn', 'st-btn st-btn-xs', async () => {
-              await apiPost('/api/studio/repos/unregister', { repoId: curRepoId }).catch(() => null);
-              onToast?.(`已从工作台列表移出「${curRepoName}」（原文件夹未做任何改动）`, { tone: 'emerald' });
-              await onRefreshRepo?.();
-            }));
-          }
-          return rightMeta;
-        })(),
-      );
-      guideBar.append(gTop, toolPills);
+      if (useSlimUnconf) {
+        guideBar.append(
+          mk('strong', '快速起步：', 'st-slim-unconf-label'),
+          toolPills,
+        );
+      } else {
+        const gTop = mk('div', null, 'st-focus-card-head');
+        gTop.append(
+          mk(
+            'strong',
+            isUnconfigured
+              ? `快速起步工具（${curRepoName}）`
+              : '存量收编与规范辅助工具',
+          ),
+          (() => {
+            const rightMeta = mk('div', null, 'st-graph-controls');
+            if (isUnconfigured && typeof apiPost === 'function') {
+              const unregBtn = testBtn('从列表移除', 'dialogue-unregister-repo-btn', 'st-btn st-btn-xs', async () => {
+                await apiPost('/api/studio/repos/unregister', { repoId: curRepoId }).catch(() => null);
+                onToast?.(`已从工作台列表移出「${curRepoName}」（原文件夹未做任何改动）`, { tone: 'emerald' });
+                await onRefreshRepo?.();
+              });
+              unregBtn.title = '仅从工作台项目列表中移除，原文件夹及文件一字不改';
+              rightMeta.append(unregBtn);
+            }
+            return rightMeta;
+          })(),
+        );
+        guideBar.append(gTop, toolPills);
+      }
       centerPane.append(guideBar);
     }
 
@@ -3347,7 +3666,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
         mk('span', '工具面板已展开（修改仅写入受控目标，随时可收起继续下方对话）', 'st-muted-xs'),
         testBtn('收起工具返回对话', 'dialogue-close-tool-drawer-btn', 'st-btn st-btn-xs', () => {
           dlg.activeToolDrawer = null;
-          mountCleanDialogueModule(host, opts);
+          rerenderDialogue();
         }),
       );
       drawerBox.append(drawerHead);
@@ -3356,7 +3675,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
         snap,
         writable,
         apiJson,
-        onStateChange: () => mountCleanDialogueModule(host, opts),
+        onStateChange: () => rerenderDialogue(),
         onRefreshRepo,
         onToast,
         onCopyText,
@@ -3369,7 +3688,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
               projectName: curRepoName || '我的研发项目',
             }).catch(err => ({ ok: false, error: err?.message || '组合失败' }));
           }
-          mountCleanDialogueModule(host, opts);
+          rerenderDialogue();
         },
       };
       if (dlg.activeToolDrawer === 'profiles') {
@@ -3379,37 +3698,40 @@ export function mountCleanDialogueModule(host, opts = {}) {
       } else if (dlg.activeToolDrawer === 'remediation') {
         drawerBox.append(renderRemediationView(doc, state, wbOpts));
       } else if (dlg.activeToolDrawer === 'sheet-guard') {
-        drawerBox.append(renderInlineSheetGuardCard(doc, cleanState, treeEntries, curRepoId, apiPost, onToast, () => mountCleanDialogueModule(host, opts)));
+        drawerBox.append(renderInlineSheetGuardCard(doc, cleanState, treeEntries, curRepoId, apiPost, onToast, () => rerenderDialogue()));
       } else if (dlg.activeToolDrawer === 'handoff') {
-        drawerBox.append(renderInlineHandoffCard(doc, dlg, curRepoId, apiJson, apiPost, onToast, onRefreshRepo, () => mountCleanDialogueModule(host, opts), () => void loadWorkbenchToolData('handoff')));
+        drawerBox.append(renderInlineHandoffCard(doc, dlg, curRepoId, apiJson, apiPost, onToast, onRefreshRepo, () => rerenderDialogue(), () => void loadWorkbenchToolData('handoff')));
       }
       centerPane.append(drawerBox);
     }
 
-    // Pre-entry local CLI readiness card
-    centerPane.append(renderPreEntryReadinessCard(doc, {
-      state,
-      dlg,
-      opts,
-      apiPost,
-      onToast,
-      onRerender: rerenderDialogue,
-    }));
+    if (preEntryCardEl.hidden) {
+      centerPane.append(preEntryCardEl);
+    }
 
     // Inline collapsible file & sheet preview drawer (replaces 3rd column so #cleanRightProgressRail is never squeezed)
-    const buildPreviewDrawerEl = () => renderInlinePreviewDrawer(doc, {
-      state,
-      dlg,
-      curRepoId,
-      activePreviewPath: dlg.selectedPathByRepo[curRepoId] || '',
-      apiPost,
-      onEnableUiPack,
-      onToast,
-      loadFilePreview,
-      loadSheetPage,
-      getComposerEl: () => composerTaRef,
-      onRerender: rerenderDialogue,
-    });
+    const buildPreviewDrawerEl = () => {
+      const ap = dlg.selectedPathByRepo[curRepoId] || '';
+      const matchedEntry = ap
+        ? getTreeEntries().find(f => f && (f.relPath === ap || f.path === ap))
+        : null;
+      const isReadinessBannerExpanded = Boolean(!preEntryCardEl.hidden && !preEntryCardEl.classList?.contains?.('is-compact'));
+      return renderInlinePreviewDrawer(doc, {
+        state,
+        dlg,
+        curRepoId,
+        activePreviewPath: ap,
+        activePreviewTitle: matchedEntry?.title || '',
+        suppressAutoPreview: isReadinessBannerExpanded,
+        apiPost,
+        onEnableUiPack,
+        onToast,
+        loadFilePreview,
+        loadSheetPage,
+        getComposerEl: () => composerTaRef,
+        onRerender: rerenderDialogue,
+      });
+    };
     let previewDrawerRef = buildPreviewDrawerEl();
     centerPane.append(previewDrawerRef);
 
@@ -3507,48 +3829,68 @@ export function mountCleanDialogueModule(host, opts = {}) {
       return hid && hid !== activeHostId;
     }) || null;
 
+    const handleForkHostClick = async () => {
+      if (typeof apiPost !== 'function' || !writable) return;
+      const targetHost = altCliHost?.hostId || altCliHost?.id || 'auto';
+      const existingSessionId = dlg.activeSessionId || dlg.activeSessionByRepo[curRepoId] || '';
+      const hasPersistedTurns = Boolean(existingSessionId && turns.length > 0);
+      if (!hasPersistedTurns) {
+        dlg.activeSessionMetaByRepo[curRepoId] = {
+          ...activeMeta,
+          hostId: targetHost,
+          role: 'review',
+          title: `独立复核：${anchorTitleLabel}`,
+        };
+        onToast?.(
+          altCliHost
+            ? `已切换下一轮会话引擎为 ${formatStudioHostLabel(targetHost)}（独立复核模式）`
+            : '已切换为独立复核模式（当前仅 1 个可用 CLI，同模型自审不计独立审阅门禁）',
+          { tone: altCliHost ? 'emerald' : 'amber' },
+        );
+        rerenderDialogue();
+        return;
+      }
+      try {
+        const forked = await apiPost('/api/studio/sessions/fork', {
+          repo: curRepoId,
+          sessionId: existingSessionId,
+          hostId: targetHost,
+          role: 'review',
+          newTitle: `独立复核：${anchorTitleLabel}`,
+          anchor: activeMeta.anchor || undefined,
+        });
+        if (forked?.sessionId) {
+          dlg.activeSessionId = forked.sessionId;
+          dlg.activeSessionByRepo[curRepoId] = forked.sessionId;
+          dlg.activeSessionMetaByRepo[curRepoId] = forked.session || {
+            ...activeMeta,
+            sessionId: forked.sessionId,
+            hostId: targetHost,
+            role: 'review',
+            title: `独立复核：${anchorTitleLabel}`,
+          };
+          if (forked.session) {
+            dlg.turnsByRepo[curRepoId] = hydrateSessionTurnsFromPayload(forked.session);
+          }
+        }
+        opts.onSessionsChanged?.();
+        onToast?.(
+          altCliHost
+            ? `已派生异构独立复核会话（宿主：${formatStudioHostLabel(targetHost)}）`
+            : '已派生新复核分叉会话（当前仅 1 个可用 CLI，同模型自审不计独立审阅门禁）',
+          { tone: altCliHost ? 'emerald' : 'amber' },
+        );
+        rerenderDialogue();
+      } catch (err) {
+        onToast?.(err?.message || '换宿主分叉失败', { tone: 'warn' });
+      }
+    };
+
     const forkHostBtn = testBtn(
       altCliHost ? `切换 ${formatStudioHostLabel(altCliHost.hostId || altCliHost.id)} 独立复核` : '切换引擎独立复核',
       'session-topbar-fork-host-btn',
       'st-btn st-btn-xs',
-      async () => {
-        if (typeof apiPost !== 'function' || !writable) return;
-        const targetHost = altCliHost?.hostId || altCliHost?.id || 'auto';
-        try {
-          const forked = await apiPost('/api/studio/sessions/fork', {
-            repo: curRepoId,
-            sessionId: dlg.activeSessionId || dlg.activeSessionByRepo[curRepoId] || curRepoId,
-            hostId: targetHost,
-            role: 'review',
-            newTitle: `独立复核：${anchorTitleLabel}`,
-            anchor: activeMeta.anchor || undefined,
-          });
-          if (forked?.sessionId) {
-            dlg.activeSessionId = forked.sessionId;
-            dlg.activeSessionByRepo[curRepoId] = forked.sessionId;
-            dlg.activeSessionMetaByRepo[curRepoId] = forked.session || {
-              ...activeMeta,
-              sessionId: forked.sessionId,
-              hostId: targetHost,
-              role: 'review',
-              title: `独立复核：${anchorTitleLabel}`,
-            };
-            if (forked.session) {
-              dlg.turnsByRepo[curRepoId] = hydrateSessionTurnsFromPayload(forked.session);
-            }
-          }
-          opts.onSessionsChanged?.();
-          onToast?.(
-            altCliHost
-              ? `已派生异构独立复核会话（宿主：${formatStudioHostLabel(targetHost)}）`
-              : '已派生新复核分叉会话（当前仅 1 个可用 CLI，同模型自审不计独立审阅门禁）',
-            { tone: altCliHost ? 'emerald' : 'amber' },
-          );
-          mountCleanDialogueModule(host, opts);
-        } catch (err) {
-          onToast?.(err?.message || '换宿主分叉失败', { tone: 'warn' });
-        }
-      },
+      handleForkHostClick,
       !writable || Boolean(dlg.streamingActive),
     );
     forkHostBtn.setAttribute('data-dispatch', 'think');
@@ -3562,7 +3904,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
         dlg.activeSessionId = null;
         dlg.activeSessionByRepo[curRepoId] = null;
         dlg.activeSessionMetaByRepo[curRepoId] = { sessionId: null, title: curRepoName, role: 'clarify' };
-        mountCleanDialogueModule(host, opts);
+        rerenderDialogue();
       }),
     );
     if (!activePreviewPath) {
@@ -3573,7 +3915,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
           'st-btn st-btn-xs',
           () => {
             dlg.previewManualOpen = !dlg.previewManualOpen;
-            mountCleanDialogueModule(host, opts);
+            rerenderDialogue();
           },
         ),
       );
@@ -3663,11 +4005,11 @@ export function mountCleanDialogueModule(host, opts = {}) {
               await opts.onRefreshEnvAndRail?.();
               opts.onSessionsChanged?.();
               onToast?.('已确认采纳修订事务', { tone: 'emerald' });
-              mountCleanDialogueModule(host, opts);
+              rerenderDialogue();
             } catch (err) {
               dlg.txnActionMsgById[txnId] = { message: err?.message || '确认采纳失败', isError: true };
               onToast?.(dlg.txnActionMsgById[txnId].message, { tone: 'warn' });
-              mountCleanDialogueModule(host, opts);
+              rerenderDialogue();
             }
           }, !writable),
           testBtn('放弃修订', `txn-discard-btn-${txnId}`, 'st-btn st-btn-xs', async () => {
@@ -3684,7 +4026,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
               await opts.onRefreshEnvAndRail?.();
               opts.onSessionsChanged?.();
               onToast?.('已放弃本次修订', { tone: 'emerald' });
-              mountCleanDialogueModule(host, opts);
+              rerenderDialogue();
             } catch (err) {
               const { status, code } = extractErrorCodeAndStatus(err);
               const isSuperseded = status === 409 || code === 'ROLLBACK_SUPERSEDED';
@@ -3693,7 +4035,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
                 : (err?.message || '放弃修订失败');
               dlg.txnActionMsgById[txnId] = { message: msg, isError: true };
               onToast?.(msg, { tone: 'warn' });
-              mountCleanDialogueModule(host, opts);
+              rerenderDialogue();
             }
           }, !writable),
         );
@@ -3712,11 +4054,18 @@ export function mountCleanDialogueModule(host, opts = {}) {
     const streamEl = mk('div', null, 'acp-stream clean-dialogue-stream');
     streamEl.setAttribute('data-preserve-scroll', 'clean-dialogue-stream');
     if (turns.length === 0) {
-      const emptyBox = mk('div', null, 'st-card clean-dialogue-empty');
-      emptyBox.append(
-        mk('strong', `已挂载真实项目：${curRepoName}`),
-        mk('p', '直接描述您的目标、规则修订或分析问题；在输入框键入 @，或在「项目文件」预览栏点击「@引用」即可把真实项目文件送入对话上下文。', 'st-muted-xs'),
-      );
+      const emptyBox = mk('div', null, `st-card clean-dialogue-empty${isReadinessBannerExpandedNow ? ' is-compact-welcome' : ''}`);
+      if (isReadinessBannerExpandedNow) {
+        emptyBox.append(
+          mk('strong', `已挂载真实项目：${curRepoName}`),
+          mk('span', '直接描述目标或在下方输入框键入 @ 引用左侧项目文件即可开聊。', 'st-muted-xs'),
+        );
+      } else {
+        emptyBox.append(
+          mk('strong', `已挂载真实项目：${curRepoName}`),
+          mk('p', '直接描述您的目标、规则修订或分析问题；在输入框键入 @，或在「项目文件」预览栏点击「@引用」即可把真实项目文件送入对话上下文。', 'st-muted-xs'),
+        );
+      }
       streamEl.append(emptyBox);
     } else {
       turns.forEach((turn, idx) => {
@@ -3780,7 +4129,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
               const authBtn = testBtn('授权并续跑', 'session-authorize-continue-btn', 'st-btn st-btn-emerald st-btn-xs', async () => {
                 if (typeof apiPost !== 'function' || !writable || dlg.streamingActive) return;
                 dlg.streamingActive = true;
-                mountCleanDialogueModule(host, opts);
+                rerenderDialogue();
                 try {
                   const cont = await apiPost('/api/studio/sessions/authorize-continue', {
                     repo: curRepoId,
@@ -3801,7 +4150,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
                       hostId: cont.hostId || turn.hostId,
                     };
                     turns.push(contTurn);
-                    mountCleanDialogueModule(host, opts);
+                    rerenderDialogue();
                     const es = new EventSource(cont.streamUrl);
                     dlg.eventSource = es;
                     es.addEventListener('message_delta', ev => {
@@ -3824,25 +4173,25 @@ export function mountCleanDialogueModule(host, opts = {}) {
                       dlg.streamingActive = false;
                       contTurn.isStreaming = false;
                       opts.onSessionsChanged?.();
-                      mountCleanDialogueModule(host, opts);
+                      rerenderDialogue();
                     });
                     es.onerror = () => {
                       es.close();
                       dlg.eventSource = null;
                       dlg.streamingActive = false;
                       contTurn.isStreaming = false;
-                      mountCleanDialogueModule(host, opts);
+                      rerenderDialogue();
                     };
                     return;
                   }
                   dlg.streamingActive = false;
                   onToast?.('已授权并续跑完成', { tone: 'emerald' });
                   opts.onSessionsChanged?.();
-                  mountCleanDialogueModule(host, opts);
+                  rerenderDialogue();
                 } catch (err) {
                   dlg.streamingActive = false;
                   onToast?.(err?.message || '授权续跑失败', { tone: 'warn' });
-                  mountCleanDialogueModule(host, opts);
+                  rerenderDialogue();
                 }
               }, !writable || Boolean(dlg.streamingActive));
               authBtn.setAttribute('data-dispatch', 'exec');
@@ -3867,7 +4216,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
             }
             opts.onSessionsChanged?.();
             onToast?.('已从当前轮次原地分叉新会话（原记录零修改）', { tone: 'emerald' });
-            mountCleanDialogueModule(host, opts);
+            rerenderDialogue();
           });
           forkTurnBtn.setAttribute('data-dispatch', 'think');
           foot.append(forkTurnBtn);
@@ -3953,7 +4302,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
       dlg.composerText = '';
       dlg.mentionsOpen = false;
       dlg.streamingActive = true;
-      mountCleanDialogueModule(host, opts);
+      rerenderDialogue();
 
       try {
         const envData = resolveEnvData(opts, state, dlg);
@@ -4041,7 +4390,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
             }
             opts.onSessionsChanged?.();
             await opts.onRefreshEnvAndRail?.();
-            mountCleanDialogueModule(host, opts);
+            rerenderDialogue();
           });
           es.onerror = () => {
             es.close();
@@ -4049,7 +4398,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
             dlg.streamingActive = false;
             assistantTurn.isStreaming = false;
             if (!assistantTurn.text) assistantTurn.text = '流式通道已关闭。';
-            mountCleanDialogueModule(host, opts);
+            rerenderDialogue();
           };
           return;
         }
@@ -4057,7 +4406,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
         assistantTurn.isStreaming = false;
         assistantTurn.text = started?.reply || started?.message || `已接收指令并关联项目「${curRepoName}」上下文。`;
         opts.onSessionsChanged?.();
-        mountCleanDialogueModule(host, opts);
+        rerenderDialogue();
       } catch (err) {
         dlg.streamingActive = false;
         const { status, code } = extractErrorCodeAndStatus(err);
@@ -4078,13 +4427,13 @@ export function mountCleanDialogueModule(host, opts = {}) {
             selectedColKeys: clientCheck.sensitiveColumns.map(c => c.key),
           };
           onToast?.(err?.message || '检测到敏感信息，请确认脱敏版本后再发送', { tone: 'warn' });
-          mountCleanDialogueModule(host, opts);
+          rerenderDialogue();
           return;
         }
         assistantTurn.isStreaming = false;
         assistantTurn.text = `发送对话失败：${err?.message || '请确认本机 CLI 与后端服务状态'}`;
         onToast?.(assistantTurn.text, { tone: 'warn' });
-        mountCleanDialogueModule(host, opts);
+        rerenderDialogue();
       }
     };
 
@@ -4105,7 +4454,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
             sensitiveColumns: sensCheck.sensitiveColumns,
             selectedColKeys: sensCheck.sensitiveColumns.map(c => c.key),
           };
-          mountCleanDialogueModule(host, opts);
+          rerenderDialogue();
           return;
         }
       }
@@ -4121,7 +4470,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
         await apiPost('/api/studio/sessions/abort', { sessionId: dlg.activeSessionId, runId: dlg.activeRunId }).catch(() => null);
       }
       onToast?.('已中止当前轮次，请在输入框追加纠偏说明后继续发送', { tone: 'amber' });
-      mountCleanDialogueModule(host, opts);
+      rerenderDialogue();
       try { composerTaRef?.focus?.({ preventScroll: true }); } catch {}
     });
     abortBtn.hidden = !dlg.streamingActive;
@@ -4202,6 +4551,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
       }
     }
   }, { doc });
+  opts.onAfterModuleRender?.();
 }
 
 function renderInlineSheetGuardCard(doc, cleanState, treeEntries, repoId, apiPost, onToast, onRerender) {
@@ -4360,7 +4710,7 @@ function renderInlineHandoffCard(doc, dlg, repoId, apiJson, apiPost, onToast, on
     box.append(mk('div', '正在检索本机待接入外部会话交接包…', 'st-muted-xs'));
     return box;
   }
-  if (!hData || !hData.ok || hData.notFound) {
+  if (!hData || !hData.ok || hData.notFound || hData.empty) {
     box.append(mk('p', hData?.error || '当前工作区暂无待接入的外部助手交接包。若从 Claude Code / Codex / Kimi 发起交接，刷新后将自动列出。', 'st-muted-xs'));
     return box;
   }
@@ -4486,6 +4836,11 @@ export function mountCleanRequirementsModule(host, opts = {}) {
   const cleanState = ensureCleanShellState(state);
   const rq = cleanState.requirements;
   const curRepoId = repoId || state.repoId || 'default';
+  const remountRequirementsIfActive = () => {
+    if ((!state?.cleanTab || state.cleanTab === 'requirements') && (!state?.repoId || state.repoId === curRepoId)) {
+      mountCleanRequirementsModule(host, opts);
+    }
+  };
 
   const triggerLoadRequirements = (force = false) => {
     if (!force && (Object.hasOwn(rq.dataByRepo, curRepoId) || rq.loadingByRepo[curRepoId])) return;
@@ -4501,7 +4856,7 @@ export function mountCleanRequirementsModule(host, opts = {}) {
       .finally(() => {
         rq.loadingByRepo[curRepoId] = false;
         if (state.cleanTab === 'requirements' && state.repoId === curRepoId && rq.subView === 'ledger') {
-          mountCleanRequirementsModule(host, opts);
+          remountRequirementsIfActive();
         }
       });
   };
@@ -4518,7 +4873,7 @@ export function mountCleanRequirementsModule(host, opts = {}) {
         rq._slicesLoading = false;
         opts.onRefreshRail?.();
         if (state.cleanTab === 'requirements' && state.repoId === curRepoId && rq.subView === 'slices') {
-          mountCleanRequirementsModule(host, opts);
+          remountRequirementsIfActive();
         }
       });
   }
@@ -4557,7 +4912,7 @@ export function mountCleanRequirementsModule(host, opts = {}) {
           testId: 'req-slices-refresh-primary-btn',
           onClick: () => {
             state.wbSlicesBoard = null;
-            mountCleanRequirementsModule(host, opts);
+            remountRequirementsIfActive();
           },
         },
       }));
@@ -4575,7 +4930,7 @@ export function mountCleanRequirementsModule(host, opts = {}) {
           testId: 'req-back-ledger-primary-btn',
           onClick: () => {
             rq.subView = 'ledger';
-            mountCleanRequirementsModule(host, opts);
+            remountRequirementsIfActive();
             const mc = doc?.querySelector?.('#st-main-canvas');
             if (mc) mc.scrollTop = 0;
             opts.onSubViewChange?.('ledger');
@@ -4587,12 +4942,12 @@ export function mountCleanRequirementsModule(host, opts = {}) {
         rq.createFormOpen = !rq.createFormOpen;
         rq.createError = null;
         rq.createReadOnlyHandoff = null;
-        mountCleanRequirementsModule(host, opts);
+        remountRequirementsIfActive();
       };
       const refreshLedger = () => {
         delete rq.dataByRepo[curRepoId];
         triggerLoadRequirements(true);
-        mountCleanRequirementsModule(host, opts);
+        remountRequirementsIfActive();
       };
       const reqLedgerExitPassed = !isUnconfRepo
         && (rq.subView || 'ledger') === 'ledger'
@@ -4652,7 +5007,7 @@ export function mountCleanRequirementsModule(host, opts = {}) {
       pills.append(
         testBtn(svLbl, tid, `st-seg-btn${rq.subView === svKey ? ' is-active' : ''}`, () => {
           rq.subView = svKey;
-          mountCleanRequirementsModule(host, opts);
+          remountRequirementsIfActive();
           const mc = doc?.querySelector?.('#st-main-canvas');
           if (mc) mc.scrollTop = 0;
           opts.onSubViewChange?.(svKey);
@@ -4669,7 +5024,7 @@ export function mountCleanRequirementsModule(host, opts = {}) {
         snap,
         writable,
         apiJson,
-        onStateChange: () => mountCleanRequirementsModule(host, opts),
+        onStateChange: () => remountRequirementsIfActive(),
         onOpenExecutionDrawer,
         onToast,
       }));
@@ -4760,7 +5115,7 @@ export function mountCleanRequirementsModule(host, opts = {}) {
         cb.setAttribute('data-req-category', cKey);
         cb.addEventListener('click', () => {
           rq.draftForm.category = cKey;
-          mountCleanRequirementsModule(host, opts);
+          remountRequirementsIfActive();
         });
         catSeg.append(cb);
       }
@@ -4812,7 +5167,7 @@ export function mountCleanRequirementsModule(host, opts = {}) {
           if (typeof apiPost !== 'function') return;
           rq.dedupLoading = true;
           rq.createError = null;
-          mountCleanRequirementsModule(host, opts);
+          remountRequirementsIfActive();
           try {
             rq.dedupResult = await apiPost('/api/studio/requirements/dedup-check', {
               repo: curRepoId,
@@ -4829,7 +5184,7 @@ export function mountCleanRequirementsModule(host, opts = {}) {
             rq.createError = err?.message || '查重比对失败';
           } finally {
             rq.dedupLoading = false;
-            mountCleanRequirementsModule(host, opts);
+            remountRequirementsIfActive();
           }
         }, rq.dedupLoading),
         testBtn(
@@ -4839,14 +5194,14 @@ export function mountCleanRequirementsModule(host, opts = {}) {
           async () => {
           if (!rq.draftForm.title.trim()) {
             rq.createError = '请先填写需求标题。';
-            mountCleanRequirementsModule(host, opts);
+            remountRequirementsIfActive();
             return;
           }
           if (typeof apiPost !== 'function') return;
           rq.createSaving = true;
           rq.createError = null;
           rq.createReadOnlyHandoff = null;
-          mountCleanRequirementsModule(host, opts);
+          remountRequirementsIfActive();
           try {
             const res = await apiPost('/api/studio/requirements/create', {
               repo: curRepoId,
@@ -4885,7 +5240,7 @@ export function mountCleanRequirementsModule(host, opts = {}) {
             }
           } finally {
             rq.createSaving = false;
-            mountCleanRequirementsModule(host, opts);
+            remountRequirementsIfActive();
           }
         }, rq.createSaving),
       );
@@ -5012,8 +5367,33 @@ export function mountCleanRequirementsModule(host, opts = {}) {
 
       if (filtered.length === 0) {
         const tr = mk('tr');
-        const td = mk('td', rq.loadingByRepo[curRepoId] ? '正在加载需求台账…' : '当前条件下暂无匹配需求条目，可点击右上角「＋ 新增需求」发起收集。', 'st-muted-xs');
+        const td = mk('td', null, 'st-muted-xs');
         td.colSpan = 4;
+        if (rq.loadingByRepo[curRepoId]) {
+          td.textContent = '正在加载需求台账…';
+        } else if (items.length === 0) {
+          const emptyWrap = mk('div', null, 'st-req-empty-state');
+          emptyWrap.setAttribute('data-testid', 'req-ledger-empty-state');
+          emptyWrap.append(
+            mk('strong', '当前项目尚未提取需求条目'),
+            mk('div', '可以从现有制度文档或笔记中一键提取需求，也可以直接手动新增第一条需求。', 'st-muted-xs'),
+          );
+          const emptyBtns = mk('div', null, 'st-graph-controls');
+          emptyBtns.append(
+            testBtn('从已有文档提取需求', 'req-empty-extract-btn', 'st-btn st-btn-xs st-btn-install-cta', () => {
+              ensureCleanShellState(state).dialogue.activeToolDrawer = 'sop-reverse';
+              opts.onOpenTab?.('dialogue');
+            }),
+            testBtn('＋ 新增需求', 'req-empty-create-btn', 'st-btn st-btn-xs', () => {
+              rq.createFormOpen = true;
+              remountRequirementsIfActive();
+            }, !writable),
+          );
+          emptyWrap.append(emptyBtns);
+          td.append(emptyWrap);
+        } else {
+          td.textContent = '当前筛选条件下暂无匹配需求条目，请清空关键词或切换处置筛选。';
+        }
         tr.append(td);
         tbody.append(tr);
         return;
@@ -5327,7 +5707,7 @@ export function mountCleanRequirementsModule(host, opts = {}) {
               }
             } finally {
               rq.dispositionSaving = false;
-              mountCleanRequirementsModule(host, opts);
+              remountRequirementsIfActive();
             }
           }, rq.dispositionSaving);
 
@@ -5382,6 +5762,7 @@ export function mountCleanRequirementsModule(host, opts = {}) {
 
     host.append(wrap);
   }, { doc });
+  opts.onAfterModuleRender?.();
 }
 
 /**
@@ -5415,6 +5796,11 @@ export function mountCleanGraphModule(host, opts = {}) {
   const curRepoName = repo?.displayName || repo?.name || activeSnap?.repoName || '当前项目';
   const cleanState = state ? ensureCleanShellState(state) : { graph: { initBusy: false } };
   const graphState = cleanState.graph || (cleanState.graph = { initBusy: false });
+  const remountGraphIfActive = (nextOpts = opts) => {
+    if ((!state?.cleanTab || state.cleanTab === 'graph') && (!state?.repoId || state.repoId === curRepoId)) {
+      mountCleanGraphModule(host, nextOpts);
+    }
+  };
 
   preserveScrollAndFocus(host, () => {
     opts.onBeforeReplace?.();
@@ -5451,7 +5837,7 @@ export function mountCleanGraphModule(host, opts = {}) {
             if (graphState.initBusy || typeof apiPost !== 'function') return;
             graphState.initBusy = true;
             let didRefresh = false;
-            mountCleanGraphModule(host, opts);
+            remountGraphIfActive();
             try {
               const profRes = typeof apiJson === 'function'
                 ? await apiJson(`/api/studio/workbench/profiles?repo=${encodeURIComponent(curRepoId)}`).catch(() => null)
@@ -5481,7 +5867,7 @@ export function mountCleanGraphModule(host, opts = {}) {
               graphState.initBusy = false;
               const latestSnap = resolveLatestSnap();
               if ((!state?.cleanTab || state.cleanTab === 'graph') && (!didRefresh || latestSnap?.configStatus === 'unconfigured')) {
-                mountCleanGraphModule(host, { ...opts, snap: latestSnap });
+                remountGraphIfActive({ ...opts, snap: latestSnap });
               }
             }
           },
@@ -5520,7 +5906,7 @@ export function mountCleanGraphModule(host, opts = {}) {
           }
           rowBtn.addEventListener('click', () => {
             graphState.expandedUnconfPath = graphState.expandedUnconfPath === p ? null : p;
-            mountCleanGraphModule(host, opts);
+            remountGraphIfActive();
           });
           b.append(rowBtn);
           if (isRowOpen) {
@@ -5650,13 +6036,19 @@ export function mountCleanGraphModule(host, opts = {}) {
       exitAssertionsPassed: !lockStale && nodeCount > 0 && areModuleExitAssertionsAllPassed(state, activeSnap, opts, 'graph', true),
       conclusionText: `「${curRepoName}」依赖图谱共包含 ${nodeCount} 个制品节点与 ${edgeCount} 条追溯边（${lockLabel}）；点击任意节点可对照右侧正文审阅。`,
       secondaryActions: typeof onStartGuidedReview === 'function'
-        ? [{ label: '按推荐顺序审阅', testId: 'clean-graph-guided-review-btn', onClick: () => onStartGuidedReview() }]
+        ? [{ label: '刷新图谱分析', testId: 'clean-graph-refresh-btn', onClick: () => { void onRefreshRepo?.(); } }]
         : [],
-      primaryAction: {
-        label: '刷新图谱分析',
-        testId: 'clean-graph-refresh-btn',
-        onClick: () => { void onRefreshRepo?.(); },
-      },
+      primaryAction: typeof onStartGuidedReview === 'function'
+        ? {
+            label: '按推荐顺序审阅',
+            testId: 'clean-graph-guided-review-btn',
+            onClick: () => onStartGuidedReview(),
+          }
+        : {
+            label: '刷新图谱分析',
+            testId: 'clean-graph-refresh-btn',
+            onClick: () => { void onRefreshRepo?.(); },
+          },
     }));
 
     // Tier 2: 托管 #st-panel-graph 主画布
@@ -5682,6 +6074,7 @@ export function mountCleanGraphModule(host, opts = {}) {
       mountExistingGraphPanel(graphSlot);
     }
   }, { doc });
+  opts.onAfterModuleRender?.();
 }
 
 /**
@@ -5824,7 +6217,7 @@ export function mountCleanTestsModule(host, opts = {}) {
     tsState.durationMs = null;
     const modeLabel = mode === 'single' ? '单脚本试跑' : (mode === 'smoke' ? '冒烟测试集' : '全量回归集');
     tsState.consoleLogs = [`正在启动测试运行（${modeLabel}${testFile ? ` | 文件：${testFile}` : ''}）…\n`];
-    mountCleanTestsModule(host, opts);
+    remountTestsIfActive();
 
     try {
       if (typeof apiPost !== 'function') throw new Error('测试运行 API 未挂载');
@@ -5913,6 +6306,7 @@ export function mountCleanTestsModule(host, opts = {}) {
   };
 
   preserveScrollAndFocus(host, () => {
+    opts.onBeforeReplace?.();
     host.replaceChildren();
     const root = mk('div', null, 'st-wb-section-stack st-clean-page-stack');
     root.setAttribute('data-testid', 'clean-panel-tests');
@@ -5968,11 +6362,11 @@ export function mountCleanTestsModule(host, opts = {}) {
           if (tsState.sampleTrialOpen && !state.trials && typeof onLoadTrials === 'function') {
             void Promise.resolve(onLoadTrials()).finally(() => {
               if ((!state.cleanTab || state.cleanTab === 'tests') && (!state.repoId || state.repoId === curRepoId)) {
-                mountCleanTestsModule(host, opts);
+                remountTestsIfActive();
               }
             });
           }
-          mountCleanTestsModule(host, opts);
+          remountTestsIfActive();
         },
       },
       {
@@ -5994,7 +6388,7 @@ export function mountCleanTestsModule(host, opts = {}) {
             await apiPost('/api/studio/tests/abort', { repo: curRepoId, jobId: tsState.activeJobId }).catch(() => null);
           }
           appendConsoleLine('\n[已停止] 测试运行已手动中止。\n');
-          mountCleanTestsModule(host, opts);
+          remountTestsIfActive();
         },
       });
     }
@@ -6039,6 +6433,7 @@ export function mountCleanTestsModule(host, opts = {}) {
       primaryAction: {
         label: '运行冒烟集',
         testId: 'tests-run-smoke-btn',
+        accentClass: 'st-btn-install-cta',
         disabled: tsState.runStatus === 'running' || !writable,
         onClick: () => { void startTestRun({ mode: 'smoke' }); },
       },
@@ -6072,12 +6467,12 @@ export function mountCleanTestsModule(host, opts = {}) {
             }, tsState.runStatus === 'running'),
             testBtn('清空输出', 'tests-console-clear-btn', 'st-btn st-btn-xs', () => {
               tsState.consoleLogs = [];
-              mountCleanTestsModule(host, opts);
+              remountTestsIfActive();
             }, tsState.runStatus === 'running'),
             testBtn('收起终端', 'tests-console-close-btn', 'st-btn st-btn-xs', () => {
               tsState.consoleLogs = [];
               tsState.runStatus = 'idle';
-              mountCleanTestsModule(host, opts);
+              remountTestsIfActive();
             }, tsState.runStatus === 'running'),
           );
           return g;
@@ -6113,7 +6508,7 @@ export function mountCleanTestsModule(host, opts = {}) {
           if (typeof opts.onRunTrial !== 'function' || tsState.trialRunning) return;
           tsState.trialRunning = true;
           tsState.trialError = null;
-          mountCleanTestsModule(host, opts);
+          remountTestsIfActive();
           try {
             const res = await opts.onRunTrial({ ...spec, hitlConfirmed: true }, triggerBtn);
             if (res?.trial?.trialId) state.rtSelectedTrialId = res.trial.trialId;
@@ -6130,12 +6525,12 @@ export function mountCleanTestsModule(host, opts = {}) {
             onToast?.(tsState.trialError, { tone: 'warn' });
           } finally {
             tsState.trialRunning = false;
-            mountCleanTestsModule(host, opts);
+            remountTestsIfActive();
           }
         },
         onOpenStbTrace: () => {
           tsState.stbOpen = true;
-          mountCleanTestsModule(host, opts);
+          remountTestsIfActive();
         },
       });
       trialWrap.append(trialHost);
@@ -6368,7 +6763,7 @@ export function mountCleanTestsModule(host, opts = {}) {
     let blindCardRef = null;
     function repaintBlindEvalInPlace() {
       if (!blindCardRef || (!blindCardRef.isConnected && !primaryCanvas.contains?.(blindCardRef))) {
-        mountCleanTestsModule(host, opts);
+        remountTestsIfActive();
         return;
       }
       const nextBlind = buildBlindEvalCardEl();
@@ -6379,6 +6774,7 @@ export function mountCleanTestsModule(host, opts = {}) {
           blindCardRef.parentNode.replaceChild(nextBlind, blindCardRef);
         }
       }, { doc });
+  opts.onAfterModuleRender?.();
       blindCardRef = nextBlind;
     }
     blindCardRef = buildBlindEvalCardEl();
@@ -6524,7 +6920,7 @@ export function mountCleanTestsModule(host, opts = {}) {
     stbFold.addEventListener('toggle', () => {
       tsState.stbOpen = stbFold.open;
       if (stbFold.open && !state.stb) {
-        void onLoadStb?.().then(() => mountCleanTestsModule(host, opts));
+        void onLoadStb?.().then(() => remountTestsIfActive());
       }
     });
     if (tsState.stbOpen) {
@@ -6535,11 +6931,11 @@ export function mountCleanTestsModule(host, opts = {}) {
         selectedStbId: state.rtSelectedStbId,
         onSelectStb: id => {
           state.rtSelectedStbId = id;
-          mountCleanTestsModule(host, opts);
+          remountTestsIfActive();
         },
         onOpenSampleTrial: () => {
           tsState.sampleTrialOpen = true;
-          mountCleanTestsModule(host, opts);
+          remountTestsIfActive();
         },
       });
     }
@@ -6551,6 +6947,7 @@ export function mountCleanTestsModule(host, opts = {}) {
 
     host.append(root);
   }, { doc });
+  opts.onAfterModuleRender?.();
 }
 
 /**
@@ -6570,6 +6967,12 @@ export function mountCleanOrchestrationModule(host, opts = {}) {
   const { mk, testBtn } = createDom(doc);
   const cleanState = ensureCleanShellState(state);
   const orchState = cleanState.orchestration;
+  const curRepoId = repoId || state?.repoId || 'default';
+  const remountOrchestrationIfActive = () => {
+    if ((!state?.cleanTab || state.cleanTab === 'orchestration') && (!state?.repoId || state.repoId === curRepoId)) {
+      mountCleanOrchestrationModule(host, opts);
+    }
+  };
 
   preserveScrollAndFocus(host, () => {
     opts.onBeforeReplace?.();
@@ -6601,11 +7004,11 @@ export function mountCleanOrchestrationModule(host, opts = {}) {
     pills.append(
       testBtn('任务与会话拓扑', 'orch-subview-topology', `st-seg-btn${orchState.subView === 'topology' ? ' is-active' : ''}`, () => {
         orchState.subView = 'topology';
-        mountCleanOrchestrationModule(host, opts);
+        remountOrchestrationIfActive();
       }),
       testBtn('运行日志与锁排障', 'orch-subview-runtime', `st-seg-btn${orchState.subView === 'runtime' ? ' is-active' : ''}`, () => {
         orchState.subView = 'runtime';
-        mountCleanOrchestrationModule(host, opts);
+        remountOrchestrationIfActive();
       }),
     );
     subNav.append(pills);
@@ -6643,7 +7046,7 @@ export function mountCleanOrchestrationModule(host, opts = {}) {
       },
       () => {
         onStateChange?.();
-        mountCleanOrchestrationModule(host, opts);
+        remountOrchestrationIfActive();
       },
     ));
     wrap.append(primaryCanvas);
@@ -6660,6 +7063,7 @@ export function mountCleanOrchestrationModule(host, opts = {}) {
 
     host.append(wrap);
   }, { doc });
+  opts.onAfterModuleRender?.();
 }
 
 /**
@@ -6758,8 +7162,10 @@ export function mountCleanReleaseModule(host, opts = {}) {
   const dirtySinceLastPass = Boolean(testStatus?.dirtySinceLastPass);
   const isReallyDirtyAfterPass = dirtySinceLastPass && hasLocalPass;
   const lastRunFailed = (testStatus?.latestReceipt?.status || testStatus?.lastRun?.status) === 'failed' || testsState.runStatus === 'failed';
+  const testStatusPending = !isReadOnlyConsumer && !testStatus && typeof apiJson === 'function';
   const needsInitialLocalRun = dirtySinceLastPass && !hasLocalPass && !lastRunFailed;
-  const promoteBlockedByTest = dirtySinceLastPass || lastRunFailed;
+  const needsFirstRunNotice = needsInitialLocalRun || ((testStatusPending || Boolean(testStatus)) && !hasLocalPass && !lastRunFailed);
+  const promoteBlockedByTest = testStatusPending || dirtySinceLastPass || lastRunFailed || (Boolean(testStatus) && !hasLocalPass);
 
   const handlePromoteLive = async () => {
     if (promoteBlockedByTest || typeof apiPost !== 'function' || !writable) return;
@@ -6789,7 +7195,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
     const ptrInner = ptrSlices[defaultSliceId]?.verifiedReleaseId || ptr?.releaseId || ptr?.verifiedReleaseId || null;
     relState.draftBusy = true;
     relState.draftError = null;
-    mountCleanReleaseModule(host, opts);
+    remountReleaseIfActive();
     try {
       const res = await apiPost('/api/studio/releases/start-draft', {
         repo: curRepoId,
@@ -6806,7 +7212,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
       onToast?.(relState.draftError, { tone: 'warn' });
     } finally {
       relState.draftBusy = false;
-      mountCleanReleaseModule(host, opts);
+      remountReleaseIfActive();
     }
   };
 
@@ -6814,7 +7220,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
     if (typeof apiPost !== 'function' || relState.draftBusy || !writable) return;
     relState.draftBusy = true;
     relState.draftError = null;
-    mountCleanReleaseModule(host, opts);
+    remountReleaseIfActive();
     try {
       await apiPost('/api/studio/releases/promote-draft', {
         repo: curRepoId,
@@ -6833,7 +7239,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
       onToast?.(relState.draftError, { tone: 'warn' });
     } finally {
       relState.draftBusy = false;
-      mountCleanReleaseModule(host, opts);
+      remountReleaseIfActive();
     }
   };
 
@@ -6864,7 +7270,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
         exitAssertionsPassed: releaseExitPassed,
         conclusionText: isReallyDirtyAfterPass
           ? `「${curRepoName}」代码在最近一次实测通过后发生了变更，需重新实测通过后才可批准启用正式版本。`
-          : (needsInitialLocalRun
+          : (needsFirstRunNotice
             ? `「${curRepoName}」尚未在本机工作台完成首次实测校验，请先运行冒烟或全量测试通过后再批准启用正式版本。`
             : `「${curRepoName}」最近实测存在未通过项，暂不可批准正式版本；请先完成测试与盲测定标。`),
         secondaryActions: [
@@ -6881,7 +7287,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
         pageId: 'release',
         statusTone: 'indigo',
         exitAssertionsPassed: releaseExitPassed,
-        conclusionText: `「${curRepoName}」尚未启用已签名正式版本；可预检白名单 .skillpack 打包或在下方的发布门禁批准启用正式版本。`,
+        conclusionText: `「${curRepoName}」尚未启用已签名正式版本；可预检白名单 .skillpack 打包或在下方发布门禁中批准启用正式版本。`,
         secondaryActions: [
           { label: '④ 前往测试与盲测', testId: 'release-summary-go-tests-btn', onClick: () => onOpenTab?.('tests') },
         ],
@@ -6934,9 +7340,22 @@ export function mountCleanReleaseModule(host, opts = {}) {
         mk('h2', `正式工具待交付（${curRepoName}）`, 'st-wb-h3'),
         badge('待作者发布正式版', 'zinc'),
       );
+      const pActRow = mk('div', null, 'st-graph-controls');
+      pActRow.style.marginTop = '8px';
+      pActRow.append(
+        testBtn('↻ 刷新检查发布状态', 'colleague-refresh-release-btn', 'st-btn st-btn-xs', async () => {
+          try {
+            await opts.onRefreshRelease?.();
+            onToast?.('已重新检查正式版本发布状态', { tone: 'zinc' });
+          } catch {
+            onToast?.('刷新状态失败，请稍后重试', { tone: 'warn' });
+          }
+        }),
+      );
       pendingCard.append(
         pHead,
-        mk('p', '当前项目尚未发布已签名的正式版本。请等待制作人完成测试与盲测并发布正式版后，即可在此直接使用。', 'st-muted-xs'),
+        mk('p', '当前项目尚未发布已签名的正式版本。请等待制作人完成测试与盲测并发布正式版后，点击下方按钮刷新即可在此直接使用。', 'st-muted-xs'),
+        pActRow,
       );
       primaryCanvas.append(pendingCard);
     } else if (!hasRealRelease) {
@@ -6949,7 +7368,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
       );
       guideCard.append(
         gHead,
-        mk('p', '当前项目尚未启用已签名正式版本。请先通过上方操作完成规则核对与实测验证；也可直接在下方预检 .skillpack 白名单打包。', 'st-muted-xs'),
+        mk('p', '当前项目尚未启用已签名正式版本。请先点击顶栏右侧「④ 前往测试与盲测」完成实测验证；也可直接在下方预检 .skillpack 白名单打包。', 'st-muted-xs'),
       );
       primaryCanvas.append(guideCard);
     }
@@ -6979,7 +7398,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
         () => {
           relState.selectedTrackByRepo[curRepoId] = 'release';
           testsState.needsStatusRefresh = true;
-          mountCleanReleaseModule(host, opts);
+          remountReleaseIfActive();
         },
       );
       const draftBtn = testBtn(
@@ -6989,7 +7408,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
         () => {
           relState.selectedTrackByRepo[curRepoId] = 'draft';
           testsState.needsStatusRefresh = true;
-          mountCleanReleaseModule(host, opts);
+          remountReleaseIfActive();
         },
       );
       switcher.append(relBtn, draftBtn);
@@ -7043,7 +7462,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
             if (typeof apiPost !== 'function' || relState.draftBusy || !writable) return;
             relState.draftBusy = true;
             relState.draftError = null;
-            mountCleanReleaseModule(host, opts);
+            remountReleaseIfActive();
             try {
               await apiPost('/api/studio/releases/discard-draft', {
                 repo: curRepoId,
@@ -7060,7 +7479,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
               onToast?.(relState.draftError, { tone: 'warn' });
             } finally {
               relState.draftBusy = false;
-              mountCleanReleaseModule(host, opts);
+              remountReleaseIfActive();
             }
           },
           relState.draftBusy || !writable,
@@ -7073,7 +7492,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
             if (typeof apiPost !== 'function' || relState.draftBusy || !writable) return;
             relState.draftBusy = true;
             relState.draftError = null;
-            mountCleanReleaseModule(host, opts);
+            remountReleaseIfActive();
             try {
               const res = await apiPost('/api/studio/releases/evaluate-draft', {
                 repo: curRepoId,
@@ -7087,7 +7506,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
               onToast?.(relState.draftError, { tone: 'warn' });
             } finally {
               relState.draftBusy = false;
-              mountCleanReleaseModule(host, opts);
+              remountReleaseIfActive();
             }
           },
           relState.draftBusy || !writable,
@@ -7108,7 +7527,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
             if (relState.feedbackImportOpen && !relState.feedbackReturnId) {
               relState.feedbackReturnId = `#RET-${new Date().toISOString().slice(0, 7).replace('-', '')}-01`;
             }
-            mountCleanReleaseModule(host, opts);
+            remountReleaseIfActive();
           },
           !writable,
         ),
@@ -7156,7 +7575,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
             async () => {
               if (typeof apiPost !== 'function' || relState.feedbackBusy || !writable) return;
               relState.feedbackBusy = true;
-              mountCleanReleaseModule(host, opts);
+              remountReleaseIfActive();
               try {
                 await apiPost('/api/studio/return-samples', {
                   action: 'submit',
@@ -7176,14 +7595,14 @@ export function mountCleanReleaseModule(host, opts = {}) {
                 onToast?.(err?.message || '导入 #RET 退回单失败', { tone: 'warn' });
               } finally {
                 relState.feedbackBusy = false;
-                mountCleanReleaseModule(host, opts);
+                remountReleaseIfActive();
               }
             },
             relState.feedbackBusy || !writable,
           ),
           testBtn('取消', 'clean-feedback-cancel-btn', 'st-btn st-btn-xs', () => {
             relState.feedbackImportOpen = false;
-            mountCleanReleaseModule(host, opts);
+            remountReleaseIfActive();
           }),
         );
         fbForm.append(fbActs);
@@ -7207,7 +7626,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
           .finally(() => {
             relState.returnSamplesLoadingByRepo[curRepoId] = false;
             if (!state?.cleanTab || state.cleanTab === 'release') {
-              mountCleanReleaseModule(host, opts);
+              remountReleaseIfActive();
             }
           });
       }
@@ -7272,7 +7691,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
                 await opts.onRefreshRelease?.();
                 await opts.onRefreshEnvAndRail?.();
                 onToast?.(`已将退回单 ${retId} 标为已解决`, { tone: 'emerald' });
-                mountCleanReleaseModule(host, opts);
+                remountReleaseIfActive();
               } catch (err) {
                 onToast?.(err?.message || '更新退回单状态失败', { tone: 'warn' });
               }
@@ -7327,7 +7746,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
     noneRadio.addEventListener('change', () => {
       if (noneRadio.checked) {
         relState.runtimeLlm = 'none';
-        mountCleanReleaseModule(host, opts);
+        remountReleaseIfActive();
       }
     });
     noneLbl.append(noneRadio, mk('span', '纯脚本确定性工具（零模型依赖）'));
@@ -7343,7 +7762,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
     reqRadio.addEventListener('change', () => {
       if (reqRadio.checked) {
         relState.runtimeLlm = 'required';
-        mountCleanReleaseModule(host, opts);
+        remountReleaseIfActive();
       }
     });
     reqLbl.append(reqRadio, mk('span', '需模型推理工具（由本机受支持 CLI 承载）'));
@@ -7394,7 +7813,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
       testBtn(relState.skillpackBusy ? '打包中…' : '导出干净 .skillpack', 'clean-skillpack-export-btn', 'st-btn', async () => {
         if (typeof apiPost !== 'function') return;
         relState.skillpackBusy = true;
-        mountCleanReleaseModule(host, opts);
+        remountReleaseIfActive();
         try {
           const res = await apiPost('/api/studio/skillpack/export', {
             repo: curRepoId,
@@ -7409,13 +7828,13 @@ export function mountCleanReleaseModule(host, opts = {}) {
           onToast?.(err?.message || '导出 .skillpack 失败', { tone: 'warn' });
         } finally {
           relState.skillpackBusy = false;
-          mountCleanReleaseModule(host, opts);
+          remountReleaseIfActive();
         }
       }, relState.skillpackBusy || !writable),
       testBtn(relState.syncBusy ? '同步中…' : '同步至本机多宿主', 'clean-skillpack-sync-btn', 'st-btn', async () => {
         if (typeof apiPost !== 'function') return;
         relState.syncBusy = true;
-        mountCleanReleaseModule(host, opts);
+        remountReleaseIfActive();
         try {
           const res = await apiPost('/api/studio/skillpack/sync-hosts', {
             repo: curRepoId,
@@ -7427,7 +7846,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
           onToast?.(err?.message || '同步本机宿主失败', { tone: 'warn' });
         } finally {
           relState.syncBusy = false;
-          mountCleanReleaseModule(host, opts);
+          remountReleaseIfActive();
         }
       }, relState.syncBusy || !writable),
     );
@@ -7475,7 +7894,10 @@ export function mountCleanReleaseModule(host, opts = {}) {
     const l3Head = mk('div', null, 'st-focus-card-head');
     l3Head.append(
       mk('strong', '受控发布准出批准门禁'),
-      badge('准出检查', relState.preflight?.hasReleaseConfig ? 'emerald' : 'indigo'),
+      badge(
+        promoteBlockedByTest ? '准出检查：待实测' : '准出检查',
+        promoteBlockedByTest ? 'amber' : (relState.preflight?.hasReleaseConfig ? 'emerald' : 'indigo'),
+      ),
     );
     l3Card.append(l3Head);
 
@@ -7485,7 +7907,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
       gateWarn.append(
         mk('span', isReallyDirtyAfterPass
           ? '检测到代码在最近一次实测通过后发生变更（为防带病上线，请点击上方「④ 前往测试与盲测」重新实测通过后再批准发布）。'
-          : (needsInitialLocalRun
+          : (needsFirstRunNotice
             ? '尚未在本机工作台完成首次实测校验（为防带病上线，请点击上方「④ 前往测试与盲测」运行冒烟或全量测试通过后再批准发布）。'
             : '最近一次实测存在失败项，已禁止批准正式发布；请先点击上方「④ 前往测试与盲测」完成验证。')),
       );
@@ -7519,7 +7941,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
       async () => {
         if (typeof apiPost !== 'function') return;
         relState.dryRunBusy = true;
-        mountCleanReleaseModule(host, opts);
+        remountReleaseIfActive();
         try {
           const res = await apiPost('/api/studio/release/dry-run', { tier: relState.preflight?.tier || 'L1' });
           relState.dryRunResult = res;
@@ -7528,7 +7950,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
           onToast?.(err?.message || '模拟发版演练受阻', { tone: 'warn' });
         } finally {
           relState.dryRunBusy = false;
-          mountCleanReleaseModule(host, opts);
+          remountReleaseIfActive();
         }
       },
       relState.dryRunBusy,
@@ -7539,4 +7961,5 @@ export function mountCleanReleaseModule(host, opts = {}) {
     relFold.append(relFoldBody);
     wrap.append(relFold);
   }, { doc });
+  opts.onAfterModuleRender?.();
 }

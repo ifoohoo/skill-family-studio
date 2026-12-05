@@ -99,6 +99,8 @@ export function formatHumanStatus(rawStatus) {
   return raw.replace(/\u00b7/g, ' | ');
 }
 
+const TRAILING_PAREN_MACHINE_ID_RE = /\s*[（(]\s*(?:REQ|US|SPEC|CHG|TC|E2E|ADR|PLAN)-[A-Za-z0-9_.-]+[^）)]*[）)]\s*$/i;
+
 export function stripLeadingMachineIdPrefix(rawTitle = '') {
   let text = String(rawTitle ?? '').replace(/\u00b7/g, ' ').replace(/\s+/g, ' ').trim();
   if (!text) return '';
@@ -106,6 +108,11 @@ export function stripLeadingMachineIdPrefix(rawTitle = '') {
     const next = text.replace(LEADING_MACHINE_ID_RE, '').trim();
     if (!next || next === text) break;
     text = next;
+  }
+  for (let i = 0; i < 2; i++) {
+    const strippedTail = text.replace(TRAILING_PAREN_MACHINE_ID_RE, '').trim();
+    if (!strippedTail || strippedTail === text) break;
+    text = strippedTail;
   }
   return text;
 }

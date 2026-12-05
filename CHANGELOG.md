@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.1
+## 0.8.0
 
 - 新增 **跨平台一键桌面装机与零参数启动器**（`install-app` / `status-app` / `uninstall-app` / `app`）：macOS 本机直接生成无 Gatekeeper 隔离属性的 `Skill Family Studio.app`（支持 `swiftc` 原生 `WKWebView` 独立窗口与自动寻址 Node 22），Windows 与 Linux 分别生成独立无黑框启动器与 XDG 桌面入口，默认托管工作区与偏好配置文件。
 - 上线顶栏 **「环境胶囊（`⌘,`）」** 与 **「新手专注模式 ↔ 架构师全景模式（`⌘E`）」** 双模壳层：支持运行期热切换当前项目目录、扫描范围、可用智能体引擎（Claude Code / Codex / DeepSeek Harness / Kimi Code）与读写模式锁；未初始化或托管新建项目默认进入单主线 5 步专注向导，隐藏内部编号、YAML 与手动 `sha256` 复选框。

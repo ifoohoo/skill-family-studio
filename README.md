@@ -18,7 +18,7 @@ npm install -g skill-family-studio
 ```
 
 <!-- release-skill:external-write-boundary -->
-`skill-family-studio` 全程离线运行在本机回环地址（默认 `127.0.0.1:57630`），不会连接外部网络，也不会修改任何远端仓库。`inspect-setup`、`doctor`、`snapshot` 以及 `--readonly` 预览模式均为纯只读检查；常规审阅批注、运行源挂载与沙箱试跑记录保存在启动根目录 `.skill-family-studio` 下。仅当你执行 `init-workspace` 生成工作区边界配置、在向导中确认创建新项目，或在「🚀 引导向导」与「⚡ 执行抽屉」勾选人工确认（`hitlConfirmed: true`）并校验一次性 `csrfToken` 后，才按白名单受控写入目标仓 `artifacts` 业务草稿、`artifact-profiles/project.yaml`、`artifact-graph.config.yaml` 或刷新 `artifacts/traceability-version-lock.json`（严禁触碰 `artifacts/reviews`）。
+`skill-family-studio` 常规启动、审阅、图谱与分析全程离线运行在本机回环地址（默认 `127.0.0.1:57630`），不会静默连接外部网络，也不会修改任何远端仓库或宿主目录。`inspect-setup`、`doctor`、`snapshot` 以及 `--readonly` 预览模式均为纯只读检查；常规审阅批注、运行源挂载与沙箱试跑记录保存在仓外运行态目录或启动根目录 `.skill-family-studio` 下。仅当你执行 `install-app` 生成桌面入口、`init-workspace` 生成工作区边界配置、在界面点击「一键安装缺失组件」并在确认条核对清单点击「确认并开始安装」确认（`hitlConfirmed: true` + 一次性 `csrfToken`）按固定官方白名单联网安装缺失智能体或工作流扩展，或在向导与执行抽屉经人工确认后，才按白名单受控写入目标配置或宿主扩展目录（严禁触碰 `artifacts/reviews`）。
 
 ## 三十秒零记忆启动与一键桌面装机（推荐：直接对 AI 助手说一句话）
 

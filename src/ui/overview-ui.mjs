@@ -1449,7 +1449,7 @@ function renderRealOrchestrationSubTab(doc, state, navState, orchData, opts, onS
   const taskDisambigById = new Map();
   const taskDisambigList = computeDisambiguatedLabels(tasks, {
     getTitle: t => sanitizeRealInspectorCopy(
-      t.displayTitle || stripLeadingMachineIdPrefix(t.title || '') || t.title || '待推进任务',
+      stripLeadingMachineIdPrefix(t.displayTitle || t.title || '') || t.displayTitle || t.title || '待推进任务',
       navState,
     ),
     getId: t => t.taskId,
@@ -1470,7 +1470,7 @@ function renderRealOrchestrationSubTab(doc, state, navState, orchData, opts, onS
     const dTask = taskDisambigById.get(task.taskId);
     const wPaths = Array.isArray(task.expectedWritePaths) ? task.expectedWritePaths : [];
     const cleanTaskTitle = dTask?.title
-      || sanitizeRealInspectorCopy(task.displayTitle || stripLeadingMachineIdPrefix(task.title || '') || task.title || '待推进任务', navState);
+      || sanitizeRealInspectorCopy(stripLeadingMachineIdPrefix(task.displayTitle || task.title || '') || task.displayTitle || task.title || '待推进任务', navState);
     const cardCls = `task-node${isSelected || isLinked ? ' active-focus' : ''}${isDimmed ? ' dimmed' : ''}`;
     const card = mk('div', null, cardCls);
     card.dataset.taskId = task.taskId;
@@ -1536,7 +1536,10 @@ function renderRealOrchestrationSubTab(doc, state, navState, orchData, opts, onS
     for (const ms of milestones) {
       const msBox = mk('div', null, 'real-orch-milestone-group');
       msBox.dataset.milestoneId = ms.milestoneId || '';
-      const msHumanTitle = sanitizeRealInspectorCopy(ms.title || '执行阶段', navState);
+      const msHumanTitle = sanitizeRealInspectorCopy(
+        stripLeadingMachineIdPrefix(ms.title || '') || ms.title || '执行阶段',
+        navState,
+      );
       msBox.title = formatEntityHoverTooltip({
         title: msHumanTitle,
         id: ms.milestoneId || '',
@@ -1824,7 +1827,10 @@ function renderRealOrchestrationSubTab(doc, state, navState, orchData, opts, onS
   }
 
   if (topSessions.length === 0) {
-    sessCol.append(mk('div', '当前暂无已关联任务的主/子会话。', 'st-muted-xs'));
+    sessCol.append(
+      mk('div', '当前暂无已关联任务的主/子会话。', 'st-muted-xs'),
+      mk('div', '提示：在「① 构想与对话」或任意制品节点发起智能体协作后，主/子会话与复核进度将在此处自动呈现并支持绑定切换。', 'st-muted-xs'),
+    );
   } else {
     for (const s of topSessions) {
       sessCol.append(renderSessionCard(s, false));
@@ -1876,7 +1882,7 @@ function renderRealOrchestrationSubTab(doc, state, navState, orchData, opts, onS
       for (const t of tasks) {
         const dTaskOpt = taskDisambigById.get(t.taskId);
         const optLabel = dTaskOpt?.fullLabel
-          || sanitizeRealInspectorCopy(t.displayTitle || stripLeadingMachineIdPrefix(t.title || '') || t.title || '待推进任务', navState);
+          || sanitizeRealInspectorCopy(stripLeadingMachineIdPrefix(t.displayTitle || t.title || '') || t.displayTitle || t.title || '待推进任务', navState);
         const op = mk('option', optLabel);
         op.value = t.taskId;
         sel.append(op);

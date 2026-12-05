@@ -70,6 +70,7 @@ import { mountSampleTrialPanel, mountStbReconciliationPanel } from './stb-ui.mjs
 import { openTemplateWizardModal } from './template-wizard-ui.mjs';
 import { closeGlobalTooltip, GLOSSARY, infoTrigger, initTooltipManager, isTooltipOpen, renderEntityBrief, thWithInfo } from './tooltips.mjs';
 import {
+  FIRST_RUN_ONBOARDING_STEPS,
   applyVocabularyGuard,
   callV1ApiWithFallback,
   computeForwardImpactClosure,
@@ -88,6 +89,7 @@ import {
   isPlainLanguageMode,
   normalizeAgentHost,
   normalizeLegacyDevTab,
+  normalizeOnboardingState,
   normalizeSliceId,
   promoteAssetDraftRelease,
   resolveInitialDensityState,
@@ -356,8 +358,8 @@ function adoptManagedPanel(panelId, slotEl) {
 
 const CLEAN_TAB_LABELS = Object.freeze({
   dialogue: '① 构想与对话',
-  requirements: '② 需求清单',
-  graph: '② 制品图谱',
+  requirements: '需求清单',
+  graph: '制品图谱',
   orchestration: '③ 开发与任务',
   tests: '④ 测试与盲测',
   release: '⑤ 试用与发布',
@@ -365,30 +367,241 @@ const CLEAN_TAB_LABELS = Object.freeze({
   guide: '手册',
 });
 
-function isStageGuideDismissed() {
-  try {
-    return typeof localStorage !== 'undefined' && localStorage.getItem('sfs_hide_stage_guide_v1') === '1';
-  } catch {
-    return false;
+function clearOnboardingHighlights() {
+  if (typeof document === 'undefined') return;
+  for (const node of document.querySelectorAll('.is-onboarding-target')) {
+    node.classList.remove('is-onboarding-target');
+  }
+  for (const node of document.querySelectorAll('.is-onboarding-zone')) {
+    node.classList.remove('is-onboarding-zone');
   }
 }
 
-function setStageGuideDismissed(hidden) {
-  try {
-    if (typeof localStorage === 'undefined') return;
-    if (hidden) localStorage.setItem('sfs_hide_stage_guide_v1', '1');
-    else localStorage.removeItem('sfs_hide_stage_guide_v1');
-  } catch {}
+function getEffectiveOnboardingState() {
+  if (!state.navState) {
+    return { completed: false, dismissed: false, currentStepId: null };
+  }
+  state.navState.onboarding = normalizeOnboardingState(state.navState.onboarding);
+  return state.navState.onboarding;
 }
 
-function syncCleanStageGuideBar() {
+function shouldShowFirstRunOnboarding() {
+  if (typeof document === 'undefined') return false;
+  if (!isCleanShellActive()) return false;
+  if (isCleanReadOnlyConsumer()) return false;
+  // 等待首屏项目快照与环境探测水合完成，严禁在「同步中…」骨架屏阶段抢先弹出引导条
+  const hasReadySnap = Boolean(state.snap);
+  const isConfirmedEmptyWorkspace = Boolean(state._reposLoaded && Array.isArray(state.repos) && state.repos.length === 0);
+  if (!hasReadySnap && !isConfirmedEmptyWorkspace) return false;
+  if (!state.env && !state.envState) return false;
+  if (document.querySelector('[data-testid="clean-rail-initial-skeleton"]')) return false;
+  const isEmbed = Boolean(
+    state.navState?.isEmbed
+    || (typeof location !== 'undefined' && new URLSearchParams(location.search || '').get('embed') === '1'),
+  );
+  if (isEmbed) return false;
+  if (state.cleanTab === 'guide') return false;
+  const onb = getEffectiveOnboardingState();
+  return !onb.completed && !onb.dismissed;
+}
+
+function getCurrentOnboardingStep() {
+  const onb = getEffectiveOnboardingState();
+  const found = onb.currentStepId
+    ? FIRST_RUN_ONBOARDING_STEPS.find(s => s.id === onb.currentStepId)
+    : null;
+  return found || FIRST_RUN_ONBOARDING_STEPS[0];
+}
+
+function applyOnboardingHighlightsForStep(step) {
+  clearOnboardingHighlights();
+  if (!step || !shouldShowFirstRunOnboarding()) return;
+  const isVisible = node => {
+    if (!node || node.hidden) return false;
+    if (node.offsetParent !== null) return true;
+    try {
+      const style = window.getComputedStyle(node);
+      if (style.display === 'none' || style.visibility === 'hidden') return false;
+      const rect = node.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    } catch {
+      return false;
+    }
+  };
+  const pre = (state.env || state.envState)?.preEntryReadiness || null;
+  const hasMissingEnv = Boolean(pre && (pre.hasAvailableCli === false || pre.pluginClosure?.status === 'missing_required'));
+
+  if (Array.isArray(step.zoneSelectors) && !(step.id === 'step_env_and_skeleton' && hasMissingEnv)) {
+    for (const sel of step.zoneSelectors) {
+      const z = document.querySelector(sel);
+      if (isVisible(z)) z.classList.add('is-onboarding-zone');
+    }
+  }
+
+  let selectors = [...(step.highlightSelectors || [])];
+  if (step.id === 'step_env_and_skeleton' && hasMissingEnv) {
+    selectors = ['[data-testid="clean-preentry-readiness-card"]'];
+  }
+  if (step.id === 'step_design' && isVisible(document.querySelector('[data-testid="req-empty-extract-btn"]'))) {
+    selectors = selectors.filter(s => s !== '[data-testid="req-create-open-btn"]');
+    selectors.push('[data-testid="req-empty-extract-btn"]');
+  }
+
+  for (const sel of selectors) {
+    const node = document.querySelector(sel);
+    if (isVisible(node)) {
+      node.classList.add('is-onboarding-target');
+    }
+  }
+}
+
+async function activateOnboardingStep(stepIndex) {
+  const idx = Math.max(0, Math.min(FIRST_RUN_ONBOARDING_STEPS.length - 1, stepIndex));
+  const step = FIRST_RUN_ONBOARDING_STEPS[idx];
+  const onb = getEffectiveOnboardingState();
+  onb.completed = false;
+  onb.dismissed = false;
+  onb.currentStepId = step.id;
+  const dlgState = ensureCleanShellState(state).dialogue;
+  const pre = (state.env || state.envState)?.preEntryReadiness || null;
+  const isMissingPlugins = pre?.pluginClosure?.status === 'missing_required';
+  if (step.id === 'step_env_and_skeleton') {
+    dlgState.readinessUserCollapsed = false;
+  } else if (step.id === 'step_dialogue') {
+    dlgState.treeCollapsePref = 'open';
+    if (isMissingPlugins) {
+      dlgState.readinessUserCollapsed = true;
+    }
+  }
+  if (step.targetTab && state.cleanTab !== step.targetTab) {
+    switchCleanTab(step.targetTab, { skipScrollReset: true });
+  } else {
+    renderCleanShell();
+  }
+  syncFirstRunOnboardingBar();
+  if (step.id === 'step_dialogue' && typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => {
+      const composer = document.querySelector('[data-testid="clean-acp-composer-input"]');
+      const rect = composer?.getBoundingClientRect?.();
+      if (rect && rect.bottom > (window.innerHeight || 900) - 16) {
+        composer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    });
+  }
+  if (state.writable && state.navState?.consumerLockMode !== 'locked_consumer') {
+    await flushUiStateSave().catch(() => {});
+  }
+}
+
+async function dismissFirstRunOnboarding() {
+  const onb = getEffectiveOnboardingState();
+  onb.dismissed = true;
+  clearOnboardingHighlights();
+  syncFirstRunOnboardingBar();
+  if (state.writable && state.navState?.consumerLockMode !== 'locked_consumer') {
+    await flushUiStateSave().catch(() => {});
+  }
+}
+
+async function completeFirstRunOnboarding() {
+  const onb = getEffectiveOnboardingState();
+  onb.completed = true;
+  onb.dismissed = false;
+  clearOnboardingHighlights();
+  syncFirstRunOnboardingBar();
+  if (state.writable && state.navState?.consumerLockMode !== 'locked_consumer') {
+    await flushUiStateSave().catch(() => {});
+  }
+  showStudioToast('已完成六站新手引导，随时可在顶部「手册」重新查看', { tone: 'emerald' });
+}
+
+async function startReplayOnboarding() {
+  if (isCleanReadOnlyConsumer()) return;
+  const onb = getEffectiveOnboardingState();
+  onb.completed = false;
+  onb.dismissed = false;
+  onb.currentStepId = FIRST_RUN_ONBOARDING_STEPS[0].id;
+  ensureCleanShellState(state).dialogue.readinessUserCollapsed = false;
+  if (state.cleanTab === 'guide') {
+    switchCleanTab('dialogue', { skipScrollReset: true });
+  } else {
+    renderCleanShell();
+  }
+  syncFirstRunOnboardingBar();
+  if (state.writable && state.navState?.consumerLockMode !== 'locked_consumer') {
+    await flushUiStateSave().catch(() => {});
+  }
+}
+
+function syncFirstRunOnboardingBar() {
   if (typeof document === 'undefined') return;
-  const bar = document.getElementById('cleanStageGuideBar');
+  const bar = document.getElementById('firstRunOnboardingBar');
   if (!bar) return;
-  // A2：干净模式下默认彻底隐藏顶部冗余五步提示条，由单行 5 格全局进度条 + 唯一子路径树承担导览
-  const shouldHide = isCleanShellActive() || isStageGuideDismissed() || state.cleanTab === 'guide' || isCleanReadOnlyConsumer();
-  bar.hidden = shouldHide;
-  bar.classList.toggle('hidden', shouldHide);
+  const visible = shouldShowFirstRunOnboarding();
+  bar.hidden = !visible;
+  bar.classList.toggle('hidden', !visible);
+  if (!visible) {
+    clearOnboardingHighlights();
+    bar.replaceChildren();
+    return;
+  }
+
+  const step = getCurrentOnboardingStep();
+  const stepIdx = FIRST_RUN_ONBOARDING_STEPS.findIndex(s => s.id === step.id);
+  const isLast = stepIdx >= FIRST_RUN_ONBOARDING_STEPS.length - 1;
+  const pre = (state.env || state.envState)?.preEntryReadiness || null;
+  const hasMissingEnv = Boolean(pre && (pre.hasAvailableCli === false || pre.pluginClosure?.status === 'missing_required'));
+  const isConfiguredRepo = Boolean(state.snap && state.snap.configStatus !== 'unconfigured');
+  const isReqEmptyNow = Boolean(
+    step.id === 'step_design'
+    && document.querySelector('[data-testid="req-empty-extract-btn"]'),
+  );
+  let tipText = step.actionTip;
+  if (step.id === 'step_env_and_skeleton' && hasMissingEnv && step.missingEnvActionTip) {
+    tipText = step.missingEnvActionTip;
+  } else if (step.id === 'step_dialogue' && isConfiguredRepo && step.configuredActionTip) {
+    tipText = step.configuredActionTip;
+  } else if (step.id === 'step_design' && isReqEmptyNow && step.emptyStateActionTip) {
+    tipText = step.emptyStateActionTip;
+  }
+
+  bar.dataset.stepId = step.id;
+  bar.dataset.stepNum = String(step.stepNum);
+  bar.replaceChildren();
+
+  const textCol = el('div', null, 'st-onboarding-copy');
+  const headLine = el('div', null, 'st-onboarding-head');
+  headLine.append(
+    el('span', `新手引导 ${step.stepNum}/${step.totalSteps}`, 'st-badge st-badge-indigo'),
+    el('strong', step.title, 'st-onboarding-title'),
+  );
+  const layoutLine = el('div', step.layoutSummary, 'st-onboarding-desc');
+  const tipLine = el('div', tipText, 'st-onboarding-tip');
+  textCol.append(headLine, layoutLine, tipLine);
+
+  const actions = el('div', null, 'st-onboarding-actions');
+  if (stepIdx > 0) {
+    const prevBtn = el('button', '上一步', 'st-btn st-btn-xs');
+    prevBtn.type = 'button';
+    prevBtn.setAttribute('data-testid', 'onboarding-prev-btn');
+    prevBtn.addEventListener('click', () => { void activateOnboardingStep(stepIdx - 1); });
+    actions.append(prevBtn);
+  }
+  const nextBtn = el('button', isLast ? '完成引导，开始使用' : '下一步', 'st-btn st-btn-xs st-btn-onboarding-next');
+  nextBtn.type = 'button';
+  nextBtn.setAttribute('data-testid', isLast ? 'onboarding-finish-btn' : 'onboarding-next-btn');
+  nextBtn.addEventListener('click', () => {
+    if (isLast) void completeFirstRunOnboarding();
+    else void activateOnboardingStep(stepIdx + 1);
+  });
+  const skipBtn = el('button', '跳过引导', 'st-btn st-btn-xs st-btn-onboarding-skip');
+  skipBtn.type = 'button';
+  skipBtn.setAttribute('data-testid', 'onboarding-skip-btn');
+  skipBtn.addEventListener('click', () => { void dismissFirstRunOnboarding(); });
+
+  actions.append(nextBtn, skipBtn);
+  bar.append(textCol, actions);
+  applyOnboardingHighlightsForStep(step);
 }
 
 function syncDevModeReturnBar() {
@@ -427,6 +640,7 @@ function computeAutoSidebarCollapsed() {
   if (state.persistedSidebarExplicit === true) return true;
   if (!isCleanShellActive()) return Boolean(state.navState?.sidebarCollapsed);
   const vw = typeof window !== 'undefined' && Number(window.innerWidth) > 0 ? Number(window.innerWidth) : 1440;
+  if (vw <= 960) return true;
   if (vw >= 1680) return false;
   if (!Array.isArray(state.repos) || state.repos.length === 0 || !state.repoId) return false;
   if (state.snap?.configStatus === 'unconfigured') return false;
@@ -438,7 +652,8 @@ function syncAutoSidebarState({ showFirstCollapseToast = false } = {}) {
   const prevCollapsed = Boolean(state.navState.sidebarCollapsed);
   const nextCollapsed = computeAutoSidebarCollapsed();
   state.navState.sidebarCollapsed = nextCollapsed;
-  if (showFirstCollapseToast && !prevCollapsed && nextCollapsed && getSidebarPref() === 'auto') {
+  const onboardingDoneOrDismissed = Boolean(state.navState?.onboarding?.completed || state.navState?.onboarding?.dismissed);
+  if (showFirstCollapseToast && !prevCollapsed && nextCollapsed && getSidebarPref() === 'auto' && onboardingDoneOrDismissed && !shouldShowFirstRunOnboarding()) {
     let alreadyShown = false;
     try {
       alreadyShown = Boolean(typeof localStorage !== 'undefined' && localStorage.getItem('studio.sidebar.autoToastShown') === '1');
@@ -447,7 +662,7 @@ function syncAutoSidebarState({ showFirstCollapseToast = false } = {}) {
       }
     } catch {}
     if (!alreadyShown) {
-      showStudioToast('项目列表已收进左侧窄轨，点 ☰ 或按 ⌘\\ 展开', { tone: 'zinc', durationMs: 3600, dismissible: false });
+      showStudioToast('项目列表已收进左侧窄轨，点 ☰ 或按 ⌘\\ 展开', { tone: 'zinc', durationMs: 2800, dismissible: true });
     }
   }
 }
@@ -516,7 +731,7 @@ function syncCleanModuleTabs() {
   if (curTab === 'guide' || curTab === 'lifecycle' || !isCleanShellActive()) {
     document.getElementById('studioTabbarCtaSlot')?.replaceChildren();
   }
-  syncCleanStageGuideBar();
+  syncFirstRunOnboardingBar();
   syncDevModeReturnBar();
 }
 
@@ -524,7 +739,7 @@ function switchCleanTab(nextCleanTab, { skipScrollReset = false } = {}) {
   const validTabs = new Set(['dialogue', 'requirements', 'graph', 'tests', 'orchestration', 'release', 'lifecycle', 'guide']);
   const roConsumer = isCleanReadOnlyConsumer();
   const targetTab = roConsumer
-    ? 'release'
+    ? (nextCleanTab === 'guide' ? 'guide' : 'release')
     : (validTabs.has(nextCleanTab) ? nextCleanTab : 'dialogue');
   const prevTab = state.cleanTab;
   if (targetTab !== 'guide') {
@@ -676,12 +891,12 @@ const CLARIFY_DIM_FALLBACK = Object.freeze([
 
 const GUIDE_CHAPTER_META = Object.freeze([
   { id: 'guide_visual', label: '图解操作步骤快览', targetId: 'st-guide-manual-visual-host' },
-  { id: 'guide_why', label: '一、解决的核心问题', targetId: 'st-guide-sec-why' },
-  { id: 'guide_start', label: '二、零门槛开启方式', targetId: 'st-guide-sec-start' },
-  { id: 'guide_roles', label: '三、按角色选择路线', targetId: 'st-guide-sec-roles' },
-  { id: 'guide_anatomy', label: '四、逐页界面全拆解', targetId: 'st-guide-sec-anatomy' },
-  { id: 'guide_diagrams', label: '五、流转图与防呆速查', targetId: 'st-guide-sec-diagrams' },
-  { id: 'guide_faq', label: '六、高频疑问解答', targetId: 'st-guide-sec-faq' },
+  { id: 'guide_why', label: '解决的核心问题', targetId: 'st-guide-sec-why' },
+  { id: 'guide_start', label: '零门槛开启方式', targetId: 'st-guide-sec-start' },
+  { id: 'guide_roles', label: '按角色选择路线', targetId: 'st-guide-sec-roles' },
+  { id: 'guide_anatomy', label: '逐页界面全拆解', targetId: 'st-guide-sec-anatomy' },
+  { id: 'guide_diagrams', label: '流转图与防呆速查', targetId: 'st-guide-sec-diagrams' },
+  { id: 'guide_faq', label: '高频疑问解答', targetId: 'st-guide-sec-faq' },
 ]);
 
 function ensureGuideRailState() {
@@ -710,6 +925,7 @@ function buildFallbackSubpathTrees() {
     ? Boolean(envPre.hasAvailableCli)
     : Boolean(Array.isArray(envData?.availableHosts) && envData.availableHosts.some(h => h && h.available));
   const envStatus = hasAvailHost ? 'completed' : 'pending';
+  const envReadinessLabel = hasAvailHost ? '执行引擎与凭据连通' : '执行引擎待安装连通';
   const dimNodes = CLARIFY_DIM_FALLBACK.map(meta => {
     const raw = draft?.dimensions?.[meta.id] || null;
     const status = raw?.status || 'pending';
@@ -804,12 +1020,12 @@ function buildFallbackSubpathTrees() {
     ? '代码变更后待重跑实测'
     : (hasLocalPass
       ? '冒烟与全套测试通过'
-      : (sftHasPassingReceipt ? '本机复验解锁发布（历史收据已过）' : '冒烟与全套测试通过'));
+      : (sftHasPassingReceipt ? '本机复验解锁（旧收据通过）' : '冒烟与全套测试通过'));
   const testsDirtyZeroLabel = dirty
     ? '改动后重跑验证待清零'
     : (hasLocalPass
       ? '改动后重跑验证清零'
-      : (needsLocalReverify || sftHasPassingReceipt ? '待完成首次本机实测核验' : '改动后重跑验证清零'));
+      : (needsLocalReverify || sftHasPassingReceipt ? '待首次本机实测核验' : '改动后重跑验证清零'));
   const blindCalStatus = blindAllCalibrated ? 'completed' : 'pending';
   const blindSandboxStatus = blindRunPassed ? 'completed' : 'pending';
   return {
@@ -818,7 +1034,7 @@ function buildFallbackSubpathTrees() {
       title: '本页核对：构想与边界',
       remainingQuestionsCount: draft?.remainingQuestionsCount ?? (unconfirmedDims + openSubs),
       nodes: [
-        { id: 'env_readiness', label: '执行引擎与凭据连通', status: envStatus, symbol: railStatusSymbol(envStatus) },
+        { id: 'env_readiness', label: envReadinessLabel, status: envStatus, symbol: railStatusSymbol(envStatus) },
         ...dimNodes,
       ],
     },
@@ -844,7 +1060,7 @@ function buildFallbackSubpathTrees() {
       nodes: [
         { id: 'graph_topology', label: `依赖拓扑连通 (${snapNodes.length} 项)`, status: hasGraph ? 'completed' : 'pending', symbol: railStatusSymbol(hasGraph ? 'completed' : 'pending') },
         { id: 'graph_archify', label: '业务架构视图已核对', status: hasGraph ? 'completed' : 'pending', symbol: railStatusSymbol(hasGraph ? 'completed' : 'pending') },
-        { id: 'graph_version_lock', label: lockDrifted ? `版本锁待刷新 (${Number(vLock?.issueCount || 1)})` : '跨仓版本锁已对齐', status: graphLockStatus, symbol: railStatusSymbol(graphLockStatus), reason: lockDrifted ? '存在版本锁漂移，需刷新核对' : null },
+        { id: 'graph_version_lock', label: lockDrifted ? `版本锁待刷新 (${Number(vLock?.issueCount || 1)})` : '跨仓版本锁已对齐', status: graphLockStatus, symbol: railStatusSymbol(graphLockStatus), reason: lockDrifted ? '版本锁漂移，待刷新' : null },
       ],
     },
     tests: {
@@ -929,6 +1145,17 @@ function getEffectiveLifecycleProgress() {
       ...(backendLp.subpathTreesByModule || {}),
       guide: fallbackTrees.guide,
     };
+    const fbEnvNode = fallbackTrees.dialogue?.nodes?.find(n => n.id === 'env_readiness');
+    if (fbEnvNode && mergedTrees.dialogue?.nodes) {
+      mergedTrees.dialogue = {
+        ...mergedTrees.dialogue,
+        nodes: mergedTrees.dialogue.nodes.map(n => (
+          n?.id === 'env_readiness'
+            ? { ...n, label: fbEnvNode.label, status: fbEnvNode.status, symbol: fbEnvNode.symbol }
+            : n
+        )),
+      };
+    }
     const slicesListLive = Array.isArray(state.wbSlicesBoard?.slices) ? state.wbSlicesBoard.slices : null;
     if (slicesListLive && slicesListLive.length > 0 && mergedTrees.requirements?.nodes) {
       const fbSliceNode = fallbackTrees.requirements.nodes.find(n => n.id === 'req_slice_split');
@@ -1018,8 +1245,8 @@ function getEffectiveLifecycleProgress() {
     activeTrack: 'release',
     macroStages: [
       { id: 'clarify', label: '① 构想与对话', status: clarifySt, symbol: railStatusSymbol(clarifySt) },
-      { id: 'design', label: '② 方案设计', status: designSt, symbol: railStatusSymbol(designSt), reason: lockDrifted ? '存在版本锁漂移，需刷新核对' : null },
-      { id: 'build', label: '③ 开发与任务', status: buildSt, symbol: railStatusSymbol(buildSt), reason: lockDrifted ? '存在版本锁漂移，需刷新核对' : null },
+      { id: 'design', label: '② 方案设计', status: designSt, symbol: railStatusSymbol(designSt), reason: lockDrifted ? '版本锁漂移，待刷新' : null },
+      { id: 'build', label: '③ 开发与任务', status: buildSt, symbol: railStatusSymbol(buildSt), reason: lockDrifted ? '版本锁漂移，待刷新' : null },
       { id: 'verify', label: '④ 测试与盲测', status: 'pending', symbol: '○' },
       { id: 'release', label: '⑤ 试用与发布', status: releaseSt, symbol: railStatusSymbol(releaseSt) },
     ],
@@ -1398,7 +1625,8 @@ function renderCleanRightProgressRail() {
   const activeClean = state.cleanTab || 'dialogue';
   const roConsumer = isCleanReadOnlyConsumer();
   document.documentElement.dataset.consumerView = roConsumer ? '1' : '0';
-  rail.hidden = false;
+  rail.hidden = Boolean(roConsumer && activeClean === 'guide');
+  if (rail.hidden) return;
   const lp = getEffectiveLifecycleProgress();
   if (roConsumer) {
     preserveScrollAndFocus(rail, () => {
@@ -1429,19 +1657,20 @@ function renderCleanRightProgressRail() {
       const microWrap = el('div', null, 'st-clean-rail-tree');
       microWrap.setAttribute('data-testid', 'clean-micro-subpath-tree');
       const roItems = [
-        { id: 'colleague_view_locked', label: '同事只读运行视角', state: 'completed', active: true, note: '作者研发页签与配置修改已自动锁定隔离' },
-        { id: 'colleague_daily_ready', label: lp.liveReleaseBadge?.hasLiveRelease ? '正式工具已就绪，可直接核验签字' : '待作者启用正式版本后开放运行', state: lp.liveReleaseBadge?.hasLiveRelease ? 'completed' : 'pending', active: false, note: '' },
+        { id: 'colleague_view_locked', label: '只读使用保护已开启', state: 'completed', note: '仅展示可运行的正式工具，作者配置与发布页面已自动隔离' },
+        { id: 'colleague_daily_ready', label: lp.liveReleaseBadge?.hasLiveRelease ? '正式工具已就绪，可直接运行与签字' : '等待作者发布正式版后开放运行', state: lp.liveReleaseBadge?.hasLiveRelease ? 'completed' : 'pending', note: '' },
       ];
       for (const item of roItems) {
-        const nodeEl = el('div', null, `st-clean-rail-node is-${item.state}${item.active ? ' is-active' : ''}`);
+        const nodeEl = el('div', null, `st-clean-rail-node st-colleague-status-row is-${item.state}`);
         nodeEl.setAttribute('data-testid', `micro-subpath-node-${item.id}`);
         nodeEl.setAttribute('data-node-state', item.state);
-        const rowHead = el('div', null, 'st-clean-rail-node-head');
-        const rowTitle = el('span', null, 'st-clean-rail-node-title');
-        rowTitle.append(el('span', railStatusSymbol(item.state), 'st-clean-rail-symbol'), el('span', item.label));
-        rowHead.append(rowTitle);
+        const rowHead = el('div', null, 'st-colleague-status-head');
+        rowHead.append(
+          createStatusDotNode(document, item.state === 'completed' ? 'emerald' : 'zinc'),
+          el('span', item.label),
+        );
         nodeEl.append(rowHead);
-        if (item.note) nodeEl.append(el('div', item.note, 'st-clean-rail-conclusion'));
+        if (item.note) nodeEl.append(el('div', item.note, 'st-muted-xs'));
         microWrap.append(nodeEl);
       }
       microSec.append(microWrap);
@@ -1624,7 +1853,7 @@ function renderCleanRightProgressRail() {
       initBtn.setAttribute('data-node-state', 'pending');
       const rowHead = el('div', null, 'st-clean-rail-node-head');
       const rowTitle = el('span', null, 'st-clean-rail-node-title');
-      rowTitle.append(el('span', '○', 'st-clean-rail-symbol'), el('span', '初始化项目配置（推荐）'));
+      rowTitle.append(el('span', '○', 'st-clean-rail-symbol'), el('span', '初始化项目配置'));
       rowHead.append(rowTitle);
       initBtn.append(rowHead);
       initBtn.addEventListener('click', () => {
@@ -1655,7 +1884,7 @@ function renderCleanRightProgressRail() {
       const formatClarifyHdr = dimIdx => (
         remainingCount === 0
           ? '四维目标与验收边界已全部确认'
-          : `当前第 ${dimIdx}/4 维 | 已确认 ${confirmedDims} 项 | 预计还剩约 ${remainingCount} 个问题待澄清`
+          : `当前第 ${dimIdx}/4 维 | 已确认 ${confirmedDims}/4 个维度 | 预计还剩约 ${remainingCount} 题待澄清`
       );
       const clarifyHdr = el(
         'div',
@@ -1852,7 +2081,7 @@ function renderCleanShell() {
   const isReadOnlyConsumer = Boolean(isLockedConsumer || isColleagueView);
   const tabBarEl = document.getElementById('studioModuleTabBar');
   if (tabBarEl) tabBarEl.hidden = isReadOnlyConsumer;
-  if (isReadOnlyConsumer && state.cleanTab !== 'release') {
+  if (isReadOnlyConsumer && state.cleanTab !== 'release' && state.cleanTab !== 'guide') {
     state.cleanTab = 'release';
     syncCleanModuleTabs();
   }
@@ -1872,6 +2101,11 @@ function renderCleanShell() {
     lifecycleProgress: getEffectiveLifecycleProgress(),
     envState: state.env || state.envState || null,
     onRefreshEnvAndRail,
+    onAfterModuleRender: () => {
+      if (shouldShowFirstRunOnboarding()) {
+        syncFirstRunOnboardingBar();
+      }
+    },
     onOpenAnchorSession: openAnchorCollaborationSession,
     onSessionsChanged: () => {
       if (state.repoId) void loadStudioSessionsForRepo(state.repoId, { force: true });
@@ -1880,7 +2114,8 @@ function renderCleanShell() {
 
   renderCleanRightProgressRail();
 
-  if (activeClean === 'dialogue') {
+  try {
+    if (activeClean === 'dialogue') {
     mountCleanDialogueModule(cleanHost, {
       doc: document,
       state,
@@ -2084,6 +2319,9 @@ function renderCleanShell() {
       adoptManagedPanel('st-panel-guide', cleanHost);
       renderGuidePanel();
     }, { doc: document });
+  }
+  } finally {
+    syncFirstRunOnboardingBar();
   }
 }
 
@@ -2561,10 +2799,13 @@ function mapExplicitEngineCliName(rawHostId) {
 function resolveEnvPillEngineText(envData) {
   if (!envData) return '检测中…';
   const pre = envData.preEntryReadiness || null;
-  const hosts = Array.isArray(envData.availableHosts)
-    ? envData.availableHosts
-    : (Array.isArray(pre?.cliHosts) ? pre.cliHosts : []);
-  const readyCliHosts = hosts.filter(h => h && (h.available || h.ready));
+  const preReady = Array.isArray(pre?.availableCliHosts) ? pre.availableCliHosts.filter(h => h && (h.hostId || h.id)) : [];
+  const hosts = Array.isArray(pre?.cliHosts) && pre.cliHosts.length > 0
+    ? pre.cliHosts
+    : (Array.isArray(envData.availableHosts) ? envData.availableHosts : []);
+  const readyCliHosts = preReady.length > 0
+    ? preReady
+    : hosts.filter(h => h && (h.available || h.ready));
   const preferred = envData.preferredHostId || 'auto';
   const effective = envData.effectiveHostId || null;
   const firstReadyCli = readyCliHosts[0] || null;
@@ -2675,12 +2916,13 @@ function renderEnvPill() {
 
 function renderTopContextBars() {
   renderEnvPill();
-  syncCleanStageGuideBar();
+  syncFirstRunOnboardingBar();
   syncDevModeReturnBar();
   const copyBanner = document.getElementById('workspaceCopyBanner');
   if (copyBanner) {
     const showIsolation = Boolean(
       state.bootLoaded
+      && state.cleanTab !== 'guide'
       && (isDemoMode || state.snap?.configStatus === 'unconfigured'),
     );
     copyBanner.hidden = !showIsolation;
@@ -2698,14 +2940,17 @@ function renderTopContextBars() {
     && !isLocked,
   );
   if (!state.writable) {
+    roBar.classList.remove('is-colleague-info');
     roBar.replaceChildren(el('span', '当前工作台处于只读浏览模式（--readonly）：审批签收、批注写入与添加日志来源操作已禁用，可正常浏览图谱、检索与查看汇总。'));
     roBar.hidden = false;
   } else if (isLocked) {
-    roBar.replaceChildren(el('span', '当前工作区已加载部门只读锁定规则包：规则编撰与发布改动已锁定，请使用「日常运行」批量处理或导出错题脱敏反馈。'));
+    roBar.classList.add('is-colleague-info');
+    roBar.replaceChildren(el('span', '当前处于同事使用模式（只读锁定）：仅可运行已发布正式工具或导出脱敏反馈，不会修改任何规则与配置。'));
     roBar.hidden = false;
   } else if (isColleague) {
+    roBar.classList.add('is-colleague-info');
     const nodes = [
-      el('span', '当前处于同事纯消费使用视图：作者编辑、需求与发布改动模块已屏蔽。'),
+      el('span', '当前处于同事使用模式（只读保护）：仅可运行已发布工具，不会修改任何规则或配置。'),
     ];
     if (canExitColleaguePreview) {
       const exitBtn = el('button', '退出同事预览', 'st-btn st-btn-xs');
@@ -2725,6 +2970,7 @@ function renderTopContextBars() {
     roBar.replaceChildren(...nodes);
     roBar.hidden = false;
   } else {
+    roBar.classList.remove('is-colleague-info');
     roBar.hidden = true;
   }
 }
@@ -3698,31 +3944,50 @@ async function mountDocumentReader(container, item, options = {}) {
       listToShow.push(b);
       if (directMatches.length === 0 && listToShow.length >= 3) break;
     }
-    const upBar = el('div', null, 'st-upstream-capsule-bar');
-    const upLeft = el('div', null, 'st-graph-controls');
-    upLeft.append(el('span', directMatches.length > 0 ? '上游高阶来源：' : '所属高阶规划：', 'st-muted-xs'));
-    for (const b of listToShow) {
-      const cleanUpTitle = humanizeDocumentBaseTitle(b.upstreamPath || '', b.upstreamTitle || '')
-        || b.upstreamTitle
-        || '上游规划条目';
-      const itemPair = el('span', null, 'st-upstream-binding-pair');
-      const pill = el('button', cleanUpTitle, 'st-jump-pill');
-      pill.type = 'button';
-      pill.dataset.upstreamRepo = String(b.upstreamRepoId || upInfo.upstreamRepoId || '');
-      pill.dataset.upstreamCode = String(b.upstreamCode || b.upstreamUid || '');
-      pill.title = formatEntityHoverTooltip({
-        title: cleanUpTitle,
-        id: String(b.upstreamCode || b.upstreamUid || ''),
-        path: b.upstreamPath || '',
-        extra: b.upstreamSummary || '',
-      });
-      pill.addEventListener('click', () => jumpToRepoAndItem(b.upstreamRepoId || upInfo.upstreamRepoId, b.upstreamUid, 'review', 'reader'));
-      const tone = b.health?.tone || 'zinc';
-      itemPair.append(pill, createStatusBadgeNode(document, b.health?.label || '已绑定', tone));
-      upLeft.append(itemPair);
+    const upTitlePrefix = directMatches.length > 0 ? '上游高阶来源' : '所属高阶规划';
+    const buildUpItemsList = () => {
+      const upLeft = el('div', null, 'st-graph-controls');
+      if (!(options.inGraphInspector && listToShow.length >= 2)) {
+        upLeft.append(el('span', `${upTitlePrefix}：`, 'st-muted-xs'));
+      }
+      for (const b of listToShow) {
+        const cleanUpTitle = humanizeDocumentBaseTitle(b.upstreamPath || '', b.upstreamTitle || '')
+          || b.upstreamTitle
+          || '上游规划条目';
+        const itemPair = el('span', null, 'st-upstream-binding-pair');
+        const pill = el('button', cleanUpTitle, 'st-jump-pill');
+        pill.type = 'button';
+        pill.dataset.upstreamRepo = String(b.upstreamRepoId || upInfo.upstreamRepoId || '');
+        pill.dataset.upstreamCode = String(b.upstreamCode || b.upstreamUid || '');
+        pill.title = formatEntityHoverTooltip({
+          title: cleanUpTitle,
+          id: String(b.upstreamCode || b.upstreamUid || ''),
+          path: b.upstreamPath || '',
+          extra: b.upstreamSummary || '',
+        });
+        pill.addEventListener('click', () => jumpToRepoAndItem(b.upstreamRepoId || upInfo.upstreamRepoId, b.upstreamUid, 'review', 'reader'));
+        const tone = b.health?.tone || 'zinc';
+        itemPair.append(pill, createStatusBadgeNode(document, b.health?.label || '已绑定', tone));
+        upLeft.append(itemPair);
+      }
+      return upLeft;
+    };
+
+    if (options.inGraphInspector && listToShow.length >= 2) {
+      const allAligned = listToShow.every(b => b.health?.tone === 'emerald');
+      const fold = el('details', null, 'st-upstream-capsule-bar st-upstream-capsule-fold');
+      const sum = el('summary', null, 'st-upstream-capsule-summary');
+      sum.append(
+        el('span', `${upTitlePrefix}（${listToShow.length} 项）`, 'st-muted-xs'),
+        createStatusBadgeNode(document, allAligned ? '均与高阶双向一致' : '点击展开查看', allAligned ? 'emerald' : 'zinc'),
+      );
+      fold.append(sum, buildUpItemsList());
+      container.append(fold);
+    } else {
+      const upBar = el('div', null, 'st-upstream-capsule-bar');
+      upBar.append(buildUpItemsList());
+      container.append(upBar);
     }
-    upBar.append(upLeft);
-    container.append(upBar);
   }
 
   if (archifyContext && Array.isArray(archifyContext.bindings) && archifyContext.bindings.length > 0) {
@@ -4045,7 +4310,10 @@ async function mountDocumentReader(container, item, options = {}) {
   const activeRepoId = state.snap?.repoId || state.repoId;
   const cacheKey = `${activeRepoId}::${item.uid}::${item.path}`;
   let doc = state.docCache.get(cacheKey);
+  const statusSignoffBtns = [...statusGroup.querySelectorAll('button')];
   if (!doc) {
+    approveNextBtn.disabled = true;
+    for (const sb of statusSignoffBtns) sb.disabled = true;
     try {
       const q = new URLSearchParams({ repo: activeRepoId || '', path: item.path || '', uid: item.uid || '' });
       doc = await apiJson(`/api/studio/doc?${q}`);
@@ -4055,6 +4323,8 @@ async function mountDocumentReader(container, item, options = {}) {
       return;
     }
   }
+  approveNextBtn.disabled = !state.writable;
+  for (const sb of statusSignoffBtns) sb.disabled = !state.writable;
   proseWrap.replaceChildren();
   const hasHero = String(doc.html || '').includes('st-doc-hero');
   const bodyDiv = el('div');
@@ -4144,16 +4414,16 @@ function renderGuideFallbackCard(visualSec) {
   const card = el('div', null, 'st-reading-step');
   card.setAttribute('data-testid', 'guide-text-fallback-card');
   card.append(
-    el('strong', '图文操作指引（当前尚未生成离线标注大图）'),
-    el('p', '离线配图生成并保存到本机目录后，这里会自动显示每一步的高清标注截图（点击可放大）；即使暂无配图，下方文字指引和各章节说明依然可以顺畅使用。', 'st-muted-xs'),
+    el('strong', '图文操作指引（五步主线速览）'),
+    el('p', '按照顶部五个阶段从左到右推进即可完成从构想到正式交付的闭环；每一步都有右侧体检清单提示下一步该点哪里。', 'st-muted-xs'),
   );
   const grid = el('div', null, 'st-guide-visual-grid');
   for (const step of [
-    { idx: '①', title: '1. 连好本机智能体并理清四项边界', desc: '在「① 构想与对话」确认左下角已连上受支持本机 CLI（无需托管 API Key），再把要做什么、边界、目标和校验例子聊清楚。' },
+    { idx: '①', title: '1. 连好本机智能体并理清四项边界', desc: '在「① 构想与对话」确认已连上本机 CLI 与工作流组件，再把要做什么、边界、目标和校验例子聊清楚。' },
     { idx: '②', title: '2. 定好需求清单并核对制品图谱', desc: '在「② 方案设计」下的「需求清单」跟踪拆解去向与逐篇审阅签收，并在「制品图谱」理清上下游依赖。' },
-    { idx: '③', title: '3. 跟进开发任务与会话编排', desc: '在「③ 开发与任务」查看当前任务拆分与绑定会话，在隔离草稿里调试不干扰线上版本。' },
-    { idx: '④', title: '4. 跑通脚本测试与盲测沙箱', desc: '在「④ 测试与盲测」执行冒烟或全套验证并用真实业务样例把关，确保改后清脏归零。' },
-    { idx: '⑤', title: '5. 核验通过后上线并分享给同事', desc: '审阅、测试与盲测全部通过后切为正式版，在「⑤ 试用与发布」安全使用或导出分享包。' },
+    { idx: '③', title: '3. 跟进开发任务与会话编排', desc: '在「③ 开发与任务」查看左侧规格任务与右侧多宿主会话绑定，在隔离草稿里调试不干扰线上版本。' },
+    { idx: '④', title: '4. 跑通脚本测试与盲测沙箱', desc: '在「④ 测试与盲测」通过右上方工具栏运行冒烟或全量验证，并用真实业务样例把关清零脏改。' },
+    { idx: '⑤', title: '5. 核验通过后上线并分享给同事', desc: '审阅、测试与盲测全部通过后，在「⑤ 试用与发布」底部发布门禁启用正式版或导出离线分享包。' },
   ]) {
     const c = el('div', null, 'st-guide-visual-card');
     c.append(el('span', step.idx, 'st-badge st-badge-indigo'), el('strong', step.title), el('div', step.desc, 'st-muted-xs'));
@@ -4161,7 +4431,7 @@ function renderGuideFallbackCard(visualSec) {
   }
   card.append(grid);
   visualSec.replaceChildren(
-    el('h2', '图解快速上手与操作手册预览', ''),
+    el('h2', '图解快速上手与五步工作流速览', ''),
     card,
   );
 }
@@ -4228,7 +4498,7 @@ function mountGuideManualVisualSection(visualSec) {
       const hdr = el('h2', '图解快速上手与带标注操作大图', '');
       const intro = el(
         'p',
-        '顺着下方分步实拍图从上往下操作即可；每张图已标出重点操作顺序。注：截图中深色色块为自动隐私打码示意，用于保护本机密钥与敏感样本不外泄；点击任意配图可放大查看原图。',
+        '顺着下方分步实拍图从上往下操作即可；每张图已标出重点操作顺序。注：截图中深色色块为自动隐私打码示意，用于保护本机访问口令与敏感样本不外泄；点击任意配图可放大查看原图。',
         'st-muted-xs',
       );
       const grid = el('div', null, 'st-guide-visual-grid');
@@ -4319,24 +4589,58 @@ function renderGuidePanel() {
     else switchTab(prevTab);
   };
 
+  const roConsumerGuide = isCleanReadOnlyConsumer();
   const escBar = el('div', null, 'st-guide-escape-bar');
   escBar.id = 'guideEscapeBar';
   escBar.setAttribute('data-testid', 'guide-escape-bar');
-  const backBtn = el('button', `← 返回工作台（回到「${prevTabTitle}」）`, 'st-btn st-btn-primary');
+  const backBtn = el(
+    'button',
+    roConsumerGuide ? '← 返回使用工作台' : `← 返回工作台（回到「${prevTabTitle}」）`,
+    'st-btn st-btn-primary',
+  );
   backBtn.type = 'button';
   backBtn.setAttribute('data-testid', 'guide-back-to-workbench-btn');
   backBtn.addEventListener('click', onExitGuide);
   const rightWrap = el('div', null, 'st-guide-escape-bar-right');
-  const hint = el('span', '按 Esc 随时退出', 'st-muted-xs');
-  const closeBtn = el('button', '✕', 'st-guide-close-icon-btn');
-  closeBtn.type = 'button';
-  closeBtn.setAttribute('data-testid', 'guide-close-btn');
-  closeBtn.setAttribute('aria-label', '退出手册');
-  closeBtn.title = '退出手册 (Esc)';
-  closeBtn.addEventListener('click', onExitGuide);
-  rightWrap.append(hint, closeBtn);
+  const hint = el('span', '按 Esc 随时返回', 'st-muted-xs');
+  rightWrap.append(hint);
   escBar.append(backBtn, rightWrap);
   host.append(escBar);
+
+  if (roConsumerGuide) {
+    const cBanner = el('div', null, 'st-guided-banner');
+    const cbLeft = el('div');
+    const cH1 = el('h1', '同事日常使用说明', '');
+    cH1.style.margin = '0 0 4px 0';
+    const cSub = el('p', '当前处于同事只读使用模式：只需安心运行作者已发布的正式工具，任何点击都不会误改底层规则或配置。', 'st-muted-xs');
+    cSub.style.margin = '0';
+    cbLeft.append(cH1, cSub);
+    cBanner.append(cbLeft);
+    host.append(cBanner);
+
+    const howCard = el('section', null, 'st-card st-guide-section');
+    howCard.setAttribute('data-testid', 'colleague-guide-overview-card');
+    const howList = el('ol', null, 'st-guide-onboarding-list');
+    for (const [lead, body] of [
+      ['如何开始使用：', '作者发布正式版本后，主页面会自动显示可运行的日常工具；按页面提示放入待检查的文件或录入内容，点击运行即可查看结果。'],
+      ['发现结果不准确怎么办：', '在结果列表里可直接标记不符项并填写原因，一键导出脱敏反馈交回作者修正；你的原始敏感数据不会外泄。'],
+      ['提示「等待作者发布正式版」怎么办：', '说明制作人还在完成测试与盲测把关；你可以通知制作人完成后点击页面上的「刷新检查发布状态」按钮，无需自己配置任何环境。'],
+    ]) {
+      const li = el('li');
+      li.append(el('strong', lead), document.createTextNode(body));
+      howList.append(li);
+    }
+    howCard.append(el('h2', '三步上手日常使用', ''), howList);
+    host.append(howCard);
+
+    const safeCard = el('section', null, 'st-card st-guide-section');
+    safeCard.append(
+      el('h2', '只读安全保护说明', ''),
+      el('p', '工作台已自动隐藏所有研发、需求修改和发布配置入口，左侧仅保留侧栏展开按钮与浅色 / 深色外观切换。你无需安装任何插件或工具，随时点击顶部「返回使用工作台」或按 Esc 即可回到日常运行界面。', 'st-muted-xs'),
+    );
+    host.append(safeCard);
+    return;
+  }
 
   const noRepos = state.repos.length === 0;
   const repoActionIds = new Set(['open-repo-switcher', 'go-tab-graph', 'go-tab-alignment', 'start-guided-review', 'go-tab-cross-doc', 'go-tab-review', 'open-export-drawer']);
@@ -4349,35 +4653,60 @@ function renderGuidePanel() {
   if (noRepos) {
     bLeft.append(el('p', '提示：当前工作区尚未发现受管仓库，涉及具体仓库审阅与图谱的直达按钮已置灰；你仍可前往「运行监控」查看本机智能体会话或运行沙箱演练。', 'st-guard-error'));
   }
+  const hasReviewableItems = Array.isArray(state.snap?.reviewItems) && state.snap.reviewItems.length > 0;
   const bRight = el('div', null, 'st-graph-controls');
-  const alignQuickBtn = el('button', '查看需求进展与双向对齐总览', 'st-btn');
-  alignQuickBtn.type = 'button';
-  alignQuickBtn.disabled = noRepos;
-  if (noRepos) alignQuickBtn.title = '当前工作区未发现受管仓库';
-  alignQuickBtn.addEventListener('click', () => triggerGuideAction('go-tab-alignment'));
-  const startBtn = el('button', '开始按推荐顺序审阅（故事 → 需求 → 场景）', 'st-btn st-btn-primary');
-  startBtn.type = 'button';
-  startBtn.disabled = noRepos;
-  if (noRepos) startBtn.title = '当前工作区未发现受管仓库';
-  startBtn.addEventListener('click', startGuidedReview);
-  bRight.append(alignQuickBtn, startBtn);
+  if (!noRepos && hasReviewableItems) {
+    const alignQuickBtn = el('button', '查看需求进展与双向对齐总览', 'st-btn');
+    alignQuickBtn.type = 'button';
+    alignQuickBtn.addEventListener('click', () => triggerGuideAction('go-tab-alignment'));
+    const startBtn = el('button', '开始按推荐顺序审阅（故事 → 需求 → 场景）', 'st-btn st-btn-primary');
+    startBtn.type = 'button';
+    startBtn.addEventListener('click', startGuidedReview);
+    bRight.append(alignQuickBtn, startBtn);
+  } else if (!noRepos) {
+    const goDlgBtn = el('button', '前往「① 构想与对话」开始梳理', 'st-btn');
+    goDlgBtn.type = 'button';
+    goDlgBtn.addEventListener('click', () => triggerGuideAction('go-tab-dialogue'));
+    bRight.append(goDlgBtn);
+  }
   banner.append(bLeft, bRight);
   host.append(banner);
 
-  // 零、三句快速上手导读（先明白工具定位与三栏分工，再看图解步骤）
+  // 零、新手快速重温与一分钟工作台分区速查（同事只读视角已在上方提前返回纯净手册）
+  const replayCard = el('section', null, 'st-card st-guide-section');
+  replayCard.setAttribute('data-testid', 'guide-onboarding-replay-card');
+  const replayHead = el('div', null, 'st-focus-card-head');
+  replayHead.append(
+    el('strong', '新手快速重温：六站互动导览（环境认识 + 五阶段主线）'),
+    (() => {
+      const rb = el('button', '重新看新手引导', 'st-btn st-btn-xs');
+      rb.type = 'button';
+      rb.setAttribute('data-testid', 'onboarding-replay-btn');
+      rb.addEventListener('click', () => { void startReplayOnboarding(); });
+      return rb;
+    })(),
+  );
+  replayCard.append(
+    replayHead,
+    el('p', '想再走一遍工作台四区布局，以及从「环境准备」到「第 1 步构想 → 第 5 步发布」的全部关键操作？随时点击右侧按钮即可重新开始，不影响现有项目数据。', 'st-muted-xs'),
+  );
+  host.append(replayCard);
+
+  // 一分钟看懂工作台分区速查表
   const onboardCard = el('section', null, 'st-card st-guide-section st-guide-onboarding-card');
   onboardCard.setAttribute('data-testid', 'guide-quick-onboarding-card');
   const obList = el('ol', null, 'st-guide-onboarding-list');
   for (const [lead, body] of [
-    ['先选项目与本机智能体：', '在左侧栏选中要查看或试跑的本地项目，确认左下角已连上受支持的本机命令行智能体（Claude Code / Codex / Kimi Code / DSH，无需托管 API Key）。'],
-    ['再按 ①→⑤ 五阶段顺序推进：', '从「① 构想与对话」聊清业务目标与边界，经过「② 方案设计（需求清单 / 制品图谱）」「③ 开发与任务」「④ 测试与盲测」逐项核验，达标后再切到「⑤ 试用与发布」。'],
-    ['随时对照右侧进度：', '右栏会同步标出每阶段是已完成、待返工还是待推进；所有批注和试跑记录都留在工作台本地，不改动你的项目源码。'],
+    ['左栏（项目与引擎区）：', '选定已有项目、新建或导入目录（窄屏可收起为窄轨），在左下角「执行引擎」查看连通状态并切换智能体与数据脱敏级别。'],
+    ['顶栏（五阶段推进顺序）：', '从左到右按 ① 构想与对话 → ② 方案设计（需求清单 + 制品图谱） → ③ 开发与任务 → ④ 测试与盲测 → ⑤ 试用与发布 依次推进。'],
+    ['中区（当前阶段主画布）：', '① 实时对话与按需展开的项目文档；② 需求清单与左图右文对照审阅；③ 左侧任务清单与右侧会话进度；④ 右上执行测试、中看用例、下查记录；⑤ 上看发布状态、中打包分享、下控正式发布。'],
+    ['右栏（常驻准出体检清单）：', '实时标出当前阶段已完成、待返工和待推进项；忘了下一步点哪里，直接点最右栏未打勾条目即可直达操作按钮。'],
   ]) {
     const li = el('li');
     li.append(el('strong', lead), document.createTextNode(body));
     obList.append(li);
   }
-  onboardCard.append(el('h2', '三句话快速上手', ''), obList);
+  onboardCard.append(el('h2', '一分钟看懂工作台分区', ''), obList);
   host.append(onboardCard);
 
   // 零之二、离线视觉标注图谱与操作指引（自动探测本地交付目录，无图时零报错平滑降级）
@@ -4456,14 +4785,18 @@ function renderGuidePanel() {
           elRich('p', s.detail, 'st-muted-xs'),
         );
         top.querySelector('h4').style.margin = '6px 0 4px 0';
-        const act = el('button', s.actionLabel, 'st-btn st-btn-primary');
-        act.type = 'button';
-        if (noRepos && repoActionIds.has(s.actionId)) {
-          act.disabled = true;
-          act.title = '当前工作区未发现受管仓库';
+        if (!roConsumerGuide) {
+          const act = el('button', s.actionLabel, 'st-btn st-btn-primary');
+          act.type = 'button';
+          if (noRepos && repoActionIds.has(s.actionId)) {
+            act.disabled = true;
+            act.title = '当前工作区未发现受管仓库';
+          }
+          act.addEventListener('click', () => triggerGuideAction(s.actionId));
+          card.append(top, act);
+        } else {
+          card.append(top);
         }
-        act.addEventListener('click', () => triggerGuideAction(s.actionId));
-        card.append(top, act);
         stepGrid.append(card);
       }
       rBox.append(stepGrid);
@@ -4490,7 +4823,7 @@ function renderGuidePanel() {
       for (const a of page.areas || []) ul.append(elRich('li', a));
       inner.append(ul);
       box.append(inner);
-      if (page.actionId && page.actionLabel) {
+      if (!roConsumerGuide && page.actionId && page.actionLabel) {
         const goBtn = el('button', page.actionLabel, 'st-btn st-btn-primary');
         goBtn.type = 'button';
         goBtn.style.alignSelf = 'flex-start';
@@ -7943,6 +8276,19 @@ function renderEnvPopover() {
       onSwitchEnv: handleEnvPatch,
       onCreateBlankSkill: handleCreateBlankSkill,
       onCopyText: copyTextToClipboard,
+      isReadOnlyConsumer: isCleanReadOnlyConsumer(),
+      onReplayOnboarding: () => { void startReplayOnboarding(); },
+      onOpenSetupInstaller: () => {
+        closeEnvPopover();
+        const dlg = ensureCleanShellState(state).dialogue;
+        dlg.readinessUserCollapsed = false;
+        dlg.readinessExpanded = true;
+        if (state.cleanTab === 'dialogue') {
+          renderCleanShell();
+        } else {
+          switchCleanTab('dialogue');
+        }
+      },
     });
 }
 
@@ -8030,7 +8376,7 @@ function applyTheaterMilestoneEvent(d) {
 function ensureUiStateSaver() {
   if (!state._uiStateSaver) {
     state._uiStateSaver = createDebouncedUiStateSaver(payload => {
-      if (!state.writable) return null;
+      if (!state.writable || isCleanReadOnlyConsumer()) return null;
       return callV1ApiWithFallback(
         fetchV1WithCsrf,
         '/api/studio/ui-state',
@@ -8047,7 +8393,7 @@ function ensureUiStateSaver() {
 }
 
 function scheduleUiStateSave() {
-  if (!state.navState) return;
+  if (!state.navState || isCleanReadOnlyConsumer()) return;
   ensureUiStateSaver().scheduleSave(state.navState);
 }
 
@@ -8092,7 +8438,7 @@ async function selectModuleFromTopbar(sliceId) {
 }
 
 async function setSecurityTier(tier) {
-  if (!state.navState) return;
+  if (!state.navState || !state.writable || isCleanReadOnlyConsumer()) return;
   state.navState.securityTier = tier;
   closeSecurityPopover();
   renderTriShellTopbar();
@@ -11675,7 +12021,7 @@ function renderSidebarRemoteStack(host) {
     const firstRework = (lp.macroStages || []).find(s => s.status === 'rework');
     const firstPending = (lp.macroStages || []).find(s => s.status !== 'completed');
     if (envWarn) {
-      nextAdviceTitle = '先完成执行引擎与密钥配置';
+      nextAdviceTitle = '先完成执行引擎与环境配置';
       nextAdviceDesc = envWarn;
       nextAdviceTab = 'dialogue';
       nextAdviceBtnLabel = '前往配置引擎';
@@ -11762,7 +12108,7 @@ function renderSidebarRemoteStack(host) {
 
     // 4. 待处理事项（仅真实告警/锁漂移/审阅驳回/未归属会话）
     const realBlockers = [];
-    if (envWarn) realBlockers.push({ label: '执行引擎或密钥待配置', tone: 'amber' });
+    if (envWarn) realBlockers.push({ label: '执行引擎或核心扩展待配置', tone: 'amber' });
     const vlIssues = Number(state.snap?.versionLock?.issueCount || 0);
     if (state.snap?.versionLock?.status === 'stale' || vlIssues > 0) {
       realBlockers.push({ label: `版本锁存在 ${vlIssues || 1} 处漂移待同步`, tone: 'amber' });
@@ -12518,7 +12864,10 @@ async function boot() {
     closeModuleDropdown();
     if (isCleanShellActive()) {
       if (state.cleanTab === 'guide') {
-        switchCleanTab(state.lastNonGuideCleanTab && state.lastNonGuideCleanTab !== 'guide' ? state.lastNonGuideCleanTab : 'dialogue');
+        const backTab = isCleanReadOnlyConsumer()
+          ? 'release'
+          : (state.lastNonGuideCleanTab && state.lastNonGuideCleanTab !== 'guide' ? state.lastNonGuideCleanTab : 'dialogue');
+        switchCleanTab(backTab);
       } else {
         switchCleanTab('guide');
       }
@@ -12529,11 +12878,6 @@ async function boot() {
     } else {
       switchTab('guide');
     }
-  });
-  document.getElementById('dismissStageGuideBtn')?.addEventListener('click', () => {
-    setStageGuideDismissed(true);
-    syncCleanStageGuideBar();
-    renderCleanRightProgressRail();
   });
   document.getElementById('devModeReturnBtn')?.addEventListener('click', () => {
     applyShellMode('clean');
@@ -12823,6 +13167,7 @@ async function boot() {
   ]);
   state.writable = init.writable !== false;
   state.repos = init.ecosystem?.repos || [];
+  state._reposLoaded = true;
   state.decisions = init.decisions || {};
   state.annotations = init.annotations || [];
   state.guide = init.guide || null;
@@ -12911,6 +13256,9 @@ async function boot() {
     }
     if (persistedUiState.returnedSampleTodo) {
       baseNav.returnedSampleTodo = persistedUiState.returnedSampleTodo;
+    }
+    if (persistedUiState.onboarding) {
+      baseNav.onboarding = normalizeOnboardingState(persistedUiState.onboarding);
     }
   }
   const resolvedInit = resolveInitialTriView({

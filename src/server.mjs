@@ -72,6 +72,11 @@ import {
   computeRepoCompositeFingerprint,
   getRepoLiveTestStatus,
 } from './test-suite-runner.mjs';
+import {
+  buildSetupInstallPlan,
+  createSetupInstallerController,
+} from './setup-installer.mjs';
+import { probeHostsIsolated } from './setup-advisor.mjs';
 import { STUDIO_GUIDE_MODEL } from './guide-content.mjs';
 import {
   DEFAULT_STUDIO_REVIEWS_PATH,
@@ -379,7 +384,14 @@ const TEXT_SCRUB_EXTS = new Set([
 function isWatchBlacklistedPath(rawFilename = '') {
   const norm = String(rawFilename ?? '').replace(/\\/g, '/');
   if (!norm) return false;
-  return norm.split('/').some(seg => WATCH_BLACKLIST_SEGMENTS.has(seg));
+  const segs = norm.split('/').filter(Boolean);
+  if (segs.some(seg => WATCH_BLACKLIST_SEGMENTS.has(seg))) return true;
+  const leaf = segs[segs.length - 1] || '';
+  // ui-state.json 及原子写临时文件仅保存客户端界面导航/引导/外观偏好，不得清空仓库图谱缓存或触发全仓 SSE 重刷风暴
+  if (leaf === 'ui-state.json' || leaf.startsWith('ui-state.json.') || /\.tmp$/i.test(leaf)) {
+    return true;
+  }
+  return false;
 }
 
 function isBlacklistedRepoRelPath(relPath = '') {
@@ -994,6 +1006,14 @@ export async function createStudioServer({
     onTurnFinalized: handleL3TurnFinalized,
   });
   const testRunner = new StudioTestSuiteRunner();
+  const setupInstaller = pipelineOverrides?.setupInstaller || createSetupInstallerController({
+    ...(pipelineOverrides?.setupInstallerDeps || {}),
+    onAfterInstall: async () => {
+      cliHostsProbeAt = 0;
+      lifecycleCache.clear();
+      broadcast('runtime-change', { action: 'setup-install-finished', at: new Date().toISOString() });
+    },
+  });
   let lastProcessDraft = null;
 
   let cachedCatalog = null;
@@ -1030,7 +1050,11 @@ export async function createStudioServer({
     if (!force && Array.isArray(cachedCliHostsProbe) && Date.now() - cliHostsProbeAt < 20000) {
       return cachedCliHostsProbe;
     }
-    const hosts = await Promise.resolve(ops.probeAvailableHosts()).catch(() => []);
+    const hosts = await Promise.resolve(
+      env?.STUDIO_DISABLE_GLOBAL_HOST_FALLBACKS === '1'
+        ? probeHostsIsolated({ homeDir: effectiveHomeDir, env, disableGlobalFallbacks: true })
+        : ops.probeAvailableHosts({ homeDir: effectiveHomeDir, env }),
+    ).catch(() => []);
     cachedCliHostsProbe = Array.isArray(hosts) ? hosts : [];
     cliHostsProbeAt = Date.now();
     return cachedCliHostsProbe;
@@ -2110,35 +2134,65 @@ export async function createStudioServer({
           sendJson(res, 403, { ok: false, error: '已拒绝非同端口本地回环 Origin 来源的环境读取请求。' });
           return;
         }
-        const [envState, preEntryReadiness] = await Promise.all([
-          ops.getStudioEnvironmentState({
-            root: activeRoot,
-            scanRoots: activeScanRoots,
-            writable: activeWritable,
-            homeDir: effectiveHomeDir,
-            runtimeBaseDir,
-            env,
-          }),
-          ops.inspectPreEntryReadiness({
-            root: activeRootReal,
-            env,
-            probeHostsFn: ops.probeAvailableHosts,
-          }).catch(() => null),
-        ]);
+        const envState = await ops.getStudioEnvironmentState({
+          root: activeRoot,
+          scanRoots: activeScanRoots,
+          writable: activeWritable,
+          homeDir: effectiveHomeDir,
+          runtimeBaseDir,
+          env,
+        });
+        const rawPreEntry = await ops.inspectPreEntryReadiness({
+          root: activeRootReal,
+          env,
+          homeDir: effectiveHomeDir,
+          effectiveHostId: envState?.effectiveHostId || null,
+          probeHostsFn: () => (
+            env?.STUDIO_DISABLE_GLOBAL_HOST_FALLBACKS === '1' && !pipelineOverrides?.probeAvailableHosts
+              ? probeHostsIsolated({ homeDir: effectiveHomeDir, env, disableGlobalFallbacks: true })
+              : ops.probeAvailableHosts({ homeDir: effectiveHomeDir, env })
+          ),
+        }).catch(() => null);
+        const preEntryReadiness = rawPreEntry
+          ? maskDeepStringsWithSecrets(rawPreEntry, cachedSecretLiterals, 'intranet_private')
+          : null;
         if (Array.isArray(preEntryReadiness?.cliHosts)) {
           cachedCliHostsProbe = preEntryReadiness.cliHosts;
           cliHostsProbeAt = Date.now();
         }
+        const unifiedAvailableHosts = Array.isArray(preEntryReadiness?.cliHosts) && preEntryReadiness.cliHosts.length > 0
+          ? preEntryReadiness.cliHosts
+          : envState?.availableHosts;
+        const firstReadyHostId = Array.isArray(unifiedAvailableHosts)
+          ? (unifiedAvailableHosts.find(h => h && (h.available || h.ready))?.hostId || null)
+          : null;
+        const unifiedEffectiveHostId = (envState?.effectiveHostId && envState.effectiveHostId !== 'auto')
+          ? envState.effectiveHostId
+          : (firstReadyHostId || envState?.effectiveHostId || null);
         const csrf = issueDriverCsrfToken();
         sendJson(res, 200, {
           ...envState,
+          ...(Array.isArray(unifiedAvailableHosts) ? { availableHosts: unifiedAvailableHosts } : {}),
+          effectiveHostId: unifiedEffectiveHostId,
           ok: true,
           rootDigest: activeRootDigest,
           readonlyLocked: Boolean(readonlyLocked),
           preEntryReadiness,
+          setupInstallStatus: setupInstaller.getStatus(),
           csrfToken: csrf.token,
           csrfExpiresAt: csrf.expiresAt,
         });
+        return;
+      }
+
+      if (pathname === '/api/studio/setup/install/status') {
+        if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+        const expectedPort = server.address()?.port ?? (Number.isInteger(port) && port > 0 ? port : null);
+        if (!isSafeLoopbackOrigin(req, expectedPort)) {
+          sendJson(res, 403, { ok: false, error: '已拒绝非同端口本地回环 Origin 来源的安装状态读取请求。' });
+          return;
+        }
+        sendJson(res, 200, maskDeepStringsWithSecrets(setupInstaller.getStatus(), cachedSecretLiterals, 'intranet_private'));
         return;
       }
 
@@ -2477,18 +2531,36 @@ export async function createStudioServer({
 
       if (pathname === '/api/studio/doc') {
         if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
-        const catalog = await getCatalog(false);
-        const repoId = url.searchParams.get('repo') || catalog.primaryRepoId;
+        const requestedRepoId = url.searchParams.get('repo') || '';
+        const catalog = (cachedCatalog && (!requestedRepoId || cachedCatalog.byId.has(requestedRepoId)))
+          ? cachedCatalog
+          : await getCatalog(false);
+        const repoId = requestedRepoId || catalog.primaryRepoId;
         const record = repoId ? catalog.byId.get(repoId) : null;
         if (!record) {
           sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${repoId || ''}` });
           return;
         }
-        const entry = await getRepoEntry(record, false);
-        const doc = await readRepoDocument(record, entry, {
+        const docReqOpts = {
           path: url.searchParams.get('path'),
           uid: url.searchParams.get('uid'),
-        });
+        };
+        const cachedHit = repoCache.get(record.id);
+        let doc = null;
+        if (cachedHit?.entry) {
+          try {
+            doc = await readRepoDocument(record, cachedHit.entry, docReqOpts);
+            if (Date.now() - cachedHit.at >= 20000) {
+              void getRepoEntry(record, true).catch(() => {});
+            }
+          } catch (err) {
+            if (err?.statusCode !== 404) throw err;
+          }
+        }
+        if (!doc) {
+          const entry = await getRepoEntry(record, false);
+          doc = await readRepoDocument(record, entry, docReqOpts);
+        }
         sendJson(res, 200, doc);
         return;
       }
@@ -3128,10 +3200,20 @@ export async function createStudioServer({
           }
         }
         if (!bundle) {
+          if (!reqHandoffId) {
+            sendJson(res, 200, {
+              ok: true,
+              empty: true,
+              notFound: true,
+              bundle: null,
+              error: '当前工作区暂无待接入的外部会话上下文。',
+            });
+            return;
+          }
           sendJson(res, 404, {
             ok: false,
             code: 'HANDOFF_NOT_FOUND',
-            error: reqHandoffId ? `未找到指定的接力上下文：${reqHandoffId}` : '当前工作区暂无待接入的外部会话上下文。',
+            error: `未找到指定的接力上下文：${reqHandoffId}`,
           });
           return;
         }
@@ -3523,21 +3605,28 @@ export async function createStudioServer({
           }
           cliHostsProbeAt = 0;
           broadcast('catalog-change', { action: 'env-switch', at: new Date().toISOString() });
-          const [envState, preEntryReadiness] = await Promise.all([
-            ops.getStudioEnvironmentState({
-              root: activeRoot,
-              scanRoots: activeScanRoots,
-              writable: activeWritable,
-              homeDir: effectiveHomeDir,
-              runtimeBaseDir,
-              env,
-            }),
-            ops.inspectPreEntryReadiness({
-              root: activeRootReal,
-              env,
-              probeHostsFn: ops.probeAvailableHosts,
-            }).catch(() => null),
-          ]);
+          const envState = await ops.getStudioEnvironmentState({
+            root: activeRoot,
+            scanRoots: activeScanRoots,
+            writable: activeWritable,
+            homeDir: effectiveHomeDir,
+            runtimeBaseDir,
+            env,
+          });
+          const rawPreEntry = await ops.inspectPreEntryReadiness({
+            root: activeRootReal,
+            env,
+            homeDir: effectiveHomeDir,
+            effectiveHostId: envState?.effectiveHostId || null,
+            probeHostsFn: () => (
+              env?.STUDIO_DISABLE_GLOBAL_HOST_FALLBACKS === '1' && !pipelineOverrides?.probeAvailableHosts
+                ? probeHostsIsolated({ homeDir: effectiveHomeDir, env, disableGlobalFallbacks: true })
+                : ops.probeAvailableHosts({ homeDir: effectiveHomeDir, env })
+            ),
+          }).catch(() => null);
+          const preEntryReadiness = rawPreEntry
+            ? maskDeepStringsWithSecrets(rawPreEntry, cachedSecretLiterals, 'intranet_private')
+            : null;
           sendJson(res, 200, {
             ...envState,
             ok: true,
@@ -3563,15 +3652,31 @@ export async function createStudioServer({
             }),
             getCliHostsCached(true),
           ]);
-          const preEntryReadiness = await ops.inspectPreEntryReadiness({
+          const rawPreEntry = await ops.inspectPreEntryReadiness({
             root: activeRootReal,
             env,
+            homeDir: effectiveHomeDir,
+            effectiveHostId: envState?.effectiveHostId || null,
             probeHostsFn: async () => cliHosts,
           }).catch(() => null);
+          const preEntryReadiness = rawPreEntry
+            ? maskDeepStringsWithSecrets(rawPreEntry, cachedSecretLiterals, 'intranet_private')
+            : null;
           lifecycleCache.clear();
           broadcast('runtime-change', { action: 'agents-recheck', at: new Date().toISOString() });
+          const unifiedRecheckHosts = Array.isArray(preEntryReadiness?.cliHosts) && preEntryReadiness.cliHosts.length > 0
+            ? preEntryReadiness.cliHosts
+            : envState?.availableHosts;
+          const firstRecheckReady = Array.isArray(unifiedRecheckHosts)
+            ? (unifiedRecheckHosts.find(h => h && (h.available || h.ready))?.hostId || null)
+            : null;
+          const unifiedRecheckEffective = (envState?.effectiveHostId && envState.effectiveHostId !== 'auto')
+            ? envState.effectiveHostId
+            : (firstRecheckReady || envState?.effectiveHostId || null);
           sendJson(res, 200, {
             ...envState,
+            ...(Array.isArray(unifiedRecheckHosts) ? { availableHosts: unifiedRecheckHosts } : {}),
+            effectiveHostId: unifiedRecheckEffective,
             ok: true,
             rechecked: true,
             rootDigest: activeRootDigest,
@@ -3846,6 +3951,87 @@ export async function createStudioServer({
 
         if (!activeWritable) {
           sendJson(res, 403, { ok: false, error: '当前控制台处于只读模式；请去掉 --readonly 参数以启用审阅落盘。' });
+          return;
+        }
+
+        if (pathname === '/api/studio/setup/install-plan') {
+          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+          if (readonlyLocked) {
+            sendJson(res, 403, { ok: false, code: 'READONLY_LOCKED', error: '当前处于只读锁定模式，禁止预览或执行组件安装。' });
+            return;
+          }
+          if (!requireV1Csrf()) return;
+          if (await rejectIfConsumerLocked('生成组件安装计划')) return;
+          const envState = await ops.getStudioEnvironmentState({
+            root: activeRoot,
+            scanRoots: activeScanRoots,
+            writable: activeWritable,
+            homeDir: effectiveHomeDir,
+            runtimeBaseDir,
+            env,
+          });
+          const preEntry = await ops.inspectPreEntryReadiness({
+            root: activeRootReal,
+            env,
+            homeDir: effectiveHomeDir,
+            effectiveHostId: envState?.effectiveHostId || null,
+            probeHostsFn: () => (
+              env?.STUDIO_DISABLE_GLOBAL_HOST_FALLBACKS === '1' && !pipelineOverrides?.probeAvailableHosts
+                ? probeHostsIsolated({ homeDir: effectiveHomeDir, env, disableGlobalFallbacks: true })
+                : ops.probeAvailableHosts({ homeDir: effectiveHomeDir, env })
+            ),
+          });
+          const plan = setupInstaller.registerPlan(buildSetupInstallPlan({
+            hostId: preEntry?.pluginClosure?.hostId || envState?.effectiveHostId || null,
+            pluginClosure: preEntry?.pluginClosure || null,
+            rootDigest: activeRootDigest,
+            includeRecommended: body.includeRecommended === true,
+            selectedCliId: typeof body.selectedCliId === 'string' ? body.selectedCliId : 'claude-code',
+          }));
+          sendJson(res, 200, {
+            ...maskDeepStringsWithSecrets(plan, cachedSecretLiterals, 'intranet_private'),
+            preEntryReadiness: maskDeepStringsWithSecrets(preEntry, cachedSecretLiterals, 'intranet_private'),
+            ...issueNextCsrfFields(),
+          });
+          return;
+        }
+
+        if (pathname === '/api/studio/setup/install') {
+          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+          if (readonlyLocked) {
+            sendJson(res, 403, { ok: false, code: 'READONLY_LOCKED', error: '当前处于只读锁定模式，禁止执行组件安装。' });
+            return;
+          }
+          if (!requireV1Csrf()) return;
+          if (await rejectIfConsumerLocked('执行组件一键安装')) return;
+          const started = setupInstaller.startInstall({
+            planDigest: body.planDigest,
+            rootDigest: activeRootDigest,
+            itemIds: Array.isArray(body.itemIds) ? body.itemIds : undefined,
+            hitlConfirmed: body.hitlConfirmed === true,
+            homeDir: effectiveHomeDir,
+            baseEnv: env,
+          });
+          sendJson(res, 202, {
+            ok: true,
+            runId: started.runId,
+            state: started.state,
+            items: started.items,
+            ...issueNextCsrfFields(),
+          });
+          return;
+        }
+
+        if (pathname === '/api/studio/setup/install/cancel') {
+          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+          if (readonlyLocked) {
+            sendJson(res, 403, { ok: false, code: 'READONLY_LOCKED', error: '当前处于只读锁定模式。' });
+            return;
+          }
+          if (!requireV1Csrf()) return;
+          if (await rejectIfConsumerLocked('取消组件安装')) return;
+          const st = setupInstaller.cancel();
+          sendJson(res, 200, { ...st, ...issueNextCsrfFields() });
           return;
         }
 
@@ -4548,6 +4734,10 @@ export async function createStudioServer({
         }
 
         if (pathname === '/api/studio/ui-state') {
+          if (readonlyLocked || !activeWritable) {
+            sendJson(res, 403, { ok: false, code: 'READONLY_LOCKED', error: '当前控制台处于只读状态，禁止修改界面持久化状态。' });
+            return;
+          }
           if (!requireV1Csrf()) return;
           const extraSecrets = await getExtraSecrets();
           const result = await enqueueWrite(async () => {
@@ -4567,6 +4757,10 @@ export async function createStudioServer({
             const candidateSecurityTier = basePayload.securityTier !== undefined
               ? basePayload.securityTier
               : body.securityTier;
+            const onboardingCandidates = [
+              ...(basePayload.onboarding !== undefined ? [basePayload.onboarding] : []),
+              ...(nestedUiState && body.onboarding !== undefined ? [body.onboarding] : []),
+            ];
             const togglesCandidates = [
               ...(basePayload.pipelineNodeToggles !== undefined ? [basePayload.pipelineNodeToggles] : []),
               ...(nestedUiState && body.pipelineNodeToggles !== undefined ? [body.pipelineNodeToggles] : []),
@@ -4594,6 +4788,32 @@ export async function createStudioServer({
                   status: 403,
                   payload: { ok: false, code: 'CONSUMER_LOCKED_READONLY', error: '只读锁定消费态禁止篡改安全档位 securityTier。' },
                 };
+              }
+              const prevOnb = curState.onboarding || { completed: false, dismissed: false, currentStepId: null };
+              for (const candOnb of onboardingCandidates) {
+                if (!candOnb || typeof candOnb !== 'object' || Array.isArray(candOnb)) {
+                  return {
+                    status: 403,
+                    payload: { ok: false, code: 'CONSUMER_LOCKED_READONLY', error: '只读锁定消费态禁止修改新手引导状态。' },
+                  };
+                }
+                const normCand = {
+                  completed: Boolean(candOnb.completed),
+                  dismissed: Boolean(candOnb.dismissed),
+                  currentStepId: typeof candOnb.currentStepId === 'string' && candOnb.currentStepId.trim()
+                    ? candOnb.currentStepId.trim()
+                    : null,
+                };
+                if (
+                  normCand.completed !== Boolean(prevOnb.completed)
+                  || normCand.dismissed !== Boolean(prevOnb.dismissed)
+                  || normCand.currentStepId !== (prevOnb.currentStepId || null)
+                ) {
+                  return {
+                    status: 403,
+                    payload: { ok: false, code: 'CONSUMER_LOCKED_READONLY', error: '只读锁定消费态禁止修改新手引导状态。' },
+                  };
+                }
               }
               for (const togglesCandidate of togglesCandidates) {
                 if (JSON.stringify(togglesCandidate) !== JSON.stringify(curState.pipelineNodeToggles || {})) {
@@ -4689,6 +4909,11 @@ export async function createStudioServer({
               ...(basePayload.overviewCursor !== undefined ? { overviewCursor: { ...(curState.overviewCursor || {}), ...(basePayload.overviewCursor || {}) } } : {}),
               ...(nextDailyCursorPatch ? { dailyRunCursor: { ...(curState.dailyRunCursor || {}), ...nextDailyCursorPatch } } : {}),
               ...(effectiveToggles !== undefined ? { pipelineNodeToggles: effectiveToggles } : {}),
+              ...(curState.consumerLockMode !== 'locked_consumer' && (basePayload.onboarding !== undefined || body.onboarding !== undefined)
+                ? {
+                    onboarding: basePayload.onboarding !== undefined ? basePayload.onboarding : body.onboarding,
+                  }
+                : {}),
               ...(curState.consumerLockMode !== 'locked_consumer' && basePayload.securityTier !== undefined ? { securityTier: basePayload.securityTier } : {}),
               ...(curState.consumerLockMode !== 'locked_consumer' && candidateConsumerLockMode !== undefined
                 ? { consumerLockMode: candidateConsumerLockMode }
@@ -7539,6 +7764,7 @@ export async function createStudioServer({
   server.on('close', () => {
     serverClosed = true;
     clearInterval(heartbeat);
+    try { setupInstaller.closeAll(); } catch {}
     try { testRunner.closeAll(); } catch {}
     Promise.resolve(sessionRegistry.closeAll()).catch(() => {});
     clearAllWatchDebounceTimers();
@@ -7621,6 +7847,7 @@ export async function createStudioServer({
         try { w.close(); } catch {}
       }
       try { testRunner.closeAll(); } catch {}
+      try { setupInstaller.closeAll(); } catch {}
       await Promise.resolve(sessionRegistry.closeAll()).catch(() => {});
       for (const c of sseClients) { try { c.end(); } catch {} }
       sseClients.clear();
@@ -7727,7 +7954,7 @@ export async function collectStudioSnapshot({
   }
 }
 
-export async function runStudioDoctor({ root = '.', scanRoots, env = process.env } = {}) {
+export async function runStudioDoctor({ root = '.', scanRoots, homeDir = undefined, env = process.env } = {}) {
   const checks = [];
   const nodeVer = process.versions.node;
   const [maj, min, pat] = nodeVer.split('.').map(Number);
@@ -7747,7 +7974,14 @@ export async function runStudioDoctor({ root = '.', scanRoots, env = process.env
     detail: offlineOk ? '离线样式校验通过（零外网请求、零 1440px 锁宽限制）' : '样式存在外网引用或残余锁宽限制',
   });
 
-  const catalog = await discoverStudioRepos(resolve(root), { scanRoots, env });
+  const [catalog, rawPreEntry] = await Promise.all([
+    discoverStudioRepos(resolve(root), { scanRoots, env }),
+    inspectPreEntryReadiness({ root: resolve(root), env, homeDir }).catch(() => null),
+  ]);
+  const preEntryReadiness = rawPreEntry
+    ? maskDeepStringsWithSecrets(rawPreEntry, [], 'intranet_private')
+    : null;
+  const pluginClosure = preEntryReadiness?.pluginClosure || null;
   checks.push({
     id: 'ecosystem-discovery',
     ok: true,
@@ -7760,6 +7994,8 @@ export async function runStudioDoctor({ root = '.', scanRoots, env = process.env
     service: 'skill-family-studio',
     checkedAt: new Date().toISOString(),
     discoveredRepos: catalog.count,
+    pluginClosure,
+    preEntryReadiness,
     checks,
   };
 }

@@ -2,7 +2,7 @@
 // @scenario S-015
 
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, rm, unlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, parse, resolve, sep } from 'node:path';
@@ -16,11 +16,88 @@ import {
 export { assertSafePathWithinBase, resolveDefaultStudioPaths };
 
 const STUDIO_CLI_PATH = fileURLToPath(new URL('../bin/skill-family-studio.mjs', import.meta.url));
+const STUDIO_PKG_JSON_PATH = fileURLToPath(new URL('../package.json', import.meta.url));
 const MARKER_FILENAME = '.studio-installed-marker.json';
 const MAC_BUNDLE_ID = 'com.skillfamily.studio';
 const MAC_APP_NAME = 'Skill Family Studio.app';
 const WIN_START_CMD_NAME = 'Skill Family Studio.cmd';
 const LINUX_DESKTOP_NAME = 'skill-family-studio.desktop';
+
+export function readStudioPackageVersion() {
+  try {
+    const pkg = JSON.parse(readFileSync(STUDIO_PKG_JSON_PATH, 'utf8'));
+    if (typeof pkg?.version === 'string' && /^\d+\.\d+\.\d+/.test(pkg.version.trim())) {
+      return pkg.version.trim();
+    }
+  } catch {}
+  return '0.8.0';
+}
+
+export function isEphemeralNpxPath(candidatePath) {
+  const normalized = String(candidatePath || '').replace(/\\/g, '/');
+  return /(?:^|\/)_npx\/|(?:^|\/)npx-cache\/|(?:^|\/)npm-cache\/_npx\//i.test(normalized);
+}
+
+export function resolvePersistentStudioCliPath({
+  cliPath = STUDIO_CLI_PATH,
+  env = process.env,
+  homeDir = homedir(),
+} = {}) {
+  let resolvedInput = resolve(String(cliPath || STUDIO_CLI_PATH));
+  try {
+    resolvedInput = realpathSync(resolvedInput);
+  } catch {}
+  if (!isEphemeralNpxPath(resolvedInput)) {
+    return {
+      cliPath: resolvedInput,
+      ephemeralCliDetected: false,
+      ephemeralCliWarning: null,
+    };
+  }
+  const safeHome = resolve(String(homeDir || homedir()));
+  const candidates = [];
+  if (process.platform === 'win32') {
+    const appData = env?.APPDATA || join(safeHome, 'AppData', 'Roaming');
+    candidates.push(
+      join(appData, 'npm', 'node_modules', 'skill-family-studio', 'bin', 'skill-family-studio.mjs'),
+      join(dirname(process.execPath), 'node_modules', 'skill-family-studio', 'bin', 'skill-family-studio.mjs'),
+    );
+    for (const seg of String(env?.PATH || '').split(delimiter)) {
+      const clean = seg.trim();
+      if (!clean) continue;
+      candidates.push(join(clean, 'node_modules', 'skill-family-studio', 'bin', 'skill-family-studio.mjs'));
+    }
+  } else {
+    for (const seg of String(env?.PATH || '').split(delimiter)) {
+      const clean = seg.trim();
+      if (!clean) continue;
+      candidates.push(join(clean, 'skill-family-studio'));
+    }
+    candidates.push(
+      join(safeHome, '.local/bin/skill-family-studio'),
+      join(safeHome, '.npm-global/bin/skill-family-studio'),
+    );
+  }
+  for (const cand of candidates) {
+    try {
+      if (!existsSync(cand)) continue;
+      const real = realpathSync(cand);
+      if (!isEphemeralNpxPath(real)) {
+        return {
+          cliPath: real,
+          ephemeralCliDetected: false,
+          ephemeralCliWarning: null,
+        };
+      }
+    } catch {}
+  }
+  return {
+    cliPath: resolvedInput,
+    ephemeralCliDetected: true,
+    ephemeralCliWarning:
+      '当前是通过 npx 临时缓存执行安装，桌面入口暂指向临时缓存路径；建议先运行 npm install -g skill-family-studio 再重跑 install-app 以获得持久化桌面入口。',
+  };
+}
 
 const APP_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
   <defs>
@@ -245,7 +322,8 @@ export async function inspectAppInstallStatus({ platform = process.platform, hom
   };
 }
 
-function buildMacInfoPlist() {
+function buildMacInfoPlist(version = readStudioPackageVersion()) {
+  const safeVersion = String(version || '0.8.0').replace(/[^0-9A-Za-z._-]/g, '');
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -265,9 +343,9 @@ function buildMacInfoPlist() {
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.6.0</string>
+  <string>${safeVersion}</string>
   <key>CFBundleVersion</key>
-  <string>0.6.0</string>
+  <string>${safeVersion}</string>
   <key>LSMinimumSystemVersion</key>
   <string>12.0</string>
   <key>NSHighResolutionCapable</key>
@@ -282,11 +360,13 @@ function shellEscapeDouble(val) {
 }
 
 function buildPosixLaunchCoreScript({ nodeExecutable, studioCliPath }) {
+  const safeNode = assertNoControlChars(nodeExecutable, 'POSIX Node 路径');
+  const safeCli = assertNoControlChars(studioCliPath, 'POSIX CLI 路径');
   return `#!/usr/bin/env bash
 set -euo pipefail
 
-NODE_BIN="${shellEscapeDouble(nodeExecutable)}"
-STUDIO_CLI="${shellEscapeDouble(studioCliPath)}"
+NODE_BIN="${shellEscapeDouble(safeNode)}"
+STUDIO_CLI="${shellEscapeDouble(safeCli)}"
 
 find_node22() {
   if [ -n "$NODE_BIN" ] && [ -x "$NODE_BIN" ]; then
@@ -316,7 +396,16 @@ if [ -z "$RESOLVED_NODE" ]; then
   exit 1
 fi
 
-JSON_OUT="$("$RESOLVED_NODE" "$STUDIO_CLI" ensure --app-launch --json)"
+RESOLVED_CLI="$STUDIO_CLI"
+if [ ! -f "$RESOLVED_CLI" ]; then
+  RESOLVED_CLI="$(command -v skill-family-studio 2>/dev/null || true)"
+fi
+if [ -z "$RESOLVED_CLI" ] || [ ! -e "$RESOLVED_CLI" ]; then
+  echo "未找到 Skill Family Studio 可执行入口，请运行 npm install -g skill-family-studio 后重跑 install-app。" >&2
+  exit 1
+fi
+
+JSON_OUT="$("$RESOLVED_NODE" "$RESOLVED_CLI" ensure --app-launch --json)"
 URL="$("$RESOLVED_NODE" -e 'const d = JSON.parse(require("fs").readFileSync(0, "utf8")); if (!d || !d.url) process.exit(2); process.stdout.write(String(d.url));' <<< "$JSON_OUT")"
 printf '%s' "$URL"
 `;
@@ -463,62 +552,144 @@ app.run()
 }
 
 function buildWindowsPs1Script({ nodeExecutable, studioCliPath }) {
-  const psNode = String(nodeExecutable).replace(/'/g, "''");
-  const psCli = String(studioCliPath).replace(/'/g, "''");
+  const safeNode = assertNoControlChars(nodeExecutable, 'Windows Node 路径');
+  const safeCli = assertNoControlChars(studioCliPath, 'Windows CLI 路径');
+  const psNode = safeNode.replace(/'/g, "''");
+  const psCli = safeCli.replace(/'/g, "''");
   return `$ErrorActionPreference = 'Stop'
-$nodeExe = '${psNode}'
-if (-not (Test-Path $nodeExe)) {
-  $cmd = Get-Command node.exe -ErrorAction SilentlyContinue
-  if ($cmd) { $nodeExe = $cmd.Source }
-}
-if (-not (Test-Path $nodeExe)) {
-  throw 'Node.js 22.x executable not found.'
-}
-$jsonOut = & $nodeExe '${psCli}' ensure --app-launch --json | Out-String
-$parsed = $jsonOut | ConvertFrom-Json
-$url = $parsed.url
-if (-not $url) {
-  throw 'Failed to resolve Skill Family Studio URL.'
-}
-$browserCandidates = @(
-  "$env:ProgramFiles\\Microsoft\\Edge\\Application\\msedge.exe",
-  "\${env:ProgramFiles(x86)}\\Microsoft\\Edge\\Application\\msedge.exe",
-  "$env:ProgramFiles\\Google\\Chrome\\Application\\chrome.exe",
-  "\${env:ProgramFiles(x86)}\\Google\\Chrome\\Application\\chrome.exe",
-  "$env:LOCALAPPDATA\\Google\\Chrome\\Application\\chrome.exe"
-)
-foreach ($browser in $browserCandidates) {
-  if ($browser -and (Test-Path $browser)) {
-    Start-Process -FilePath $browser -ArgumentList "--app=$url"
-    exit 0
+try {
+  $nodeExe = '${psNode}'
+  if (-not (Test-Path $nodeExe)) {
+    $cmd = Get-Command node.exe -ErrorAction SilentlyContinue
+    if ($cmd) { $nodeExe = $cmd.Source }
   }
+  if (-not (Test-Path $nodeExe)) {
+    throw 'Node.js 22.x executable not found.'
+  }
+  $nodeVer = (& $nodeExe -v 2>$null | Out-String).Trim()
+  if ($nodeVer -notmatch '^v22\\.') {
+    throw "需要 Node.js 22.x（当前检测到 $nodeVer）。"
+  }
+  $cliPath = '${psCli}'
+  $useDirectCmd = $false
+  if (-not (Test-Path $cliPath) -or ($cliPath -notmatch '\\.(mjs|cjs|js)$')) {
+    $mjsCandidates = @(
+      (Join-Path $env:APPDATA 'npm\\node_modules\\skill-family-studio\\bin\\skill-family-studio.mjs'),
+      (Join-Path (Split-Path $nodeExe -Parent) 'node_modules\\skill-family-studio\\bin\\skill-family-studio.mjs')
+    )
+    $foundMjs = $mjsCandidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+    if ($foundMjs) {
+      $cliPath = $foundMjs
+    } else {
+      $cliCmd = Get-Command skill-family-studio.cmd -ErrorAction SilentlyContinue
+      if ($cliCmd) {
+        $cliPath = $cliCmd.Source
+        $useDirectCmd = $true
+      }
+    }
+  }
+  if (-not (Test-Path $cliPath)) {
+    throw 'Skill Family Studio CLI not found. Please run npm install -g skill-family-studio.'
+  }
+  if ($useDirectCmd) {
+    $jsonOut = & $cliPath ensure --app-launch --json | Out-String
+  } else {
+    $jsonOut = & $nodeExe $cliPath ensure --app-launch --json | Out-String
+  }
+  $parsed = $jsonOut | ConvertFrom-Json
+  $url = $parsed.url
+  if (-not $url) {
+    throw 'Failed to resolve Skill Family Studio URL.'
+  }
+  $browserCandidates = @(
+    "$env:ProgramFiles\\Microsoft\\Edge\\Application\\msedge.exe",
+    "\${env:ProgramFiles(x86)}\\Microsoft\\Edge\\Application\\msedge.exe",
+    "$env:ProgramFiles\\Google\\Chrome\\Application\\chrome.exe",
+    "\${env:ProgramFiles(x86)}\\Google\\Chrome\\Application\\chrome.exe",
+    "$env:LOCALAPPDATA\\Google\\Chrome\\Application\\chrome.exe"
+  )
+  foreach ($browser in $browserCandidates) {
+    if ($browser -and (Test-Path $browser)) {
+      Start-Process -FilePath $browser -ArgumentList "--app=$url"
+      exit 0
+    }
+  }
+  Start-Process $url
+} catch {
+  try {
+    Add-Type -AssemblyName PresentationFramework -ErrorAction SilentlyContinue
+    [System.Windows.MessageBox]::Show("Skill Family Studio 启动失败：$($_.Exception.Message)", "Skill Family Studio") | Out-Null
+  } catch {}
+  Write-Error $_
+  exit 1
 }
-Start-Process $url
 `;
 }
 
 function buildWindowsVbsScript(ps1Path) {
-  const escaped = String(ps1Path).replace(/"/g, '""');
+  const safePs1 = assertNoControlChars(ps1Path, 'Windows 启动脚本路径');
+  const escaped = safePs1.replace(/"/g, '""');
   return `Set WshShell = CreateObject("WScript.Shell")\r\nWshShell.Run "powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""${escaped}""", 0, False\r\n`;
 }
 
 function buildLinuxLauncherScript({ nodeExecutable, studioCliPath }) {
+  const safeNode = assertNoControlChars(nodeExecutable, 'Linux Node 路径');
+  const safeCli = assertNoControlChars(studioCliPath, 'Linux CLI 路径');
   return `#!/usr/bin/env bash
 set -euo pipefail
 
-NODE_BIN="${shellEscapeDouble(nodeExecutable)}"
-STUDIO_CLI="${shellEscapeDouble(studioCliPath)}"
+NODE_BIN="${shellEscapeDouble(safeNode)}"
+STUDIO_CLI="${shellEscapeDouble(safeCli)}"
 
-if [ ! -x "$NODE_BIN" ]; then
-  NODE_BIN="$(command -v node || true)"
-fi
-if [ -z "$NODE_BIN" ]; then
-  echo "未找到 Node.js 22.x 可执行文件。" >&2
+notify_error() {
+  local msg="$1"
+  echo "$msg" >&2
+  if command -v zenity >/dev/null 2>&1; then
+    zenity --error --title="Skill Family Studio" --text="$msg" >/dev/null 2>&1 || true
+  elif command -v notify-send >/dev/null 2>&1; then
+    notify-send "Skill Family Studio 启动失败" "$msg" >/dev/null 2>&1 || true
+  fi
+}
+
+find_node22() {
+  if [ -n "$NODE_BIN" ] && [ -x "$NODE_BIN" ]; then
+    if "$NODE_BIN" -v 2>/dev/null | grep -qE '^v22\\.'; then
+      echo "$NODE_BIN"
+      return 0
+    fi
+  fi
+  for cand in \\
+    "$HOME/.local/share/fnm/node-versions"/v22*/installation/bin/node \\
+    "$HOME/.nvm/versions/node"/v22*/bin/node \\
+    "$HOME/.volta/bin/node" \\
+    "/usr/local/bin/node" \\
+    "/usr/bin/node" \\
+    "$(command -v node 2>/dev/null || true)"; do
+    if [ -n "$cand" ] && [ -x "$cand" ] && "$cand" -v 2>/dev/null | grep -qE '^v22\\.'; then
+      echo "$cand"
+      return 0
+    fi
+  done
+  return 1
+}
+
+RESOLVED_NODE="$(find_node22 || true)"
+if [ -z "$RESOLVED_NODE" ]; then
+  notify_error "未找到 Node.js 22.x 可执行文件，请先安装 Node 22 后重试。"
   exit 1
 fi
 
-JSON_OUT="$("$NODE_BIN" "$STUDIO_CLI" ensure --app-launch --json)"
-URL="$("$NODE_BIN" -e 'const d = JSON.parse(require("fs").readFileSync(0, "utf8")); if (!d || !d.url) process.exit(2); process.stdout.write(String(d.url));' <<< "$JSON_OUT")"
+RESOLVED_CLI="$STUDIO_CLI"
+if [ ! -f "$RESOLVED_CLI" ]; then
+  RESOLVED_CLI="$(command -v skill-family-studio 2>/dev/null || true)"
+fi
+if [ -z "$RESOLVED_CLI" ] || [ ! -e "$RESOLVED_CLI" ]; then
+  notify_error "未找到 Skill Family Studio 可执行入口，请运行 npm install -g skill-family-studio 后重跑 install-app。"
+  exit 1
+fi
+
+JSON_OUT="$("$RESOLVED_NODE" "$RESOLVED_CLI" ensure --app-launch --json)"
+URL="$("$RESOLVED_NODE" -e 'const d = JSON.parse(require("fs").readFileSync(0, "utf8")); if (!d || !d.url) process.exit(2); process.stdout.write(String(d.url));' <<< "$JSON_OUT")"
 
 for BROWSER in google-chrome chromium chromium-browser microsoft-edge brave-browser; do
   if command -v "$BROWSER" >/dev/null 2>&1; then
@@ -602,12 +773,21 @@ export async function installDesktopApp({
   targetDir = null,
   desktopShortcut = false,
   compileMacNativeShell = true,
+  studioCliPath = STUDIO_CLI_PATH,
+  env = process.env,
 } = {}) {
   const layout = resolveAppPathsForPlatform({ platform, homeDir, targetDir });
   await ensureUserDefaultsInitialized(layout);
 
-  const nodeInfo = discoverNode22Executable({ homeDir: layout.homeDir });
+  const nodeInfo = discoverNode22Executable({ homeDir: layout.homeDir, env });
   const nodeExecutable = nodeInfo.executablePath || process.execPath;
+  const appVersion = readStudioPackageVersion();
+  const cliResolution = resolvePersistentStudioCliPath({
+    cliPath: studioCliPath,
+    env,
+    homeDir: layout.homeDir,
+  });
+  const effectiveStudioCliPath = cliResolution.cliPath;
 
   const managedPaths = [];
   let windowBackend = 'unknown';
@@ -628,11 +808,11 @@ export async function installDesktopApp({
     const iconPath = join(resourcesDir, 'AppIcon.svg');
     const coreScriptPath = join(resourcesDir, 'launch-core.sh');
 
-    await writeFile(plistPath, buildMacInfoPlist(), 'utf8');
+    await writeFile(plistPath, buildMacInfoPlist(appVersion), 'utf8');
     await writeFile(iconPath, APP_ICON_SVG, 'utf8');
     await writeFile(
       coreScriptPath,
-      buildPosixLaunchCoreScript({ nodeExecutable, studioCliPath: STUDIO_CLI_PATH }),
+      buildPosixLaunchCoreScript({ nodeExecutable, studioCliPath: effectiveStudioCliPath }),
       'utf8',
     );
     await chmod(coreScriptPath, 0o755);
@@ -677,7 +857,8 @@ export async function installDesktopApp({
       await ensureDirNoSymlink(layout.homeDir, desktopDir);
       const desktopCmdPath = join(desktopDir, 'Skill Family Studio.command');
       await assertSafePathWithinBase(layout.homeDir, desktopCmdPath);
-      await writeFile(desktopCmdPath, `#!/usr/bin/env bash\nopen "${shellEscapeDouble(layout.appEntryPath)}"\n`, 'utf8');
+      const safeAppEntry = assertNoControlChars(layout.appEntryPath, 'macOS 应用入口路径');
+      await writeFile(desktopCmdPath, `#!/usr/bin/env bash\nopen "${shellEscapeDouble(safeAppEntry)}"\n`, 'utf8');
       await chmod(desktopCmdPath, 0o755);
       managedPaths.push(desktopCmdPath);
     }
@@ -691,11 +872,12 @@ export async function installDesktopApp({
 
     await writeFile(
       layout.ps1Path,
-      buildWindowsPs1Script({ nodeExecutable, studioCliPath: STUDIO_CLI_PATH }),
+      buildWindowsPs1Script({ nodeExecutable, studioCliPath: effectiveStudioCliPath }),
       'utf8',
     );
     await writeFile(layout.vbsPath ? layout.vbsPath : layout.launcherPath, buildWindowsVbsScript(layout.ps1Path), 'utf8');
-    const cmdContent = `@echo off\r\nwscript.exe //nologo "${layout.launcherPath}"\r\n`;
+    const safeWinLauncher = assertNoControlChars(layout.launcherPath, 'Windows 启动器路径');
+    const cmdContent = `@echo off\r\nwscript.exe //nologo "${safeWinLauncher}"\r\n`;
     await writeFile(layout.appEntryPath, cmdContent, 'utf8');
     windowBackend = 'windows-vbs-app-window';
 
@@ -718,7 +900,7 @@ export async function installDesktopApp({
     await writeFile(layout.iconPath, APP_ICON_SVG, 'utf8');
     await writeFile(
       layout.launcherPath,
-      buildLinuxLauncherScript({ nodeExecutable, studioCliPath: STUDIO_CLI_PATH }),
+      buildLinuxLauncherScript({ nodeExecutable, studioCliPath: effectiveStudioCliPath }),
       'utf8',
     );
     await chmod(layout.launcherPath, 0o755);
@@ -747,9 +929,11 @@ export async function installDesktopApp({
   const markerDoc = {
     schemaVersion: 1,
     bundleId: MAC_BUNDLE_ID,
+    appVersion,
     platform,
     appEntryPath: layout.appEntryPath,
     launcherPath: layout.launcherPath,
+    studioCliPath: effectiveStudioCliPath,
     managedPaths,
     installedAt: new Date().toISOString(),
   };
@@ -760,8 +944,12 @@ export async function installDesktopApp({
     ok: true,
     platform,
     installed: true,
+    appVersion,
     appEntryPath: layout.appEntryPath,
     launcherPath: layout.launcherPath,
+    studioCliPath: effectiveStudioCliPath,
+    ephemeralCliDetected: cliResolution.ephemeralCliDetected,
+    ephemeralCliWarning: cliResolution.ephemeralCliWarning,
     windowBackend,
     nodeExecutable,
     defaultProjectsRoot: layout.defaultProjectsRoot,
@@ -889,6 +1077,8 @@ export async function uninstallDesktopApp({ platform = process.platform, homeDir
     platform,
     removedPaths,
     preservedProjectsRoot: layout.defaultProjectsRoot,
+    preservedHostWorkflowPlugins: true,
+    preservedNote: '已保留默认托管项目目录与各智能体宿主中已安装的工作流扩展。',
   };
 }
 

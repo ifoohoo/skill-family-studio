@@ -1768,6 +1768,23 @@ function sanitizeOptionalV8UiFields(src, rootStateOut) {
       },
     };
   }
+  if (src.onboarding && typeof src.onboarding === 'object' && !Array.isArray(src.onboarding)) {
+    const rawOnb = stripSensitiveFieldsDeep(src.onboarding);
+    const rawStep = typeof rawOnb.currentStepId === 'string' ? rawOnb.currentStepId.trim() : '';
+    const VALID_ONBOARDING_STEP_IDS = new Set([
+      'step_env_and_skeleton',
+      'step_dialogue',
+      'step_design',
+      'step_orchestration',
+      'step_tests',
+      'step_release_and_rail',
+    ]);
+    out.onboarding = {
+      completed: Boolean(rawOnb.completed),
+      dismissed: Boolean(rawOnb.dismissed),
+      currentStepId: VALID_ONBOARDING_STEP_IDS.has(rawStep) ? rawStep : null,
+    };
+  }
   return out;
 }
 
@@ -3767,10 +3784,10 @@ export function validatePipelineAssembly(selectedNodesOrToggles) {
 // ─── 四维澄清树校验、反套话、前序摘要级联回滚与全七模块三态进度引擎 ───
 
 const CLARIFY_DIMENSIONS_META = Object.freeze([
-  Object.freeze({ id: 'C1', legacyId: 'D1', title: '本体边界（是什么 / 做什么）', legacyTitle: '是什么 / 做什么', description: '工具定位、输入输出与业务目标' }),
+  Object.freeze({ id: 'C1', legacyId: 'D1', title: '本体边界（做什么）', legacyTitle: '是什么 / 做什么', description: '工具定位、输入输出与业务目标' }),
   Object.freeze({ id: 'C2', legacyId: 'D2', title: '输入事实（依据来源）', legacyTitle: '依据来源', description: '制度文件、代码依据或人工拍板出处' }),
   Object.freeze({ id: 'C3', legacyId: 'D3', title: '成功判据（价值效用）', legacyTitle: '价值效用', description: '受益对象、省工范围与业务效用' }),
-  Object.freeze({ id: 'C4', legacyId: 'D4', title: '执行方法与红线（做法与错例验收）', legacyTitle: '做法与错例验收', description: '关键分支步骤、例外处置与错例拦截验收' }),
+  Object.freeze({ id: 'C4', legacyId: 'D4', title: '执行方法与红线（做法与验收）', legacyTitle: '做法与错例验收', description: '关键分支步骤、例外处置与错例拦截验收' }),
 ]);
 
 const CLARIFY_DIM_TO_CANONICAL = Object.freeze({
@@ -4729,10 +4746,10 @@ export function deriveLifecycleAndSubpathTree({
 
   const designReworkReason = (changesRequestedCount > 0 || unresolvedAnnotationsCount > 0 || openReturnedSampleCount > 0)
     ? '存在未解决审阅驳回或退回'
-    : (hasLockDrift ? '存在版本锁漂移，需刷新核对' : null);
+    : (hasLockDrift ? '版本锁漂移，待刷新' : null);
   const buildReworkReason = (openReturnedSampleCount > 0 || changesRequestedCount > 0)
     ? '存在退回重修单据或规则驳回'
-    : (hasLockDrift ? '存在版本锁漂移，需刷新核对' : null);
+    : (hasLockDrift ? '版本锁漂移，待刷新' : null);
 
   const macroStages = [
     makeTreeNode('clarify', '① 构想与对话', clarifyStatus, clarifyStatus === 'rework' ? '待重确认澄清维度' : null),
@@ -4799,8 +4816,8 @@ export function deriveLifecycleAndSubpathTree({
           ? 'completed'
           : 'pending'));
   const reqSliceReason = sliceNeedsSync
-    ? `有 ${slicesSummary.needsSyncCount} 个需求切片待增量同步`
-    : (hasLockDrift ? '存在版本锁漂移，需刷新核对' : null);
+    ? `${slicesSummary.needsSyncCount} 个需求切片待同步`
+    : (hasLockDrift ? '版本锁漂移，待刷新' : null);
 
   const subpathTreesByModule = {
     dialogue: {
@@ -4846,7 +4863,7 @@ export function deriveLifecycleAndSubpathTree({
             ? ((hasLockDrift || (dirtySinceLastPass && testStatus?.lastPassedReceipt)) ? 'rework' : 'completed')
             : (hasLockDrift ? 'rework' : 'pending'),
           hasLockDrift
-            ? '存在版本锁漂移，需刷新核对'
+            ? '版本锁漂移，待刷新'
             : (dirtySinceLastPass && repoInfo?.hasVersionLock ? '工作区改动后待重新刷新校验' : null),
         ),
       ],

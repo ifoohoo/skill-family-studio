@@ -23,6 +23,7 @@ import {
 } from 'artifact-graph';
 import { readFileContained, resolveContained, writeFileAtomic } from 'skill-family-harness-node';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
+import { probeHostsIsolated } from './setup-advisor.mjs';
 
 async function loadDriverCapabilitiesSyncInit() {
   try {
@@ -399,7 +400,9 @@ export async function getStudioEnvironmentState({
 } = {}) {
   const driver = await loadExecutionDriver();
   const [probedHosts, { paths, preferences }, appInstallStatus] = await Promise.all([
-    driver.probeAvailableHosts().catch(() => []),
+    (env?.STUDIO_DISABLE_GLOBAL_HOST_FALLBACKS === '1'
+      ? probeHostsIsolated({ homeDir, env, disableGlobalFallbacks: true })
+      : driver.probeAvailableHosts({ homeDir, env })).catch(() => []),
     readPreferencesSafe(homeDir),
     inspectAppInstallStatus({ homeDir }),
   ]);

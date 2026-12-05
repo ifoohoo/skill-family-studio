@@ -147,9 +147,15 @@ export function extractArtifactBrief({
       : `查看${typeLabel ? `「${typeLabel}」` : '制品'}「${title}」的业务范围、边界约定与验收细则。`;
   }
   if (summary.length > 105) {
-    const cutWindow = summary.slice(48, 104);
-    const punctOffset = Math.max(cutWindow.lastIndexOf('。'), cutWindow.lastIndexOf('；'), cutWindow.lastIndexOf('！'));
-    summary = punctOffset >= 0 ? summary.slice(0, 48 + punctOffset + 1) : `${summary.slice(0, 98).trim()}…`;
+    // 优先保留完整首句（中文用户故事常见 110~320 字单句），避免在半句话处硬截断
+    const firstEndMatch = summary.slice(48, 360).match(/[。！？]/);
+    if (firstEndMatch && typeof firstEndMatch.index === 'number') {
+      summary = summary.slice(0, 48 + firstEndMatch.index + 1);
+    } else if (summary.length > 340) {
+      const cutWindow = summary.slice(48, 340);
+      const punctOffset = Math.max(cutWindow.lastIndexOf('。'), cutWindow.lastIndexOf('；'), cutWindow.lastIndexOf('！'), cutWindow.lastIndexOf('，'));
+      summary = punctOffset >= 0 ? `${summary.slice(0, 48 + punctOffset + 1).replace(/[，；]$/, '')}…` : `${summary.slice(0, 320).trim()}…`;
+    }
   }
 
   return { title, summary };
@@ -404,6 +410,7 @@ export function renderMarkdownToHtml(markdown, { idPrefix = 'sec', stripNavLine 
   const lines = bodyWithoutFm.split('\n');
   const headings = [];
   const blocks = [];
+  const storyCardPlainTexts = [];
   let i = 0;
   let seq = 0;
   let title = '';
@@ -578,6 +585,7 @@ export function renderMarkdownToHtml(markdown, { idPrefix = 'sec', stripNavLine 
     );
     if (isHeroDuplicateLead) continue;
     if (/^(?:\*\*)?(?:作为|作为一名)[^。]{2,}(?:我希望|我想|需要)[^。]+/.test(paraText)) {
+      storyCardPlainTexts.push(cleanInlinePlain(paraText));
       blocks.push(`<div class="st-story-card"><span class="st-story-pill">用户故事诉求</span><p>${renderInlineMarkdown(paraText)}</p></div>`);
     } else if (/^(?:\*\*)?(?:前提条件|触发动作|预期结果|验收标准|场景[一二三四五六七八九十0-9]+)[：:\s\*]/.test(paraText)) {
       blocks.push(`<div class="st-scenario-step"><p>${renderInlineMarkdown(paraText)}</p></div>`);
@@ -585,10 +593,25 @@ export function renderMarkdownToHtml(markdown, { idPrefix = 'sec', stripNavLine 
       blocks.push(`<p>${renderInlineMarkdown(paraText)}</p>`);
     }
   }
+  const hasExplicitFmSummaryFinal = Boolean(
+    heroMeta?.frontmatter && typeof heroMeta.frontmatter === 'object'
+    && (heroMeta.frontmatter.summary || heroMeta.frontmatter.description || heroMeta.frontmatter.purpose),
+  );
+  let displayHeroSummary = heroMeta?.summary || '';
+  if (displayHeroSummary && !hasExplicitFmSummaryFinal && storyCardPlainTexts.length > 0) {
+    const cleanHeroSum = cleanInlinePlain(displayHeroSummary).replace(/…$/, '');
+    const duplicatesStoryCard = cleanHeroSum.length >= 24 && storyCardPlainTexts.some(
+      st => st === cleanHeroSum || st.startsWith(cleanHeroSum) || cleanHeroSum.startsWith(st),
+    );
+    if (duplicatesStoryCard) {
+      const heroTitleClean = humanizeDocumentBaseTitle(heroMeta.path || '', heroMeta.title || title || '') || heroMeta.title || title || '当前制品';
+      displayHeroSummary = `查看${heroMeta.typeLabel ? `「${heroMeta.typeLabel}」` : '制品'}「${heroTitleClean}」的核心用户诉求、使用情境与验收标准。`;
+    }
+  }
   const heroHtml = heroMeta
     ? renderDocHeroHtml({
       title: heroMeta.title || title,
-      summary: heroMeta.summary,
+      summary: displayHeroSummary,
       code: heroMeta.code,
       typeLabel: heroMeta.typeLabel,
       path: heroMeta.path,

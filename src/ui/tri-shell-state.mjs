@@ -939,6 +939,124 @@ export function resolveInitialScreenMode({
 /**
  * 创建符合 studio-ui-state@2 契约的全局三态双游标状态对象（兼容 v8 三段式壳层扩展字段）。
  */
+/**
+ * 首次运行全主线 6 站区域与按钮导览（唯一源码真源，由 DOM 契约门禁做锚点双射校验）。
+ */
+export const FIRST_RUN_ONBOARDING_STEPS = Object.freeze([
+  Object.freeze({
+    id: 'step_env_and_skeleton',
+    stepNum: 1,
+    totalSteps: 6,
+    targetTab: null,
+    title: '先认清工作台四块区域，再确认环境就绪',
+    layoutSummary: '工作台固定分四块：左栏管项目与执行引擎（可收成窄轨），顶栏按 ① 到 ⑤ 推进，中央是当前阶段工作区，最右栏是常驻待办体检单（窄屏时收成右侧图标）。',
+    actionTip: '先确认左侧项目与左下角「执行引擎」已连上本机智能体，随时可点「新建项目」或「导入既有目录」切换工作区。',
+    missingEnvActionTip: '当前还缺少运行所需的智能体或核心工作流扩展，点下方「一键安装缺失组件」先看清单与目标目录，确认后自动装好即可；暂不安装也可先收起提醒直接开聊。',
+    primarySelector: '[data-testid="env-pill-btn"]',
+    highlightSelectors: Object.freeze([
+      '[data-testid="env-pill-btn"]',
+    ]),
+    zoneSelectors: Object.freeze([
+      '[data-testid="agent-sidebar"]',
+      '[data-testid="studio-module-tabs"]',
+      '[data-testid="clean-shell-host"]',
+      '[data-testid="clean-right-progress-rail"]',
+    ]),
+  }),
+  Object.freeze({
+    id: 'step_dialogue',
+    stepNum: 2,
+    totalSteps: 6,
+    targetTab: 'dialogue',
+    title: '① 构想与对话：把想法或现有材料聊清楚',
+    layoutSummary: '中央用于与智能体实时对话和预览文档，点会话栏「项目文件」可随时展开或收起左侧文件树。',
+    actionTip: '在下方输入框直接说出你要做什么，也可点击左侧文件做 @ 引用；聊清方向后，再点右上角「初始化项目追溯配置」或进入「需求清单」。',
+    configuredActionTip: '在下方输入框直接说出你要做什么，也可以点击左侧文件做 @ 引用；聊清方向后，点顶栏右侧「前往需求清单 ›」进入方案设计。',
+    primarySelector: '[data-testid="clean-acp-composer-input"]',
+    highlightSelectors: Object.freeze([
+      '[data-testid="clean-acp-composer-input"]',
+      '[data-testid="page-primary-go-requirements-btn"]',
+      '[data-testid="page-primary-focus-clarify-btn"]',
+    ]),
+  }),
+  Object.freeze({
+    id: 'step_design',
+    stepNum: 3,
+    totalSteps: 6,
+    targetTab: 'requirements',
+    title: '② 方案设计：管清需求条目，看懂全局关联',
+    layoutSummary: '这一步包含两张视图：「需求清单」顶部筛选与新建、中央台账表点行即可审阅批注；切到「制品图谱」可左看依赖关系图、右读联动正文。',
+    actionTip: '点「＋ 新增需求」记下新想法，或点击任意一行审阅拍板；想看文档全局依赖并按推荐顺序审阅，点顶栏「制品图谱」。',
+    emptyStateActionTip: '当前还没有需求条目，点下方高亮的「从已有文档提取需求」一键从现有制度文档整理需求，或点「＋ 新增需求」记下第一条想法。',
+    primarySelector: '[data-testid="module-tab-graph"]',
+    highlightSelectors: Object.freeze([
+      '[data-testid="req-create-open-btn"]',
+      '[data-testid="req-ledger-table"]',
+      '[data-testid="module-tab-graph"]',
+    ]),
+  }),
+  Object.freeze({
+    id: 'step_orchestration',
+    stepNum: 4,
+    totalSteps: 6,
+    targetTab: 'orchestration',
+    title: '③ 开发与任务：追踪开发推进与多会话协作',
+    layoutSummary: '顶部切换「任务与会话拓扑」和「运行日志与锁排障」；拓扑视图左侧列规格任务清单，右侧实时展示多宿主智能体会话进度。',
+    actionTip: '方案拍板开工后，来这里核对规格任务与智能体会话的归属关系及独立复核进度；遇到卡住可直接切到「运行日志与锁排障」排障。',
+    primarySelector: '[data-testid="orch-subview-topology"]',
+    highlightSelectors: Object.freeze([
+      '[data-testid="orch-subview-topology"]',
+      '[data-testid="orch-subview-runtime"]',
+    ]),
+  }),
+  Object.freeze({
+    id: 'step_tests',
+    stepNum: 5,
+    totalSteps: 6,
+    targetTab: 'tests',
+    title: '④ 测试与盲测：拿实测绿灯验收，不靠嘴说',
+    layoutSummary: '右上方工具栏发起测试执行，中央查看端到端用例与盲测清单，底部折叠区收纳每次运行的实测记录与防篡改收据。',
+    actionTip: '日常改动先点右上方「运行冒烟集」快速验证，发版前点「运行全量测试」，也可以点「最小样例试跑」在隔离沙箱里看真实产出。',
+    primarySelector: '[data-testid="tests-run-smoke-btn"]',
+    highlightSelectors: Object.freeze([
+      '[data-testid="tests-run-smoke-btn"]',
+      '[data-testid="tests-run-full-btn"]',
+      '[data-testid="tests-run-sample-trial-btn"]',
+      '[data-testid="real-repo-e2e-specs-card"]',
+      '[data-testid="tests-diagnostics-fold"]',
+    ]),
+  }),
+  Object.freeze({
+    id: 'step_release_and_rail',
+    stepNum: 6,
+    totalSteps: 6,
+    targetTab: 'release',
+    title: '⑤ 试用与发布：收口交付，记住最右边的导航清单',
+    layoutSummary: '中央自上而下依次为发布状态（上线后开启双轨与反馈回收）、离线分发打包、底部正式发布门禁；最右栏是贯穿全流程的常驻体检清单。',
+    actionTip: '实测全绿后即可在下方批准正式版或打包给同事试用。关掉引导后，以后忘了下一步点哪，直接看最右栏未打勾条目，点它就能直达对应按钮。',
+    primarySelector: '[data-testid="clean-right-progress-rail"]',
+    highlightSelectors: Object.freeze([
+      '[data-testid="clean-dual-track-card"]',
+      '[data-testid="clean-skillpack-card"]',
+      '[data-testid="clean-right-progress-rail"]',
+    ]),
+  }),
+]);
+
+export function normalizeOnboardingState(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { completed: false, dismissed: false, currentStepId: null };
+  }
+  const stepId = typeof raw.currentStepId === 'string' && FIRST_RUN_ONBOARDING_STEPS.some(s => s.id === raw.currentStepId)
+    ? raw.currentStepId
+    : null;
+  return {
+    completed: Boolean(raw.completed),
+    dismissed: Boolean(raw.dismissed),
+    currentStepId: stepId,
+  };
+}
+
 export function createDefaultNavigationState({
   rootDigest = '0000000000000000',
   slices = null,
@@ -1029,6 +1147,7 @@ export function createDefaultNavigationState({
     densityLockedByUser: persistedUiState?.densityLockedByUser || null,
     densityAutoReason: densityResolved.densityAutoReason,
     vocabularyGuardEnabled: true,
+    onboarding: normalizeOnboardingState(persistedUiState?.onboarding),
     returnedSampleTodo: persistedUiState?.returnedSampleTodo ? { ...persistedUiState.returnedSampleTodo } : null,
     dailyBatchDisposition: persistedUiState?.dailyBatchDisposition ? { ...persistedUiState.dailyBatchDisposition } : null,
     handoffReceipt: persistedUiState?.handoffReceipt ? { ...persistedUiState.handoffReceipt } : null,
@@ -1216,6 +1335,7 @@ export function serializeUiStateForPersistence(navState) {
     densityLockedByUser: navState?.densityLockedByUser || null,
     densityAutoReason: navState?.densityAutoReason || null,
     previewRole: navState?.previewRole === 'colleague' ? 'colleague' : 'author',
+    onboarding: normalizeOnboardingState(navState?.onboarding),
     returnedSampleTodo: navState?.returnedSampleTodo ? { ...navState.returnedSampleTodo } : null,
     dailyBatchDisposition: navState?.dailyBatchDisposition ? { ...navState.dailyBatchDisposition } : null,
     handoffReceipt: navState?.handoffReceipt ? { ...navState.handoffReceipt } : null,
@@ -1262,6 +1382,16 @@ export function serializeUiStateForPersistence(navState) {
 export function createDebouncedUiStateSaver(saveFn, delayMs = 400) {
   let timer = null;
   let pendingState = null;
+  let saveChain = Promise.resolve();
+
+  const enqueueSerializedSave = targetState => {
+    if (!targetState || typeof saveFn !== 'function') return Promise.resolve(null);
+    const run = saveChain
+      .catch(() => null)
+      .then(() => saveFn(serializeUiStateForPersistence(targetState)));
+    saveChain = run.catch(() => null);
+    return run;
+  };
 
   const flushSave = async (stateOverride = null) => {
     if (timer) {
@@ -1270,8 +1400,7 @@ export function createDebouncedUiStateSaver(saveFn, delayMs = 400) {
     }
     const target = stateOverride || pendingState;
     pendingState = null;
-    if (!target || typeof saveFn !== 'function') return null;
-    return saveFn(serializeUiStateForPersistence(target));
+    return enqueueSerializedSave(target);
   };
 
   const scheduleSave = navState => {
@@ -1282,7 +1411,7 @@ export function createDebouncedUiStateSaver(saveFn, delayMs = 400) {
       const snapshot = pendingState;
       pendingState = null;
       if (snapshot && typeof saveFn === 'function') {
-        Promise.resolve(saveFn(serializeUiStateForPersistence(snapshot))).catch(() => {});
+        void enqueueSerializedSave(snapshot).catch(() => {});
       }
     }, delayMs);
   };

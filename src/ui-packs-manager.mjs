@@ -491,10 +491,29 @@ export function parseUstarTarGz(tgzBuffer) {
     throw makePackError(UI_PACK_ERROR_CODES.UI_PACK_INVALID_ARCHIVE, '无效的 ustar Tar 块长度。', 400);
   }
 
+  const MAX_TAR_ENTRIES = 5000;
   const files = new Map();
   const dirs = new Set();
   const caseSeen = new Map();
   let offset = 0;
+  let entryCount = 0;
+  let nextPaxPath = null;
+
+  const parsePaxPathOverride = buf => {
+    let pos = 0;
+    while (pos < buf.length) {
+      const sp = buf.indexOf(0x20, pos);
+      if (sp <= pos) break;
+      const len = Number.parseInt(buf.subarray(pos, sp).toString('ascii'), 10);
+      if (!Number.isFinite(len) || len <= 0 || pos + len > buf.length) break;
+      const record = buf.subarray(sp + 1, pos + len).toString('utf8');
+      pos += len;
+      if (record.startsWith('path=')) {
+        return record.slice(5).replace(/\n$/, '');
+      }
+    }
+    return null;
+  };
 
   while (offset + BLOCK_SIZE <= tarBuf.length) {
     const header = tarBuf.subarray(offset, offset + BLOCK_SIZE);
@@ -509,6 +528,11 @@ export function parseUstarTarGz(tgzBuffer) {
     }
     if (allZero) break;
 
+    entryCount += 1;
+    if (entryCount > MAX_TAR_ENTRIES) {
+      throw makePackError(UI_PACK_ERROR_CODES.UI_PACK_INVALID_ARCHIVE, `扩展包条目数量超过安全上限（${MAX_TAR_ENTRIES}）。`, 400);
+    }
+
     const storedChecksum = parseTarOctal(header, 148, 8);
     let unsignedSum = 0;
     for (let i = 0; i < BLOCK_SIZE; i += 1) {
@@ -520,9 +544,26 @@ export function parseUstarTarGz(tgzBuffer) {
 
     const namePart = readTarString(header, 0, 100);
     const prefixPart = readTarString(header, 345, 155);
-    const fullName = prefixPart ? `${prefixPart}/${namePart}` : namePart;
+    const headerName = prefixPart ? `${prefixPart}/${namePart}` : namePart;
     const typeChar = header[156] === 0 ? '0' : String.fromCharCode(header[156]);
     const size = parseTarOctal(header, 124, 12);
+    const dataBlocksBytes = Math.ceil(size / BLOCK_SIZE) * BLOCK_SIZE;
+    if (offset + dataBlocksBytes > tarBuf.length) {
+      throw makePackError(UI_PACK_ERROR_CODES.UI_PACK_INVALID_ARCHIVE, `Tar 条目数据截断：${headerName}`, 400);
+    }
+
+    // 兼容 GitHub codeload / git archive 生成的 PAX 全局头（type=g）与单条扩展头（type=x）
+    if (typeChar === 'g' || typeChar === 'x') {
+      const paxBuf = size > 0 ? tarBuf.subarray(offset, offset + size) : Buffer.alloc(0);
+      offset += dataBlocksBytes;
+      if (typeChar === 'x') {
+        nextPaxPath = parsePaxPathOverride(paxBuf);
+      }
+      continue;
+    }
+
+    const fullName = nextPaxPath || headerName;
+    nextPaxPath = null;
 
     if (typeChar === '2' || typeChar === '1' || typeChar === '3' || typeChar === '4' || typeChar === '6' || typeChar === 'L' || typeChar === 'K') {
       throw makePackError(
@@ -540,10 +581,6 @@ export function parseUstarTarGz(tgzBuffer) {
     }
 
     const relPath = normalizeTarEntryRelPath(fullName, typeChar === '5');
-    const dataBlocksBytes = Math.ceil(size / BLOCK_SIZE) * BLOCK_SIZE;
-    if (offset + dataBlocksBytes > tarBuf.length) {
-      throw makePackError(UI_PACK_ERROR_CODES.UI_PACK_INVALID_ARCHIVE, `Tar 条目数据截断：${fullName}`, 400);
-    }
     const payload = size > 0 ? Buffer.from(tarBuf.subarray(offset, offset + size)) : Buffer.alloc(0);
     offset += dataBlocksBytes;
 
