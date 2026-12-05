@@ -54,7 +54,7 @@ export const STUDIO_MANUAL_CHAPTERS = Object.freeze([
 ]);
 
 export const STUDIO_GUIDE_MODEL = Object.freeze({
-  title: 'Skill Family Studio 操作手册（跨智能体编排与逐步骤指南）',
+  title: 'Skill Family Studio 操作手册（跨智能体编排与分步骤指南）',
   subtitle: '零 CDN、纯本地的跨智能体工程编排工作台。接入本机已订阅的编程 CLI，顺着「准备篇 + 第 1 步至第 5 步」完成对话试做、需求设计、多智能体开发、测试盲测与发布交付。',
   whyItExists: [
     '无论是从零打磨一个轻量业务工具，还是协作治理一套跨仓技能族工程，日常往往卡在三件事上：不知道本机已装的编程智能体怎么协同分工、审阅改稿时反复手工复制粘贴提示词、改完规则又担心误伤正在给同事用的正式版本。',

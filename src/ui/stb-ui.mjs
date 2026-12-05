@@ -495,7 +495,7 @@ export function mountSampleTrialPanel(host, {
   subjField.append(domEl(doc, 'span', '绑定试跑技能对象（可选已发现仓库技能）', 'st-field-label'));
   const subjSel = domEl(doc, 'select', null, 'st-input');
   subjSel.dataset.testid = 'trial-subject-select';
-  const defOpt = domEl(doc, 'option', `内置样例主体 (sample:${state.rtTrialPresetId})`);
+  const defOpt = domEl(doc, 'option', '内置默认样例（自动隔离沙箱执行）');
   defOpt.value = '';
   subjSel.append(defOpt);
   for (const sk of repoSkills) {

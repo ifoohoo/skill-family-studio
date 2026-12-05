@@ -1103,9 +1103,16 @@ export function mountLifecyclePanel(host, {
     if (!data || !data.available) {
       const empty = mk('div', null, 'st-card st-guide-section');
       empty.append(
-        mk('h3', '当前工作区未配置全周期协同模型注册表', 'st-lc-sec-title'),
-        mk('p', '当高阶规划工作区声明 lifecycle-collaboration-model 集合或存在 lifecycle-ecosystem.registry.json 时，本驾驶舱将自动激活。', 'st-muted-xs'),
+        mk('h3', '当前项目为独立工作区，未启用跨仓协同总览', 'st-lc-sec-title'),
+        mk('p', '跨仓生态横展矩阵仅在多仓组合治理工作区配置后自动启用；常规单项目研发请直接沿「① 构想与对话」至「⑤ 试用与发布」推进。', 'st-muted-xs'),
       );
+      if (typeof onOpenWorkbench === 'function') {
+        const backBtn = mk('button', '返回当前项目工作台', 'st-btn st-btn-sm');
+        backBtn.type = 'button';
+        backBtn.setAttribute('data-testid', 'lifecycle-empty-back-btn');
+        backBtn.addEventListener('click', () => { onOpenWorkbench(); });
+        empty.append(backBtn);
+      }
       host.append(empty);
       return;
     }

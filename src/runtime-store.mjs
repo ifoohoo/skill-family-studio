@@ -4931,13 +4931,19 @@ export function deriveLifecycleAndSubpathTree({
       moduleId: 'lifecycle',
       title: '本页核对：多仓协同与基线',
       nodes: [
-        makeTreeNode('lifecycle_baseline_align', '多仓基线依赖对齐', hasPopulatedGraph && truth1ReviewAndReturnsOk ? 'completed' : (changesRequestedCount > 0 ? 'rework' : 'pending')),
+        makeTreeNode(
+          'lifecycle_baseline_align',
+          '多仓基线依赖对齐',
+          Boolean(repoInfo?.ownsLifecycleMatrix) && hasPopulatedGraph && truth1ReviewAndReturnsOk
+            ? 'completed'
+            : (changesRequestedCount > 0 ? 'rework' : 'pending'),
+        ),
         makeTreeNode(
           'lifecycle_risk_zero',
           '跨仓风险与退回清零',
-          threeTruthPassed
+          Boolean(repoInfo?.ownsLifecycleMatrix) && threeTruthPassed
             ? 'completed'
-            : (hadPriorVerification || openReturnedSampleCount > 0 || changesRequestedCount > 0 ? 'rework' : 'pending'),
+            : (Boolean(repoInfo?.ownsLifecycleMatrix) && (hadPriorVerification || openReturnedSampleCount > 0 || changesRequestedCount > 0) ? 'rework' : 'pending'),
         ),
       ],
     },

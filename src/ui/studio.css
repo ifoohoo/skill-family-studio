@@ -6497,6 +6497,8 @@ button.st-clean-rail-node {
   transition: background 140ms var(--ease-fluid), color 140ms var(--ease-fluid);
 }
 
+.st-clean-rail-node:has(> .st-clean-rail-reason),
+.st-clean-rail-node:has(> .st-clean-rail-conclusion),
 button.st-clean-rail-node:has(> .st-clean-rail-reason),
 button.st-clean-rail-node:has(> .st-clean-rail-conclusion) {
   flex-direction: column;
@@ -6584,8 +6586,7 @@ button.st-clean-rail-node.is-guide-nav.is-active {
   min-width: 0;
   font-weight: 500;
   line-height: 1.35;
-  word-break: keep-all;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 
 .st-clean-rail-symbol {
@@ -8826,6 +8827,69 @@ button.st-embed-companion-footer:hover,
 .st-return-sample-row {
   align-items: flex-start;
   gap: 8px;
+}
+.st-case-row-right {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  white-space: nowrap;
+  gap: 6px;
+}
+.st-guide-visual-card > .st-badge {
+  align-self: flex-start;
+  width: fit-content;
+}
+[data-theme="dark"] ::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+[data-theme="dark"] ::-webkit-scrollbar-track {
+  background: var(--st-surface);
+}
+[data-theme="dark"] ::-webkit-scrollbar-thumb {
+  background: var(--st-border-strong);
+  border-radius: var(--r-xs);
+}
+[data-theme="dark"] .st-modal-backdrop {
+  background: rgba(2, 6, 23, 0.78);
+}
+[data-theme="dark"] .st-env-tier-card.is-active,
+[data-theme="dark"] .st-env-tier-btn.is-active,
+[data-theme="dark"] .st-env-tier-btn.is-active span,
+[data-theme="dark"] .st-env-tier-btn.is-selected,
+[data-theme="dark"] .st-env-tier-btn.is-selected span {
+  color: #eef2ff;
+}
+#st-env-popover {
+  padding-bottom: 14px;
+}
+.st-stb-kpi-item {
+  min-width: 0;
+  overflow: hidden;
+}
+.st-stb-kpi-item .st-badge {
+  max-width: 100%;
+  white-space: normal;
+  word-break: break-all;
+  line-height: 1.35;
+  height: auto;
+}
+[data-theme="dark"] .st-wiz-card-desc,
+[data-theme="dark"] .st-template-card .st-muted-xs {
+  color: #c7d2fe;
+}
+[data-testid="colleague-readonly-rail-status"] .st-clean-rail-node {
+  cursor: default;
+}
+[data-testid="colleague-readonly-rail-status"] .st-clean-rail-conclusion {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: unset;
+}
+[data-consumer-view="1"] #st-lock-pair,
+[data-consumer-view="1"] #st-progress-pair,
+[data-consumer-view="1"] #st-role-pair,
+[data-consumer-view="1"] #st-edit-repo-meta-btn {
+  display: none !important;
 }
 
 

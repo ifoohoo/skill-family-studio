@@ -266,7 +266,10 @@ function isCleanReadOnlyConsumer() {
 
 if (typeof document !== 'undefined') {
   document.documentElement.dataset.demo = isDemoMode ? '1' : '0';
+  const isEmbedQs = typeof location !== 'undefined' && new URLSearchParams(location.search || '').get('embed') === '1';
+  if (isEmbedQs) document.documentElement.dataset.embed = '1';
   document.documentElement.dataset.shellMode = isCleanShellActive() ? 'clean' : 'legacy';
+  document.documentElement.dataset.consumerView = isCleanReadOnlyConsumer() ? '1' : '0';
 }
 
 function resolveCleanTabFromUrl(rawTab, urlMode, fallback = 'dialogue') {
@@ -532,6 +535,9 @@ function switchCleanTab(nextCleanTab, { skipScrollReset = false } = {}) {
   closeEnvPopover();
   closeSecurityPopover();
   closeModuleDropdown();
+  if (typeof document !== 'undefined') {
+    document.getElementById('st-wizard-modal')?.remove();
+  }
   if (targetTab !== 'orchestration') stopLockTicker();
   if (targetTab !== 'graph' && graphAbortCtrl) {
     graphAbortCtrl.abort();
@@ -883,7 +889,7 @@ function buildFallbackSubpathTrees() {
       moduleId: 'lifecycle',
       title: '本页核对：多仓协同与基线',
       nodes: [
-        { id: 'lifecycle_baseline_align', label: '多仓基线依赖对齐', status: hasGraph ? 'completed' : 'pending', symbol: railStatusSymbol(hasGraph ? 'completed' : 'pending') },
+        { id: 'lifecycle_baseline_align', label: '多仓基线依赖对齐', status: state.lifecycleSummary?.available ? 'completed' : 'pending', symbol: railStatusSymbol(state.lifecycleSummary?.available ? 'completed' : 'pending') },
         { id: 'lifecycle_risk_zero', label: '跨仓风险与退回清零', status: dirty ? 'rework' : 'pending', symbol: railStatusSymbol(dirty ? 'rework' : 'pending') },
       ],
     },
@@ -1391,7 +1397,59 @@ function renderCleanRightProgressRail() {
 
   const activeClean = state.cleanTab || 'dialogue';
   const roConsumer = isCleanReadOnlyConsumer();
+  document.documentElement.dataset.consumerView = roConsumer ? '1' : '0';
+  rail.hidden = false;
   const lp = getEffectiveLifecycleProgress();
+  if (roConsumer) {
+    preserveScrollAndFocus(rail, () => {
+      rail.replaceChildren();
+      const fullBody = el('div', null, 'st-rail-full-body');
+      fullBody.setAttribute('data-testid', 'colleague-readonly-rail-status');
+      const liveSec = el('section', null, 'st-clean-rail-section');
+      const liveHead = el('div', null, 'st-clean-rail-section-title');
+      liveHead.append(el('span', '日常运行状态'));
+      liveSec.append(liveHead);
+      if (lp.liveReleaseBadge?.hasLiveRelease) {
+        const badgeBox = el('div', null, 'st-clean-rail-live-badge');
+        badgeBox.setAttribute('data-testid', 'clean-live-release-badge');
+        badgeBox.append(el('span', '线上正式版：稳定运行 ✓'));
+        if (lp.liveReleaseBadge.versionLabel) {
+          badgeBox.append(el('span', `当前正式版 ${lp.liveReleaseBadge.versionLabel}`, 'st-muted-xs'));
+        }
+        liveSec.append(badgeBox);
+      } else {
+        liveSec.append(el('div', '等待作者发布正式可用版本，届时可直接运行核验。', 'st-muted-xs'));
+      }
+      fullBody.append(liveSec);
+
+      const microSec = el('section', null, 'st-clean-rail-section');
+      const microHead = el('div', null, 'st-clean-rail-section-title');
+      microHead.append(el('span', '当前视角说明'));
+      microSec.append(microHead);
+      const microWrap = el('div', null, 'st-clean-rail-tree');
+      microWrap.setAttribute('data-testid', 'clean-micro-subpath-tree');
+      const roItems = [
+        { id: 'colleague_view_locked', label: '同事只读运行视角', state: 'completed', active: true, note: '作者研发页签与配置修改已自动锁定隔离' },
+        { id: 'colleague_daily_ready', label: lp.liveReleaseBadge?.hasLiveRelease ? '正式工具已就绪，可直接核验签字' : '待作者启用正式版本后开放运行', state: lp.liveReleaseBadge?.hasLiveRelease ? 'completed' : 'pending', active: false, note: '' },
+      ];
+      for (const item of roItems) {
+        const nodeEl = el('div', null, `st-clean-rail-node is-${item.state}${item.active ? ' is-active' : ''}`);
+        nodeEl.setAttribute('data-testid', `micro-subpath-node-${item.id}`);
+        nodeEl.setAttribute('data-node-state', item.state);
+        const rowHead = el('div', null, 'st-clean-rail-node-head');
+        const rowTitle = el('span', null, 'st-clean-rail-node-title');
+        rowTitle.append(el('span', railStatusSymbol(item.state), 'st-clean-rail-symbol'), el('span', item.label));
+        rowHead.append(rowTitle);
+        nodeEl.append(rowHead);
+        if (item.note) nodeEl.append(el('div', item.note, 'st-clean-rail-conclusion'));
+        microWrap.append(nodeEl);
+      }
+      microSec.append(microWrap);
+      fullBody.append(microSec);
+      rail.append(fullBody);
+    }, { doc: document });
+    return;
+  }
   const fbTrees = buildFallbackSubpathTrees();
   const dlg = ensureCleanShellState(state).dialogue;
   const envWarn = computeEnvRailWarning();
@@ -1720,10 +1778,13 @@ function renderCleanRightProgressRail() {
         btn.setAttribute('aria-label', isGuideNode ? `跳转到章节：${assertionLabel}` : `${assertionLabel}${nState === 'completed' ? '，已达标' : '，待核对'}`);
         const rowHead = el('div', null, 'st-clean-rail-node-head');
         const rowTitle = el('span', null, 'st-clean-rail-node-title');
-        rowTitle.append(
-          el('span', isGuideNode ? `${nodeIdx + 1}.` : (node.symbol || railStatusSymbol(nState)), 'st-clean-rail-symbol'),
-          el('span', assertionLabel),
-        );
+        const guideNumPrefix = isGuideNode
+          ? (/^[一二三四五六七八九十]+、/.test(assertionLabel) ? '' : `${nodeIdx + 1}.`)
+          : (node.symbol || railStatusSymbol(nState));
+        if (guideNumPrefix) {
+          rowTitle.append(el('span', guideNumPrefix, 'st-clean-rail-symbol'));
+        }
+        rowTitle.append(el('span', assertionLabel));
         rowHead.append(rowTitle);
         if (isCur) {
           rowHead.append(el('span', '当前所在', 'st-clean-rail-here-pill st-sr-only'));
@@ -3261,6 +3322,9 @@ function switchTab(nextTab) {
   closeEnvPopover();
   closeSecurityPopover();
   closeModuleDropdown();
+  if (typeof document !== 'undefined') {
+    document.getElementById('st-wizard-modal')?.remove();
+  }
   if (state.navState) {
     state.navState.triView = 'overview';
     state.navState.developerDetailsExpanded = true;
@@ -10870,6 +10934,11 @@ async function sendAcpChatMessage(customPrompt = null) {
     diffs: [],
   };
   turns.push(assistantTurn);
+  if (v8.acpEventSource) {
+    try { v8.acpEventSource.close(); } catch {}
+    v8.acpEventSource = null;
+  }
+  const myStreamSeq = (v8.acpStreamSeq = (Number(v8.acpStreamSeq) || 0) + 1);
   v8.acpStreamingActive = true;
   v8.acpActiveRunId = null;
   v8.acpMentionsOpen = false;
@@ -10994,21 +11063,25 @@ async function sendAcpChatMessage(customPrompt = null) {
     es.addEventListener('plan_update', () => {});
     es.addEventListener('turn_complete', () => {
       es.close();
-      v8.acpEventSource = null;
-      v8.acpStreamingActive = false;
       assistantTurn.isStreaming = false;
       assistantTurn.tools.forEach(t => { if (t.status === 'running') t.status = 'done'; });
       syncTurnToolsInPlace();
       syncTurnDiffChipsInPlace();
       updateStreamingRenderer(true);
-      syncAbortButtonIdle();
+      if (v8.acpStreamSeq === myStreamSeq) {
+        if (v8.acpEventSource === es) v8.acpEventSource = null;
+        v8.acpStreamingActive = false;
+        syncAbortButtonIdle();
+      }
     });
     es.onerror = () => {
       es.close();
-      v8.acpEventSource = null;
-      v8.acpStreamingActive = false;
       assistantTurn.isStreaming = false;
-      syncAbortButtonIdle();
+      if (v8.acpStreamSeq === myStreamSeq) {
+        if (v8.acpEventSource === es) v8.acpEventSource = null;
+        v8.acpStreamingActive = false;
+        syncAbortButtonIdle();
+      }
     };
     return;
   }
@@ -12813,7 +12886,7 @@ async function boot() {
     slices: seedSlices,
     currentRelease,
     consumerLockMode: persistedUiState?.consumerLockMode || state.envState?.consumerLockMode || 'editable',
-    securityTier: state.envState?.securityTier || persistedUiState?.securityTier || 'public',
+    securityTier: persistedUiState?.securityTier || state.envState?.securityTier || 'public',
     sandboxStatus: state.envState?.sandboxStatus || { tier: 'kernel_enforced', reason: null },
     hasWorkspaceCopyIsolation: true,
     search: location.search,

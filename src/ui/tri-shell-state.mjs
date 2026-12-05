@@ -1205,6 +1205,7 @@ export function serializeUiStateForPersistence(navState) {
     triView: TRI_VIEWS.includes(navState?.triView) ? navState.triView : 'wizard',
     developerDetailsExpanded: Boolean(navState?.developerDetailsExpanded),
     consumerLockMode: navState?.consumerLockMode === 'locked_consumer' ? 'locked_consumer' : 'editable',
+    securityTier: navState?.securityTier === 'intranet' ? 'intranet' : (navState?.securityTier === 'unconfigured' ? 'unconfigured' : 'public'),
     activeScreen: navState?.activeScreen || 'launcher',
     activeScenario: navState?.activeScenario || 'launcher',
     sidebarCollapsed: Boolean(navState?.sidebarCollapsed),

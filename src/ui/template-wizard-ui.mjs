@@ -115,7 +115,7 @@ export function mountTemplateWizardPanel(host, {
 
   const renderLeftForm = () => {
     leftCol.replaceChildren();
-    leftCol.append(mkEl(doc, 'h4', '① 选择 Hub 起步编排蓝图模板', 'st-stb-subtitle'));
+    leftCol.append(mkEl(doc, 'h4', '① 选择起步编排蓝图模板', 'st-stb-subtitle'));
 
     const tplList = mkEl(doc, 'div', null, 'st-wizard-tpl-list');
     for (const tpl of templates) {
@@ -164,13 +164,13 @@ export function mountTemplateWizardPanel(host, {
     };
 
     formGrid.append(
-      mkInputField('项目标识 (kebab-case) *', 'projectId', '例如：cost-audit-helper', 'wizard-project-id'),
+      mkInputField('项目标识（小写英文与连字符）*', 'projectId', '例如：cost-audit-helper', 'wizard-project-id'),
       mkInputField('项目中文名称 *', 'projectName', '例如：成本合规辅助技能族', 'wizard-project-name'),
       mkInputField('父目录路径（相对当前工作区）*', 'parentDir', '默认 .. （同级目录新建空文件夹）', 'wizard-parent-dir'),
     );
 
     const licField = mkEl(doc, 'label', null, 'st-field');
-    licField.append(mkEl(doc, 'span', '开源/商业许可画像（Foundation 权威注册表）', 'st-field-label'));
+    licField.append(mkEl(doc, 'span', '开源/商业许可画像', 'st-field-label'));
     const licSel = mkEl(doc, 'select', null, 'st-input');
     licSel.disabled = !writable;
     licSel.dataset.testid = 'wizard-licensing-select';
@@ -251,8 +251,8 @@ export function mountTemplateWizardPanel(host, {
     for (const [k, v, tone] of [
       ['目标路径状态', targetOk ? `可安全创建 (${pv.target.displayPath})` : `非空或不可用 (${pv.target?.state})`, targetOk ? 'emerald' : 'rose'],
       ['拟写入文件总数', `${pv.counts?.totalFiles ?? 0} 个文件`, 'indigo'],
-      ['受管契约 / 手写源', `受管 ${pv.counts?.foundationManaged ?? 0} | 手写 ${pv.counts?.handwritten ?? 0}`, 'zinc'],
-      ['planDigest 预演摘要', `sha256:${shortDigest(pv.planDigest, 16)}`, 'indigo'],
+      ['受管配置 / 手写源', `受管 ${pv.counts?.foundationManaged ?? 0} | 手写 ${pv.counts?.handwritten ?? 0}`, 'zinc'],
+      ['预演确认摘要', `sha256:${shortDigest(pv.planDigest, 16)}`, 'indigo'],
     ]) {
       const item = mkEl(doc, 'div', null, `st-stb-kpi-item is-${tone}`);
       item.append(mkEl(doc, 'div', k, 'st-muted-xs'));
@@ -265,8 +265,8 @@ export function mountTemplateWizardPanel(host, {
     if (pv.template?.blueprintDigestSha256) {
       const bpBar = mkEl(doc, 'div', null, 'st-lc-probe-box');
       bpBar.append(
-        mkEl(doc, 'strong', `已绑定编排蓝图契约：${pv.template.title}`),
-        mkEl(doc, 'div', `blueprintRef = sha256:${pv.template.blueprintDigestSha256}`, 'st-lc-probe-source st-tabular'),
+        mkEl(doc, 'strong', `已绑定编排蓝图：${pv.template.title}`),
+        mkEl(doc, 'div', `蓝图校验摘要：sha256:${shortDigest(pv.template.blueprintDigestSha256, 20)}`, 'st-lc-probe-source st-tabular'),
       );
       rightCol.append(bpBar);
     }
@@ -275,7 +275,7 @@ export function mountTemplateWizardPanel(host, {
     const tbl = mkEl(doc, 'table', null, 'st-stb-table');
     const thead = mkEl(doc, 'thead');
     const hr = mkEl(doc, 'tr');
-    for (const h of ['拟生成相对路径', '闭世界分类', '来源层', '内容 SHA-256 前缀']) {
+    for (const h of ['拟生成相对路径', '文件类别', '来源层', '内容校验前缀']) {
       hr.append(mkEl(doc, 'th', h));
     }
     thead.append(hr);
@@ -284,7 +284,7 @@ export function mountTemplateWizardPanel(host, {
       const tr = mkEl(doc, 'tr');
       tr.append(
         mkEl(doc, 'td', f.path, 'st-tabular'),
-        mkEl(doc, 'td', f.fileClass === 'managed' ? '受管锁绑定' : '手写源事实'),
+        mkEl(doc, 'td', f.fileClass === 'managed' ? '受管配置' : '手写源文件'),
         mkEl(doc, 'td', f.source === 'foundation-scaffold' ? '官方工程骨架' : '蓝图与图谱种子'),
         mkEl(doc, 'td', shortDigest(f.sha256, 14), 'st-tabular'),
       );
@@ -320,7 +320,7 @@ export function mountTemplateWizardPanel(host, {
       mkEl(
         doc,
         'span',
-        `【HITL 摘要确认】我已核对目标空路径 (${pv.target.displayPath}) 与预演摘要 sha256:${shortDigest(pv.planDigest, 16)}，确认授权在本地创建骨架。`,
+        `【人工确认】我已核对目标空路径 (${pv.target.displayPath}) 与预演摘要 sha256:${shortDigest(pv.planDigest, 16)}，确认授权在本地创建骨架。`,
       ),
     );
 
@@ -392,8 +392,19 @@ export async function openTemplateWizardModal({
   const modalShell = mkEl(doc, 'div', null, 'st-card st-modal st-wizard-modal');
   modalShell.append(mkEl(doc, 'p', '正在加载 Foundation 许可画像与 Hub 模板目录…', 'st-muted-xs'));
   backdrop.append(modalShell);
+  const closeBackdrop = () => {
+    doc.removeEventListener('keydown', onEscClose);
+    backdrop.remove();
+  };
+  const onEscClose = ev => {
+    if (ev.key === 'Escape') {
+      ev.preventDefault?.();
+      closeBackdrop();
+    }
+  };
+  doc.addEventListener('keydown', onEscClose);
   backdrop.addEventListener('click', ev => {
-    if (ev.target === backdrop) backdrop.remove();
+    if (ev.target === backdrop) closeBackdrop();
   });
   doc.body.append(backdrop);
 
@@ -405,9 +416,9 @@ export async function openTemplateWizardModal({
       doc,
       apiJson,
       isModal: true,
-      onCancel: () => backdrop.remove(),
+      onCancel: closeBackdrop,
       onCreated: async created => {
-        backdrop.remove();
+        closeBackdrop();
         await onCreated?.(created);
       },
     });

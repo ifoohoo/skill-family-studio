@@ -5745,10 +5745,19 @@ export function mountCleanTestsModule(host, opts = {}) {
     statusUrl,
   } = resolveActiveTestStatusQuery(state, curRepoId, lp, { useReleaseSelectedTrack: false });
 
+  tsState.onStatusSettledByKey ??= {};
+  const remountTestsIfActive = () => {
+    if ((!state.cleanTab || state.cleanTab === 'tests') && (!state.repoId || state.repoId === curRepoId)) {
+      mountCleanTestsModule(host, opts);
+    }
+  };
   const fetchTestsStatus = (force = false) => {
     const needsForce = force || Boolean(tsState.needsStatusRefresh);
-    if (!needsForce && (Object.hasOwn(tsState.statusByKey, statusKey) || tsState.loadingByKey[statusKey])) return;
-    if (tsState.loadingByKey[statusKey] && !force) return;
+    if (!needsForce && Object.hasOwn(tsState.statusByKey, statusKey)) return;
+    if (tsState.loadingByKey[statusKey] && !force) {
+      tsState.onStatusSettledByKey[statusKey] = remountTestsIfActive;
+      return;
+    }
     if (typeof apiJson !== 'function') return;
     tsState.needsStatusRefresh = false;
     tsState.loadingByKey[statusKey] = true;
@@ -5763,9 +5772,10 @@ export function mountCleanTestsModule(host, opts = {}) {
       })
       .finally(() => {
         tsState.loadingByKey[statusKey] = false;
-        if ((!state.cleanTab || state.cleanTab === 'tests') && (!state.repoId || state.repoId === curRepoId)) {
-          mountCleanTestsModule(host, opts);
-        }
+        const settledCb = tsState.onStatusSettledByKey?.[statusKey];
+        if (tsState.onStatusSettledByKey) delete tsState.onStatusSettledByKey[statusKey];
+        remountTestsIfActive();
+        if (typeof settledCb === 'function' && settledCb !== remountTestsIfActive) settledCb();
       });
   };
   fetchTestsStatus(false);
@@ -5801,12 +5811,6 @@ export function mountCleanTestsModule(host, opts = {}) {
       if (typeof consoleBodyRef.scrollHeight === 'number') {
         consoleBodyRef.scrollTop = consoleBodyRef.scrollHeight;
       }
-    }
-  };
-
-  const remountTestsIfActive = () => {
-    if ((!state.cleanTab || state.cleanTab === 'tests') && (!state.repoId || state.repoId === curRepoId)) {
-      mountCleanTestsModule(host, opts);
     }
   };
 
@@ -6018,7 +6022,7 @@ export function mountCleanTestsModule(host, opts = {}) {
           }]
         : []);
     const testsMetricsSentence = normalizedSuite.summary.executedTotal > 0
-      ? `实测通过 ${normalizedSuite.summary.passedCount} / ${normalizedSuite.summary.executedTotal} | E2E 场景 ${normalizedSuite.summary.e2eCaseCount} 条（冒烟 ${normalizedSuite.summary.smokeCaseCount} 条）。`
+      ? `${!hasLocalPass ? '历史归档收据通过' : '实测通过'} ${normalizedSuite.summary.passedCount} / ${normalizedSuite.summary.executedTotal} | E2E 场景 ${normalizedSuite.summary.e2eCaseCount} 条（冒烟 ${normalizedSuite.summary.smokeCaseCount} 条）。`
       : (runtimeFallbackReceipt && runtimeFallbackReceipt.status
         ? `实测脚本通过 ${runtimeFallbackReceipt.status === 'passed' ? Math.max(testFiles.length, 1) : 0} / ${Math.max(testFiles.length, 1)}${normalizedSuite.summary.e2eCaseCount > 0 ? ` | E2E 场景 ${normalizedSuite.summary.e2eCaseCount} 条（冒烟 ${normalizedSuite.summary.smokeCaseCount} 条）` : `（共 ${Math.max(testFiles.length, 1)} 个验证脚本已核收）`}。`
         : `${testFiles.length > 0 ? `共 ${testFiles.length} 个验证脚本待首次运行` : '尚未配置测试脚本'}${normalizedSuite.summary.e2eCaseCount > 0 ? ` | E2E 场景 ${normalizedSuite.summary.e2eCaseCount} 条` : ''}。`);
@@ -6235,7 +6239,7 @@ export function mountCleanTestsModule(host, opts = {}) {
         disHint.dataset.disambig = '1';
         left.append(disHint);
       }
-      const right = mk('div', null, 'st-focus-title-row');
+      const right = mk('div', null, 'st-focus-title-row st-case-row-right');
       right.append(
         badge(c.isSmoke ? '冒烟集' : '全量回归', c.isSmoke ? 'emerald' : 'zinc'),
         mk('span', isExpanded ? '▴' : '▾', 'st-muted-xs'),
@@ -6425,7 +6429,7 @@ export function mountCleanTestsModule(host, opts = {}) {
           mk('strong', tfLabel, 'st-primary-title'),
           mk('span', tf.moduleArea || tfIdentity.moduleArea || '自动化验证脚本', 'st-muted-xs'),
         );
-        const right = mk('div', null, 'st-focus-title-row');
+        const right = mk('div', null, 'st-focus-title-row st-case-row-right');
         const singleRes = tsState.singleRunResults[filePath] || statusPayload?.scriptStatuses?.[filePath] || null;
         if (singleRes) {
           right.append(badge(
@@ -6727,8 +6731,11 @@ export function mountCleanReleaseModule(host, opts = {}) {
         remountReleaseIfActive();
       });
   }
+  testsState.onStatusSettledByKey ??= {};
   const needStatusFetch = Boolean(testsState.needsStatusRefresh) || !Object.hasOwn(testsState.statusByKey, statusCacheKey);
-  if (!isReadOnlyConsumer && needStatusFetch && !testsState.loadingByKey[statusCacheKey] && typeof apiJson === 'function') {
+  if (!isReadOnlyConsumer && needStatusFetch && testsState.loadingByKey[statusCacheKey]) {
+    testsState.onStatusSettledByKey[statusCacheKey] = remountReleaseIfActive;
+  } else if (!isReadOnlyConsumer && needStatusFetch && typeof apiJson === 'function') {
     testsState.needsStatusRefresh = false;
     testsState.loadingByKey[statusCacheKey] = true;
     void apiJson(statusUrl)
@@ -6739,7 +6746,10 @@ export function mountCleanReleaseModule(host, opts = {}) {
       .catch(() => null)
       .finally(() => {
         testsState.loadingByKey[statusCacheKey] = false;
+        const settledCb = testsState.onStatusSettledByKey?.[statusCacheKey];
+        if (testsState.onStatusSettledByKey) delete testsState.onStatusSettledByKey[statusCacheKey];
         remountReleaseIfActive();
+        if (typeof settledCb === 'function' && settledCb !== remountReleaseIfActive) settledCb();
       });
   }
 

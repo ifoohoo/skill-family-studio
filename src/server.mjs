@@ -1940,6 +1940,7 @@ export async function createStudioServer({
       specCount,
       allocatedCount,
       decomposedCount,
+      ownsLifecycleMatrix: Boolean(resolvedEntry?.ownsLifecycleMatrix || resolvedEntry?.publicSnapshot?.ownsLifecycleMatrix),
     };
 
     const sliceRows = Array.isArray(slicesBoardRes?.slices) ? slicesBoardRes.slices : [];
