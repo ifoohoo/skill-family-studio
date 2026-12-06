@@ -1861,3 +1861,309 @@ export function formatTestCaseDisplayId(spec, rawCaseId) {
   return `${suiteCode}-${raw}`;
 }
 
+/**
+ * 为 SSE 地址安全追加或更新 lastEventId 查询参数（兼容相对路径与绝对 URL）。
+ */
+export function appendLastEventIdParam(rawUrl, lastEventId) {
+  const baseStr = String(rawUrl || '').trim();
+  if (!baseStr) return '';
+  const cleanId = lastEventId === null || lastEventId === undefined ? '' : String(lastEventId).trim();
+  if (!cleanId) return baseStr;
+  const isAbs = /^[a-z][a-z0-9+.-]*:\/\//i.test(baseStr);
+  try {
+    const parsed = new URL(baseStr, isAbs ? undefined : 'http://127.0.0.1');
+    parsed.searchParams.set('lastEventId', cleanId);
+    return isAbs ? parsed.toString() : `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    const sep = baseStr.includes('?') ? '&' : '?';
+    return `${baseStr}${sep}lastEventId=${encodeURIComponent(cleanId)}`;
+  }
+}
+
+/**
+ * 创建具备 Last-Event-ID 断线指数退避重连与幂等去重能力的 SSE 客户端句柄。
+ * 返回句柄兼容标准 EventSource.close()，便于无缝替换现有订阅点。
+ */
+export function createResilientEventSource(streamUrl, options = {}) {
+  const EventSourceCtor = options.EventSourceCtor ?? (typeof EventSource !== 'undefined' ? EventSource : null);
+  if (typeof EventSourceCtor !== 'function') {
+    throw new Error('当前运行环境缺少 EventSource 实现。');
+  }
+  const events = options.events && typeof options.events === 'object' ? options.events : {};
+  const terminalSet = new Set(Array.isArray(options.terminalEvents) ? options.terminalEvents : ['turn_complete', 'done']);
+  const backoffMs = Array.isArray(options.backoffMs) && options.backoffMs.length > 0
+    ? options.backoffMs.map(v => Math.max(0, Number(v) || 0))
+    : [250, 750, 1500];
+  const maxRetries = Number.isInteger(options.maxRetries) && options.maxRetries >= 0
+    ? options.maxRetries
+    : backoffMs.length;
+  const maxTotalRetries = Number.isInteger(options.maxTotalRetries) && options.maxTotalRetries >= maxRetries
+    ? options.maxTotalRetries
+    : Math.max(maxRetries * 3, maxRetries);
+  const setTimeoutFn = options.setTimeoutFn || setTimeout;
+  const clearTimeoutFn = options.clearTimeoutFn || clearTimeout;
+
+  let currentEs = null;
+  let retryTimer = null;
+  let closed = false;
+  let completed = false;
+  let lastEventId = options.initialLastEventId ? String(options.initialLastEventId).trim() : '';
+  let lastNativeEventId = '';
+  let reconnectCount = 0;
+  let consecutiveFailures = 0;
+  const seenEventIds = new Set();
+
+  const parseSeqFromData = ev => {
+    try {
+      const parsed = JSON.parse(ev?.data || '{}');
+      if (parsed && (typeof parsed.seq === 'number' || typeof parsed.seq === 'string')) {
+        const s = String(parsed.seq).trim();
+        if (s) return s;
+      }
+    } catch {}
+    return '';
+  };
+
+  const extractEventId = ev => {
+    const seqId = parseSeqFromData(ev);
+    const nativeId = ev?.lastEventId === null || ev?.lastEventId === undefined ? '' : String(ev.lastEventId).trim();
+    if (seqId) {
+      if (nativeId) lastNativeEventId = nativeId;
+      return { id: seqId, inherited: false };
+    }
+    if (!nativeId) return { id: '', inherited: false };
+    if (nativeId === lastNativeEventId) {
+      // Per W3C EventSource spec, an event without an explicit `id:` line inherits the
+      // previous event's lastEventId. Treat an unchanged native lastEventId without data.seq
+      // as inherited so we never silently drop legitimate id-less events.
+      return { id: '', inherited: true };
+    }
+    lastNativeEventId = nativeId;
+    return { id: nativeId, inherited: false };
+  };
+
+  const advanceCheckpointId = nextId => {
+    if (!nextId) return;
+    const nextNum = /^\d+$/.test(nextId) ? Number(nextId) : null;
+    const curNum = /^\d+$/.test(lastEventId) ? Number(lastEventId) : null;
+    if (nextNum !== null && curNum !== null) {
+      if (nextNum > curNum) lastEventId = nextId;
+      return;
+    }
+    lastEventId = nextId;
+  };
+
+  const clearPendingTimer = () => {
+    if (retryTimer !== null) {
+      clearTimeoutFn(retryTimer);
+      retryTimer = null;
+    }
+  };
+
+  const closeCurrentEs = () => {
+    if (currentEs) {
+      const target = currentEs;
+      currentEs = null;
+      try { target.onerror = null; } catch {}
+      try { target.onopen = null; } catch {}
+      try { target.close(); } catch {}
+    }
+  };
+
+  const openConnection = isRetry => {
+    if (closed || completed) return;
+    const targetUrl = isRetry && lastEventId ? appendLastEventIdParam(streamUrl, lastEventId) : String(streamUrl);
+    const es = new EventSourceCtor(targetUrl);
+    currentEs = es;
+    let notifiedReconnected = false;
+
+    es.onopen = () => {
+      if (closed || completed || currentEs !== es) return;
+      // Do NOT reset consecutiveFailures here: if the server returns 200 and closes
+      // immediately without delivering a new event, consecutiveFailures must advance so
+      // maxRetries / onExhausted terminates cleanly instead of looping forever.
+      if (isRetry && !notifiedReconnected) {
+        notifiedReconnected = true;
+        options.onReconnected?.({ attempt: reconnectCount, lastEventId: lastEventId || null, url: targetUrl });
+      }
+    };
+
+    for (const [eventName, handler] of Object.entries(events)) {
+      if (typeof handler !== 'function') continue;
+      es.addEventListener(eventName, ev => {
+        if (closed || completed || currentEs !== es) return;
+        const { id: evId } = extractEventId(ev);
+        if (evId) {
+          if (seenEventIds.has(evId)) return;
+          seenEventIds.add(evId);
+          advanceCheckpointId(evId);
+        }
+        consecutiveFailures = 0;
+        const isTerminal = terminalSet.has(eventName);
+        if (isTerminal) {
+          completed = true;
+          clearPendingTimer();
+          closeCurrentEs();
+        }
+        handler(ev, { eventId: evId || null, reconnectCount });
+      });
+    }
+
+    es.onerror = err => {
+      if (closed || completed || currentEs !== es) return;
+      closeCurrentEs();
+      if (consecutiveFailures < maxRetries && reconnectCount < maxTotalRetries) {
+        consecutiveFailures += 1;
+        reconnectCount += 1;
+        const delayMs = backoffMs[Math.min(consecutiveFailures - 1, backoffMs.length - 1)];
+        const nextUrl = lastEventId ? appendLastEventIdParam(streamUrl, lastEventId) : String(streamUrl);
+        options.onReconnecting?.({
+          attempt: consecutiveFailures,
+          totalReconnects: reconnectCount,
+          maxRetries,
+          lastEventId: lastEventId || null,
+          delayMs,
+          url: nextUrl,
+          error: err,
+        });
+        retryTimer = setTimeoutFn(() => {
+          retryTimer = null;
+          openConnection(true);
+        }, delayMs);
+        return;
+      }
+      closed = true;
+      clearPendingTimer();
+      options.onExhausted?.({
+        attempts: consecutiveFailures,
+        totalReconnects: reconnectCount,
+        lastEventId: lastEventId || null,
+        error: err,
+      });
+    };
+  };
+
+  openConnection(false);
+
+  return {
+    close() {
+      closed = true;
+      clearPendingTimer();
+      closeCurrentEs();
+    },
+    getLastEventId() {
+      return lastEventId || null;
+    },
+    getReconnectCount() {
+      return reconnectCount;
+    },
+    getState() {
+      if (completed) return 'completed';
+      if (closed) return 'closed';
+      if (retryTimer !== null) return 'reconnecting';
+      return 'open';
+    },
+    get current() {
+      return currentEs;
+    },
+  };
+}
+
+/**
+ * 跨标签页并发写入同步协调器：优先使用 BroadcastChannel，并挂载 storage 事件兜底与消息去重。
+ */
+export function createStudioTabSync(options = {}) {
+  const channelName = String(options.channelName || 'skill-family-studio-sync-v1');
+  const storageKey = String(options.storageKey || 'studio:tab-sync:v1');
+  const win = options.win ?? (typeof window !== 'undefined' ? window : null);
+  const BroadcastChannelCtor = options.BroadcastChannelCtor
+    ?? (typeof BroadcastChannel !== 'undefined' ? BroadcastChannel : win?.BroadcastChannel ?? null);
+  const onRemoteMessage = typeof options.onRemoteMessage === 'function' ? options.onRemoteMessage : () => {};
+  const clientId = String(options.clientId || `tab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+
+  let channel = null;
+  let closed = false;
+  let seq = 0;
+  const seenMsgIds = new Set();
+
+  const rememberMsgId = id => {
+    if (!id) return false;
+    if (seenMsgIds.has(id)) return false;
+    seenMsgIds.add(id);
+    if (seenMsgIds.size > 200) {
+      const oldest = seenMsgIds.values().next().value;
+      if (oldest) seenMsgIds.delete(oldest);
+    }
+    return true;
+  };
+
+  const handleIncoming = raw => {
+    if (closed || !raw || typeof raw !== 'object') return;
+    if (raw.clientId === clientId) return;
+    if (raw.msgId && !rememberMsgId(String(raw.msgId))) return;
+    try {
+      Promise.resolve(onRemoteMessage(raw)).catch(() => {});
+    } catch {}
+  };
+
+  if (typeof BroadcastChannelCtor === 'function') {
+    try {
+      channel = new BroadcastChannelCtor(channelName);
+      channel.onmessage = ev => {
+        handleIncoming(ev?.data);
+      };
+    } catch {
+      channel = null;
+    }
+  }
+
+  const onStorage = ev => {
+    if (closed || !ev || ev.key !== storageKey || !ev.newValue) return;
+    try {
+      const parsed = JSON.parse(ev.newValue);
+      handleIncoming(parsed);
+    } catch {}
+  };
+  if (win && typeof win.addEventListener === 'function') {
+    try {
+      win.addEventListener('storage', onStorage);
+    } catch {}
+  }
+
+  return {
+    clientId,
+    broadcast(payload = {}) {
+      if (closed) return null;
+      seq += 1;
+      const envelope = {
+        msgId: `${clientId}-${seq}-${Date.now()}`,
+        clientId,
+        ts: Date.now(),
+        ...payload,
+      };
+      rememberMsgId(envelope.msgId);
+      if (channel) {
+        try { channel.postMessage(envelope); } catch {}
+      }
+      try {
+        const storage = win?.localStorage;
+        if (storage && typeof storage.setItem === 'function') {
+          storage.setItem(storageKey, JSON.stringify(envelope));
+        }
+      } catch {}
+      return envelope;
+    },
+    close() {
+      closed = true;
+      if (channel) {
+        try { channel.close(); } catch {}
+        channel = null;
+      }
+      if (win && typeof win.removeEventListener === 'function') {
+        try { win.removeEventListener('storage', onStorage); } catch {}
+      }
+    },
+  };
+}
+
+

@@ -39,6 +39,7 @@ import {
 import { mountSampleTrialPanel, mountStbReconciliationPanel } from './stb-ui.mjs';
 import {
   createIdCodeNode,
+  createResilientEventSource,
   createStatusBadgeNode,
   formatTestCaseDisplayId,
   stripUiEmoji,
@@ -3900,6 +3901,10 @@ export function mountCleanDialogueModule(host, opts = {}) {
       toggleTreeBtnRef,
       forkHostBtn,
       testBtn('新建对话', 'dialogue-clear-turns-btn', 'st-btn st-btn-xs', () => {
+        dlg.streamSeq = (Number(dlg.streamSeq) || 0) + 1;
+        if (dlg.eventSource) { try { dlg.eventSource.close(); } catch {} dlg.eventSource = null; }
+        dlg.streamingActive = false;
+        dlg.activeRunId = null;
         dlg.turnsByRepo[curRepoId] = [];
         dlg.activeSessionId = null;
         dlg.activeSessionByRepo[curRepoId] = null;
@@ -4140,6 +4145,8 @@ export function mountCleanDialogueModule(host, opts = {}) {
                   });
                   turn.stopReason = 'authorized_continued';
                   if (cont?.streamUrl && typeof EventSource !== 'undefined') {
+                    const authStreamSeq = (dlg.streamSeq = (Number(dlg.streamSeq) || 0) + 1);
+                    if (dlg.eventSource) { try { dlg.eventSource.close(); } catch {} dlg.eventSource = null; }
                     const contTurn = {
                       id: `a-auth-${Date.now()}`,
                       role: 'assistant',
@@ -4151,37 +4158,60 @@ export function mountCleanDialogueModule(host, opts = {}) {
                     };
                     turns.push(contTurn);
                     rerenderDialogue();
-                    const es = new EventSource(cont.streamUrl);
+                    const es = createResilientEventSource(cont.streamUrl, {
+                      events: {
+                        thought_delta(ev) {
+                          if (dlg.streamSeq !== authStreamSeq) return;
+                          try {
+                            const d = JSON.parse(ev.data || '{}');
+                            contTurn.thought = `${contTurn.thought}${d.delta || ''}`;
+                            const thEl = host.querySelector?.(`[data-clean-thought-body="${contTurn.id}"]`);
+                            if (thEl) thEl.textContent = contTurn.thought;
+                          } catch {}
+                        },
+                        message_delta(ev) {
+                          if (dlg.streamSeq !== authStreamSeq) return;
+                          try {
+                            const d = JSON.parse(ev.data || '{}');
+                            contTurn.text = `${contTurn.text}${d.delta || ''}`;
+                            dlg.turnRenderers.get(contTurn.id)?.update(contTurn.text, { isFinal: false });
+                          } catch {}
+                        },
+                        turn_complete(ev) {
+                          if (dlg.streamSeq !== authStreamSeq) return;
+                          try {
+                            const d = JSON.parse(ev.data || '{}');
+                            if (d.txnId) contTurn.txnId = d.txnId;
+                            if (Array.isArray(d.changes)) contTurn.changes = d.changes;
+                            if (d.usage) contTurn.usage = d.usage;
+                            if (d.stopReason) contTurn.stopReason = d.stopReason;
+                          } catch {}
+                          if (dlg.eventSource === es) dlg.eventSource = null;
+                          dlg.streamingActive = false;
+                          contTurn.isStreaming = false;
+                          opts.onSessionsChanged?.();
+                          rerenderDialogue();
+                        },
+                      },
+                      onReconnecting({ attempt, maxRetries }) {
+                        if (dlg.streamSeq !== authStreamSeq) return;
+                        onToast?.(`流式连接暂时中断，正在自动续连（第 ${attempt}/${maxRetries} 次）…`, { tone: 'zinc', durationMs: 2200 });
+                      },
+                      onReconnected() {
+                        if (dlg.streamSeq !== authStreamSeq) return;
+                        onToast?.('授权续跑流式连接已恢复', { tone: 'emerald', durationMs: 2000 });
+                      },
+                      onExhausted() {
+                        if (dlg.streamSeq !== authStreamSeq) return;
+                        if (dlg.eventSource === es) dlg.eventSource = null;
+                        dlg.streamingActive = false;
+                        contTurn.isStreaming = false;
+                        if (!contTurn.text) contTurn.text = '流式通道多次重连未恢复，已保留既有状态。';
+                        onToast?.('流式连接中断且自动续连已达上限，已保留既有内容', { tone: 'warn' });
+                        rerenderDialogue();
+                      },
+                    });
                     dlg.eventSource = es;
-                    es.addEventListener('message_delta', ev => {
-                      try {
-                        const d = JSON.parse(ev.data || '{}');
-                        contTurn.text = `${contTurn.text}${d.delta || ''}`;
-                        dlg.turnRenderers.get(contTurn.id)?.update(contTurn.text, { isFinal: false });
-                      } catch {}
-                    });
-                    es.addEventListener('turn_complete', ev => {
-                      try {
-                        const d = JSON.parse(ev.data || '{}');
-                        if (d.txnId) contTurn.txnId = d.txnId;
-                        if (Array.isArray(d.changes)) contTurn.changes = d.changes;
-                        if (d.usage) contTurn.usage = d.usage;
-                        if (d.stopReason) contTurn.stopReason = d.stopReason;
-                      } catch {}
-                      es.close();
-                      dlg.eventSource = null;
-                      dlg.streamingActive = false;
-                      contTurn.isStreaming = false;
-                      opts.onSessionsChanged?.();
-                      rerenderDialogue();
-                    });
-                    es.onerror = () => {
-                      es.close();
-                      dlg.eventSource = null;
-                      dlg.streamingActive = false;
-                      contTurn.isStreaming = false;
-                      rerenderDialogue();
-                    };
                     return;
                   }
                   dlg.streamingActive = false;
@@ -4284,7 +4314,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
     });
     renderMentionsListInPlace();
 
-    const dispatchSendPrompt = async (safePrompt, sendExtra = {}) => {
+    const dispatchSendPrompt = async (safePrompt, sendExtra = {}, { fromOverride = false } = {}) => {
       if (!safePrompt || dlg.streamingActive) return;
       if (!Array.isArray(dlg.turnsByRepo[curRepoId])) dlg.turnsByRepo[curRepoId] = [];
       const curTurns = dlg.turnsByRepo[curRepoId];
@@ -4299,8 +4329,12 @@ export function mountCleanDialogueModule(host, opts = {}) {
         hostId: sendExtra.hostId || activeHostId || 'auto',
       };
       curTurns.push(userTurn, assistantTurn);
-      dlg.composerText = '';
+      if (!fromOverride) {
+        dlg.composerText = '';
+      }
       dlg.mentionsOpen = false;
+      if (dlg.eventSource) { try { dlg.eventSource.close(); } catch {} dlg.eventSource = null; }
+      const myStreamSeq = (dlg.streamSeq = (Number(dlg.streamSeq) || 0) + 1);
       dlg.streamingActive = true;
       rerenderDialogue();
 
@@ -4320,6 +4354,10 @@ export function mountCleanDialogueModule(host, opts = {}) {
               message: safePrompt,
             })
           : { ok: true, localEcho: true };
+        if (dlg.streamSeq !== myStreamSeq || !dlg.streamingActive) {
+          assistantTurn.isStreaming = false;
+          return;
+        }
         dlg.activeRunId = started?.runId || null;
         if (started?.sessionId) {
           dlg.activeSessionId = started.sessionId;
@@ -4338,68 +4376,86 @@ export function mountCleanDialogueModule(host, opts = {}) {
 
         if (started?.streamUrl && typeof EventSource !== 'undefined') {
           if (dlg.eventSource) { try { dlg.eventSource.close(); } catch {} }
-          const es = new EventSource(started.streamUrl);
-          dlg.eventSource = es;
           const updateStreamTurn = isFinal => {
             const renderer = dlg.turnRenderers.get(assistantTurn.id);
             if (renderer) renderer.update(assistantTurn.text, { isFinal });
           };
-          es.addEventListener('thought_delta', ev => {
-            try {
-              const d = JSON.parse(ev.data || '{}');
-              assistantTurn.thought = `${assistantTurn.thought}${d.delta || ''}`;
-              const thEl = host.querySelector?.(`[data-clean-thought-body="${assistantTurn.id}"]`);
-              if (thEl) thEl.textContent = assistantTurn.thought;
-            } catch {}
+          const es = createResilientEventSource(started.streamUrl, {
+            events: {
+              thought_delta(ev) {
+                if (dlg.streamSeq !== myStreamSeq) return;
+                try {
+                  const d = JSON.parse(ev.data || '{}');
+                  assistantTurn.thought = `${assistantTurn.thought}${d.delta || ''}`;
+                  const thEl = host.querySelector?.(`[data-clean-thought-body="${assistantTurn.id}"]`);
+                  if (thEl) thEl.textContent = assistantTurn.thought;
+                } catch {}
+              },
+              message_delta(ev) {
+                if (dlg.streamSeq !== myStreamSeq) return;
+                try {
+                  const d = JSON.parse(ev.data || '{}');
+                  assistantTurn.text = `${assistantTurn.text}${d.delta || ''}`;
+                  updateStreamTurn(false);
+                } catch {}
+              },
+              permission_denied() {
+                if (dlg.streamSeq !== myStreamSeq) return;
+                assistantTurn.stopReason = 'permission_denied';
+              },
+              async turn_complete(ev) {
+                if (dlg.streamSeq !== myStreamSeq) return;
+                try {
+                  const d = JSON.parse(ev.data || '{}');
+                  if (d.txnId) assistantTurn.txnId = d.txnId;
+                  if (Array.isArray(d.changes)) assistantTurn.changes = d.changes;
+                  if (d.usage) assistantTurn.usage = d.usage;
+                  if (d.stopReason) assistantTurn.stopReason = d.stopReason;
+                  if (d.hostId) assistantTurn.hostId = d.hostId;
+                  if (d.aborted) assistantTurn.aborted = true;
+                } catch {}
+                if (dlg.eventSource === es) dlg.eventSource = null;
+                dlg.streamingActive = false;
+                assistantTurn.isStreaming = false;
+                updateStreamTurn(true);
+                if (typeof apiJson === 'function') {
+                  const [cRes, tRes] = await Promise.all([
+                    apiJson(`/api/studio/clarify-state?repo=${encodeURIComponent(curRepoId)}`).catch(() => null),
+                    apiJson(`/api/studio/txns?repo=${encodeURIComponent(curRepoId)}&limit=10`).catch(() => null),
+                  ]);
+                  if (cRes?.ok !== false && cRes) {
+                    dlg.clarifyStateByRepo[curRepoId] = cRes;
+                    if (cRes.clarify) dlg.clarifyDraftByRepo[curRepoId] = cRes.clarify;
+                  }
+                  if (tRes?.ok !== false && tRes) dlg.txnsByRepo[curRepoId] = tRes;
+                }
+                if (dlg.streamSeq !== myStreamSeq) return;
+                opts.onSessionsChanged?.();
+                await opts.onRefreshEnvAndRail?.();
+                if (dlg.streamSeq !== myStreamSeq) return;
+                rerenderDialogue();
+              },
+            },
+            onReconnecting({ attempt, maxRetries }) {
+              if (dlg.streamSeq !== myStreamSeq) return;
+              onToast?.(`流式连接暂时中断，正在携带断点自动续连（第 ${attempt}/${maxRetries} 次）…`, { tone: 'zinc', durationMs: 2200 });
+            },
+            onReconnected() {
+              if (dlg.streamSeq !== myStreamSeq) return;
+              onToast?.('流式连接已续连，继续接收输出', { tone: 'emerald', durationMs: 2000 });
+            },
+            onExhausted() {
+              if (dlg.streamSeq !== myStreamSeq) return;
+              if (dlg.eventSource === es) dlg.eventSource = null;
+              dlg.streamingActive = false;
+              assistantTurn.isStreaming = false;
+              updateStreamTurn(true);
+              if (!assistantTurn.text) assistantTurn.text = '流式通道多次重连未恢复，请稍后重试。';
+              onToast?.('流式通道重连已达上限，已保留已接收输出', { tone: 'warn' });
+              rerenderDialogue();
+            },
           });
-          es.addEventListener('message_delta', ev => {
-            try {
-              const d = JSON.parse(ev.data || '{}');
-              assistantTurn.text = `${assistantTurn.text}${d.delta || ''}`;
-              updateStreamTurn(false);
-            } catch {}
-          });
-          es.addEventListener('permission_denied', () => {
-            assistantTurn.stopReason = 'permission_denied';
-          });
-          es.addEventListener('turn_complete', async ev => {
-            try {
-              const d = JSON.parse(ev.data || '{}');
-              if (d.txnId) assistantTurn.txnId = d.txnId;
-              if (Array.isArray(d.changes)) assistantTurn.changes = d.changes;
-              if (d.usage) assistantTurn.usage = d.usage;
-              if (d.stopReason) assistantTurn.stopReason = d.stopReason;
-              if (d.hostId) assistantTurn.hostId = d.hostId;
-              if (d.aborted) assistantTurn.aborted = true;
-            } catch {}
-            es.close();
-            dlg.eventSource = null;
-            dlg.streamingActive = false;
-            assistantTurn.isStreaming = false;
-            updateStreamTurn(true);
-            if (typeof apiJson === 'function') {
-              const [cRes, tRes] = await Promise.all([
-                apiJson(`/api/studio/clarify-state?repo=${encodeURIComponent(curRepoId)}`).catch(() => null),
-                apiJson(`/api/studio/txns?repo=${encodeURIComponent(curRepoId)}&limit=10`).catch(() => null),
-              ]);
-              if (cRes?.ok !== false && cRes) {
-                dlg.clarifyStateByRepo[curRepoId] = cRes;
-                if (cRes.clarify) dlg.clarifyDraftByRepo[curRepoId] = cRes.clarify;
-              }
-              if (tRes?.ok !== false && tRes) dlg.txnsByRepo[curRepoId] = tRes;
-            }
-            opts.onSessionsChanged?.();
-            await opts.onRefreshEnvAndRail?.();
-            rerenderDialogue();
-          });
-          es.onerror = () => {
-            es.close();
-            dlg.eventSource = null;
-            dlg.streamingActive = false;
-            assistantTurn.isStreaming = false;
-            if (!assistantTurn.text) assistantTurn.text = '流式通道已关闭。';
-            rerenderDialogue();
-          };
+          dlg.eventSource = es;
           return;
         }
         dlg.streamingActive = false;
@@ -4408,6 +4464,10 @@ export function mountCleanDialogueModule(host, opts = {}) {
         opts.onSessionsChanged?.();
         rerenderDialogue();
       } catch (err) {
+        if (dlg.streamSeq !== myStreamSeq) {
+          assistantTurn.isStreaming = false;
+          return;
+        }
         dlg.streamingActive = false;
         const { status, code } = extractErrorCodeAndStatus(err);
         if (status === 409 && code === 'PUBLIC_SENSITIVE_INPUT_INTERCEPTED') {
@@ -4416,7 +4476,7 @@ export function mountCleanDialogueModule(host, opts = {}) {
           const aIdx = curTurns.indexOf(assistantTurn);
           if (aIdx >= 0) curTurns.splice(aIdx, 1);
           const clientCheck = inspectClientChatSensitivity(safePrompt);
-          dlg.composerText = safePrompt;
+          if (!fromOverride && state?.repoId === curRepoId) dlg.composerText = safePrompt;
           dlg.redactionModal = {
             rawText: safePrompt,
             maskedText: err?.payload?.maskedText || clientCheck.maskedText,
@@ -4431,20 +4491,25 @@ export function mountCleanDialogueModule(host, opts = {}) {
           return;
         }
         assistantTurn.isStreaming = false;
-        assistantTurn.text = `发送对话失败：${err?.message || '请确认本机 CLI 与后端服务状态'}`;
-        onToast?.(assistantTurn.text, { tone: 'warn' });
+        assistantTurn.failed = true;
+        if (!fromOverride && state?.repoId === curRepoId && !String(dlg.composerText || '').trim()) {
+          dlg.composerText = safePrompt;
+        }
+        assistantTurn.text = `发送对话失败（已为你保留输入草稿）：${err?.message || '请确认本机 CLI 与后端服务状态'}`;
+        onToast?.(assistantTurn.text, { tone: 'error' });
         rerenderDialogue();
       }
     };
 
     const triggerSend = async (overridePrompt = null, sendExtra = {}) => {
+      const fromOverride = overridePrompt !== null && overridePrompt !== undefined;
       const prompt = String(overridePrompt ?? compTa.value ?? dlg.composerText ?? '').trim();
       if (!prompt || dlg.streamingActive) return;
       const isIntranetTier = state?.navState?.securityTier === 'intranet' || state?.navState?.securityTier === 'intranet_private';
       if (!isIntranetTier) {
         const sensCheck = inspectClientChatSensitivity(prompt);
         if (sensCheck.intercepted) {
-          dlg.composerText = prompt;
+          if (!fromOverride) dlg.composerText = prompt;
           dlg.redactionModal = {
             rawText: prompt,
             maskedText: sensCheck.maskedText,
@@ -4458,12 +4523,13 @@ export function mountCleanDialogueModule(host, opts = {}) {
           return;
         }
       }
-      await dispatchSendPrompt(prompt, sendExtra);
+      await dispatchSendPrompt(prompt, sendExtra, { fromOverride });
     };
 
     const sendBtn = testBtn('发送', 'clean-acp-send-btn', 'st-btn', () => { void triggerSend(); });
     sendBtn.setAttribute('data-dispatch', 'think');
     const abortBtn = testBtn('中止并追加纠偏', 'clean-acp-abort-btn', 'st-btn', async () => {
+      dlg.streamSeq = (Number(dlg.streamSeq) || 0) + 1;
       if (dlg.eventSource) { try { dlg.eventSource.close(); } catch {} dlg.eventSource = null; }
       dlg.streamingActive = false;
       if (typeof apiPost === 'function' && dlg.activeRunId) {

@@ -79,8 +79,10 @@ import {
   createDefaultNavigationState,
   createDefaultSliceState,
   createIdCodeNode,
+  createResilientEventSource,
   createStatusBadgeNode,
   createStatusDotNode,
+  createStudioTabSync,
   discardAssetIterationDraft,
   discardSliceDraft,
   editSliceInWizard,
@@ -1737,7 +1739,7 @@ function renderCleanRightProgressRail() {
       warnBox.append(warnHead);
       warnBox.append(el('div', envWarn));
       if (!roConsumer) {
-        const goBindBtn = el('button', '前往前置选绑卡配置 ->', 'st-btn st-btn-xs st-btn-amber');
+        const goBindBtn = el('button', '前往环境就绪检查 ->', 'st-btn st-btn-xs st-btn-amber');
         goBindBtn.type = 'button';
         goBindBtn.setAttribute('data-testid', 'clean-rail-go-bind-btn');
         goBindBtn.addEventListener('click', () => {
@@ -3696,6 +3698,12 @@ async function submitDecision(rawTarget, status, note, andAdvance = false, undoC
       body: JSON.stringify(payload),
     });
     state.decisions = res.decisions || {};
+    state._tabSync?.broadcast({
+      type: 'review-mutated',
+      repoId: state.repoId || null,
+      target: rawTarget,
+      status,
+    });
     if (undoContext?.prevUid) {
       const dk = getDraftKey(undoContext.prevUid);
       const prevD = state.drafts.get(dk);
@@ -3765,6 +3773,11 @@ async function mutateAnnotation(payload, { silentRender = false } = {}) {
     });
     state.annotations = res.annotations || [];
     if (res.decisions) state.decisions = res.decisions;
+    state._tabSync?.broadcast({
+      type: 'review-mutated',
+      repoId: state.repoId || null,
+      target: payload?.target || null,
+    });
     updateTopbarSummary();
     if (!silentRender) {
       renderActiveTab();
@@ -8386,7 +8399,16 @@ function ensureUiStateSaver() {
           body: JSON.stringify({ ...payload, csrfToken: state.csrfToken || null }),
         },
         () => ({ ok: true, localOnly: true }),
-      ).catch(() => null);
+      ).then(res => {
+        if (res && !res.fromFallback && res.data?.ok !== false) {
+          state._tabSync?.broadcast({
+            type: 'ui-state-saved',
+            repoId: state.repoId || null,
+            activeScreen: payload?.activeScreen || null,
+          });
+        }
+        return res;
+      }).catch(() => null);
     }, 400);
   }
   return state._uiStateSaver;
@@ -9050,6 +9072,17 @@ async function handleFocusChat({ message, sampleText }) {
     if (activeSlice) activeSlice.chatMessages = [...activeSlice.chatMessages, assistantTurn];
   } catch (err) {
     state.focusError = err?.message || '试做对话失败';
+    state.focusChatMessages = (state.focusChatMessages || []).filter(t => t.id !== userTurn.id);
+    if (activeSlice) {
+      activeSlice.chatMessages = (activeSlice.chatMessages || []).filter(t => t.id !== userTurn.id);
+    }
+    if (!String(state.focusChatInput || '').trim()) {
+      state.focusChatInput = message;
+    }
+    if (activeSlice && !String(activeSlice.chatInput || '').trim()) {
+      activeSlice.chatInput = message;
+    }
+    showStudioToast(`试做对话失败（已保留你的输入草稿）：${state.focusError}`, { tone: 'error' });
   } finally {
     state.focusChatBusy = false;
     renderFocusView();
@@ -10233,6 +10266,10 @@ function renderV8Sidebar() {
     newSessBtn.setAttribute('data-testid', 'sidebar-new-session-btn');
     newSessBtn.addEventListener('click', () => {
       const dlg = ensureCleanShellState(state).dialogue;
+      dlg.streamSeq = (Number(dlg.streamSeq) || 0) + 1;
+      if (dlg.eventSource) { try { dlg.eventSource.close(); } catch {} dlg.eventSource = null; }
+      dlg.streamingActive = false;
+      dlg.activeRunId = null;
       dlg.activeSessionId = null;
       if (curRepoId) {
         dlg.activeSessionByRepo[curRepoId] = null;
@@ -11317,7 +11354,7 @@ async function sendAcpChatMessage(customPrompt = null) {
   if (Number.isInteger(started.data?.turnIndex)) {
     assistantTurn.serverTurnIndex = started.data.turnIndex;
   }
-  if (!v8.acpStreamingActive) {
+  if (!v8.acpStreamingActive || v8.acpStreamSeq !== myStreamSeq) {
     return;
   }
 
@@ -11364,71 +11401,82 @@ async function sendAcpChatMessage(customPrompt = null) {
   };
 
   if (!started.data?.usedFallback && started.data?.streamUrl && typeof EventSource !== 'undefined') {
-    const es = new EventSource(started.data.streamUrl);
-    v8.acpEventSource = es;
     const updateStreamingRenderer = isFinal => {
       const r = v8.turnRenderers.get(assistantTurn.id);
       if (r) r.update(assistantTurn.text, { isFinal });
     };
-    es.addEventListener('thought_delta', ev => {
-      try {
-        const d = JSON.parse(ev.data || '{}');
-        assistantTurn.thought = `${assistantTurn.thought}${d.delta || ''}`;
-        syncTurnThoughtInPlace();
-      } catch {}
+    const es = createResilientEventSource(started.data.streamUrl, {
+      events: {
+        thought_delta(ev) {
+          try {
+            const d = JSON.parse(ev.data || '{}');
+            assistantTurn.thought = `${assistantTurn.thought}${d.delta || ''}`;
+            syncTurnThoughtInPlace();
+          } catch {}
+        },
+        message_delta(ev) {
+          try {
+            const d = JSON.parse(ev.data || '{}');
+            assistantTurn.text = `${assistantTurn.text}${d.delta || ''}`;
+            updateStreamingRenderer(false);
+          } catch {}
+        },
+        tool_call(ev) {
+          try {
+            const d = JSON.parse(ev.data || '{}');
+            assistantTurn.tools.push({ name: d.name || 'tool', target: d.target || '', status: 'running', duration: '0.1s' });
+            syncTurnToolsInPlace();
+          } catch {}
+        },
+        tool_call_update(ev) {
+          try {
+            const d = JSON.parse(ev.data || '{}');
+            const last = assistantTurn.tools[assistantTurn.tools.length - 1];
+            if (last) last.status = d.status || 'done';
+            syncTurnToolsInPlace();
+          } catch {}
+        },
+        file_diff(ev) {
+          try {
+            const d = JSON.parse(ev.data || '{}');
+            assistantTurn.diffs.push({ fileId: d.fileId || 'patch', file: d.file || 'rule.md', added: d.added || 1, removed: d.removed || 0 });
+            syncTurnDiffChipsInPlace();
+          } catch {}
+        },
+        plan_update() {},
+        turn_complete() {
+          assistantTurn.isStreaming = false;
+          assistantTurn.tools.forEach(t => { if (t.status === 'running') t.status = 'done'; });
+          syncTurnToolsInPlace();
+          syncTurnDiffChipsInPlace();
+          updateStreamingRenderer(true);
+          if (v8.acpStreamSeq === myStreamSeq) {
+            if (v8.acpEventSource === es) v8.acpEventSource = null;
+            v8.acpStreamingActive = false;
+            syncAbortButtonIdle();
+          }
+        },
+      },
+      onReconnecting({ attempt, maxRetries }) {
+        if (v8.acpStreamSeq !== myStreamSeq) return;
+        showStudioToast(`探索流连接暂时中断，正在携断点自动续连（第 ${attempt}/${maxRetries} 次）…`, { tone: 'zinc', durationMs: 2200 });
+      },
+      onReconnected() {
+        if (v8.acpStreamSeq !== myStreamSeq) return;
+        showStudioToast('探索流已自动续连，继续接收内容', { tone: 'emerald', durationMs: 2000 });
+      },
+      onExhausted() {
+        assistantTurn.isStreaming = false;
+        updateStreamingRenderer(true);
+        if (v8.acpStreamSeq === myStreamSeq) {
+          if (v8.acpEventSource === es) v8.acpEventSource = null;
+          v8.acpStreamingActive = false;
+          syncAbortButtonIdle();
+          showStudioToast('探索流断线重连已达上限，已保留已接收输出', { tone: 'warn' });
+        }
+      },
     });
-    es.addEventListener('message_delta', ev => {
-      try {
-        const d = JSON.parse(ev.data || '{}');
-        assistantTurn.text = `${assistantTurn.text}${d.delta || ''}`;
-        updateStreamingRenderer(false);
-      } catch {}
-    });
-    es.addEventListener('tool_call', ev => {
-      try {
-        const d = JSON.parse(ev.data || '{}');
-        assistantTurn.tools.push({ name: d.name || 'tool', target: d.target || '', status: 'running', duration: '0.1s' });
-        syncTurnToolsInPlace();
-      } catch {}
-    });
-    es.addEventListener('tool_call_update', ev => {
-      try {
-        const d = JSON.parse(ev.data || '{}');
-        const last = assistantTurn.tools[assistantTurn.tools.length - 1];
-        if (last) last.status = d.status || 'done';
-        syncTurnToolsInPlace();
-      } catch {}
-    });
-    es.addEventListener('file_diff', ev => {
-      try {
-        const d = JSON.parse(ev.data || '{}');
-        assistantTurn.diffs.push({ fileId: d.fileId || 'patch', file: d.file || 'rule.md', added: d.added || 1, removed: d.removed || 0 });
-        syncTurnDiffChipsInPlace();
-      } catch {}
-    });
-    es.addEventListener('plan_update', () => {});
-    es.addEventListener('turn_complete', () => {
-      es.close();
-      assistantTurn.isStreaming = false;
-      assistantTurn.tools.forEach(t => { if (t.status === 'running') t.status = 'done'; });
-      syncTurnToolsInPlace();
-      syncTurnDiffChipsInPlace();
-      updateStreamingRenderer(true);
-      if (v8.acpStreamSeq === myStreamSeq) {
-        if (v8.acpEventSource === es) v8.acpEventSource = null;
-        v8.acpStreamingActive = false;
-        syncAbortButtonIdle();
-      }
-    });
-    es.onerror = () => {
-      es.close();
-      assistantTurn.isStreaming = false;
-      if (v8.acpStreamSeq === myStreamSeq) {
-        if (v8.acpEventSource === es) v8.acpEventSource = null;
-        v8.acpStreamingActive = false;
-        syncAbortButtonIdle();
-      }
-    };
+    v8.acpEventSource = es;
     return;
   }
 
@@ -13456,6 +13504,70 @@ async function boot() {
   if (uiStateRes?.recoveredFromCorrupt && uiStateRes?.notice) {
     showStudioToast(uiStateRes.notice, { tone: 'warn', durationMs: 0 });
   }
+
+  try {
+    if (state._tabSync) state._tabSync.close();
+    let tabSyncCount = 0;
+    state._tabSync = createStudioTabSync({
+      onRemoteMessage: async msg => {
+        if (msg.type === 'review-mutated' && msg.repoId && state.repoId && msg.repoId !== state.repoId) {
+          return;
+        }
+        tabSyncCount += 1;
+        if (document.body) {
+          document.body.dataset.studioTabSyncCount = String(tabSyncCount);
+          document.body.dataset.studioLastTabSyncType = String(msg.type || 'unknown');
+        }
+        const activeSlice = getActiveWizardSlice();
+        const hasUnsavedReviewDraft = state.drafts instanceof Map && state.drafts.size > 0;
+        const hasUnsavedComposer = Boolean(
+          String(state.focusChatInput || '').trim()
+          || String(state._cleanShell?.dialogue?.composerText || '').trim()
+          || String(activeSlice?.pauseSupplementDraft || '').trim()
+          || activeSlice?.draftDirty,
+        );
+        const hasConflict = msg.type === 'review-mutated' ? hasUnsavedReviewDraft : hasUnsavedComposer;
+        if (hasConflict) {
+          if (document.body) document.body.dataset.studioTabConflict = '1';
+          showStudioToast('其他标签页刚刚保存了变更，已保留你当前未保存的草稿，请核对后再提交', { tone: 'warn', durationMs: 5500 });
+          return;
+        }
+        if (document.body?.dataset?.studioTabConflict) {
+          delete document.body.dataset.studioTabConflict;
+        }
+        if (msg.type === 'review-mutated') {
+          if (isCleanShellActive()) {
+            scheduleCleanSseRefresh({ refresh: true });
+          } else {
+            const fresh = await apiJson('/api/studio/state').catch(() => null);
+            if (fresh) {
+              state.decisions = fresh.decisions || {};
+              state.annotations = fresh.annotations || [];
+              updateTopbarSummary();
+              renderActiveTab();
+            }
+          }
+          showStudioToast('已同步其他标签页的最新审阅变更', { tone: 'zinc', durationMs: 2500 });
+          return;
+        }
+        if (msg.type === 'ui-state-saved') {
+          const freshUi = await apiJson('/api/studio/ui-state').catch(() => null);
+          const nextUi = freshUi?.uiState || (freshUi?.schemaVersion === 2 ? freshUi : null);
+          if (freshUi && freshUi.ok !== false && nextUi && typeof nextUi === 'object') {
+            state.navState = { ...(state.navState || {}), ...nextUi };
+            if (isCleanShellActive()) {
+              syncFirstRunOnboardingBar();
+              renderTriShellTopbar();
+              renderEnvPill();
+            } else {
+              renderTriView();
+            }
+          }
+          showStudioToast('已同步其他标签页保存的工作台状态', { tone: 'zinc', durationMs: 2500 });
+        }
+      },
+    });
+  } catch {}
 
   let rtRefreshTimer = null;
   try {
