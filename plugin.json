@@ -1,8 +1,8 @@
 {
   "name": "skill-family-studio",
   "displayName": "Skill Family Studio",
-  "version": "0.9.0",
-  "description": "单端口统一承载制品图谱审阅、跨仓双向对齐、模板新建与智能体运行监控的本地离线研发控制台。",
+  "version": "0.10.0",
+  "description": "单端口统一承载五步规则打磨、制品图谱审阅、跨仓双向对齐与多 CLI 持续会话编排的本机协作控制台。",
   "author": "广州市风荷科技有限公司",
   "repository": "https://github.com/ifoohoo/skill-family-studio"
 }

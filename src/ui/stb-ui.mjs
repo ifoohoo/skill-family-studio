@@ -133,7 +133,7 @@ export function mountStbReconciliationPanel(host, {
     });
     btn.append(
       createStatusDotNode(doc, item.suspectedFabrication ? 'rose' : (isCleanPass ? 'emerald' : 'amber')),
-      domEl(doc, 'span', `${tag}（${item.sessionCount} 个会话）`),
+      domEl(doc, 'span', `${tag}轨迹包（内含 ${item.sessionCount} 个会话）`),
     );
     btn.addEventListener('click', () => {
       state.rtSelectedStbId = item.id;

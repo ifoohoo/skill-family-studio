@@ -3,6 +3,7 @@
 // @requirement REQ-STUDIO-017
 // @requirement REQ-STUDIO-018
 // @requirement REQ-STUDIO-019
+// @requirement REQ-STUDIO-022
 // @feature STU001
 // @feature STU002
 // @feature STU003
@@ -25,7 +26,9 @@
 // @feature STU020
 // @feature STU021
 // @feature STU022
+// @feature STU024
 // @scenario S-027
+// @scenario S-029
 
 export {
   DEFAULT_STUDIO_REVIEWS_PATH,
@@ -268,6 +271,9 @@ export {
   ensureStudioRuntimeDirs,
   evaluateIterationDraft,
   evaluateRollbackSafety,
+  getStudioNowIso,
+  getStudioNowMs,
+  resolveEffectiveRuntimeLlm,
   importLegacyWorkspaceStudioReadOnly,
   invalidateIterationDraftEvaluation,
   listBoundCredentialProfiles,
@@ -466,3 +472,24 @@ export {
   listTransactions,
   syncDraftWorktreeToOverlay,
 } from './execution-txn-manager.mjs';
+
+export {
+  SUPPORTED_WEB_USABILITY_STAGES,
+  WEB_USABILITY_DISPOSITION_STATUSES,
+  WEB_USABILITY_GATE_MODES,
+  WEB_USABILITY_REQUIRED_ALLOW_DECISIONS,
+  WEB_USABILITY_THREE_COLUMNS,
+  buildSelfDogfoodIsolationEnv,
+  computeCurrentInputsDigest,
+  disposeWebUsabilityFinding,
+  evaluateWebUsabilityReceiptDecision,
+  evaluateWebUsabilityStageGate,
+  inspectWebUsabilityStatus,
+  resolveBlindwalkBin,
+  resolveLcWalkerModule,
+  resolveRunDirById,
+  resolveWebCaptureBin,
+  runWebUsabilityCheck,
+  skipWebUsabilityGate,
+  validateWebUsabilityProjectConfig,
+} from './web-usability-bridge.mjs';

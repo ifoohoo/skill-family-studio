@@ -1,0 +1,395 @@
+// @requirement REQ-STUDIO-009
+// @requirement REQ-STUDIO-015
+// @requirement REQ-STUDIO-018
+// @requirement REQ-STUDIO-019
+// @feature STU012
+// @feature STU020
+// @feature STU021
+// @feature STU022
+// @scenario S-027
+// @design design-studio-ui-architecture
+// 四维澄清体检条与公网防泄密发送前脱敏弹窗组件
+
+import { createDom } from './shared-dom.mjs';
+import { inspectClientChatSensitivity } from './sensitivity-guard.mjs';
+import {
+  CLARIFY_DIM_META,
+  extractNumbersAndComparators,
+  readClarifyDimensionEntry,
+} from './state-and-tree.mjs';
+
+export function renderClarifyHealthBar(doc, {
+  dlg,
+  opts,
+  curRepoId,
+  writable,
+  apiPost,
+  onToast,
+  onRerender,
+  onSendQuickPrompt = null,
+  onTriggerBuild = null,
+  lpDimMap = null,
+  confirmedDims: passedConfirmedDims = null,
+}) {
+  const { mk, badge, testBtn } = createDom(doc);
+  const clarifyStateObj = dlg.clarifyStateByRepo?.[curRepoId] || null;
+  const draft = clarifyStateObj?.clarify || dlg.clarifyDraftByRepo[curRepoId] || dlg.clarifyTreeDraft || null;
+  const rawDims = draft?.dimensions || {};
+  const lpDimReady = lpDimMap && lpDimMap.size > 0;
+  const busy = Boolean(dlg.clarifyBusyByRepo[curRepoId]);
+  const errMsg = dlg.clarifyErrorByRepo[curRepoId] || null;
+
+  const hasExplicitClarifyDraft = Boolean(
+    draft
+    && CLARIFY_DIM_META.some(m => {
+      const d = readClarifyDimensionEntry(rawDims, m);
+      return Boolean(d?.confirmed || d?.conclusion || d?.summary || d?.status === 'proposed' || d?.status === 'rework' || d?.status === 'completed');
+    }),
+  );
+  const explicitConfirmedDims = CLARIFY_DIM_META.filter(m => {
+    const d = readClarifyDimensionEntry(rawDims, m);
+    return Boolean(d?.confirmed || d?.status === 'completed');
+  }).length;
+  const inferredBaselineConfirmed = !hasExplicitClarifyDraft && Number.isFinite(passedConfirmedDims) && passedConfirmedDims >= 4;
+  const confirmedDims = hasExplicitClarifyDraft
+    ? explicitConfirmedDims
+    : (inferredBaselineConfirmed
+      ? 0
+      : (Number.isFinite(passedConfirmedDims)
+        ? passedConfirmedDims
+        : CLARIFY_DIM_META.filter(m => {
+            const d = readClarifyDimensionEntry(rawDims, m);
+            const ln = lpDimReady ? (lpDimMap.get(m.id) || lpDimMap.get(m.legacyId)) : null;
+            return Boolean(d?.confirmed || d?.status === 'completed' || ln?.confirmed || ln?.status === 'completed');
+          }).length));
+  const allConfirmed = hasExplicitClarifyDraft && confirmedDims >= 4;
+
+  const barWrap = mk('section', null, 'st-card st-wb-panel-card st-clarify-health-card');
+  barWrap.setAttribute('data-testid', 'clean-clarify-health-bar');
+
+  const head = mk('div', null, 'st-focus-card-head');
+  const hLeft = mk('div', null, 'st-graph-controls');
+  hLeft.append(
+    mk('strong', '四维澄清体检'),
+    badge(
+      inferredBaselineConfirmed
+        ? (writable ? '已有存量基线（四维口径已齐备，可按需增量修订）' : '已有存量基线（四维口径已齐备，当前只读浏览）')
+        : `已确认 ${confirmedDims}/4`,
+      allConfirmed || inferredBaselineConfirmed ? 'emerald' : 'indigo',
+      { withDot: true },
+    ),
+  );
+  const hasClarifyActivity = Boolean(
+    hasExplicitClarifyDraft
+    || confirmedDims > 0
+    || CLARIFY_DIM_META.some(m => {
+      const d = readClarifyDimensionEntry(rawDims, m);
+      return Boolean(
+        d?.conclusion || d?.summary || d?.confirmed
+        || d?.status === 'proposed' || d?.status === 'rework' || d?.status === 'completed',
+      );
+    }),
+  );
+  const hRight = mk('div', null, 'st-graph-controls');
+  if (hasClarifyActivity) {
+    hRight.append(
+      testBtn(
+        '放弃本次澄清',
+        'clean-dialogue-abandon-clarify-btn',
+        'st-btn st-btn-xs',
+        async () => {
+          if (typeof apiPost !== 'function' || busy || !writable) return;
+          dlg.clarifyBusyByRepo[curRepoId] = true;
+          dlg.clarifyErrorByRepo[curRepoId] = null;
+          onRerender();
+          try {
+            await apiPost('/api/studio/explore/abandon-clarify', {
+              repo: curRepoId,
+              sessionId: dlg.activeSessionId || dlg.activeSessionByRepo[curRepoId] || undefined,
+            });
+            dlg.clarifyDraftByRepo[curRepoId] = null;
+            dlg.clarifyTreeDraft = null;
+            if (dlg.clarifyStateByRepo) dlg.clarifyStateByRepo[curRepoId] = null;
+            await opts.onRefreshEnvAndRail?.();
+            onToast?.('已放弃本次澄清草稿（保留历史对话记录）', { tone: 'emerald' });
+          } catch (err) {
+            dlg.clarifyErrorByRepo[curRepoId] = err?.message || '放弃澄清草稿失败';
+            onToast?.(dlg.clarifyErrorByRepo[curRepoId], { tone: 'warn' });
+          } finally {
+            dlg.clarifyBusyByRepo[curRepoId] = false;
+            onRerender();
+          }
+        },
+        busy || !writable,
+      ),
+    );
+  }
+  head.append(hLeft, hRight);
+  barWrap.append(head);
+
+  // 紧凑只读四维体检胶囊网格（严禁手填表单输入框）
+  const pillsRow = mk('div', null, 'st-clarify-pills-grid');
+  for (const meta of CLARIFY_DIM_META) {
+    const srvDim = readClarifyDimensionEntry(rawDims, meta) || {};
+    const lpNode = (!inferredBaselineConfirmed && lpDimReady) ? (lpDimMap.get(meta.id) || lpDimMap.get(meta.legacyId)) : null;
+    const rawSt = inferredBaselineConfirmed
+      ? 'pending'
+      : String(srvDim.status || lpNode?.status || (srvDim.confirmed || lpNode?.confirmed ? 'completed' : 'pending')).toLowerCase();
+    const st = ['completed', 'proposed', 'rework', 'pending'].includes(rawSt) ? rawSt : 'pending';
+    const stTone = (st === 'completed' || inferredBaselineConfirmed) ? 'emerald' : (st === 'proposed' ? 'indigo' : (st === 'rework' ? 'amber' : 'zinc'));
+    const stLabel = st === 'completed' ? '已确认' : (st === 'proposed' ? '待拍板' : (st === 'rework' ? '需复核' : (inferredBaselineConfirmed ? '已有基线' : '待澄清')));
+    const summaryText = String(srvDim.conclusion || srvDim.summary || lpNode?.conclusion || '').trim();
+
+    const pill = mk('div', null, `st-clarify-pill is-${st}${dlg.focusedClarifyDimId === meta.id ? ' is-focused' : ''}`);
+    pill.setAttribute('data-clarify-dim', meta.id);
+    pill.setAttribute('data-clarify-status', st);
+    pill.setAttribute('data-testid', `clean-clarify-pill-${meta.id}`);
+    pill.dataset.dimId = meta.id;
+
+    const pHead = mk('div', null, 'st-clarify-pill-head');
+    pHead.append(
+      mk('strong', meta.title, 'st-primary-title'),
+      badge(stLabel, stTone, { withDot: true }),
+    );
+    pill.append(pHead);
+    pill.append(mk('div', summaryText || meta.desc, 'st-muted-xs st-clarify-pill-summary'));
+
+    if (st === 'rework' && srvDim.reworkReason) {
+      pill.append(mk('div', srvDim.reworkReason, 'st-wb-inline-error'));
+    }
+
+    if (st === 'proposed' || st === 'rework') {
+      const confirmBtn = testBtn(
+        busy ? '确认中…' : '用户确认该维度',
+        `clean-clarify-confirm-dim-${meta.id}`,
+        'st-btn st-btn-emerald st-btn-xs',
+        async () => {
+          if (typeof apiPost !== 'function' || busy || !writable) return;
+          dlg.clarifyBusyByRepo[curRepoId] = true;
+          dlg.clarifyErrorByRepo[curRepoId] = null;
+          onRerender();
+          try {
+            const nextDims = { ...rawDims };
+            nextDims[meta.id] = {
+              ...srvDim,
+              id: meta.id,
+              title: meta.title,
+              conclusion: summaryText || srvDim.conclusion || '',
+              confirmed: true,
+              reconfirm: st === 'rework',
+            };
+            const res = await apiPost('/api/studio/clarify-state', {
+              repo: curRepoId,
+              expectedVersion: clarifyStateObj?.version,
+              clarifyDraft: { ...(draft || {}), dimensions: nextDims },
+            });
+            const nextClarify = res?.clarify || res?.clarifyTreeDraft || null;
+            dlg.clarifyDraftByRepo[curRepoId] = nextClarify;
+            dlg.clarifyTreeDraft = nextClarify;
+            dlg.clarifyStateByRepo = dlg.clarifyStateByRepo || {};
+            dlg.clarifyStateByRepo[curRepoId] = {
+              ...(clarifyStateObj || {}),
+              version: res?.version ?? clarifyStateObj?.version,
+              clarify: nextClarify,
+              state: res?.state || clarifyStateObj?.state,
+            };
+            await opts.onRefreshEnvAndRail?.();
+            onToast?.(`已确认「${meta.title}」维度口径`, { tone: 'emerald' });
+          } catch (err) {
+            dlg.clarifyErrorByRepo[curRepoId] = err?.message || `确认「${meta.title}」维度失败`;
+            onToast?.(dlg.clarifyErrorByRepo[curRepoId], { tone: 'warn' });
+          } finally {
+            dlg.clarifyBusyByRepo[curRepoId] = false;
+            onRerender();
+          }
+        },
+        busy || !writable,
+      );
+      pill.append(confirmBtn);
+    }
+    pillsRow.append(pill);
+  }
+  barWrap.append(pillsRow);
+
+  // grill-me 单题追问快捷选项（标 data-dispatch="think"）
+  const nextQuestion = clarifyStateObj?.state?.nextQuestion || draft?.nextQuestion || null;
+  const quickOptions = Array.isArray(clarifyStateObj?.state?.quickOptions)
+    ? clarifyStateObj.state.quickOptions
+    : (Array.isArray(draft?.quickOptions) ? draft.quickOptions : []);
+  if (nextQuestion || quickOptions.length > 0) {
+    const qBox = mk('div', null, 'st-wb-subcard st-clarify-grill-box');
+    qBox.setAttribute('data-testid', 'clean-clarify-grill-card');
+    if (nextQuestion) {
+      qBox.append(mk('div', `当前追问：${nextQuestion}`, 'st-primary-title'));
+    }
+    if (quickOptions.length > 0) {
+      const optRow = mk('div', null, 'st-graph-controls');
+      quickOptions.slice(0, 6).forEach((optText, idx) => {
+        const label = typeof optText === 'string' ? optText : (optText?.label || optText?.text || '');
+        if (!label) return;
+        const optBtn = testBtn(
+          label,
+          `clean-clarify-quick-opt-${idx}`,
+          'st-btn st-btn-xs',
+          () => { void onSendQuickPrompt?.(label); },
+          !writable || Boolean(dlg.streamingActive),
+        );
+        optBtn.setAttribute('data-dispatch', 'think');
+        optRow.append(optBtn);
+      });
+      qBox.append(optRow);
+    }
+    barWrap.append(qBox);
+  }
+
+  // 四维就绪后展示人话拍板卡（保留 lockedUserEdits 红线数值防篡改锁 + 确认生成初版制品/样例试跑）
+  const lockedEdits = clarifyStateObj?.state?.lockedUserEdits || draft?.lockedUserEdits || {};
+  const c4Dim = readClarifyDimensionEntry(rawDims, CLARIFY_DIM_META[3]) || {};
+  const redlineText = String(lockedEdits['redlines[0]']?.lockedText || c4Dim.conclusion || '').trim();
+  if (allConfirmed || Object.keys(lockedEdits).length > 0) {
+    const decCard = mk('div', null, 'st-wb-subcard st-clarify-decision-card');
+    decCard.setAttribute('data-testid', 'clean-clarify-decision-card');
+    const decHead = mk('div', null, 'st-focus-card-head');
+    decHead.append(
+      mk('strong', '业务价值把关确认卡（红线数值防篡改保护已开启）'),
+      badge(allConfirmed ? '四维已齐备，可生成初版' : '待补齐其余维度', allConfirmed ? 'emerald' : 'indigo'),
+    );
+    decCard.append(decHead);
+
+    const redRow = mk('div', null, 'st-graph-controls');
+    const redLabel = mk('span', '已锁定红线数值：', 'st-muted-xs');
+    const redValText = redlineText || '已依据「执行方法与红线」口径锁定';
+    const redBadge = badge(redValText, 'amber');
+    redBadge.setAttribute('data-testid', 'clean-clarify-locked-redline-badge');
+    redRow.append(redLabel, redBadge);
+    const hasLockedRedline = Boolean(lockedEdits['redlines[0]'] || Object.keys(lockedEdits).length > 0);
+    if (writable && typeof apiPost === 'function') {
+      const lockBtn = testBtn(
+        hasLockedRedline ? '重新核对并更新红线' : '锁定当前红线数值',
+        'clean-clarify-lock-redline-btn',
+        'st-btn st-btn-xs',
+        async () => {
+          const lockedText = redlineText || String(c4Dim.conclusion || '').trim();
+          if (!lockedText) {
+            onToast?.('请先通过对话明确「执行方法与红线」规则后再锁定数值', { tone: 'warn' });
+            return;
+          }
+          const nextLocks = {
+            ...lockedEdits,
+            'redlines[0]': {
+              fieldKey: 'redlines[0]',
+              lockedText,
+              lockedNumbersAndComparators: extractNumbersAndComparators(lockedText),
+              lockedAt: new Date().toISOString(),
+              source: 'user_inline_edit',
+            },
+          };
+          try {
+            const res = await apiPost('/api/studio/clarify-state', {
+              repo: curRepoId,
+              expectedVersion: clarifyStateObj?.version,
+              clarifyDraft: draft || { dimensions: rawDims },
+              lockedUserEdits: nextLocks,
+            });
+            dlg.clarifyStateByRepo = dlg.clarifyStateByRepo || {};
+            dlg.clarifyStateByRepo[curRepoId] = {
+              ...(clarifyStateObj || {}),
+              version: res?.version ?? clarifyStateObj?.version,
+              clarify: res?.clarify || draft,
+              state: res?.state || { ...(clarifyStateObj?.state || {}), lockedUserEdits: nextLocks },
+            };
+            onToast?.('已锁定业务红线数值保护', { tone: 'emerald' });
+            onRerender();
+          } catch (err) {
+            onToast?.(err?.message || '写入红线防篡改锁失败', { tone: 'warn' });
+          }
+        },
+        busy || !writable,
+      );
+      redRow.append(lockBtn);
+    }
+    decCard.append(redRow);
+
+    const buildRow = mk('div', null, 'st-graph-controls');
+    const buildBtn = testBtn(
+      '确认生成初版制品 / 样例试跑',
+      'clean-clarify-confirm-build-btn',
+      'st-btn st-btn-emerald st-btn-xs',
+      () => { void onTriggerBuild?.(); },
+      !writable || Boolean(dlg.streamingActive),
+    );
+    buildBtn.setAttribute('data-dispatch', 'exec');
+    buildRow.append(buildBtn);
+    decCard.append(buildRow);
+    barWrap.append(decCard);
+  }
+
+  if (errMsg) {
+    barWrap.append(mk('div', errMsg, 'st-wb-inline-error'));
+  }
+
+  return barWrap;
+}
+
+export function renderChatRedactionModal(doc, { dlg, onConfirmSend, onCancel }) {
+  const { mk, badge, testBtn } = createDom(doc);
+  const modalState = dlg.redactionModal;
+  if (!modalState) return null;
+
+  const backdrop = mk('div', null, 'st-modal-backdrop');
+  backdrop.addEventListener('click', ev => { if (ev.target === backdrop) onCancel(); });
+  const box = mk('div', null, 'st-card st-modal st-blind-modal-card');
+  box.setAttribute('data-testid', 'clean-chat-redaction-modal');
+
+  const head = mk('div', null, 'st-focus-card-head');
+  head.append(
+    mk('strong', '发送前敏感信息脱敏预检'),
+    badge('公网防泄密拦截', 'amber', { withDot: true }),
+  );
+  box.append(head);
+
+  if (Array.isArray(modalState.reasonLabels) && modalState.reasonLabels.length > 0) {
+    box.append(mk('div', `检出风险项：${modalState.reasonLabels.join('、')}`, 'st-notice-banner is-warn'));
+  }
+
+  if (Array.isArray(modalState.tableColumns) && modalState.tableColumns.length > 0) {
+    const colBox = mk('div', null, 'st-focus-title-row');
+    colBox.append(mk('span', '表格列脱敏勾选：', 'st-muted-xs'));
+    const selectedSet = new Set(modalState.selectedColKeys || []);
+    for (const colMeta of modalState.tableColumns) {
+      const cLbl = mk('label', null, 'st-wb-check-label');
+      const chk = mk('input');
+      chk.type = 'checkbox';
+      chk.checked = selectedSet.has(colMeta.key);
+      chk.addEventListener('change', () => {
+        if (chk.checked) selectedSet.add(colMeta.key);
+        else selectedSet.delete(colMeta.key);
+        modalState.selectedColKeys = [...selectedSet];
+        const rescanned = inspectClientChatSensitivity(modalState.rawText, selectedSet);
+        modalState.maskedText = rescanned.maskedText;
+        previewPre.textContent = rescanned.maskedText;
+      });
+      cLbl.append(chk, mk('span', colMeta.colName || colMeta.key));
+      colBox.append(cLbl);
+    }
+    box.append(colBox);
+  }
+
+  box.append(mk('div', '以下为即将实际送入模型与对话流的脱敏后内容预览：', 'st-muted-xs'));
+  const previewPre = mk('pre', modalState.maskedText || '', 'st-code-block');
+  previewPre.setAttribute('data-testid', 'clean-chat-redaction-preview');
+  box.append(previewPre);
+
+  const actions = mk('div', null, 'st-graph-controls');
+  actions.append(
+    testBtn('按脱敏文本继续发送', 'clean-chat-redaction-confirm-btn', 'st-btn st-btn-emerald st-btn-xs', () => {
+      onConfirmSend(modalState.maskedText);
+    }),
+    testBtn('返回修改原文', 'clean-chat-redaction-cancel-btn', 'st-btn st-btn-xs', () => {
+      onCancel();
+    }),
+  );
+  box.append(actions);
+  backdrop.append(box);
+  return backdrop;
+}

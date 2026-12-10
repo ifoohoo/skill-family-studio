@@ -1,0 +1,554 @@
+// @requirement REQ-STUDIO-009
+// @requirement REQ-STUDIO-015
+// @requirement REQ-STUDIO-018
+// @requirement REQ-STUDIO-019
+// @feature STU012
+// @feature STU020
+// @feature STU021
+// @feature STU022
+// @scenario S-027
+// @design design-studio-ui-architecture
+// 需求台账四列表格、原地筛选刷新、详情展开、处置编辑与诊断折叠区
+
+import {
+  computeDisambiguatedLabels,
+  extractPathDisambiguator,
+  formatEntityHoverTooltip,
+  humanizeDocumentBaseTitle,
+} from '../../human-semantic-summary.mjs';
+import { createDom } from './shared-dom.mjs';
+import {
+  ensureCleanShellState,
+  resolveReqTargetDisplay,
+} from './state-and-tree.mjs';
+import {
+  DISPOSITION_META,
+  SATISFACTION_META,
+  normalizeRequirementsPayload,
+} from './requirements-mod-shared.mjs';
+import { renderRequirementsCreateForm } from './requirements-mod-create-form.mjs';
+
+export function renderRequirementsLedgerSection(doc, {
+  state,
+  opts,
+  rq,
+  curRepoId,
+  snap,
+  writable,
+  isUnconfRepo,
+  payload,
+  items,
+  counts,
+  apiJson,
+  apiPost,
+  onToast,
+  onCopyText,
+  onRefreshRepo,
+  triggerLoadRequirements,
+  remountRequirementsIfActive,
+  primaryCanvas,
+  wrap,
+}) {
+  const { mk, badge, testBtn } = createDom(doc);
+
+  // Subview 1: Ledger CRUD + Dedup + Disposition (toolbar fused directly atop #req-ledger-table inside tblCard)
+  const toolbar = mk('div', null, 'st-lc-matrix-toolbar st-req-ledger-toolbar');
+  const leftTools = mk('div', null, 'st-graph-controls');
+  const filterInp = mk('input', null, 'st-input');
+  filterInp.type = 'search';
+  filterInp.style.maxWidth = '280px';
+  filterInp.placeholder = '按需求名称或原话内容筛选…';
+  filterInp.value = rq.filterQuery || '';
+  const reqTotalCount = Array.isArray(payload?.requirements)
+    ? payload.requirements.length
+    : (Array.isArray(payload?.items) ? payload.items.length : 0);
+  filterInp.hidden = reqTotalCount === 0 && !rq.filterQuery && !rq.loadingByRepo?.[curRepoId];
+  filterInp.setAttribute('data-testid', 'req-filter-input');
+  filterInp.setAttribute('data-preserve-focus', 'req-filter-input');
+  leftTools.append(filterInp);
+
+  const statusSeg = mk('div', null, 'st-segmented-control');
+  const statusBtns = new Map();
+  for (const [stKey, stLbl] of [
+    ['all', '全部'],
+    ['retained', '保留'],
+    ['deferred', '暂缓'],
+    ['merged', '已合并'],
+    ['abandoned', '已放弃'],
+  ]) {
+    const sb = mk('button', stLbl, `st-seg-btn${rq.statusFilter === stKey ? ' is-active' : ''}`);
+    sb.type = 'button';
+    statusBtns.set(stKey, sb);
+    statusSeg.append(sb);
+  }
+  leftTools.append(statusSeg);
+  toolbar.append(leftTools);
+
+  if (rq.createFormOpen) {
+    primaryCanvas.append(renderRequirementsCreateForm(doc, {
+      rq,
+      curRepoId,
+      writable,
+      isUnconfRepo,
+      apiPost,
+      onToast,
+      onCopyText,
+      onRefreshRepo,
+      triggerLoadRequirements,
+      remountRequirementsIfActive,
+    }));
+  }
+
+  // 4-Column Ledger Table with IN-PLACE tbody refresh (never blurs #req-filter-input!)
+  const tblCard = mk('div', null, 'st-card st-wb-panel-card');
+  const tblWrap = mk('div', null, 'st-table-wrap');
+  const tbl = mk('table', null, 'st-table');
+  tbl.setAttribute('data-testid', 'req-ledger-table');
+  tbl.setAttribute('data-req-hydrated', Object.hasOwn(rq.dataByRepo, curRepoId) ? '1' : '0');
+  const thead = mk('thead');
+  const htr = mk('tr');
+  for (const h of ['需求名称与原话摘要', '关联设计与验证', '验证进度', '当前处置与操作']) {
+    htr.append(mk('th', h));
+  }
+  thead.append(htr);
+  const tbody = mk('tbody');
+
+  const reqDisambigList = computeDisambiguatedLabels(items, {
+    getTitle: it => it.displayTitle || humanizeDocumentBaseTitle(it.path || it.sourcePath || '', it.title || '') || it.title || it.id || '未命名需求',
+    getId: it => it.id || it.reqId || '',
+    getContextHint: it => extractPathDisambiguator(it.path || it.sourcePath || '', it.id || it.reqId || ''),
+  });
+  const reqDisambigById = new Map();
+  const reqTitleById = new Map();
+  items.forEach((it, idx) => {
+    const id = it.id || it.reqId || '';
+    const d = reqDisambigList[idx];
+    if (id && d) {
+      reqDisambigById.set(id, d);
+      reqTitleById.set(id, d.title);
+    }
+  });
+
+  const renderReqRowsInPlace = () => {
+    tbody.replaceChildren();
+    const q = String(rq.filterQuery || '').trim().toLowerCase();
+    const filtered = items.filter(it => {
+      const disp = it.disposition || 'retained';
+      if (rq.statusFilter !== 'all' && disp !== rq.statusFilter) return false;
+      if (q) {
+        const hay = `${it.id || ''} ${it.displayTitle || ''} ${it.title || ''} ${it.quote || ''} ${it.rawQuote || ''} ${it.summary || ''} ${it.dispositionReason || ''} ${it.owner || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      const tr = mk('tr');
+      const td = mk('td', null, 'st-muted-xs');
+      td.colSpan = 4;
+      if (rq.loadingByRepo[curRepoId]) {
+        td.textContent = '正在加载需求台账…';
+      } else if (items.length === 0) {
+        const emptyWrap = mk('div', null, 'st-req-empty-state');
+        emptyWrap.setAttribute('data-testid', 'req-ledger-empty-state');
+        emptyWrap.append(
+          mk('strong', '当前项目尚未提取需求条目'),
+          mk('div', '可以从现有制度文档或笔记中一键提取需求，也可以直接手动新增第一条需求。', 'st-muted-xs'),
+        );
+        const emptyBtns = mk('div', null, 'st-graph-controls');
+        emptyBtns.append(
+          testBtn('从已有文档提取需求', 'req-empty-extract-btn', 'st-btn st-btn-xs st-btn-install-cta', () => {
+            ensureCleanShellState(state).dialogue.activeToolDrawer = 'sop-reverse';
+            opts.onOpenTab?.('dialogue');
+          }),
+          testBtn('＋ 新增需求', 'req-empty-create-btn', 'st-btn st-btn-xs', () => {
+            rq.createFormOpen = true;
+            remountRequirementsIfActive();
+          }, !writable),
+        );
+        emptyWrap.append(emptyBtns);
+        td.append(emptyWrap);
+      } else {
+        td.textContent = '当前筛选条件下暂无匹配需求条目，请清空关键词或切换处置筛选。';
+      }
+      tr.append(td);
+      tbody.append(tr);
+      return;
+    }
+
+    for (const req of filtered) {
+      const reqId = req.id || req.reqId || '';
+      const dReq = reqDisambigById.get(reqId);
+      const reqHumanTitle = dReq?.title
+        || req.displayTitle
+        || humanizeDocumentBaseTitle(req.path || req.sourcePath || '', req.title || '')
+        || req.title
+        || '未命名需求';
+      const reqSourcePath = req.path || req.sourcePath || '';
+      const isEditing = rq.editingDispositionId === reqId;
+      const isDetailOpen = rq.expandedDetailId === reqId;
+      const trCls = [
+        'st-clickable-row',
+        rq.highlightedReqId === reqId ? 'is-highlighted-row' : '',
+        isEditing ? 'is-editing-row' : '',
+        isDetailOpen ? 'is-detail-open' : '',
+      ].filter(Boolean).join(' ');
+      const tr = mk('tr', null, trCls);
+      tr.id = `req-row-${reqId}`;
+      tr.dataset.reqId = reqId;
+      tr.setAttribute('data-req-id', reqId);
+      tr.title = formatEntityHoverTooltip({
+        title: reqHumanTitle,
+        id: reqId,
+        path: reqSourcePath,
+      });
+
+      const toggleDetail = () => {
+        rq.expandedDetailId = rq.expandedDetailId === reqId ? null : reqId;
+        renderReqRowsInPlace();
+      };
+
+      const tdTitle = mk('td');
+      const tTop = mk('div', null, 'st-graph-controls');
+      const titleBtn = mk('button', reqHumanTitle, 'st-row-title-btn st-primary-title');
+      titleBtn.type = 'button';
+      titleBtn.setAttribute('data-testid', `req-row-open-detail-${reqId}`);
+      titleBtn.setAttribute('aria-expanded', isDetailOpen ? 'true' : 'false');
+      titleBtn.addEventListener('click', ev => {
+        ev.stopPropagation?.();
+        toggleDetail();
+      });
+      tTop.append(titleBtn);
+      if (dReq?.isColliding && dReq.disambigSuffix) {
+        const disHint = mk('span', `（${dReq.disambigSuffix}）`, 'st-disambig-hint');
+        disHint.dataset.disambig = '1';
+        tTop.append(disHint);
+      }
+      if (req.category) tTop.append(badge(req.category === 'technical' ? '技术' : (req.category === 'hybrid' ? '混合' : '业务'), 'zinc'));
+      tdTitle.append(tTop);
+      if (req.quote) {
+        const quoteExpanded = rq.expandedQuotes.has(reqId);
+        const quoteWrap = mk('div', null, 'st-req-quote-wrap');
+        quoteWrap.append(mk('div', req.quote, `st-muted-xs st-req-quote-clamp${quoteExpanded ? ' is-expanded' : ''}`));
+        if (req.quote.length > 80) {
+          const toggleBtn = mk('button', quoteExpanded ? '收起' : '展开全文', 'st-btn st-btn-xs');
+          toggleBtn.type = 'button';
+          toggleBtn.style.marginTop = '3px';
+          toggleBtn.setAttribute('data-testid', `req-quote-toggle-${reqId}`);
+          toggleBtn.addEventListener('click', ev => {
+            ev.stopPropagation?.();
+            if (rq.expandedQuotes.has(reqId)) rq.expandedQuotes.delete(reqId);
+            else rq.expandedQuotes.add(reqId);
+            renderReqRowsInPlace();
+          });
+          quoteWrap.append(toggleBtn);
+        }
+        tdTitle.append(quoteWrap);
+      }
+
+      const tdAlloc = mk('td');
+      const allocRow = mk('div', null, 'real-repo-chip-row');
+      if (req.owner) allocRow.append(badge(`归属：${req.owner}`, 'zinc'));
+      const resolvedTargetsList = Array.isArray(req.resolvedTargets) && req.resolvedTargets.length > 0
+        ? req.resolvedTargets
+        : (
+          req.allocatedTargets
+          || req.downstreamTargets
+          || req.inRepoTargets
+          || (req.allocations || []).map(a => a.targetRepo || a.targetUid).filter(Boolean)
+        ).map(t => resolveReqTargetDisplay(t, snap));
+      const targetsExpanded = Boolean(rq.expandedTargetsByReqId?.[reqId]);
+      const visibleTargets = targetsExpanded ? resolvedTargetsList : resolvedTargetsList.slice(0, 2);
+      for (const t of visibleTargets) {
+        const targetObj = resolveReqTargetDisplay(t, snap);
+        const badgeLabel = targetObj.title === targetObj.typeLabel
+          ? targetObj.title
+          : `${targetObj.typeLabel}：${targetObj.title}`;
+        const bEl = badge(badgeLabel, 'zinc');
+        bEl.classList?.add?.('st-req-alloc-chip');
+        if (targetObj.code) bEl.dataset.targetCode = targetObj.code;
+        if (targetObj.uid) bEl.dataset.targetUid = targetObj.uid;
+        bEl.title = formatEntityHoverTooltip({
+          title: targetObj.title,
+          id: targetObj.code || targetObj.uid || '',
+          path: targetObj.path || '',
+        });
+        allocRow.append(bEl);
+      }
+      if (resolvedTargetsList.length > 2) {
+        const moreBtn = mk('button', targetsExpanded ? '收起关联项' : `+${resolvedTargetsList.length - 2} 项关联`, 'st-btn st-btn-xs');
+        moreBtn.type = 'button';
+        moreBtn.setAttribute('data-testid', `req-targets-toggle-${reqId}`);
+        moreBtn.addEventListener('click', ev => {
+          ev.stopPropagation?.();
+          rq.expandedTargetsByReqId = rq.expandedTargetsByReqId || {};
+          rq.expandedTargetsByReqId[reqId] = !targetsExpanded;
+          renderReqRowsInPlace();
+        });
+        allocRow.append(moreBtn);
+      }
+      if ((allocRow.children?.length ?? allocRow.childNodes?.length ?? 0) === 0) allocRow.append(mk('span', '待分配承接下游', 'st-muted-xs'));
+      tdAlloc.append(allocRow);
+
+      const tdSat = mk('td');
+      const satKey = req.computedSatisfaction || req.satisfaction || req.derivedStatus || 'uncovered';
+      const satMeta = SATISFACTION_META[satKey] || { label: req.satisfactionBadge || '待拆解', tone: 'zinc' };
+      tdSat.append(badge(req.satisfactionBadge || satMeta.label, satMeta.tone, { withDot: true }));
+
+      const tdDisp = mk('td');
+      const dispKey = req.disposition || 'retained';
+      const dispMeta = DISPOSITION_META[dispKey] || { label: dispKey, tone: 'zinc' };
+      const dRow = mk('div', null, 'st-graph-controls');
+      dRow.append(badge(dispMeta.label, dispMeta.tone));
+      if (req.mergedInto) {
+        const mKey = String(req.mergedInto).replace(/^requirement:/i, '').trim();
+        const mTitle = req.mergedIntoTitle || reqTitleById.get(mKey) || reqTitleById.get(req.mergedInto) || humanizeDocumentBaseTitle('', mKey) || '目标需求';
+        const mBadge = badge(`合并至「${mTitle}」`, 'amber');
+        mBadge.dataset.mergedInto = String(req.mergedInto);
+        mBadge.title = formatEntityHoverTooltip({ title: mTitle, id: String(req.mergedInto) });
+        dRow.append(mBadge);
+      }
+      dRow.append(
+        testBtn(isDetailOpen ? '收起详情 ▴' : '详情 ▾', `req-detail-btn-${reqId}`, 'st-btn st-btn-xs', ev => {
+          ev?.stopPropagation?.();
+          toggleDetail();
+        }),
+        testBtn(isEditing ? '收起 ▴' : '修改 ▾', `req-disposition-btn-${reqId}`, 'st-btn st-btn-xs', ev => {
+          ev?.stopPropagation?.();
+          if (rq.editingDispositionId === reqId) {
+            rq.editingDispositionId = null;
+          } else {
+            rq.editingDispositionId = reqId;
+            rq.dispositionValue = dispKey;
+            rq.dispositionReason = req.dispositionReason || '';
+            rq.dispositionMergeTarget = req.mergedInto || '';
+          }
+          renderReqRowsInPlace();
+        }),
+      );
+      tdDisp.append(dRow);
+      if (req.dispositionReason) tdDisp.append(mk('div', `说明：${req.dispositionReason}`, 'st-muted-xs'));
+
+      tr.addEventListener('click', () => toggleDetail());
+      tr.append(tdTitle, tdAlloc, tdSat, tdDisp);
+      tbody.append(tr);
+
+      if (isDetailOpen) {
+        const detTr = mk('tr', null, 'st-inline-detail-tr');
+        const detTd = mk('td');
+        detTd.colSpan = 4;
+        const detBox = mk('div', null, 'st-wb-subcard st-inline-detail-panel');
+        detBox.setAttribute('data-testid', 'req-inline-detail-panel');
+        detBox.dataset.reqId = reqId;
+        detBox.append(
+          mk('strong', `需求详情：${reqHumanTitle}`, 'st-primary-title'),
+          mk('div', req.quote || req.summary || '暂无详细原话描述，可通过下方协作会话补充细化。', 'st-muted-xs'),
+        );
+        const detLinks = mk('div', null, 'real-repo-chip-row');
+        detLinks.append(mk('span', '上下游关联：', 'st-muted-xs'));
+        if (resolvedTargetsList.length > 0) {
+          for (const t of resolvedTargetsList) {
+            const targetObj = resolveReqTargetDisplay(t, snap);
+            detLinks.append(badge(`${targetObj.typeLabel}：${targetObj.title}`, 'indigo'));
+          }
+        } else {
+          detLinks.append(mk('span', '尚未绑定下游设计或场景节点', 'st-muted-xs'));
+        }
+        detBox.append(detLinks);
+
+        const isColleagueView = Boolean(
+          state?.navState?.entryRole === 'colleague'
+          || state?.navState?.previewRole === 'colleague'
+          || state?.navState?.consumerLockMode === 'locked_consumer',
+        );
+        if (!isColleagueView) {
+          const detActs = mk('div', null, 'st-graph-controls');
+          const reqAnchor = { kind: 'requirement', uid: `requirement:${reqId}`, code: reqId, path: reqSourcePath, title: reqHumanTitle };
+          const discussBtn = testBtn('与智能体探讨影响面', 'req-detail-discuss-btn', 'st-btn st-btn-xs', () => {
+            opts.onOpenAnchorSession?.({
+              anchor: reqAnchor,
+              dispatchTier: 'think',
+              role: 'clarify',
+              title: `需求探讨：${reqHumanTitle}`,
+              prompt: `请分析需求「${reqHumanTitle}」的上下游影响面、潜在冲突与验收边界，先只读探讨不修改文件。`,
+              autoSend: true,
+            });
+          });
+          discussBtn.setAttribute('data-dispatch', 'think');
+
+          const reviseBtn = testBtn('按意见修改需求正文', 'req-detail-revise-btn', 'st-btn st-btn-xs', () => {
+            opts.onOpenAnchorSession?.({
+              anchor: reqAnchor,
+              dispatchTier: 'exec',
+              role: 'revise',
+              title: `修订需求：${reqHumanTitle}`,
+              prompt: `请帮我修订需求「${reqHumanTitle}」的正文与验收条件，先列明改动要点再受控落盘。`,
+              autoSend: false,
+            });
+          }, !writable);
+          reviseBtn.setAttribute('data-dispatch', 'exec');
+
+          detActs.append(discussBtn, reviseBtn);
+          detBox.append(detActs);
+        }
+        detTd.append(detBox);
+        detTr.append(detTd);
+        tbody.append(detTr);
+      }
+
+      if (isEditing) {
+        const editTr = mk('tr', null, 'is-editing-row');
+        const editTd = mk('td');
+        editTd.colSpan = 4;
+        const edBox = mk('div', null, 'st-wb-subcard clean-req-disp-editor');
+        edBox.dataset.reqId = reqId;
+        edBox.setAttribute('data-testid', 'req-disposition-editor');
+        edBox.title = formatEntityHoverTooltip({ title: reqHumanTitle, id: reqId, path: reqSourcePath });
+        const edHead = mk('div', null, 'st-focus-card-head');
+        edHead.style.marginBottom = '6px';
+        edHead.append(mk('strong', `正在修改「${reqHumanTitle}」的处置状态`));
+        edBox.append(edHead);
+
+        const edRow = mk('div', null, 'st-graph-controls');
+        const sel = mk('select', null, 'st-select');
+        sel.style.maxWidth = '180px';
+        sel.setAttribute('data-testid', 'req-disposition-select');
+        for (const [dk, dm] of Object.entries(DISPOSITION_META)) {
+          const opt = mk('option', dm.label);
+          opt.value = dk;
+          if (rq.dispositionValue === dk) opt.selected = true;
+          sel.append(opt);
+        }
+        const reasonInp = mk('input', null, 'st-input');
+        reasonInp.style.maxWidth = '280px';
+        reasonInp.placeholder = '填写处置理由…';
+        reasonInp.value = rq.dispositionReason || '';
+        reasonInp.setAttribute('data-testid', 'req-disposition-reason');
+        reasonInp.addEventListener('input', () => { rq.dispositionReason = reasonInp.value; });
+
+        const mergeInp = mk('input', null, 'st-input');
+        mergeInp.style.maxWidth = '220px';
+        mergeInp.placeholder = '选择或输入合并目标需求…';
+        mergeInp.value = rq.dispositionMergeTarget || '';
+        mergeInp.hidden = rq.dispositionValue !== 'merged';
+        mergeInp.setAttribute('data-testid', 'req-disposition-merge-target');
+        const mergeListId = `req-merge-datalist-${reqId}`;
+        mergeInp.setAttribute('list', mergeListId);
+        const mergeDatalist = mk('datalist');
+        mergeDatalist.id = mergeListId;
+        for (const cand of items) {
+          const cId = cand.id || cand.reqId || '';
+          if (!cId || cId === reqId) continue;
+          const cTitle = reqTitleById.get(cId) || cand.displayTitle || cand.title || cId;
+          const optEl = mk('option', cTitle);
+          optEl.value = cId;
+          optEl.setAttribute('label', cTitle);
+          mergeDatalist.append(optEl);
+        }
+        mergeInp.addEventListener('input', () => { rq.dispositionMergeTarget = mergeInp.value; });
+
+        sel.addEventListener('change', () => {
+          rq.dispositionValue = sel.value;
+          mergeInp.hidden = sel.value !== 'merged';
+        });
+
+        const resolveMergeTargetId = rawVal => {
+          const v = String(rawVal || '').trim();
+          if (!v) return '';
+          const byTitle = items.find(cand => {
+            const cId = cand.id || cand.reqId || '';
+            const cTitle = reqTitleById.get(cId) || cand.displayTitle || cand.title || '';
+            return cTitle && cTitle === v;
+          });
+          return byTitle ? (byTitle.id || byTitle.reqId || v) : v;
+        };
+
+        const saveDispBtn = testBtn(rq.dispositionSaving ? '保存中…' : '确认更新处置', 'req-disposition-save-btn', 'st-btn st-btn-emerald st-btn-xs', async () => {
+          if (typeof apiPost !== 'function') return;
+          rq.dispositionSaving = true;
+          renderReqRowsInPlace();
+          const resolvedMergeId = rq.dispositionValue === 'merged'
+            ? resolveMergeTargetId(rq.dispositionMergeTarget)
+            : undefined;
+          try {
+            await apiPost('/api/studio/requirements/disposition', {
+              repo: curRepoId,
+              id: reqId,
+              reqId,
+              disposition: rq.dispositionValue,
+              reason: rq.dispositionReason,
+              mergedInto: resolvedMergeId,
+              mergeTarget: resolvedMergeId,
+            });
+            rq.editingDispositionId = null;
+            delete rq.dataByRepo[curRepoId];
+            if (typeof apiJson === 'function') {
+              const fresh = await apiJson(`/api/studio/requirements?repo=${encodeURIComponent(curRepoId)}`).catch(() => null);
+              rq.dataByRepo[curRepoId] = normalizeRequirementsPayload(fresh, snap);
+            } else {
+              triggerLoadRequirements(true);
+            }
+            onToast?.(`已更新「${reqHumanTitle}」处置状态为 ${DISPOSITION_META[rq.dispositionValue]?.label || rq.dispositionValue}`, { tone: 'emerald' });
+          } catch (err) {
+            if (err?.code === 'READONLY_HANDOFF_REQUIRED' || err?.payload?.handoffMarkdown) {
+              rq.createReadOnlyHandoff = err.payload?.handoffMarkdown || err.payload?.markdown || err.message;
+              rq.createFormOpen = true;
+              onToast?.('当前需求台账只读，已生成标准化处置转交单', { tone: 'amber' });
+            } else {
+              onToast?.(err?.message || '更新处置状态失败', { tone: 'warn' });
+            }
+          } finally {
+            rq.dispositionSaving = false;
+            remountRequirementsIfActive();
+          }
+        }, rq.dispositionSaving);
+
+        const cancelDispBtn = testBtn('取消', `req-disposition-cancel-${reqId}`, 'st-btn st-btn-xs', () => {
+          rq.editingDispositionId = null;
+          renderReqRowsInPlace();
+        });
+
+        edRow.append(sel, reasonInp, mergeInp, mergeDatalist, saveDispBtn, cancelDispBtn);
+        edBox.append(edRow);
+        editTd.append(edBox);
+        editTr.append(editTd);
+        tbody.append(editTr);
+      }
+    }
+  };
+
+  filterInp.addEventListener('input', () => {
+    rq.filterQuery = filterInp.value;
+    renderReqRowsInPlace();
+  });
+  for (const [stKey, sb] of statusBtns.entries()) {
+    sb.addEventListener('click', () => {
+      rq.statusFilter = stKey;
+      for (const [k, btn] of statusBtns.entries()) {
+        btn.className = `st-seg-btn${rq.statusFilter === k ? ' is-active' : ''}`;
+      }
+      renderReqRowsInPlace();
+    });
+  }
+
+  renderReqRowsInPlace();
+  tbl.append(thead, tbody);
+  tblWrap.append(tbl);
+  tblCard.append(toolbar, tblWrap);
+  primaryCanvas.append(tblCard);
+  wrap.append(primaryCanvas);
+
+  // Tier 3: 默认折叠台账统计与源目录详情
+  const reqFold = mk('details', null, 'st-card st-page-diagnostics-fold');
+  reqFold.setAttribute('data-testid', 'req-diagnostics-fold');
+  reqFold.setAttribute('data-preserve-key', 'req-diagnostics-fold');
+  reqFold.append(mk('summary', `需求台账分布与源目录明细（总计 ${counts.total} 条 | 已放弃 ${counts.abandoned} 条）`));
+  const reqFoldBody = mk('div', null, 'st-page-diagnostics-body');
+  reqFoldBody.append(mk(
+    'div',
+    `保留 ${counts.retained} | 已验证满足 ${counts.verified} | 暂缓 ${counts.deferred} | 已合并 ${counts.merged} | 已放弃 ${counts.abandoned} | 保存位置：${isUnconfRepo ? '本机工作台隔离台账' : '当前项目需求台账'}`,
+    'st-muted-xs st-tabular',
+  ));
+  reqFold.append(reqFoldBody);
+  wrap.append(reqFold);
+}

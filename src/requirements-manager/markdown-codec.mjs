@@ -1,0 +1,355 @@
+// @requirement REQ-STUDIO-019
+// @feature STU002
+// @feature STU005
+// @feature STU022
+// @scenario S-027
+// 需求 Markdown 编解码：仓库/叠加层扫描、结构化解析、模板渲染与保真处置记录更新
+
+import { lstat, readdir, realpath } from 'node:fs/promises';
+import { basename, join, relative, resolve } from 'node:path';
+import { readFileContained } from 'skill-family-harness-node';
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
+import { cleanInlinePlain, extractArtifactBrief, sanitizePublicText, stripYamlFrontmatter } from '../markdown-render.mjs';
+import { cleanString } from '../review-state.mjs';
+import {
+  VALID_REQUIREMENT_DISPOSITIONS,
+  isInsideBase,
+  normalizeOpenQuestions,
+  normalizeStringList,
+  parseFrontmatterSafe,
+} from './shared.mjs';
+
+function extractSectionsFromBody(bodyText) {
+  const lines = String(bodyText ?? '').replace(/\r\n/g, '\n').split('\n');
+  const sections = [];
+  let currentHeading = '';
+  let currentLines = [];
+
+  for (const line of lines) {
+    const hm = /^#{2,3}\s+(.+?)(?:\s*\{#[^}]+\})?\s*$/.exec(line.trim());
+    if (hm) {
+      if (currentHeading || currentLines.length > 0) {
+        sections.push({ heading: currentHeading, content: currentLines.join('\n').trim() });
+      }
+      currentHeading = hm[1].trim();
+      currentLines = [];
+    } else {
+      currentLines.push(line);
+    }
+  }
+  if (currentHeading || currentLines.length > 0) {
+    sections.push({ heading: currentHeading, content: currentLines.join('\n').trim() });
+  }
+
+  const pickSection = patterns => {
+    for (const sec of sections) {
+      if (patterns.some(re => re.test(sec.heading))) {
+        return sec.content;
+      }
+    }
+    return '';
+  };
+
+  const cleanBlock = text => String(text ?? '')
+    .split('\n')
+    .map(l => l.replace(/^>\s?/, ''))
+    .join('\n')
+    .trim();
+
+  const rawQuote = cleanBlock(pickSection([/用户原话/, /原始诉求/, /^原话/]));
+  const problemContext = cleanBlock(pickSection([/问题处境/, /核心痛点/, /真实痛点/, /脱节问题/, /背景/, /处境/]));
+  const expectedOutcome = cleanBlock(pickSection([/期望结果/, /目标能力/, /目标产品能力/, /成功标准/, /验收/, /^目标/]));
+  const openQuestionsRaw = pickSection([/待确认项/, /未定项/, /待澄清/, /开放问题/]);
+  const openQuestions = normalizeOpenQuestions(openQuestionsRaw);
+
+  let bodyDisposition = '';
+  let bodyReason = '';
+  let bodyMergedInto = null;
+  let bodyRemainingScope = [];
+
+  const dispBlock = [
+    pickSection([/处置安排/, /处置记录/, /承接与状态/]),
+  ].filter(Boolean).join('\n');
+
+  if (dispBlock) {
+    for (const rawLine of dispBlock.split('\n')) {
+      const ln = rawLine.trim().replace(/^[-*]\s+/, '');
+      const kv = /^([A-Za-z0-9_]+)\s*[:：]\s*(.+)$/.exec(ln);
+      if (!kv) continue;
+      const key = kv[1].toLowerCase();
+      const val = kv[2].trim();
+      if (key === 'disposition' && VALID_REQUIREMENT_DISPOSITIONS.has(val)) {
+        bodyDisposition = val;
+      } else if (key === 'reason' || key === 'disposition_note' || key === 'dispositionnote') {
+        bodyReason = val;
+      } else if (key === 'merged_into' || key === 'mergedinto') {
+        if (val && val !== 'null' && val !== '—') bodyMergedInto = val;
+      } else if (key === 'remaining_scope' || key === 'remainingscope') {
+        bodyRemainingScope = normalizeStringList(val);
+      }
+    }
+  }
+
+  return {
+    rawQuote,
+    problemContext,
+    expectedOutcome,
+    openQuestions,
+    bodyDisposition,
+    bodyReason,
+    bodyMergedInto,
+    bodyRemainingScope,
+  };
+}
+
+export function parseRequirementMarkdown(relPath, rawText) {
+  const sanitized = sanitizePublicText(rawText);
+  const { frontmatter, body } = parseFrontmatterSafe(sanitized);
+  const id = cleanString(frontmatter.id || basename(relPath, '.md'), 120);
+  const brief = extractArtifactBrief({
+    rawText: body,
+    frontmatter,
+    fallbackTitle: String(frontmatter.title || id),
+    code: id,
+    typeLabel: '需求条目',
+    path: relPath,
+  });
+  const sec = extractSectionsFromBody(body);
+  const fmDisposition = typeof frontmatter.disposition === 'string' && VALID_REQUIREMENT_DISPOSITIONS.has(frontmatter.disposition.trim())
+    ? frontmatter.disposition.trim()
+    : '';
+  const fmMerged = typeof frontmatter.merged_into === 'string' && frontmatter.merged_into.trim()
+    ? frontmatter.merged_into.trim()
+    : null;
+  const fmReason = cleanString(frontmatter.disposition_note || frontmatter.reason || '', 1000);
+
+  return {
+    uid: `requirement:${id}`,
+    id,
+    title: cleanInlinePlain(String(frontmatter.title || brief.title || id)),
+    summary: cleanInlinePlain(String(frontmatter.summary || brief.summary || '')),
+    rawQuote: sec.rawQuote || cleanString(frontmatter.raw_quote || frontmatter.source || '', 2000),
+    problemContext: sec.problemContext,
+    expectedOutcome: sec.expectedOutcome,
+    openQuestions: sec.openQuestions,
+    demandKind: cleanString(frontmatter.demand_kind || frontmatter.demandKind || 'business', 60) || 'business',
+    status: cleanString(frontmatter.status || 'active', 40) || 'active',
+    disposition: fmDisposition || sec.bodyDisposition || 'retained',
+    dispositionNote: fmReason || sec.bodyReason || '',
+    mergedInto: fmMerged || sec.bodyMergedInto || null,
+    remainingScope: Array.isArray(frontmatter.remaining_scope)
+      ? normalizeStringList(frontmatter.remaining_scope)
+      : sec.bodyRemainingScope,
+    sourcePath: relPath,
+    date: cleanString(frontmatter.date || '', 30),
+  };
+}
+
+export async function scanRepoRequirementMarkdownFiles(repoReal, draftFilesOverlayDir = null) {
+  const scanOneRoot = async rootAbs => {
+    const reqRootAbs = join(rootAbs, 'artifacts', 'requirements');
+    let rootSt;
+    try {
+      rootSt = await lstat(reqRootAbs);
+    } catch {
+      return new Map();
+    }
+    if (rootSt.isSymbolicLink() || !rootSt.isDirectory()) return new Map();
+    const reqRootReal = await realpath(reqRootAbs).catch(() => null);
+    if (!reqRootReal || !isInsideBase(rootAbs, reqRootReal)) return new Map();
+
+    const relFiles = [];
+    const walk = async absDir => {
+      let entries;
+      try {
+        entries = await readdir(absDir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      entries.sort((a, b) => a.name.localeCompare(b.name));
+      for (const ent of entries) {
+        if (ent.name.startsWith('.') || ent.isSymbolicLink()) continue;
+        const full = join(absDir, ent.name);
+        let st;
+        try {
+          st = await lstat(full);
+        } catch {
+          continue;
+        }
+        if (st.isSymbolicLink()) continue;
+        if (st.isDirectory()) {
+          const subReal = await realpath(full).catch(() => null);
+          if (subReal && isInsideBase(rootAbs, subReal)) await walk(subReal);
+        } else if (st.isFile() && ent.name.toLowerCase().endsWith('.md')) {
+          const fileReal = await realpath(full).catch(() => null);
+          if (fileReal && isInsideBase(rootAbs, fileReal)) {
+            relFiles.push(relative(rootAbs, fileReal).split('\\').join('/'));
+          }
+        }
+      }
+    };
+    await walk(reqRootReal);
+    relFiles.sort((a, b) => a.localeCompare(b));
+
+    const outMap = new Map();
+    for (const rel of relFiles) {
+      try {
+        const raw = await readFileContained(rootAbs, rel, { encoding: 'utf8' });
+        outMap.set(rel, parseRequirementMarkdown(rel, raw));
+      } catch {}
+    }
+    return outMap;
+  };
+
+  const mergedByRel = await scanOneRoot(repoReal);
+  if (draftFilesOverlayDir) {
+    const overlayReal = await realpath(resolve(String(draftFilesOverlayDir))).catch(() => null);
+    if (overlayReal) {
+      const overlayMap = await scanOneRoot(overlayReal);
+      for (const [rel, parsed] of overlayMap.entries()) {
+        mergedByRel.set(rel, { ...parsed, fromDraftOverlay: true });
+      }
+    }
+  }
+  return [...mergedByRel.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([, val]) => val);
+}
+
+export function buildRequirementSummary({ rawQuote, problemContext, expectedOutcome, title }) {
+  const base = cleanInlinePlain(expectedOutcome || problemContext || rawQuote || title || '');
+  if (base.length <= 105) return base;
+  return `${base.slice(0, 99).replace(/[，、；：,\s]+$/, '')}…`;
+}
+
+export function renderRequirementMarkdown({
+  id,
+  title,
+  summary,
+  rawQuote = '',
+  problemContext = '',
+  expectedOutcome = '',
+  openQuestions = [],
+  demandKind = 'business',
+  status = 'captured',
+  disposition = 'retained',
+  date = new Date().toISOString().slice(0, 10),
+}) {
+  const fmObj = {
+    id,
+    title,
+    summary,
+    status,
+    date,
+    demand_kind: demandKind,
+    disposition,
+  };
+  const fmYaml = stringifyYaml(fmObj, { lineWidth: 0 }).trim();
+  const quoteText = cleanString(rawQuote, 2000) || title;
+  const quoteLines = quoteText.split(/\r?\n/).map(l => `> ${l}`).join('\n');
+  const contextText = cleanString(problemContext, 4000) || '待补充当前问题处境。';
+  const outcomeText = cleanString(expectedOutcome, 4000) || '待补充可验收期望结果。';
+  const questionsList = normalizeOpenQuestions(openQuestions);
+  const questionsText = questionsList.length > 0
+    ? questionsList.map(q => `- ${q}`).join('\n')
+    : '- 暂无';
+
+  return [
+    '---',
+    fmYaml,
+    '---',
+    '',
+    `# ${id} ${title}`,
+    '',
+    '## 一、用户原话',
+    '',
+    quoteLines,
+    '',
+    '## 二、问题处境',
+    '',
+    contextText,
+    '',
+    '## 三、期望结果',
+    '',
+    outcomeText,
+    '',
+    '## 四、待确认项',
+    '',
+    questionsText,
+    '',
+    '## 五、处置安排',
+    '',
+    `- disposition: ${disposition}`,
+    '',
+  ].join('\n');
+}
+
+export function updateMarkdownDispositionPreservingOriginal(rawMd, {
+  disposition,
+  reason,
+  mergedInto,
+  remainingScope,
+  nowIso,
+}) {
+  const normalized = String(rawMd ?? '').replace(/\r\n/g, '\n');
+  const { frontmatterRaw, body, hasFrontmatter } = stripYamlFrontmatter(normalized);
+
+  let nextFmBlock = '';
+  if (hasFrontmatter) {
+    let fmParsed = {};
+    try {
+      const p = parseYaml(frontmatterRaw);
+      if (p && typeof p === 'object' && !Array.isArray(p)) fmParsed = { ...p };
+    } catch {}
+    fmParsed.disposition = disposition;
+    if (disposition === 'merged' && mergedInto) {
+      fmParsed.merged_into = mergedInto;
+    } else {
+      delete fmParsed.merged_into;
+    }
+    const fmYaml = stringifyYaml(fmParsed, { lineWidth: 0 }).trim();
+    nextFmBlock = `---\n${fmYaml}\n---\n`;
+  } else {
+    nextFmBlock = `---\ndisposition: ${disposition}\n---\n\n`;
+  }
+
+  let nextBody = body;
+  // 若存在 ## 五、处置安排，仅在当前段落内更新 - disposition: 行（不跨入后续章节）
+  if (/^##\s+五、处置安排/m.test(nextBody)) {
+    nextBody = nextBody.replace(
+      /(^##\s+五、处置安排(?:(?!\n##\s+)[\s\S])*?\n-\s+disposition\s*:\s*)([^\n]*)/m,
+      `$1${disposition}`,
+    );
+  }
+
+  const recordLines = [
+    '## 处置记录',
+    '',
+    `- disposition: ${disposition}`,
+    ...(reason ? [`- reason: ${reason}`] : []),
+    ...(disposition === 'merged' && mergedInto ? [`- merged_into: ${mergedInto}`] : []),
+    ...(remainingScope.length > 0 ? [`- remaining_scope: ${remainingScope.join('、')}`] : []),
+    `- updated_at: ${nowIso}`,
+  ];
+  const recordSection = recordLines.join('\n');
+
+  const existingRecIdx = nextBody.search(/^##\s+处置记录\s*$/m);
+  if (existingRecIdx >= 0) {
+    const afterHeading = nextBody.slice(existingRecIdx);
+    const nextSecRel = afterHeading.slice(1).search(/^##\s+/m);
+    const prevRecBlock = nextSecRel >= 0 ? afterHeading.slice(0, nextSecRel + 1) : afterHeading;
+    const prevHistory = prevRecBlock
+      .split('\n')
+      .filter(l => /^-\s+\d{4}-\d{2}-\d{2}T/.test(l.trim()));
+    const historyLine = `- ${nowIso} [${disposition}] ${reason || '状态更新'}${disposition === 'merged' && mergedInto ? ` -> ${mergedInto}` : ''}`;
+    const combinedSection = `${recordSection}\n${[...prevHistory, historyLine].join('\n')}`;
+    nextBody = nextSecRel >= 0
+      ? `${nextBody.slice(0, existingRecIdx)}${combinedSection}\n\n${afterHeading.slice(nextSecRel + 1)}`
+      : `${nextBody.slice(0, existingRecIdx)}${combinedSection}\n`;
+  } else {
+    const historyLine = `- ${nowIso} [${disposition}] ${reason || '状态更新'}${disposition === 'merged' && mergedInto ? ` -> ${mergedInto}` : ''}`;
+    nextBody = `${nextBody.replace(/\s+$/, '')}\n\n${recordSection}\n${historyLine}\n`;
+  }
+
+  return `${nextFmBlock}${nextBody.replace(/^\n+/, '\n')}`;
+}

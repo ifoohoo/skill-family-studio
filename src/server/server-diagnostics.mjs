@@ -1,0 +1,204 @@
+// @requirement REQ-STUDIO-015
+// @requirement REQ-STUDIO-016
+// @requirement REQ-STUDIO-017
+// @requirement REQ-STUDIO-018
+// @requirement REQ-STUDIO-019
+// @requirement REQ-STUDIO-022
+// @feature STU001
+// @feature STU002
+// @feature STU003
+// @feature STU005
+// @feature STU006
+// @feature STU008
+// @feature STU010
+// @feature STU011
+// @feature STU012
+// @feature STU013
+// @feature STU014
+// @feature STU015
+// @feature STU016
+// @feature STU017
+// @feature STU018
+// @feature STU019
+// @feature STU020
+// @feature STU021
+// @feature STU022
+// @feature STU024
+// @scenario S-015
+// @scenario S-016
+// @scenario S-017
+// @scenario S-019
+// @scenario S-020
+// @scenario S-021
+// @scenario S-022
+// @scenario S-023
+// @scenario S-024
+// @scenario S-025
+// @scenario S-026
+// @scenario S-027
+// @scenario S-029
+
+/**
+ * Studio CLI 快照导出（collectStudioSnapshot）与运行环境自检（runStudioDoctor）。
+ */
+
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { inspectRepoAlignment } from '../alignment-inspector.mjs';
+import { discoverStudioRepos, inspectProjectRepo } from '../ecosystem.mjs';
+import { loadLifecycleSummary } from '../lifecycle-inspector.mjs';
+import { buildStudioReviewSummary, readStudioReviewStore } from '../review-state.mjs';
+import { collectStudioRuntimeView } from '../runtime-bridge.mjs';
+import { resolveStudioRuntimeLayout } from '../runtime-store.mjs';
+import { inspectPreEntryReadiness } from '../setup-advisor.mjs';
+import { UI_DIR, loadExecutionDriverMod, maskDeepStringsWithSecrets } from './http-security.mjs';
+
+export async function collectStudioSnapshot({
+  root = '.',
+  scanRoots,
+  repo = null,
+  reviewsPath = undefined,
+  runtimeRegistryPath = undefined,
+  homeDir = undefined,
+  runtimeBaseDir = null,
+  hostHomeDir = null,
+  env = process.env,
+} = {}) {
+  const resolvedRoot = resolve(root);
+  const rootReal = await realpath(resolvedRoot).catch(() => resolvedRoot);
+  const emptyScanDir = await mkdtemp(join(tmpdir(), 'sfs-snap-'));
+  const effectiveHomeDir = homeDir ?? null;
+  try {
+    const snapLayout = await resolveStudioRuntimeLayout({
+      workspaceRoot: rootReal,
+      homeDir: effectiveHomeDir,
+      runtimeBaseDir,
+    }).catch(() => null);
+    const catalog = await discoverStudioRepos(resolvedRoot, {
+      scanRoots,
+      env,
+      homeDir: effectiveHomeDir,
+      runtimeBaseDir,
+    });
+    const targetRepoId = repo || catalog.primaryRepoId;
+    const record = targetRepoId ? catalog.byId.get(targetRepoId) : null;
+    const inspected = record
+      ? await inspectProjectRepo(record, emptyScanDir, { runtimeDir: snapLayout?.runtimeDir || null })
+      : null;
+    const alignment = record ? await inspectRepoAlignment(record, catalog) : null;
+    const legacyHit = [...catalog.byId.values()].find(r => existsSync(join(r.realPath, 'artifacts/reviews/workbench-reviews.json')))
+      || [...catalog.byId.values()].find(r => r.repoRole === 'portfolio')
+      || null;
+    const store = await readStudioReviewStore(resolvedRoot, {
+      reviewsPath,
+      homeDir: effectiveHomeDir,
+      runtimeBaseDir,
+      legacyFallbackRoot: legacyHit?.realPath ?? null,
+      defaultPrimaryRepoId: legacyHit?.id ?? catalog.primaryRepoId ?? null,
+    });
+    const reviewSummary = buildStudioReviewSummary(store, { repos: catalog.repos });
+    const runtime = await collectStudioRuntimeView({
+      root: resolvedRoot,
+      catalog,
+      selectedRepoId: targetRepoId,
+      registryPath: runtimeRegistryPath,
+      homeDir: effectiveHomeDir,
+      runtimeBaseDir,
+    });
+    const lifecycle = await loadLifecycleSummary({ root: resolvedRoot, catalog, repoId: record?.id || targetRepoId || null });
+    return {
+      schemaVersion: 1,
+      kind: 'skill-family-studio.snapshot',
+      ok: true,
+      generatedAt: new Date().toISOString(),
+      ecosystem: {
+        available: catalog.available,
+        count: catalog.count,
+        primaryRepoId: catalog.primaryRepoId,
+        repos: catalog.repos,
+      },
+      lifecycle: {
+        available: lifecycle.available,
+        subject: lifecycle.subject || null,
+      },
+      selectedRepo: inspected ? inspected.publicSnapshot : null,
+      alignment,
+      reviewSummary: {
+        counts: reviewSummary.counts,
+        repos: reviewSummary.repos,
+        unresolvedAnnotations: reviewSummary.unresolvedAnnotations,
+      },
+      runtime: {
+        foundationVersion: runtime.foundationVersion,
+        kpi: runtime.kpi,
+        currentRepoHasRuntime: runtime.currentRepoHasRuntime,
+        targetsCount: runtime.targets?.length ?? 0,
+      },
+    };
+  } finally {
+    await rm(emptyScanDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+export async function runStudioDoctor({ root = '.', scanRoots, homeDir = undefined, env = process.env } = {}) {
+  const checks = [];
+  const nodeVer = process.versions.node;
+  const [maj, min, pat] = nodeVer.split('.').map(Number);
+  const nodeOk = maj === 22 && (min > 22 || (min === 22 && pat >= 2));
+  checks.push({
+    id: 'node-runtime',
+    ok: nodeOk,
+    detail: `Node.js v${nodeVer}（要求 >=22.22.2 <23）`,
+  });
+
+  const cssRaw = await readFile(join(UI_DIR, 'studio.css'), 'utf8');
+  const cssClean = cssRaw.replaceAll('http://www.w3.org/2000/svg', '');
+  const offlineOk = !/https?:\/\/|@import\s+url\(/i.test(cssClean) && !/max-width\s*:\s*1440px/i.test(cssRaw);
+  checks.push({
+    id: 'offline-widescreen-ui',
+    ok: offlineOk,
+    detail: offlineOk ? '离线样式校验通过（零外网请求、零 1440px 锁宽限制）' : '样式存在外网引用或残余锁宽限制',
+  });
+
+  const execDriverMod = await loadExecutionDriverMod().catch(() => ({}));
+  const [catalog, rawPreEntry, persistentTransports] = await Promise.all([
+    discoverStudioRepos(resolve(root), { scanRoots, env }),
+    inspectPreEntryReadiness({ root: resolve(root), env, homeDir }).catch(() => null),
+    typeof execDriverMod.probePersistentTransportCapabilities === 'function'
+      ? execDriverMod.probePersistentTransportCapabilities(['deepseek-harness', 'kimi-code', 'codex', 'claude-code'], { env, homeDir }).catch(() => [])
+      : Promise.resolve([]),
+  ]);
+  const preEntryReadiness = rawPreEntry
+    ? maskDeepStringsWithSecrets(rawPreEntry, [], 'intranet_private')
+    : null;
+  const pluginClosure = preEntryReadiness?.pluginClosure || null;
+  checks.push({
+    id: 'ecosystem-discovery',
+    ok: true,
+    detail: `已发现 ${catalog.count} 座带制品图配置的仓库`,
+  });
+  if (Array.isArray(persistentTransports) && persistentTransports.length > 0) {
+    const summaryText = persistentTransports
+      .map(p => `${p.hostId}:${p.available ? (p.persistentSupported ? p.transportMode : 'oneshot_resume_fallback') : 'unavailable'}`)
+      .join(', ');
+    checks.push({
+      id: 'persistent-cli-transports',
+      ok: true,
+      detail: `多 CLI 双向持久会话探查（只读 --help）：${summaryText}`,
+    });
+  }
+
+  const ok = checks.every(c => c.ok);
+  return {
+    ok,
+    service: 'skill-family-studio',
+    checkedAt: new Date().toISOString(),
+    discoveredRepos: catalog.count,
+    pluginClosure,
+    preEntryReadiness,
+    persistentTransports,
+    checks,
+  };
+}

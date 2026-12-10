@@ -1,0 +1,368 @@
+// @requirement REQ-STUDIO-019
+// @feature STU022
+// @scenario S-027
+
+/**
+ * 流式事件帧发射器、SSE 订阅重放、运行中纠偏（steerRun）与进程树停机回收（abortRun）。
+ */
+
+import { sanitizeSegment } from './environment.mjs';
+import {
+  EXPLORE_STREAM_EVENT_TYPES,
+  fallbackTerminateProcHandle,
+} from './session-helpers.mjs';
+import { evictHostPoolEntry, scrubTextWithWorktree } from './session-registry-store.mjs';
+
+export function createRunEmitter(run, { rootReal, maxEventsPerRun }) {
+  const scrubWithWorktree = (text) => scrubTextWithWorktree(text, rootReal, run);
+
+  const emitFrame = (eventType, rawPayload = {}) => {
+    const safeType = EXPLORE_STREAM_EVENT_TYPES.includes(eventType) ? eventType : 'message_delta';
+    // 底层流驱动提前发出 turn_complete 时暂存，待 L2 事务落盘、v2 回写与会话持久化完成后统一合并下发
+    if (safeType === 'turn_complete' && !rawPayload.__finalized) {
+      run.deferredTurnCompletePayload = { ...rawPayload };
+      if (rawPayload.usage) run.usage = rawPayload.usage;
+      if (rawPayload.aborted) run.aborted = true;
+      return null;
+    }
+
+    run.nextSeq += 1;
+    const seq = run.nextSeq;
+    const cleanRawPayload = { ...rawPayload };
+    delete cleanRawPayload.__finalized;
+    const payload = {
+      schemaVersion: 1,
+      ...cleanRawPayload,
+      runId: run.runId,
+      sessionId: run.sessionId,
+      turnIndex: run.turnIndex,
+      seq,
+      at: cleanRawPayload.at || new Date().toISOString(),
+    };
+
+    if (typeof payload.deltaText === 'string') {
+      payload.deltaText = scrubWithWorktree(payload.deltaText);
+      if (payload.delta === undefined) payload.delta = payload.deltaText;
+    }
+    if (typeof payload.outputPreview === 'string') {
+      payload.outputPreview = scrubWithWorktree(payload.outputPreview);
+    }
+    if (typeof payload.sanitizedTarget === 'string') {
+      payload.sanitizedTarget = scrubWithWorktree(payload.sanitizedTarget);
+      if (payload.target === undefined) payload.target = payload.sanitizedTarget;
+    }
+    if (typeof payload.toolName === 'string' && payload.name === undefined) {
+      payload.name = payload.toolName;
+    }
+    if (safeType === 'file_diff' && typeof payload.filePath === 'string') {
+      if (payload.file === undefined) payload.file = payload.filePath;
+      if (payload.additions !== undefined && payload.added === undefined) payload.added = payload.additions;
+      if (payload.deletions !== undefined && payload.removed === undefined) payload.removed = payload.deletions;
+    }
+
+    if (safeType === 'thought_delta' && typeof payload.deltaText === 'string') {
+      run.thoughtText += payload.deltaText;
+    } else if (safeType === 'message_delta' && typeof payload.deltaText === 'string') {
+      run.assistantText += payload.deltaText;
+    } else if (safeType === 'file_diff') {
+      run.fileDiffs.push(payload);
+      if (typeof run.activeMarkTouched === 'function') {
+        const touched = payload.filePath || payload.file;
+        if (typeof touched === 'string' && touched.trim()) run.activeMarkTouched(touched);
+      }
+    } else if ((safeType === 'tool_call' || safeType === 'tool_call_update') && typeof run.activeMarkTouched === 'function') {
+      const touched = payload.filePath || payload.path;
+      if (typeof touched === 'string' && touched.trim()) run.activeMarkTouched(touched);
+    } else if (safeType === 'plan_update' && Array.isArray(payload.planItems)) {
+      run.planItems = payload.planItems;
+    } else if (safeType === 'turn_complete') {
+      run.turnCompleteEmitted = true;
+      if (payload.usage) run.usage = payload.usage;
+      if (payload.aborted) run.aborted = true;
+    }
+
+    const frameRecord = { seq, event: safeType, data: payload };
+    run.events.push(frameRecord);
+    if (run.events.length > maxEventsPerRun) {
+      run.events.splice(0, run.events.length - maxEventsPerRun);
+    }
+
+    const sseBytes = `id: ${seq}\nevent: ${safeType}\ndata: ${JSON.stringify(payload)}\n\n`;
+    for (const subRes of [...run.subscribers]) {
+      try {
+        subRes.write(sseBytes);
+      } catch {
+        run.subscribers.delete(subRes);
+      }
+    }
+    return frameRecord;
+  };
+
+  return { scrubWithWorktree, emitFrame };
+}
+
+export function getRunSnapshotFromMap(runs, runId) {
+  const run = runs.get(String(runId ?? '').trim());
+  if (!run) return null;
+  return {
+    runId: run.runId,
+    sessionId: run.sessionId,
+    turnIndex: run.turnIndex,
+    hostId: run.hostId,
+    track: run.track,
+    status: run.status,
+    aborted: run.aborted,
+    processGroupQuiescent: run.processGroupQuiescent,
+    eventsCount: run.events.length,
+    createdAt: run.createdAt,
+    finishedAt: run.finishedAt,
+  };
+}
+
+/**
+ * 订阅 SSE 7 类标准化流事件并支持 Last-Event-ID 环形缓存断线重放。
+ */
+export function subscribeRunStream(
+  runs,
+  { sessionId = null, runId, res, lastEventId = null, heartbeatIntervalMs = 15000 } = {},
+) {
+  const cleanRunId = String(runId ?? '').trim();
+  const run = cleanRunId ? runs.get(cleanRunId) : null;
+  if (!run || (sessionId && run.sessionId !== sanitizeSegment(sessionId, sessionId))) {
+    return {
+      ok: false,
+      statusCode: 404,
+      error: `未找到指定的流式运行任务：${cleanRunId || ''}`,
+    };
+  }
+
+  const parsedSeq = Number.parseInt(String(lastEventId ?? '').trim(), 10);
+  const minSeq = Number.isInteger(parsedSeq) && parsedSeq >= 0 ? parsedSeq : 0;
+
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Content-Type-Options': 'nosniff',
+  });
+
+  for (const ev of run.events) {
+    if (ev.seq > minSeq) {
+      res.write(`id: ${ev.seq}\nevent: ${ev.event}\ndata: ${JSON.stringify(ev.data)}\n\n`);
+    }
+  }
+
+  if (run.status !== 'running') {
+    res.end();
+    return { ok: true, finished: true };
+  }
+
+  run.subscribers.add(res);
+  const pingTimer = setInterval(() => {
+    if (run.status !== 'running' || !run.subscribers.has(res)) {
+      clearInterval(pingTimer);
+      return;
+    }
+    try {
+      res.write(': ping\n\n');
+    } catch {
+      clearInterval(pingTimer);
+      run.subscribers.delete(res);
+    }
+  }, heartbeatIntervalMs);
+  pingTimer.unref?.();
+
+  const cleanup = () => {
+    clearInterval(pingTimer);
+    run.subscribers.delete(res);
+  };
+  res.once('close', cleanup);
+  res.once('aborted', cleanup);
+  res.once('error', cleanup);
+  return { ok: true, finished: false };
+}
+
+export async function steerActiveRun(runs, { sessionId, runId = null, message = '' } = {}) {
+  const cleanSession = sanitizeSegment(sessionId, '');
+  const cleanRun = runId ? String(runId).trim() : null;
+  const cleanMsg = String(message ?? '').trim();
+  if (!cleanMsg) {
+    return { ok: false, supported: false, statusCode: 400, error: '纠偏消息不能为空。' };
+  }
+  let targetRun = cleanRun ? runs.get(cleanRun) || null : null;
+  if (targetRun && cleanSession && targetRun.sessionId !== cleanSession) {
+    return {
+      ok: false,
+      supported: false,
+      statusCode: 404,
+      sessionId: cleanSession,
+      runId: cleanRun,
+      reason: 'RUN_SESSION_MISMATCH',
+      error: '指定的运行轮次不属于当前协作会话。',
+    };
+  }
+  if (!targetRun && cleanSession) {
+    for (const candidate of [...runs.values()].reverse()) {
+      if (candidate.sessionId === cleanSession && candidate.status === 'running') {
+        targetRun = candidate;
+        break;
+      }
+    }
+  }
+  if (!targetRun || targetRun.status !== 'running' || !targetRun.activeHostSession) {
+    return {
+      ok: false,
+      supported: false,
+      statusCode: 409,
+      sessionId: cleanSession || null,
+      runId: cleanRun,
+      reason: 'NO_ACTIVE_TURN',
+      error: '当前会话没有正在运行的轮次可供纠偏。',
+    };
+  }
+  if (typeof targetRun.activeHostSession.steerTurn !== 'function') {
+    return {
+      ok: false,
+      supported: false,
+      statusCode: 409,
+      sessionId: targetRun.sessionId,
+      runId: targetRun.runId,
+      transportMode: targetRun.transportMode || targetRun.activeHostSession.transportMode || null,
+      reason: 'STEER_NOT_SUPPORTED',
+      error: '当前会话传输通道不支持运行中实时纠偏。',
+    };
+  }
+  try {
+    const res = await targetRun.activeHostSession.steerTurn(cleanMsg);
+    const ok = Boolean(res?.ok ?? true);
+    return {
+      ok,
+      supported: Boolean(res?.supported ?? true),
+      statusCode: ok ? 200 : (res?.statusCode || 409),
+      sessionId: targetRun.sessionId,
+      runId: targetRun.runId,
+      transportMode: res?.transportMode || targetRun.transportMode || targetRun.activeHostSession.transportMode || null,
+      detail: res || null,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      supported: false,
+      statusCode: err?.statusCode || (err?.code === 'NO_ACTIVE_TURN' || err?.code === 'TURN_ID_UNAVAILABLE' ? 409 : 500),
+      sessionId: targetRun.sessionId,
+      runId: targetRun.runId,
+      reason: err?.code || 'STEER_FAILED',
+      error: err?.message || '运行中纠偏失败。',
+    };
+  }
+}
+
+/**
+ * 立即停机回收整棵进程树（POSIX -pid / Win32 taskkill）并核实进程组静默。
+ */
+export async function abortActiveRun({ runs, hostPool, driverLoader, sessionId, runId = null } = {}) {
+  const cleanSession = sanitizeSegment(sessionId, '');
+  const cleanRun = runId ? String(runId).trim() : null;
+  let targetRun = cleanRun ? runs.get(cleanRun) || null : null;
+  if (!targetRun && cleanSession) {
+    for (const candidate of [...runs.values()].reverse()) {
+      if (candidate.sessionId === cleanSession && candidate.status === 'running') {
+        targetRun = candidate;
+        break;
+      }
+    }
+  }
+
+  if (!targetRun) {
+    return {
+      ok: true,
+      sessionId: cleanSession || null,
+      runId: cleanRun,
+      aborted: true,
+      processGroupQuiescent: true,
+    };
+  }
+
+  targetRun.aborted = true;
+  targetRun.status = 'aborted';
+  try {
+    targetRun.abortController.abort(Object.assign(new Error('已被用户中止'), { code: 'ABORTED_BY_USER' }));
+  } catch {}
+
+  const driver = await Promise.resolve(driverLoader()).catch(() => ({}));
+  if (targetRun.activeHostSession && typeof targetRun.activeHostSession.abort === 'function') {
+    const abortRes = await targetRun.activeHostSession.abort({ graceMs: 1500 }).catch(() => null);
+    if (abortRes && typeof abortRes.processGroupQuiescent === 'boolean') {
+      targetRun.processGroupQuiescent = abortRes.processGroupQuiescent;
+    }
+    for (const [poolKey, entry] of [...hostPool.entries()]) {
+      if (
+        entry.sessionId === targetRun.sessionId
+        && (entry.hostSession === targetRun.activeHostSession || entry.hostSession?.isClosed)
+      ) {
+        hostPool.delete(poolKey);
+        if (entry.idleTimer) clearTimeout(entry.idleTimer);
+      }
+    }
+  } else if (targetRun.procHandle) {
+    if (typeof driver.terminateProcessTree === 'function') {
+      await driver.terminateProcessTree(targetRun.procHandle, { graceMs: 1500 }).catch(() => {});
+    } else {
+      await fallbackTerminateProcHandle(targetRun.procHandle, 1500);
+    }
+    const pid = Number(targetRun.procHandle.pid);
+    if (Number.isInteger(pid) && pid > 0 && typeof driver.isProcessGroupQuiescent === 'function') {
+      targetRun.processGroupQuiescent = driver.isProcessGroupQuiescent(pid);
+    }
+  }
+
+  if (targetRun.completionPromise) {
+    await Promise.race([
+      targetRun.completionPromise,
+      new Promise(r => setTimeout(r, 1500)),
+    ]).catch(() => {});
+  }
+
+  if (!targetRun.turnCompleteEmitted && typeof targetRun.emitFrame === 'function') {
+    targetRun.emitFrame('turn_complete', {
+      hostId: targetRun.hostId,
+      dispatchTier: targetRun.dispatchTier || 'exec',
+      toolProfile: targetRun.toolProfile || 'code_and_test',
+      draftSliceId: targetRun.draftSliceId || null,
+      txnId: targetRun.txn?.txnId || null,
+      changes: Array.isArray(targetRun.txn?.changes) ? targetRun.txn.changes : [],
+      stopReason: 'aborted_by_user',
+      aborted: true,
+      durationMs: Math.max(0, Date.now() - targetRun.startedAtMs),
+      __finalized: true,
+    });
+  }
+  for (const subRes of [...targetRun.subscribers]) {
+    try { subRes.end(); } catch {}
+  }
+  targetRun.subscribers.clear();
+
+  return {
+    ok: true,
+    sessionId: targetRun.sessionId,
+    runId: targetRun.runId,
+    txnId: targetRun.txn?.txnId || null,
+    aborted: true,
+    processGroupQuiescent: Boolean(targetRun.processGroupQuiescent),
+  };
+}
+
+export async function closeAllRunsAndPool({ runs, hostPool }) {
+  for (const run of runs.values()) {
+    if (run.status === 'running') {
+      try { run.abortController.abort(); } catch {}
+    }
+    for (const subRes of [...run.subscribers]) {
+      try { subRes.end(); } catch {}
+    }
+    run.subscribers.clear();
+  }
+  for (const key of [...hostPool.keys()]) {
+    await evictHostPoolEntry(hostPool, key);
+  }
+}

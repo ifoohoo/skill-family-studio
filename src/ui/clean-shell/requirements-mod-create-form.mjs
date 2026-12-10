@@ -1,0 +1,264 @@
+// @requirement REQ-STUDIO-009
+// @requirement REQ-STUDIO-015
+// @requirement REQ-STUDIO-018
+// @requirement REQ-STUDIO-019
+// @feature STU012
+// @feature STU020
+// @feature STU021
+// @feature STU022
+// @scenario S-027
+// @design design-studio-ui-architecture
+// 需求台账新建条目与提交前查重比对表单组件
+
+import {
+  formatEntityHoverTooltip,
+  humanizeDocumentBaseTitle,
+} from '../../human-semantic-summary.mjs';
+import { createDom } from './shared-dom.mjs';
+
+export function renderRequirementsCreateForm(doc, {
+  rq,
+  curRepoId,
+  writable,
+  isUnconfRepo,
+  apiPost,
+  onToast,
+  onCopyText,
+  onRefreshRepo,
+  triggerLoadRequirements,
+  remountRequirementsIfActive,
+}) {
+  const { mk, badge, testBtn } = createDom(doc);
+  const formCard = mk('section', null, 'st-card st-wb-panel-card st-req-form-card');
+  formCard.setAttribute('data-testid', 'req-create-form');
+  const writeDestLabel = !writable
+    ? '只读模式（生成转交 Markdown，不改文件）'
+    : (isUnconfRepo
+      ? '保存位置：本机工作台隔离台账（原目录保持只读）'
+      : '保存位置：当前项目需求台账');
+  const formHead = mk('div', null, 'st-focus-card-head');
+  formHead.append(
+    mk('h3', '新增需求条目（切换页签草稿自动保留）', 'st-wb-h3'),
+    badge(writeDestLabel, isUnconfRepo || !writable ? 'amber' : 'emerald'),
+  );
+  formCard.append(formHead);
+
+  const catRow = mk('div', null, 'st-graph-controls');
+  catRow.append(mk('span', '诉求属性：', 'st-muted-xs'));
+  const catSeg = mk('div', null, 'st-segmented-control');
+  for (const [cKey, cLbl] of [['business', '业务场景诉求'], ['technical', '工程与技术能力'], ['hybrid', '混合诉求']]) {
+    const cb = mk('button', cLbl, `st-seg-btn${rq.draftForm.category === cKey ? ' is-active' : ''}`);
+    cb.type = 'button';
+    cb.setAttribute('data-req-category', cKey);
+    cb.addEventListener('click', () => {
+      rq.draftForm.category = cKey;
+      remountRequirementsIfActive();
+    });
+    catSeg.append(cb);
+  }
+  catRow.append(catSeg);
+  formCard.append(catRow);
+
+  const mkField = (labelTxt, testId, val, multiline = false, ph = '') => {
+    const box = mk('label', null, 'st-field');
+    box.append(mk('span', labelTxt, 'st-field-label'));
+    const inp = mk(multiline ? 'textarea' : 'input', null, multiline ? 'st-textarea' : 'st-input');
+    if (multiline) inp.rows = 2;
+    inp.value = val || '';
+    inp.placeholder = ph;
+    inp.setAttribute('data-testid', testId);
+    inp.setAttribute('data-preserve-focus', testId);
+    box.append(inp);
+    return { box, inp };
+  };
+
+  const fTitle = mkField('需求标题 *', 'req-input-title', rq.draftForm.title, false, '例如：支持工单明细按部门导出周报');
+  fTitle.inp.addEventListener('input', () => { rq.draftForm.title = fTitle.inp.value; });
+
+  const fQ = mkField('待确认项（若有未定边界）', 'req-input-questions', rq.draftForm.pendingQuestions, false, '暂无待确认项可留空');
+  fQ.inp.addEventListener('input', () => { rq.draftForm.pendingQuestions = fQ.inp.value; });
+
+  const fQuote = mkField('用户原话 *', 'req-input-quote', rq.draftForm.quote, true, '保留说话人原话，避免过早压缩失真…');
+  fQuote.inp.addEventListener('input', () => { rq.draftForm.quote = fQuote.inp.value; });
+
+  const fCtx = mkField('问题处境（何时/遇到什么阻碍）', 'req-input-context', rq.draftForm.context, true, '当前业务操作时的痛点或前置条件…');
+  fCtx.inp.addEventListener('input', () => { rq.draftForm.context = fCtx.inp.value; });
+
+  const fOut = mkField('期望结果（交付完变成什么样）', 'req-input-outcome', rq.draftForm.outcome, true, '完成后用户可见的可验收结果…');
+  fOut.inp.addEventListener('input', () => { rq.draftForm.outcome = fOut.inp.value; });
+
+  const rowTopFields = mk('div', null, 'grid-2');
+  rowTopFields.append(fTitle.box, fQ.box);
+  const rowAreaFields = mk('div', null, 'grid-2');
+  rowAreaFields.append(fQuote.box, fOut.box);
+  formCard.append(rowTopFields, rowAreaFields, fCtx.box);
+
+  const hasCheckedDedup = Boolean(rq.dedupResult);
+  const actBar = mk('div', null, 'st-wb-action-bar');
+  actBar.append(
+    testBtn(
+      rq.dedupLoading ? '查重比对中…' : '第一步：提交前查重比对（检索当前及关联项目）',
+      'req-dedup-check-btn',
+      'st-btn',
+      async () => {
+        if (typeof apiPost !== 'function') return;
+        rq.dedupLoading = true;
+        rq.createError = null;
+        remountRequirementsIfActive();
+        try {
+          rq.dedupResult = await apiPost('/api/studio/requirements/dedup-check', {
+            repo: curRepoId,
+            title: rq.draftForm.title,
+            rawQuote: rq.draftForm.quote,
+            problemContext: rq.draftForm.context,
+            expectedOutcome: rq.draftForm.outcome,
+            quote: rq.draftForm.quote,
+            context: rq.draftForm.context,
+            outcome: rq.draftForm.outcome,
+            category: rq.draftForm.category,
+          });
+        } catch (err) {
+          rq.createError = err?.message || '查重比对失败';
+        } finally {
+          rq.dedupLoading = false;
+          remountRequirementsIfActive();
+        }
+      },
+      rq.dedupLoading,
+    ),
+    testBtn(
+      rq.createSaving ? '落盘保存中…' : '第二步：落盘保存新需求',
+      'req-create-submit-btn',
+      hasCheckedDedup ? 'st-btn st-btn-emerald' : 'st-btn',
+      async () => {
+        if (!rq.draftForm.title.trim()) {
+          rq.createError = '请先填写需求标题。';
+          remountRequirementsIfActive();
+          return;
+        }
+        if (typeof apiPost !== 'function') return;
+        rq.createSaving = true;
+        rq.createError = null;
+        rq.createReadOnlyHandoff = null;
+        remountRequirementsIfActive();
+        try {
+          const res = await apiPost('/api/studio/requirements/create', {
+            repo: curRepoId,
+            title: rq.draftForm.title.trim(),
+            rawQuote: rq.draftForm.quote.trim(),
+            problemContext: rq.draftForm.context.trim(),
+            expectedOutcome: rq.draftForm.outcome.trim(),
+            openQuestions: rq.draftForm.pendingQuestions.trim(),
+            demandKind: rq.draftForm.category,
+            quote: rq.draftForm.quote.trim(),
+            context: rq.draftForm.context.trim(),
+            outcome: rq.draftForm.outcome.trim(),
+            pendingQuestions: rq.draftForm.pendingQuestions.trim(),
+            category: rq.draftForm.category,
+          });
+          if (res?.code === 'READONLY_HANDOFF_REQUIRED' || res?.readOnlyHandoff || res?.handoffMarkdown) {
+            rq.createReadOnlyHandoff = res.handoffMarkdown || res.readOnlyHandoff || res.markdown || JSON.stringify(res, null, 2);
+            onToast?.('当前需求台账只读，已生成标准化转交单', { tone: 'amber' });
+          } else {
+            const createdId = res?.created?.id || res?.id || res?.requirement?.id || null;
+            rq.createFormOpen = false;
+            rq.highlightedReqId = createdId;
+            rq.draftForm = { title: '', quote: '', context: '', outcome: '', pendingQuestions: '', category: 'business' };
+            rq.dedupResult = null;
+            delete rq.dataByRepo[curRepoId];
+            triggerLoadRequirements(true);
+            await onRefreshRepo?.();
+            onToast?.(`已保存新需求${createdId ? ` ${createdId}` : ''}`, { tone: 'emerald' });
+          }
+        } catch (err) {
+          if (err?.code === 'READONLY_HANDOFF_REQUIRED' || err?.payload?.handoffMarkdown) {
+            rq.createReadOnlyHandoff = err.payload?.handoffMarkdown || err.payload?.markdown || err.message;
+            onToast?.('当前需求台账只读，已生成标准化转交单', { tone: 'amber' });
+          } else {
+            rq.createError = err?.message || '保存需求失败';
+          }
+        } finally {
+          rq.createSaving = false;
+          remountRequirementsIfActive();
+        }
+      },
+      rq.createSaving,
+    ),
+  );
+  formCard.append(actBar);
+
+  if (rq.createError) formCard.append(mk('div', rq.createError, 'st-wb-inline-error'));
+
+  if (rq.dedupResult) {
+    const dBox = mk('div', null, 'st-wb-subcard');
+    dBox.setAttribute('data-testid', 'req-dedup-results');
+    const scopes = rq.dedupResult.searchedScopes || [];
+    const matches = rq.dedupResult.matches || rq.dedupResult.candidates || rq.dedupResult.similar || [];
+    const dHead = mk('div', null, 'st-focus-card-head');
+    dHead.append(
+      mk('strong', `查重检索结果 (${matches.length} 条相似参考)`),
+      badge('仅供人工核对，不自动合并', 'amber'),
+    );
+    dBox.append(dHead);
+    if (matches.length === 0) {
+      dBox.append(mk('div', '未检出明显重复或高度相似需求，可直接落盘保存。', 'st-muted-xs'));
+    } else {
+      for (const m of matches) {
+        const mRow = mk('div', null, 'real-repo-receipt-row');
+        if (m.id) mRow.dataset.reqId = String(m.id);
+        const mHumanTitle = humanizeDocumentBaseTitle('', m.title || '') || m.title || m.id || '已有需求';
+        mRow.title = formatEntityHoverTooltip({ title: mHumanTitle, id: m.id || '' });
+        const pctStr = typeof m.similarityScore === 'number' ? ` | 相似度 ${Math.round(m.similarityScore * 100)}%` : '';
+        const cmp = m.comparison || {};
+        const diffText = cmp.differencePrompt
+          || m.diffSummary
+          || [cmp.triggerAndRoleHint, m.role, m.trigger, m.outcome].filter(Boolean).join(' | ')
+          || cmp.existingSummary
+          || m.summary
+          || '';
+        mRow.append(
+          mk('strong', `${mHumanTitle}${pctStr}`, 'st-primary-title'),
+          ...(cmp.triggerAndRoleHint ? [mk('div', cmp.triggerAndRoleHint, 'st-muted-xs')] : []),
+          mk('div', `角色/触发/结果差异：${diffText}`, 'st-muted-xs'),
+        );
+        dBox.append(mRow);
+      }
+    }
+    if (scopes.length > 0) {
+      const sFold = mk('details', null, 'clean-thought-fold');
+      sFold.setAttribute('data-preserve-key', 'req-dedup-scopes');
+      sFold.append(mk('summary', `已检索范围明细（共扫描 ${scopes.length} 处需求目录，点击展开）`));
+      const sRow = mk('div', null, 'real-repo-chip-row');
+      for (const sc of scopes) {
+        const scopeLbl = typeof sc === 'string'
+          ? sc
+          : `${sc?.repoName || sc?.repoId || '工作区'}: ${sc?.scope || ''} (${sc?.itemCount ?? 0} 条)`;
+        sRow.append(badge(scopeLbl, 'zinc'));
+      }
+      sFold.append(sRow);
+      dBox.append(sFold);
+    }
+    formCard.append(dBox);
+  }
+
+  if (rq.createReadOnlyHandoff) {
+    const roBox = mk('div', null, 'st-wb-subcard');
+    roBox.setAttribute('data-testid', 'req-readonly-handoff-box');
+    roBox.append(
+      mk('strong', '目标需求台账为只读约束，请复制下方标准化转交单提交给上游仓：'),
+      (() => {
+        const ta = mk('textarea', null, 'st-textarea');
+        ta.readOnly = true;
+        ta.rows = 6;
+        ta.value = rq.createReadOnlyHandoff;
+        return ta;
+      })(),
+      testBtn('一键复制转交单 Markdown', 'req-copy-handoff-btn', 'st-btn st-btn-xs', ev => {
+        onCopyText?.(rq.createReadOnlyHandoff, ev?.currentTarget || ev?.target || null);
+      }),
+    );
+    formCard.append(roBox);
+  }
+
+  return formCard;
+}

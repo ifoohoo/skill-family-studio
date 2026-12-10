@@ -356,7 +356,7 @@ export async function ensureStudioDaemon({
               url: finalUrl,
               startedAt: new Date().toISOString(),
             }, null, 2)}\n`,
-            { baseDir: layout.safeBaseBoundary },
+            { baseDir: layout.daemonIndexBoundary || layout.safeBaseBoundary },
           );
           return {
             ok: true,
@@ -445,6 +445,14 @@ async function main(argv = process.argv.slice(2)) {
   }
 
   if (opts.subcommand === 'serve') {
+    const hasEnvScanRoots = Boolean(
+      (process.env.STUDIO_SCAN_ROOTS && process.env.STUDIO_SCAN_ROOTS.trim())
+      || (process.env.WORKBENCH_SCAN_ROOTS && process.env.WORKBENCH_SCAN_ROOTS.trim()),
+    );
+    const hasWorkspaceCfg = existsSync(join(opts.root, '.studio-workspace.json'));
+    const effectiveServeScanRoots = opts.scanRoots !== undefined
+      ? opts.scanRoots
+      : (opts.explicitRoot && !hasEnvScanRoots && !hasWorkspaceCfg ? 'none' : undefined);
     const srv = await createStudioServer({
       root: opts.root,
       port: opts.port,
@@ -458,7 +466,7 @@ async function main(argv = process.argv.slice(2)) {
       lockWarnMs: opts.lockWarnMs,
       allowedRoots: opts.allowedRoots,
       workbenchUrl: opts.workbenchUrl,
-      scanRoots: opts.scanRoots,
+      scanRoots: effectiveServeScanRoots,
       defaultTab: opts.tab,
       defaultRepo: opts.repo,
     });
@@ -473,9 +481,16 @@ async function main(argv = process.argv.slice(2)) {
     const effectiveRoot = opts.appLaunch && !opts.explicitRoot
       ? await resolveAppLaunchRoot({ explicitRoot: false, root: opts.root })
       : opts.root;
-    const effectiveScanRoots = opts.appLaunch && !opts.explicitRoot && !opts.scanRoots
-      ? 'none'
-      : opts.scanRoots;
+    const hasEnvScanRoots = Boolean(
+      (process.env.STUDIO_SCAN_ROOTS && process.env.STUDIO_SCAN_ROOTS.trim())
+      || (process.env.WORKBENCH_SCAN_ROOTS && process.env.WORKBENCH_SCAN_ROOTS.trim()),
+    );
+    const hasWorkspaceCfg = existsSync(join(effectiveRoot, '.studio-workspace.json'));
+    const effectiveScanRoots = opts.scanRoots !== undefined
+      ? opts.scanRoots
+      : ((opts.appLaunch && !opts.explicitRoot) || (opts.explicitRoot && !hasEnvScanRoots && !hasWorkspaceCfg)
+        ? 'none'
+        : undefined);
     const res = await ensureStudioDaemon({ ...opts, root: effectiveRoot, scanRoots: effectiveScanRoots });
     process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
     return;

@@ -1,5 +1,6 @@
 // @feature STU001
 // @feature STU002
+// @requirement REQ-STUDIO-024
 
 import { homedir } from 'node:os';
 import {
@@ -8,6 +9,7 @@ import {
   humanizeDocumentBaseTitle,
   summarizeStructuredJsonForHumans,
 } from './human-semantic-summary.mjs';
+import { renderMermaidOffline } from './mermaid-offline.mjs';
 
 export const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
   '&': '&amp;',
@@ -101,7 +103,9 @@ export function extractArtifactBrief({
     const stripped = cleanInlinePlain(t.replace(/^>\s*/, '').replace(/^[-*]\s+/, ''));
     if (stripped.length >= 10 && !/^[A-Za-z0-9_.:/-]+$/.test(stripped)) {
       proseSnippets.push(stripped);
-      if (proseSnippets.join(' ').length >= 110) break;
+      const joined = proseSnippets.join(' ');
+      if (joined.length >= 110 && !/[，、；：,]$/.test(joined)) break;
+      if (joined.length >= 340) break;
     }
   }
 
@@ -147,15 +151,18 @@ export function extractArtifactBrief({
       : `查看${typeLabel ? `「${typeLabel}」` : '制品'}「${title}」的业务范围、边界约定与验收细则。`;
   }
   if (summary.length > 105) {
-    // 优先保留完整首句（中文用户故事常见 110~320 字单句），避免在半句话处硬截断
+    // 优先保留完整首句（中文用户故事常见 110~320 字单句），避免在半句话或逗号处硬截断
     const firstEndMatch = summary.slice(48, 360).match(/[。！？]/);
     if (firstEndMatch && typeof firstEndMatch.index === 'number') {
       summary = summary.slice(0, 48 + firstEndMatch.index + 1);
     } else if (summary.length > 340) {
       const cutWindow = summary.slice(48, 340);
       const punctOffset = Math.max(cutWindow.lastIndexOf('。'), cutWindow.lastIndexOf('；'), cutWindow.lastIndexOf('！'), cutWindow.lastIndexOf('，'));
-      summary = punctOffset >= 0 ? `${summary.slice(0, 48 + punctOffset + 1).replace(/[，；]$/, '')}…` : `${summary.slice(0, 320).trim()}…`;
+      summary = punctOffset >= 0 ? `${summary.slice(0, 48 + punctOffset + 1).replace(/[，、；：,\s]+$/, '')}…` : `${summary.slice(0, 320).replace(/[，、；：,\s]+$/, '').trim()}…`;
     }
+  }
+  if (/[，、；：,]$/.test(summary)) {
+    summary = `${summary.replace(/[，、；：,\s]+$/, '')}…`;
   }
 
   return { title, summary };
@@ -176,7 +183,7 @@ function renderDocHeroHtml({ title, summary, code, typeLabel, path, status, fron
   if (typeLabel) badges.push(`<span class="st-badge st-badge-indigo">${escapeHtml(typeLabel)}</span>`);
   const stVal = status || frontmatter?.status;
   if (stVal) {
-    badges.push(`<span class="st-badge st-badge-emerald">状态：${escapeHtml(formatHumanStatus(String(stVal)))}</span>`);
+    badges.push(`<span class="st-badge st-badge-emerald" data-doc-lifecycle-badge="1" data-raw-status="${escapeHtml(String(stVal))}">状态：${escapeHtml(formatHumanStatus(String(stVal)))}</span>`);
   }
   const chipHtmlList = [];
   if (Array.isArray(resolvedRelations) && resolvedRelations.length > 0) {
@@ -197,7 +204,10 @@ function renderDocHeroHtml({ title, summary, code, typeLabel, path, status, fron
       }
     }
   }
-  const metaChips = chipHtmlList.slice(0, 6).join('');
+  const cappedChips = chipHtmlList.slice(0, 6);
+  const metaChipsBlock = cappedChips.length > 2
+    ? `<details class="st-doc-hero-meta-fold"><summary>关联制品与元信息（${cappedChips.length} 项）</summary><div class="st-doc-hero-meta">${cappedChips.join('')}</div></details>`
+    : (cappedChips.length > 0 ? `<div class="st-doc-hero-meta">${cappedChips.join('')}</div>` : '');
   const hoverTip = formatEntityHoverTooltip({ title: cleanTitle, id: code || '', path: path || '' });
   const heroAttrs = [
     'class="st-doc-hero"',
@@ -210,7 +220,7 @@ function renderDocHeroHtml({ title, summary, code, typeLabel, path, status, fron
     badges.length ? `<div class="st-doc-hero-top"><div class="st-graph-controls">${badges.join('')}</div></div>` : '',
     `<h1 class="st-doc-hero-title">${escapeHtml(cleanTitle)}</h1>`,
     summary ? `<p class="st-doc-hero-summary">${escapeHtml(summary)}</p>` : '',
-    metaChips ? `<div class="st-doc-hero-meta">${metaChips}</div>` : '',
+    metaChipsBlock,
     '</header>',
   ].join('');
 }
@@ -238,172 +248,7 @@ export function renderInlineMarkdown(text) {
   return out.replace(/\u0000CODE_(\d+)\u0000/g, (_m, idx) => codeSpans[Number(idx)] || '');
 }
 
-export function renderMermaidOffline(rawLines) {
-  const cleanLines = rawLines.map(l => l.trim()).filter(l => l && !l.startsWith('%%'));
-  const first = cleanLines[0] || '';
-  const kindLabel = /^(?:flowchart|graph)\b/i.test(first) ? '流程图'
-    : /^sequenceDiagram\b/i.test(first) ? '时序图'
-      : /^stateDiagram(?:-v2)?\b/i.test(first) ? '状态流转图'
-        : /^classDiagram\b/i.test(first) ? '类图'
-          : /^erDiagram\b/i.test(first) ? '实体关系图' : '结构图';
-
-  const nodeLabels = new Map();
-  const nodeOrder = [];
-  const ensureNode = (id, label) => {
-    if (!id) return '';
-    if (!nodeLabels.has(id)) {
-      nodeLabels.set(id, label || id);
-      nodeOrder.push(id);
-    } else if (label && label !== id && nodeLabels.get(id) === id) {
-      nodeLabels.set(id, label);
-    }
-    return id;
-  };
-  const regNode = token => {
-    const t = String(token ?? '').trim();
-    if (!t) return '';
-    if (t === '[*]') return ensureNode('__start_end__', '起点 / 终点');
-    const m = /^([A-Za-z0-9_.-]+)\s*(?:\["([^"]+)"\]|\[([^\]]+)\]|\("([^"]+)"\)|\(([^)]+)\)|\{([^}]+)\})?$/.exec(t);
-    if (!m) {
-      const clean = t.replace(/^["']|["']$/g, '');
-      return ensureNode(clean, clean);
-    }
-    const id = m[1];
-    const lbl = (m[2] || m[3] || m[4] || m[5] || m[6] || '').trim().replace(/^["']|["']$/g, '');
-    return ensureNode(id, lbl || id);
-  };
-
-  const steps = [];
-  for (const line of cleanLines.slice(1)) {
-    if (/^(?:subgraph|end|direction|style|classDef|class|click|participant|actor)\b/i.test(line)) {
-      const pMatch = /^(?:participant|actor)\s+([^\s]+)(?:\s+as\s+(.+))?$/i.exec(line);
-      if (pMatch) ensureNode(pMatch[1], (pMatch[2] || pMatch[1]).trim());
-      continue;
-    }
-    const stateDesc = /^([A-Za-z0-9_.-]+)\s*:\s*([^>-].*)$/.exec(line);
-    if (stateDesc && !line.includes('-->')) {
-      ensureNode(stateDesc[1], stateDesc[2].trim());
-      continue;
-    }
-    const seq = /^([^\s:-]+)\s*(?:-+>>?|--+>>?|\.+>>?|-+\))\s*([^\s:]+)\s*:\s*(.+)$/.exec(line);
-    if (seq) { steps.push({ from: regNode(seq[1]), to: regNode(seq[2]), rel: seq[3].trim() }); continue; }
-    const pipe = /^(.+?)\s*(?:--+>|==+>|\.-+>|<--+>)\s*\|([^|]+)\|\s*(.+)$/.exec(line);
-    if (pipe) { steps.push({ from: regNode(pipe[1]), to: regNode(pipe[3]), rel: pipe[2].trim() }); continue; }
-    const plain = /^(.+?)\s*(?:--+>|==+>|\.-+>|<--+>)\s*(.+?)(?:\s*:\s*(.+))?$/.exec(line);
-    if (plain) { steps.push({ from: regNode(plain[1]), to: regNode(plain[2]), rel: (plain[3] || '').trim() }); continue; }
-  }
-
-  let svgHtml = '';
-  if (nodeOrder.length > 0 && steps.length > 0) {
-    const inDeg = new Map(nodeOrder.map(id => [id, 0]));
-    const adj = new Map(nodeOrder.map(id => [id, []]));
-    for (const s of steps) {
-      if (s.from !== s.to) {
-        adj.get(s.from)?.push(s.to);
-        inDeg.set(s.to, (inDeg.get(s.to) || 0) + 1);
-      }
-    }
-    const depth = new Map();
-    const queue = nodeOrder.filter(id => (inDeg.get(id) || 0) === 0);
-    if (queue.length === 0) queue.push(nodeOrder[0]);
-    for (const r of queue) depth.set(r, 0);
-    let head = 0;
-    while (head < queue.length) {
-      const cur = queue[head++];
-      const d = depth.get(cur) || 0;
-      for (const nxt of adj.get(cur) || []) {
-        if (!depth.has(nxt) && d < 8) {
-          depth.set(nxt, d + 1);
-          queue.push(nxt);
-        }
-      }
-    }
-    for (const id of nodeOrder) if (!depth.has(id)) depth.set(id, 0);
-    const cols = new Map();
-    for (const id of nodeOrder) {
-      const c = depth.get(id) || 0;
-      if (!cols.has(c)) cols.set(c, []);
-      cols.get(c).push(id);
-    }
-    const colKeys = [...cols.keys()].sort((a, b) => a - b);
-    const boxW = 174;
-    const boxH = 44;
-    const colGap = 54;
-    const rowGap = 24;
-    const padX = 20;
-    const padY = 18;
-    const maxRows = Math.max(1, ...[...cols.values()].map(arr => arr.length));
-    const totalW = padX * 2 + colKeys.length * boxW + Math.max(0, colKeys.length - 1) * colGap;
-    const totalH = padY * 2 + maxRows * boxH + Math.max(0, maxRows - 1) * rowGap;
-    const pos = new Map();
-    colKeys.forEach((ck, ci) => {
-      const arr = cols.get(ck);
-      const colSpanH = arr.length * boxH + Math.max(0, arr.length - 1) * rowGap;
-      const offsetY = padY + Math.round((totalH - padY * 2 - colSpanH) / 2);
-      arr.forEach((id, ri) => {
-        pos.set(id, {
-          x: padX + ci * (boxW + colGap),
-          y: offsetY + ri * (boxH + rowGap),
-          label: nodeLabels.get(id) || id,
-        });
-      });
-    });
-
-    const arrowId = `mmd-arrow-${rawLines.length}-${nodeOrder.length}`;
-    const edgeParts = [];
-    for (const s of steps.slice(0, 40)) {
-      const p1 = pos.get(s.from);
-      const p2 = pos.get(s.to);
-      if (!p1 || !p2) continue;
-      let pathD = '';
-      let lx = 0;
-      let ly = 0;
-      if (p1.x === p2.x && p1.y === p2.y) {
-        const cx = p1.x + boxW / 2;
-        const cy = p1.y;
-        pathD = `M ${cx - 18} ${cy} C ${cx - 18} ${cy - 26}, ${cx + 18} ${cy - 26}, ${cx + 18} ${cy}`;
-        lx = cx;
-        ly = cy - 22;
-      } else if (p2.x > p1.x) {
-        const x1 = p1.x + boxW;
-        const y1 = p1.y + boxH / 2;
-        const x2 = p2.x;
-        const y2 = p2.y + boxH / 2;
-        const mx = (x1 + x2) / 2;
-        pathD = `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`;
-        lx = mx;
-        ly = (y1 + y2) / 2 - 6;
-      } else {
-        const x1 = p1.x + boxW / 2;
-        const y1 = p1.y + boxH;
-        const x2 = p2.x + boxW / 2;
-        const y2 = p2.y + boxH;
-        const bow = Math.max(y1, y2) + 22;
-        pathD = `M ${x1} ${y1} C ${x1} ${bow}, ${x2} ${bow}, ${x2} ${y2}`;
-        lx = (x1 + x2) / 2;
-        ly = bow - 4;
-      }
-      edgeParts.push(`<path d="${pathD}" fill="none" stroke="var(--st-accent)" stroke-width="1.6" stroke-opacity="0.82" marker-end="url(#${arrowId})" />`);
-      if (s.rel) {
-        const cleanRel = s.rel.length > 18 ? `${s.rel.slice(0, 17)}…` : s.rel;
-        edgeParts.push(`<text x="${lx}" y="${ly}" text-anchor="middle" fill="var(--st-fg-muted)" font-size="10.5">${escapeHtml(cleanRel)}</text>`);
-      }
-    }
-    const nodeParts = [];
-    for (const id of nodeOrder) {
-      const p = pos.get(id);
-      const lbl = p.label.length > 16 ? `${p.label.slice(0, 15)}…` : p.label;
-      nodeParts.push(`<g><rect x="${p.x}" y="${p.y}" width="${boxW}" height="${boxH}" rx="8" fill="var(--st-surface)" stroke="var(--st-border-strong)" stroke-width="1.4" /><text x="${p.x + boxW / 2}" y="${p.y + 26}" text-anchor="middle" fill="var(--st-fg)" font-size="12" font-weight="600">${escapeHtml(lbl)}</text></g>`);
-    }
-    svgHtml = `<div class="st-mermaid-svg-wrap"><svg class="st-mermaid-svg" viewBox="0 0 ${totalW} ${totalH}" width="${totalW}" height="${totalH}" role="img" aria-label="${escapeHtml(kindLabel)}"><defs><marker id="${arrowId}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="var(--st-accent)" /></marker></defs>${edgeParts.join('')}${nodeParts.join('')}</svg></div>`;
-  }
-
-  const stepsHtml = steps.length
-    ? `<ol class="st-mermaid-steps">${steps.slice(0, 40).map(s => `<li><span class="st-chip">${escapeHtml(nodeLabels.get(s.from) || s.from)}</span><span class="st-mermaid-rel">${escapeHtml(s.rel || '→')}</span><span class="st-chip">${escapeHtml(nodeLabels.get(s.to) || s.to)}</span></li>`).join('')}</ol>`
-    : '';
-  const codeHtml = `<pre class="st-code-block" data-lang="mermaid"><code>${rawLines.map(escapeHtml).join('\n')}</code></pre>`;
-  return `<div class="st-mermaid-card"><div class="st-mermaid-head"><span class="st-badge st-badge-indigo">Mermaid ${escapeHtml(kindLabel)}（离线可视化图）</span><span class="st-muted-xs">${steps.length ? `共 ${nodeOrder.length} 个节点 | ${steps.length} 条流转边` : '源码预览'}</span></div>${svgHtml}${steps.length ? `<details class="st-mermaid-raw"><summary class="st-muted-xs">展开关系明细与 Mermaid 源码</summary>${stepsHtml}${codeHtml}</details>` : codeHtml}</div>`;
-}
+export { renderMermaidOffline };
 
 export function renderMarkdownToHtml(markdown, { idPrefix = 'sec', stripNavLine = false, heroMeta = null } = {}) {
   const { body: bodyWithoutFm } = stripYamlFrontmatter(markdown);
@@ -598,14 +443,15 @@ export function renderMarkdownToHtml(markdown, { idPrefix = 'sec', stripNavLine 
     && (heroMeta.frontmatter.summary || heroMeta.frontmatter.description || heroMeta.frontmatter.purpose),
   );
   let displayHeroSummary = heroMeta?.summary || '';
-  if (displayHeroSummary && !hasExplicitFmSummaryFinal && storyCardPlainTexts.length > 0) {
-    const cleanHeroSum = cleanInlinePlain(displayHeroSummary).replace(/…$/, '');
-    const duplicatesStoryCard = cleanHeroSum.length >= 24 && storyCardPlainTexts.some(
-      st => st === cleanHeroSum || st.startsWith(cleanHeroSum) || cleanHeroSum.startsWith(st),
+  if (displayHeroSummary && !hasExplicitFmSummaryFinal) {
+    const cleanHeroSum = cleanInlinePlain(displayHeroSummary).replace(/…$/, '').replace(/[，、；：,\s]+$/, '');
+    const leadingBodyPlain = cleanInlinePlain(blocks.slice(0, 6).join(' '));
+    const duplicatesStoryCard = cleanHeroSum.length >= 20 && (
+      storyCardPlainTexts.some(st => st === cleanHeroSum || st.startsWith(cleanHeroSum) || cleanHeroSum.startsWith(st))
+      || (leadingBodyPlain.length >= 20 && (leadingBodyPlain.includes(cleanHeroSum.slice(0, Math.min(36, cleanHeroSum.length))) || cleanHeroSum.includes(leadingBodyPlain.slice(0, Math.min(36, leadingBodyPlain.length)))))
     );
     if (duplicatesStoryCard) {
-      const heroTitleClean = humanizeDocumentBaseTitle(heroMeta.path || '', heroMeta.title || title || '') || heroMeta.title || title || '当前制品';
-      displayHeroSummary = `查看${heroMeta.typeLabel ? `「${heroMeta.typeLabel}」` : '制品'}「${heroTitleClean}」的核心用户诉求、使用情境与验收标准。`;
+      displayHeroSummary = '';
     }
   }
   const heroHtml = heroMeta

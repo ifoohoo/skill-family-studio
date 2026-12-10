@@ -372,7 +372,7 @@ export function closeGlobalTooltip(doc = document) {
 }
 
 function positionTooltip(box, trigger, doc = document) {
-  const rect = trigger?.getBoundingClientRect?.() || { left: 12, top: 12, bottom: 36, right: 92 };
+  const rect = trigger?.getBoundingClientRect?.() || { left: 12, top: 12, bottom: 36, right: 92, width: 80, height: 24 };
   const vw = doc?.documentElement?.clientWidth
     || (typeof window !== 'undefined' ? Number(window.innerWidth) : 0)
     || 1280;
@@ -383,13 +383,44 @@ function positionTooltip(box, trigger, doc = document) {
   box.hidden = false;
   const bw = Math.min(340, Number(box.offsetWidth) || 260);
   const bh = Number(box.offsetHeight) || 48;
+  const isSliceCell = Boolean(trigger?.classList?.contains?.('st-wb-slice-cell'));
+  const isCleanNavTab = Boolean(trigger?.closest?.('#studioModuleTabBar, .st-clean-tab'));
   let left = Number(rect.left) || 12;
-  if (left + bw > vw - 14) left = Math.max(12, vw - bw - 14);
   let top = (Number(rect.bottom) || 24) + 8;
-  if (top + bh > vh - 14 && (Number(rect.top) || 0) - bh - 8 > 10) {
-    top = Number(rect.top) - bh - 8;
-  } else if (top + bh > vh - 14) {
-    top = Math.max(10, vh - bh - 14);
+
+  if (isSliceCell) {
+    // 切片矩阵单元格默认向上弹出，绝不向下遮挡下一行同列的交互点击目标；若首行上方空间不足则向右轻偏移
+    const aboveTop = (Number(rect.top) || 0) - bh - 8;
+    if (aboveTop >= 56) {
+      top = aboveTop;
+      if (left + bw > vw - 14) left = Math.max(12, vw - bw - 14);
+    } else if ((Number(rect.right) || 0) + 10 + bw <= vw - 14) {
+      left = Number(rect.right) + 10;
+      top = Math.max(12, (Number(rect.top) || 12) + Math.round(((Number(rect.height) || 32) - bh) / 2));
+    } else {
+      left = Math.max(12, (Number(rect.left) || 12) - bw - 10);
+      top = Math.max(12, (Number(rect.top) || 12) + Math.round(((Number(rect.height) || 32) - bh) / 2));
+    }
+  } else if (isCleanNavTab) {
+    // 一级页签即时提示严禁覆盖下方二级子页签栏 (#studioStage2SubBar)，优先上移或靠右侧安全区避让
+    const aboveTop = (Number(rect.top) || 0) - bh - 6;
+    if (aboveTop >= 4) {
+      top = aboveTop;
+      if (left + bw > vw - 14) left = Math.max(12, vw - bw - 14);
+    } else if ((Number(rect.right) || 0) + 10 + bw <= vw - 14) {
+      left = Number(rect.right) + 10;
+      top = Math.max(4, (Number(rect.top) || 12) - 4);
+    } else {
+      left = Math.max(12, (Number(rect.left) || 12) - bw - 10);
+      top = Math.max(4, (Number(rect.top) || 12) - 4);
+    }
+  } else {
+    if (left + bw > vw - 14) left = Math.max(12, vw - bw - 14);
+    if (top + bh > vh - 14 && (Number(rect.top) || 0) - bh - 8 > 10) {
+      top = Number(rect.top) - bh - 8;
+    } else if (top + bh > vh - 14) {
+      top = Math.max(10, vh - bh - 14);
+    }
   }
   box.style.left = `${Math.round(left)}px`;
   box.style.top = `${Math.round(top)}px`;
@@ -437,8 +468,14 @@ function showTooltipFor(trigger, pin = false, doc = document) {
   positionTooltip(box, trigger, doc);
 }
 
+let suppressInstantUntil = 0;
+let lastClickedCellKey = '';
+
 function showInstantTooltipFor(trigger, doc = document) {
   if (!trigger || isPinned) return;
+  if (Date.now() < suppressInstantUntil) return;
+  const cellKey = trigger.getAttribute?.('data-slice-cell') || '';
+  if (cellKey && cellKey === lastClickedCellKey) return;
   if (!isInstantTooltipEligible(trigger)) return;
   const text = resolveInstantTooltipText(trigger);
   if (!text) return;
@@ -477,6 +514,9 @@ export function initTooltipManager(doc = document) {
 
     const cand = ev.target?.closest?.(INSTANT_TOOLTIP_SELECTOR);
     if (!cand) return;
+    const cellKey = cand.getAttribute?.('data-slice-cell') || '';
+    if (cellKey && cellKey !== lastClickedCellKey) lastClickedCellKey = '';
+    if (Date.now() < suppressInstantUntil) return;
     if (pendingHoverTarget === cand || (activeTrigger === cand && isTooltipOpen(doc))) return;
     clearTimeout(hoverTimer);
     if (!isInstantTooltipEligible(cand)) return;
@@ -549,7 +589,40 @@ export function initTooltipManager(doc = document) {
     }
   });
 
+  doc.addEventListener('pointerdown', ev => {
+    const clickedCell = ev.target?.closest?.('[data-slice-cell]');
+    if (clickedCell) {
+      lastClickedCellKey = clickedCell.getAttribute?.('data-slice-cell') || '';
+      suppressInstantUntil = Date.now() + 900;
+      closeGlobalTooltip(doc);
+      return;
+    }
+    const clickedNavTab = ev.target?.closest?.('.st-clean-tab, #studioModuleTabBar button, #studioStage2SubBar button');
+    if (clickedNavTab) {
+      suppressInstantUntil = Date.now() + 600;
+      closeGlobalTooltip(doc);
+      return;
+    }
+    const box = doc.getElementById?.('st-global-tooltip');
+    if (!box || box.hidden) return;
+    if (ev.target?.closest?.('.st-info-btn') || box.contains?.(ev.target)) return;
+    closeGlobalTooltip(doc);
+  }, true);
+
   doc.addEventListener('click', ev => {
+    const clickedCell = ev.target?.closest?.('[data-slice-cell]');
+    if (clickedCell) {
+      lastClickedCellKey = clickedCell.getAttribute?.('data-slice-cell') || '';
+      suppressInstantUntil = Date.now() + 900;
+      closeGlobalTooltip(doc);
+      return;
+    }
+    const clickedNavTab = ev.target?.closest?.('.st-clean-tab, #studioModuleTabBar button, #studioStage2SubBar button');
+    if (clickedNavTab) {
+      suppressInstantUntil = Date.now() + 600;
+      closeGlobalTooltip(doc);
+      return;
+    }
     const btn = ev.target?.closest?.('.st-info-btn');
     const box = doc.getElementById?.('st-global-tooltip');
     if (btn) {
@@ -561,7 +634,7 @@ export function initTooltipManager(doc = document) {
       }
       return;
     }
-    if (box && !box.hidden && !box.contains?.(ev.target)) {
+    if (box && !box.hidden && (!box.contains?.(ev.target) || (activeTrigger && !activeTrigger.isConnected))) {
       closeGlobalTooltip(doc);
     }
   });

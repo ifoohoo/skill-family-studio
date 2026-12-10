@@ -32,8 +32,8 @@ const METRIC_LABELS = Object.freeze({
   sourceNativeReady: '源包原生双齐',
   agyMounted: 'AGY 已挂载',
   agyMatchedPlugin: 'AGY 插件名',
-  dshMounted: 'DSH 全量可读',
-  dshMountedCount: 'DSH 可读技能数',
+  dshMounted: 'DeepSeek Harness 全量可读',
+  dshMountedCount: 'DeepSeek Harness 可读技能数',
   configValid: '图谱配置有效',
   graphMdCount: '入图制品数',
   legacyShellCount: '旧壳废稿残留',
@@ -183,7 +183,7 @@ export function renderRolloutMatrixSubView(doc, data, state, callbacks = {}) {
     'indigo',
   );
   addKpi(
-    'AGY + DSH 双宿主实装进度',
+    'Antigravity 与 DeepSeek Harness 双宿主实装进度',
     `${summary.dualHostReadyCount ?? 0}/${summary.dualHostApplicableCount ?? 0} 原生就绪`,
     `另 ${summary.dualHostBridgedCount ?? 0} 个本机已桥接 | 待补源投影`,
     (summary.dualHostReadyCount ?? 0) === (summary.dualHostApplicableCount ?? 0) && (summary.dualHostApplicableCount ?? 0) > 0
