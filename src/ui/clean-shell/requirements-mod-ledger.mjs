@@ -14,6 +14,7 @@ import {
   computeDisambiguatedLabels,
   extractPathDisambiguator,
   formatEntityHoverTooltip,
+  formatHumanStatus,
   humanizeDocumentBaseTitle,
 } from '../../human-semantic-summary.mjs';
 import { createDom } from './shared-dom.mjs';
@@ -27,6 +28,14 @@ import {
   normalizeRequirementsPayload,
 } from './requirements-mod-shared.mjs';
 import { renderRequirementsCreateForm } from './requirements-mod-create-form.mjs';
+import {
+  renderReqDecomposeInlinePanel,
+  renderStage2DownstreamCreateCard,
+} from './requirements-mod-downstream.mjs';
+import {
+  renderDownstreamArtifactEditorCard,
+  renderRequirementInlineEditForm,
+} from './requirements-mod-edit.mjs';
 
 export function renderRequirementsLedgerSection(doc, {
   state,
@@ -84,9 +93,54 @@ export function renderRequirementsLedgerSection(doc, {
   leftTools.append(statusSeg);
   toolbar.append(leftTools);
 
+  if (!isUnconfRepo && payload?.artifactMeta?.configured !== false) {
+    const rightTools = mk('div', null, 'st-graph-controls');
+    rightTools.append(
+      testBtn(
+        rq.downstreamCreateOpen ? '收起下游新建' : '＋ 新建下游制品',
+        'stage2-open-downstream-btn',
+        `st-btn st-btn-xs${rq.downstreamCreateOpen ? ' is-active' : ''}`,
+        () => {
+          rq.downstreamCreateOpen = !rq.downstreamCreateOpen;
+          rq.downstreamError = null;
+          remountRequirementsIfActive();
+        },
+        !writable,
+      ),
+      testBtn(
+        rq.artifactEditOpen ? '收起制品编辑' : '编辑已有制品',
+        'stage2-open-artifact-edit-btn',
+        `st-btn st-btn-xs${rq.artifactEditOpen ? ' is-active' : ''}`,
+        () => {
+          rq.artifactEditOpen = !rq.artifactEditOpen;
+          rq.artifactEditSaveMsg = null;
+          remountRequirementsIfActive();
+        },
+        false,
+      ),
+    );
+    toolbar.append(rightTools);
+  }
+
+  const downstreamCtx = {
+    rq,
+    payload,
+    items,
+    curRepoId,
+    snap,
+    writable,
+    apiJson,
+    apiPost,
+    onToast,
+    onRefreshRepo,
+    triggerLoadRequirements,
+    remountRequirementsIfActive,
+  };
+
   if (rq.createFormOpen) {
     primaryCanvas.append(renderRequirementsCreateForm(doc, {
       rq,
+      payload,
       curRepoId,
       writable,
       isUnconfRepo,
@@ -97,6 +151,13 @@ export function renderRequirementsLedgerSection(doc, {
       triggerLoadRequirements,
       remountRequirementsIfActive,
     }));
+  }
+
+  if (rq.downstreamCreateOpen && !isUnconfRepo) {
+    primaryCanvas.append(renderStage2DownstreamCreateCard(doc, downstreamCtx));
+  }
+  if (rq.artifactEditOpen && !isUnconfRepo) {
+    primaryCanvas.append(renderDownstreamArtifactEditorCard(doc, downstreamCtx));
   }
 
   // 4-Column Ledger Table with IN-PLACE tbody refresh (never blurs #req-filter-input!)
@@ -187,6 +248,7 @@ export function renderRequirementsLedgerSection(doc, {
       const reqSourcePath = req.path || req.sourcePath || '';
       const isEditing = rq.editingDispositionId === reqId;
       const isDetailOpen = rq.expandedDetailId === reqId;
+      const isDecomposeOpen = rq.decomposeOpenReqId === reqId;
       const trCls = [
         'st-clickable-row',
         rq.highlightedReqId === reqId ? 'is-highlighted-row' : '',
@@ -225,6 +287,19 @@ export function renderRequirementsLedgerSection(doc, {
         tTop.append(disHint);
       }
       if (req.category) tTop.append(badge(req.category === 'technical' ? '技术' : (req.category === 'hybrid' ? '混合' : '业务'), 'zinc'));
+      if (req.status) {
+        const lcTone = req.status === 'verified' || req.status === 'done' || req.status === 'accepted'
+          ? 'emerald'
+          : (req.status === 'active' || req.status === 'open' ? 'indigo' : (req.status === 'planned' ? 'amber' : 'zinc'));
+        const lcBadge = badge(formatHumanStatus(req.status) || req.status, lcTone);
+        lcBadge.dataset.reqStatus = req.status;
+        tTop.append(lcBadge);
+      }
+      if (req.isIsolated) {
+        const isoBadge = badge('孤立未连线', 'amber');
+        isoBadge.dataset.reqIsolated = '1';
+        tTop.append(isoBadge);
+      }
       tdTitle.append(tTop);
       if (req.quote) {
         const quoteExpanded = rq.expandedQuotes.has(reqId);
@@ -320,11 +395,17 @@ export function renderRequirementsLedgerSection(doc, {
           } else {
             rq.editingDispositionId = reqId;
             rq.dispositionValue = dispKey;
+            rq.dispositionStatus = req.status || '';
             rq.dispositionReason = req.dispositionReason || '';
             rq.dispositionMergeTarget = req.mergedInto || '';
           }
           renderReqRowsInPlace();
         }),
+        ...(!isUnconfRepo ? [testBtn(isDecomposeOpen ? '收起拆解 ▴' : '拆解下游 ›', `req-decompose-open-btn-${reqId}`, 'st-btn st-btn-xs', ev => {
+          ev?.stopPropagation?.();
+          rq.decomposeOpenReqId = rq.decomposeOpenReqId === reqId ? null : reqId;
+          remountRequirementsIfActive();
+        }, !writable)] : []),
       );
       tdDisp.append(dRow);
       if (req.dispositionReason) tdDisp.append(mk('div', `说明：${req.dispositionReason}`, 'st-muted-xs'));
@@ -350,6 +431,20 @@ export function renderRequirementsLedgerSection(doc, {
           for (const t of resolvedTargetsList) {
             const targetObj = resolveReqTargetDisplay(t, snap);
             detLinks.append(badge(`${targetObj.typeLabel}：${targetObj.title}`, 'indigo'));
+            if (!isUnconfRepo && targetObj.uid && !String(targetObj.uid).startsWith('requirement:')) {
+              detLinks.append(testBtn(
+                `编辑 ${targetObj.code || targetObj.title}`,
+                `req-target-edit-${targetObj.code || targetObj.uid}`,
+                'st-btn st-btn-xs',
+                () => {
+                  rq.artifactEditOpen = true;
+                  rq.editingArtifactTarget = targetObj.uid || targetObj.code || targetObj.path;
+                  rq.loadedArtifactEdit = null;
+                  rq.artifactEditSaveMsg = null;
+                  remountRequirementsIfActive();
+                },
+              ));
+            }
           }
         } else {
           detLinks.append(mk('span', '尚未绑定下游设计或场景节点', 'st-muted-xs'));
@@ -362,6 +457,58 @@ export function renderRequirementsLedgerSection(doc, {
           || state?.navState?.consumerLockMode === 'locked_consumer',
         );
         if (!isColleagueView) {
+          const allowedLifecycleStatuses = payload?.requirementMeta?.allowedStatuses || ['planned', 'active', 'accepted', 'verified', 'done', 'deprecated'];
+          const curStatusVal = rq.statusValueByReqId?.[reqId] || req.status || allowedLifecycleStatuses[0];
+          const statusRow = mk('div', null, 'st-graph-controls');
+          statusRow.append(mk('span', '生命周期状态：', 'st-muted-xs'));
+          const lcSel = mk('select', null, 'st-select');
+          lcSel.style.maxWidth = '150px';
+          lcSel.setAttribute('data-testid', `req-status-select-${reqId}`);
+          for (const sv of allowedLifecycleStatuses) {
+            const opt = mk('option', formatHumanStatus(sv) || sv);
+            opt.value = sv;
+            if (sv === curStatusVal) opt.selected = true;
+            lcSel.append(opt);
+          }
+          lcSel.addEventListener('change', () => {
+            rq.statusValueByReqId = rq.statusValueByReqId || {};
+            rq.statusValueByReqId[reqId] = lcSel.value;
+          });
+          const statusSaving = Boolean(rq.statusSavingByReqId?.[reqId]);
+          const saveStatusBtn = testBtn(statusSaving ? '流转中…' : '更新状态', `req-status-save-btn-${reqId}`, 'st-btn st-btn-xs', async () => {
+            if (typeof apiPost !== 'function' || statusSaving) return;
+            const targetStatus = rq.statusValueByReqId?.[reqId] || lcSel.value;
+            rq.statusSavingByReqId[reqId] = true;
+            renderReqRowsInPlace();
+            try {
+              const stRes = await apiPost('/api/studio/requirements/status', {
+                repo: curRepoId,
+                reqId,
+                status: targetStatus,
+              });
+              if (stRes?.code === 'READONLY_HANDOFF_REQUIRED') {
+                onToast?.('当前需求台账只读，已生成状态变更转交单', { tone: 'amber' });
+              } else {
+                delete rq.dataByRepo[curRepoId];
+                if (typeof apiJson === 'function') {
+                  const fresh = await apiJson(`/api/studio/requirements?repo=${encodeURIComponent(curRepoId)}`).catch(() => null);
+                  if (fresh) rq.dataByRepo[curRepoId] = normalizeRequirementsPayload(fresh, snap);
+                } else {
+                  triggerLoadRequirements(true);
+                }
+                await onRefreshRepo?.();
+                onToast?.(`已将「${reqHumanTitle}」状态更新为 ${formatHumanStatus(targetStatus) || targetStatus}`, { tone: 'emerald' });
+              }
+            } catch (err) {
+              onToast?.(err?.message || '更新生命周期状态失败', { tone: 'warn' });
+            } finally {
+              rq.statusSavingByReqId[reqId] = false;
+              remountRequirementsIfActive();
+            }
+          }, !writable || statusSaving);
+          statusRow.append(lcSel, saveStatusBtn);
+          detBox.append(statusRow);
+
           const detActs = mk('div', null, 'st-graph-controls');
           const reqAnchor = { kind: 'requirement', uid: `requirement:${reqId}`, code: reqId, path: reqSourcePath, title: reqHumanTitle };
           const discussBtn = testBtn('与智能体探讨影响面', 'req-detail-discuss-btn', 'st-btn st-btn-xs', () => {
@@ -370,7 +517,7 @@ export function renderRequirementsLedgerSection(doc, {
               dispatchTier: 'think',
               role: 'clarify',
               title: `需求探讨：${reqHumanTitle}`,
-              prompt: `请分析需求「${reqHumanTitle}」的上下游影响面、潜在冲突与验收边界，先只读探讨不修改文件。`,
+              prompt: `请基于该需求正文与现有设计/契约制品，精炼评估需求「${reqHumanTitle}」的影响面与需要新增或联动的下游制品（如 US / Feature / Scenario / Decision / 契约），先只读分析并在末尾给出 studio-artifact-draft 草案供确认落盘。`,
               autoSend: true,
             });
           });
@@ -388,8 +535,21 @@ export function renderRequirementsLedgerSection(doc, {
           }, !writable);
           reviseBtn.setAttribute('data-dispatch', 'exec');
 
-          detActs.append(discussBtn, reviseBtn);
+          const isReqEditOpen = rq.editOpenReqId === reqId;
+          const inlineEditBtn = testBtn(
+            isReqEditOpen ? '收起需求编辑' : '编辑需求内容与摘要',
+            'req-detail-edit-btn',
+            `st-btn st-btn-xs${isReqEditOpen ? ' is-active' : ''}`,
+            () => {
+              rq.editOpenReqId = isReqEditOpen ? null : reqId;
+              remountRequirementsIfActive();
+            },
+          );
+          detActs.append(discussBtn, reviseBtn, inlineEditBtn);
           detBox.append(detActs);
+          if (isReqEditOpen) {
+            detBox.append(renderRequirementInlineEditForm(doc, req, downstreamCtx));
+          }
         }
         detTd.append(detBox);
         detTr.append(detTd);
@@ -476,6 +636,7 @@ export function renderRequirementsLedgerSection(doc, {
               id: reqId,
               reqId,
               disposition: rq.dispositionValue,
+              ...(rq.dispositionStatus ? { status: rq.dispositionStatus } : {}),
               reason: rq.dispositionReason,
               mergedInto: resolvedMergeId,
               mergeTarget: resolvedMergeId,
@@ -508,11 +669,32 @@ export function renderRequirementsLedgerSection(doc, {
           renderReqRowsInPlace();
         });
 
-        edRow.append(sel, reasonInp, mergeInp, mergeDatalist, saveDispBtn, cancelDispBtn);
+        const lcDispStatuses = payload?.requirementMeta?.allowedStatuses || ['planned', 'active', 'accepted', 'verified', 'done', 'deprecated'];
+        const dispStatusSel = mk('select', null, 'st-select');
+        dispStatusSel.style.maxWidth = '140px';
+        dispStatusSel.setAttribute('data-testid', 'req-disposition-status-select');
+        for (const sv of lcDispStatuses) {
+          const opt = mk('option', formatHumanStatus(sv) || sv);
+          opt.value = sv;
+          if ((rq.dispositionStatus || req.status) === sv) opt.selected = true;
+          dispStatusSel.append(opt);
+        }
+        dispStatusSel.addEventListener('change', () => { rq.dispositionStatus = dispStatusSel.value; });
+
+        edRow.append(sel, dispStatusSel, reasonInp, mergeInp, mergeDatalist, saveDispBtn, cancelDispBtn);
         edBox.append(edRow);
         editTd.append(edBox);
         editTr.append(editTd);
         tbody.append(editTr);
+      }
+
+      if (isDecomposeOpen && !isUnconfRepo) {
+        const decTr = mk('tr', null, 'st-inline-detail-tr');
+        const decTd = mk('td');
+        decTd.colSpan = 4;
+        decTd.append(renderReqDecomposeInlinePanel(doc, req, reqHumanTitle, downstreamCtx));
+        decTr.append(decTd);
+        tbody.append(decTr);
       }
     }
   };

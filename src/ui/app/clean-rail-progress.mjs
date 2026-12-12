@@ -46,6 +46,29 @@ export function railStatusSymbol(status) {
   return '○';
 }
 
+export function extractGraphTopologyMetrics(snap) {
+  const snapNodes = Array.isArray(snap?.nodes) ? snap.nodes : [];
+  const isConfiguredRepo = Boolean(snap && snap.configStatus !== 'unconfigured');
+  const isEmptyGraphNodes = Boolean(isConfiguredRepo && snapNodes.length === 0);
+  const hasGraph = Boolean(isConfiguredRepo && snapNodes.length > 0);
+  const isolatedCount = Number(
+    snap?.graphValidation?.isolatedCount
+    ?? snap?.counts?.isolatedNodes
+    ?? snapNodes.filter(n => n?.isIsolated).length,
+  );
+  const graphErrorCount = Number(snap?.graphValidation?.errorCount || 0);
+  const hasTopologyGap = isolatedCount > 0 || graphErrorCount > 0;
+  return {
+    snapNodes,
+    isConfiguredRepo,
+    isEmptyGraphNodes,
+    hasGraph,
+    isolatedCount,
+    graphErrorCount,
+    hasTopologyGap,
+  };
+}
+
 export function buildFallbackSubpathTrees() {
   const dlg = ensureCleanShellState(state).dialogue;
   const draft = dlg.clarifyTreeDraft || null;
@@ -87,7 +110,13 @@ export function buildFallbackSubpathTrees() {
   });
   const unconfirmedDims = dimNodes.filter(d => d.status !== 'completed').length;
   const openSubs = dimNodes.reduce((acc, d) => acc + (d.children || []).filter(c => c.status !== 'completed').length, 0);
-  const snapNodes = Array.isArray(state.snap?.nodes) ? state.snap.nodes : [];
+  const {
+    snapNodes,
+    hasGraph,
+    isolatedCount,
+    graphErrorCount,
+    hasTopologyGap,
+  } = extractGraphTopologyMetrics(state.snap);
   const reqCount = snapNodes.filter(n => n.type === 'requirement').length;
   const storyCount = snapNodes.filter(n => n.type === 'user_story' || n.type === 'feature').length;
   const specCount = snapNodes.filter(n => n.type === 'spec' || n.type === 'scenario').length;
@@ -99,8 +128,6 @@ export function buildFallbackSubpathTrees() {
     || it.disposition === 'allocated',
   ).length;
   const reqSplitDone = reqCount > 0 && (storyCount > 0 || specCount > 0 || allocatedCount > 0);
-  const hasGraphConfig = Boolean(state.snap && state.snap.configStatus !== 'unconfigured');
-  const hasGraph = hasGraphConfig && snapNodes.length > 0;
   const vLock = state.snap?.versionLock || null;
   const lockDrifted = Boolean(vLock && (Number(vLock.issueCount || 0) > 0 || vLock.status === 'stale'));
   const curRepoObj = state.repos.find(r => r.id === state.repoId) || null;
@@ -163,14 +190,14 @@ export function buildFallbackSubpathTrees() {
       : (hasLocalPass
         ? '全套脚本实测通过'
         : (singlePassedOnly
-          ? '单脚本抽测已通过（待跑全量）'
+          ? '单脚本抽测已过（待跑全量）'
           : (sftHasPassingReceipt ? '待本机复验解锁（历史收据有效）' : '待运行全套实测验证'))));
   const testsDirtyZeroLabel = dirty
     ? '存在代码变动待重跑验证'
     : (hasLocalPass
       ? '无待重跑改动项'
       : (singlePassedOnly
-        ? '单脚本抽测通过，待全量核验'
+        ? '源码未改动（待跑全量）'
         : (needsLocalReverify || sftHasPassingReceipt ? '待首次本机全量实测核验' : '无待重跑改动项（首次实测通过后生效）')));
   const hasArchifyDiagrams = Array.isArray(state.snap?.archifyDiagrams) && state.snap.archifyDiagrams.length > 0;
   const blindCalStatus = blindAllCalibrated ? 'completed' : 'pending';
@@ -205,7 +232,17 @@ export function buildFallbackSubpathTrees() {
       moduleId: 'graph',
       title: '本页核对：图谱与对齐',
       nodes: [
-        { id: 'graph_topology', label: `依赖拓扑连通 (${snapNodes.length} 项)`, status: hasGraph ? 'completed' : 'pending', symbol: railStatusSymbol(hasGraph ? 'completed' : 'pending') },
+        {
+          id: 'graph_topology',
+          label: !hasGraph
+            ? '依赖拓扑连通 (0 项)'
+            : (hasTopologyGap
+              ? `存在 ${isolatedCount || graphErrorCount} 个孤立节点，待拆解补链`
+              : `依赖拓扑连通 (${snapNodes.length} 项)`),
+          status: hasGraph ? (hasTopologyGap ? 'rework' : 'completed') : 'pending',
+          symbol: railStatusSymbol(hasGraph ? (hasTopologyGap ? 'rework' : 'completed') : 'pending'),
+          reason: hasTopologyGap ? '存在孤立节点，请前往阶段②「需求清单」或「拆分进度」补齐关联' : null,
+        },
         { id: 'graph_archify', label: hasArchifyDiagrams ? '业务架构视图已核对' : '业务架构视图未生成（可选）', status: hasArchifyDiagrams ? 'completed' : 'pending', symbol: railStatusSymbol(hasArchifyDiagrams ? 'completed' : 'pending') },
         { id: 'graph_version_lock', label: lockDrifted ? `版本锁待刷新 (${Number(vLock?.issueCount || 1)})` : '跨仓版本锁已对齐', status: graphLockStatus, symbol: railStatusSymbol(graphLockStatus), reason: lockDrifted ? '版本锁漂移，待刷新' : null },
       ],
@@ -221,7 +258,7 @@ export function buildFallbackSubpathTrees() {
           status: blindCalStatus,
           symbol: railStatusSymbol(blindCalStatus),
         },
-        { id: 'tests_blind_sandbox', label: '盲测沙箱全命中无退步', status: blindSandboxStatus, symbol: railStatusSymbol(blindSandboxStatus) },
+        { id: 'tests_blind_sandbox', label: '沙箱样例与盲测核验', status: blindSandboxStatus, symbol: railStatusSymbol(blindSandboxStatus) },
         { id: 'tests_dirty_zero', label: testsDirtyZeroLabel, status: testsRunStatus, symbol: railStatusSymbol(testsRunStatus) },
       ],
     },
@@ -300,9 +337,14 @@ export function getEffectiveLifecycleProgress() {
     || ptr?.verifiedReleaseId
     || Object.values(ptr?.slices || {}).some(s => Boolean(s?.verifiedReleaseId)),
   );
-  const snapNodes = Array.isArray(state.snap?.nodes) ? state.snap.nodes : [];
-  const isConfiguredRepo = Boolean(state.snap && state.snap.configStatus !== 'unconfigured');
-  const isEmptyGraphNodes = Boolean(isConfiguredRepo && snapNodes.length === 0);
+  const {
+    snapNodes,
+    isEmptyGraphNodes,
+    hasGraph,
+    isolatedCount,
+    graphErrorCount,
+    hasTopologyGap,
+  } = extractGraphTopologyMetrics(state.snap);
   if (backendLp && Array.isArray(backendLp.macroStages) && backendLp.macroStages.length > 0) {
     const mergedTrees = {
       ...fallbackTrees,
@@ -395,11 +437,31 @@ export function getEffectiveLifecycleProgress() {
       && Array.isArray(state.realOrchestration.tasks)
       && state.realOrchestration.tasks.length === 0,
     );
-    const stageAfterEmptyGraph = backendLp.macroStages.map(st => (
-      isEmptyGraphNodes && st?.id === 'design' && st.status === 'completed'
-        ? { ...st, status: 'pending', symbol: railStatusSymbol('pending') }
-        : st
-    ));
+    const curRepoObjLive = state.repos.find(r => r.id === state.repoId) || null;
+    const reqCountLive = snapNodes.filter(n => n.type === 'requirement').length;
+    const fallbackTotalLive = Array.isArray(state.snap?.reviewItems) ? state.snap.reviewItems.length : reqCountLive;
+    const rpLive = curRepoObjLive
+      ? countRepoProgress(curRepoObjLive)
+      : { approved: 0, reviewing: 0, changes: 0, deferred: 0, decided: 0, total: fallbackTotalLive };
+    const pendingCountLive = Math.max(0, Number(rpLive.total || 0) - Number(rpLive.decided || 0));
+    const hasPendingDesignLive = pendingCountLive > 0 || (rpLive.total > 0 && (rpLive.decided + rpLive.reviewing) === 0);
+    const stageAfterEmptyGraph = backendLp.macroStages.map(st => {
+      if (isEmptyGraphNodes && st?.id === 'design' && st.status === 'completed') {
+        return { ...st, status: 'pending', symbol: railStatusSymbol('pending') };
+      }
+      if (st?.id === 'design' && st.status === 'completed' && !hasFallbackLive && hasPendingDesignLive) {
+        return { ...st, status: 'pending', symbol: railStatusSymbol('pending') };
+      }
+      if (hasGraph && graphErrorCount > 0 && st?.id === 'design') {
+        return {
+          ...st,
+          status: 'rework',
+          symbol: railStatusSymbol('rework'),
+          reason: st.reason || `图谱校验发现 ${graphErrorCount} 项拓扑结构问题`,
+        };
+      }
+      return st;
+    });
     const designMacroNow = stageAfterEmptyGraph.find(st => st?.id === 'design');
     const designNotDoneNow = Boolean(designMacroNow && designMacroNow.status !== 'completed');
     const normalizedMacro = stageAfterEmptyGraph.map(st => {
@@ -417,6 +479,21 @@ export function getEffectiveLifecycleProgress() {
             : n
         )),
       };
+    } else if (hasGraph && hasTopologyGap && mergedTrees.graph?.nodes) {
+      mergedTrees.graph = {
+        ...mergedTrees.graph,
+        nodes: mergedTrees.graph.nodes.map(n => (
+          n?.id === 'graph_topology'
+            ? {
+                ...n,
+                label: `存在 ${isolatedCount || graphErrorCount} 个孤立节点，待拆解补链`,
+                status: 'rework',
+                symbol: railStatusSymbol('rework'),
+                reason: '存在孤立节点，请前往阶段②「需求清单」或「拆分进度」补齐关联',
+              }
+            : n
+        )),
+      };
     }
     return {
       ...backendLp,
@@ -425,17 +502,21 @@ export function getEffectiveLifecycleProgress() {
       subpathTreesByModule: mergedTrees,
     };
   }
-  const hasGraph = Boolean(isConfiguredRepo && snapNodes.length > 0);
   const vLock = state.snap?.versionLock || null;
   const lockDrifted = Boolean(vLock && (Number(vLock.issueCount || 0) > 0 || vLock.status === 'stale'));
   const reqCount = (state.snap?.nodes || []).filter(n => n.type === 'requirement').length;
   const curRepoObj = state.repos.find(r => r.id === state.repoId) || null;
-  const rp = curRepoObj ? countRepoProgress(curRepoObj) : { approved: 0, reviewing: 0, changes: 0, deferred: 0, decided: 0, total: reqCount };
+  const fallbackTotal = Array.isArray(state.snap?.reviewItems) ? state.snap.reviewItems.length : reqCount;
+  const rp = curRepoObj
+    ? countRepoProgress(curRepoObj)
+    : { approved: 0, reviewing: 0, changes: 0, deferred: 0, unresolvedAnnotations: 0, decided: 0, total: fallbackTotal };
+  const pendingCount = Math.max(0, Number(rp.total || 0) - Number(rp.decided || 0));
   const zeroReviewed = rp.total > 0 && (rp.decided + rp.reviewing) === 0;
+  const hasPendingDesignReview = pendingCount > 0 || zeroReviewed || Number(rp.reviewing || 0) > 0;
   const clarifySt = fallbackTrees.dialogue.remainingQuestionsCount === 0 ? 'completed' : 'pending';
-  const designSt = lockDrifted
+  const designSt = (lockDrifted || (hasGraph && graphErrorCount > 0) || rp.changes > 0 || rp.unresolvedAnnotations > 0)
     ? ((vLock?.present || reqCount > 0 || hasGraph) ? 'rework' : 'pending')
-    : ((reqCount > 0 || hasGraph) && (!zeroReviewed || hasFallbackLive) ? 'completed' : 'pending');
+    : ((reqCount > 0 || hasGraph) && (!hasPendingDesignReview || hasFallbackLive) ? 'completed' : 'pending');
   let buildSt = lockDrifted
     ? ((vLock?.present || hasGraph) ? 'rework' : 'pending')
     : (hasGraph ? 'completed' : 'pending');
@@ -453,7 +534,7 @@ export function getEffectiveLifecycleProgress() {
     activeTrack: 'release',
     macroStages: [
       { id: 'clarify', label: '① 构想与对话', status: clarifySt, symbol: railStatusSymbol(clarifySt) },
-      { id: 'design', label: '② 方案设计', status: designSt, symbol: railStatusSymbol(designSt), reason: lockDrifted ? '版本锁漂移，待刷新' : null },
+      { id: 'design', label: '② 方案设计', status: designSt, symbol: railStatusSymbol(designSt), reason: graphErrorCount > 0 ? `图谱校验发现 ${graphErrorCount} 项拓扑结构问题` : (lockDrifted ? '版本锁漂移，待刷新' : null) },
       { id: 'build', label: '③ 开发与任务', status: buildSt, symbol: railStatusSymbol(buildSt), reason: lockDrifted ? '版本锁漂移，待刷新' : null },
       { id: 'verify', label: '④ 测试与盲测', status: 'pending', symbol: '○' },
       { id: 'release', label: '⑤ 试用与发布', status: releaseSt, symbol: railStatusSymbol(releaseSt) },

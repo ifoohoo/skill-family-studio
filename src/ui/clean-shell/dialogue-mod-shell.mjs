@@ -125,6 +125,8 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
   });
   if (dlg.activeToolDrawer === 'profiles' && (!state.wbProfilesData || !state.wbProfileComposed)) {
     void loadWorkbenchToolData('profiles');
+  } else if (dlg.activeToolDrawer === 'remediation' && !state.wbRemediation) {
+    void loadWorkbenchToolData('remediation');
   }
 
   const refs = {

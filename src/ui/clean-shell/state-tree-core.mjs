@@ -98,6 +98,8 @@ export function ensureCleanShellState(state) {
           outcome: '',
           pendingQuestions: '',
           category: 'business',
+          status: '',
+          customId: '',
         },
         dedupResult: null,
         dedupLoading: false,
@@ -106,11 +108,35 @@ export function ensureCleanShellState(state) {
         createSaving: false,
         editingDispositionId: null,
         dispositionValue: 'retained',
+        dispositionStatus: '',
         dispositionReason: '',
         dispositionMergeTarget: '',
         dispositionSaving: false,
         highlightedReqId: null,
         expandedQuotes: new Set(),
+        downstreamCreateOpen: false,
+        downstreamForm: {
+          type: 'feature',
+          customId: '',
+          title: '',
+          status: 'active',
+          summary: '',
+          content: '',
+          acceptanceCriteria: '',
+          parentReqId: '',
+          featureId: '',
+          scenarioId: '',
+          designId: '',
+          autoLinkDesign: true,
+        },
+        downstreamPreview: null,
+        downstreamBusy: false,
+        downstreamError: null,
+        decomposeOpenReqId: null,
+        decomposeDraftByReqId: {},
+        decomposeBusyByReqId: {},
+        statusSavingByReqId: {},
+        statusValueByReqId: {},
       },
       tests: {
         statusByRepo: {},
@@ -122,6 +148,7 @@ export function ensureCleanShellState(state) {
         runningMode: null,
         runningTestFile: null,
         consoleLogs: [],
+        rawLogOpen: false,
         runStatus: 'idle',
         exitCode: null,
         durationMs: null,
@@ -221,6 +248,7 @@ export function ensureCleanShellState(state) {
   cs.tests.statusByKey ??= {};
   cs.tests.loadingByKey ??= {};
   cs.tests.e2eFilterQuery ??= '';
+  cs.tests.rawLogOpen ??= false;
   cs.graph ??= { initBusy: false };
   cs.release.selectedTrackByRepo ??= {};
   cs.release.draftStartedSliceByRepo ??= {};

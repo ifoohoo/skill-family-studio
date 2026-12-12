@@ -16,6 +16,7 @@ import { basename, join } from 'node:path';
 import { assertSafePathWithinBase, resolveDefaultStudioPaths } from '../app-installer.mjs';
 import {
   abandonClarifyState,
+  buildStudioChildEnv,
   ensureStudioRuntimeDirs,
   migrateLegacySessionClarifyDraftOnce,
   readClarifyState,
@@ -472,6 +473,7 @@ export async function runExploratoryChatTurn({
         bundleId,
         subject: sessionMeta.subject,
         attempt: sessionMeta.attempt,
+        sourceEnv: buildStudioChildEnv(process.env),
         launchRoleSpec: { role: 'worker', duty: '探索对话试做' },
         timeoutMs: 90000,
       });

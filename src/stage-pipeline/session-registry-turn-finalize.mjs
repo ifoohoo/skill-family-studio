@@ -8,6 +8,7 @@
 
 import {
   applyGrillMeProposals,
+  parseArtifactDraftBlock,
   parseGrillMeTailBlock,
   readClarifyState,
   writeClarifyState,
@@ -104,6 +105,16 @@ export async function finalizeAndPersistTurn({
 
   // L3 -> L4 回流：若回复包含 ```studio-tail 围栏，安全解析并合入 L4 clarify-state.json（永不采信模型 confirmed）
   const grillMeApplied = await applyGrillMeTailIfPresent({ run, layout, homeDir, runtimeBaseDir, sliceId });
+  const cleanPreFinalizeAssistant = scrubWithWorktree(run.assistantText || '');
+  const parsedArtifactDraft = parseArtifactDraftBlock(cleanPreFinalizeAssistant || run.assistantText || '');
+  const artifactDraft = parsedArtifactDraft.ok ? parsedArtifactDraft.draft : null;
+  const permissionDenialsOut = Array.isArray(run.permissionDenials) && run.permissionDenials.length > 0
+    ? run.permissionDenials.map(d => ({
+        toolName: String(d?.toolName || 'restricted_tool'),
+        sanitizedTarget: scrubWithWorktree(String(d?.sanitizedTarget || 'workspace')),
+        reason: String(d?.reason || 'permission_denied'),
+      }))
+    : [];
 
   const pendingTurnCompletePayload = !run.turnCompleteEmitted
     ? (() => {
@@ -140,6 +151,8 @@ export async function finalizeAndPersistTurn({
           restoredDerivedFiles: restoredDerivedFilesOut,
           sourceMutationAlert: sourceMutationAlertOut,
           ...(grillMeApplied ? { grillMeApplied } : {}),
+          ...(artifactDraft ? { artifactDraft } : {}),
+          ...(permissionDenialsOut.length > 0 ? { permissionDenials: permissionDenialsOut } : {}),
           ...(cleanFinalText ? { assistantText: cleanFinalText } : {}),
           stopReason,
           aborted: Boolean(run.aborted),
@@ -177,23 +190,28 @@ export async function finalizeAndPersistTurn({
       planItems: run.planItems,
       usage: run.usage,
       stopReason,
+      ...(artifactDraft ? { artifactDraft } : {}),
+      ...(permissionDenialsOut.length > 0 ? { permissionDenials: permissionDenialsOut } : {}),
       aborted: Boolean(run.aborted),
       finishedAt: run.finishedAt,
     };
     if (targetIdx >= 0) doc.turns[targetIdx] = finalizedTurn;
     else doc.turns.push(finalizedTurn);
     if (!Array.isArray(doc.messages)) doc.messages = [];
-    if (cleanAssistant) {
+    if (cleanAssistant || stopReason === 'permission_denied') {
       const hasAssistantForRun = doc.messages.some(m => m.role === 'assistant' && m.runId === runId);
       if (!hasAssistantForRun) {
         doc.messages.push({
           role: 'assistant',
-          content: cleanAssistant,
+          content: cleanAssistant || '',
           ...(cleanThought ? { thoughtText: cleanThought } : {}),
           hostId: resolvedHostId,
           turnIndex,
           runId,
+          stopReason,
           ...(txnIdOut ? { txnId: txnIdOut } : {}),
+          ...(artifactDraft ? { artifactDraft } : {}),
+          ...(permissionDenialsOut.length > 0 ? { permissionDenials: permissionDenialsOut } : {}),
           at: run.finishedAt,
         });
       }

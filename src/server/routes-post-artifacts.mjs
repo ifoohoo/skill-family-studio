@@ -1,0 +1,419 @@
+// @requirement REQ-STUDIO-026
+// @feature STU027
+// @scenario S-032
+// 阶段①/②制品状态流转、下游新建、多制品草案预览与单需求一键拆解写盘 POST 路由处理器
+
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  applyMultiArtifactDraft,
+  buildMultiArtifactDraftPreview,
+  buildRequirementDecomposeDraft,
+  inspectRepoArtifactMeta,
+  listInteractiveRequirements,
+  updateRepoArtifactRecord,
+  updateRequirementRecord,
+  updateRequirementStatus,
+} from '../requirements-manager.mjs';
+import { buildStudioChildEnv, parseArtifactDraftBlock } from '../runtime-store.mjs';
+import {
+  buildManagedSessionMetadata,
+  loadExecutionDriver,
+  readManagedReplyFromTrace,
+  resolveHostForExecution,
+} from '../stage-pipeline.mjs';
+import { sendJson } from './http-security.mjs';
+
+function invalidateAndBroadcastRepo(ctx, record, action, extra = {}) {
+  ctx.cachedCatalog = null;
+  ctx.catalogAt = 0;
+  if (record?.id) ctx.repoCache.delete(record.id);
+  ctx.lifecycleCache.clear();
+  ctx.broadcast('catalog-change', {
+    action,
+    repoId: record?.id || null,
+    ...extra,
+    at: new Date().toISOString(),
+  });
+}
+
+async function generateAgentDecomposeDraft(ctx, { repoRecord, requirementItem, overlayDir, hostId, includeTypes }) {
+  const driver = typeof ctx.pipelineOverrides?.loadExecutionDriver === 'function'
+    ? await ctx.pipelineOverrides.loadExecutionDriver()
+    : await loadExecutionDriver();
+  const resolved = await resolveHostForExecution(hostId || 'auto', driver);
+  if (!resolved?.hostId || typeof driver.runManagedHostCliSession !== 'function') {
+    throw Object.assign(
+      new Error('当前本机未检测到可用的受管智能体 CLI，请改用「按需求规则预填四联草案」或先绑定 CLI 宿主。'),
+      { statusCode: 503, code: 'NO_AVAILABLE_HOST' },
+    );
+  }
+  const meta = await inspectRepoArtifactMeta({ repoRecord, draftFilesOverlayDir: overlayDir });
+  const reqTitle = requirementItem.title || requirementItem.id;
+  const designHint = (meta.existingArtifactsByType?.design || []).map(d => `${d.id}（${d.title}）`).join('、') || '无';
+  const typeSpecs = (meta.creatableTypes || [])
+    .filter(c => !Array.isArray(includeTypes) || includeTypes.includes(c.type))
+    .map(c => `- ${c.type}（${c.displayName}，下一建议编号：${c.nextAutoId}，正则：${c.idPattern || '默认'}）`)
+    .join('\n');
+
+  const prompt = [
+    `请基于需求 ${requirementItem.id}「${reqTitle}」为其拆解下游制品草案（${(includeTypes || ['user_story', 'feature', 'scenario', 'decision']).join(' / ')}）。`,
+    requirementItem.problemContext ? `背景与痛点：${requirementItem.problemContext}` : '',
+    requirementItem.expectedOutcome ? `目标产出：${requirementItem.expectedOutcome}` : '',
+    `已有设计文档可关联：${designHint}`,
+    '当前仓库支持的可建类型与建议编号规则：',
+    typeSpecs,
+    '请仅在回复末尾输出一段 ```studio-artifact-draft JSON 块（包含 summary 与 artifacts 数组，每项包含 type、title、status、summary、content、acceptanceCriteria 与 links），全部内容使用自然专业中文，不要修改仓库文件。',
+  ].filter(Boolean).join('\n');
+
+  const tmpBase = await realpath(tmpdir());
+  const traceDir = await mkdtemp(join(tmpBase, 'sfs-decom-tr-'));
+  try {
+    const bundleId = `sfs-decom-${Date.now().toString(36)}`;
+    const sessionMeta = buildManagedSessionMetadata(requirementItem.id, bundleId);
+    await driver.runManagedHostCliSession({
+      hostId: resolved.hostId,
+      prompt,
+      workspaceRoot: overlayDir || repoRecord.realPath,
+      traceOutputDir: traceDir,
+      bundleId,
+      subject: sessionMeta.subject,
+      attempt: sessionMeta.attempt,
+      sourceEnv: buildStudioChildEnv(process.env),
+      toolProfile: 'readonly',
+      launchRoleSpec: { role: 'worker', duty: '单需求下游拆解草案生成' },
+      timeoutMs: 90000,
+    });
+    const reply = await readManagedReplyFromTrace(traceDir, bundleId);
+    const parsed = parseArtifactDraftBlock(reply);
+    if (!parsed.ok || !parsed.draft) {
+      throw Object.assign(
+        new Error('智能体未能输出有效的多制品 JSON 草案块，请重试或改用规则预填草案。'),
+        { statusCode: 422, code: 'INVALID_AGENT_DRAFT_OUTPUT' },
+      );
+    }
+    const normArtifacts = parsed.draft.artifacts.map(art => ({
+      ...art,
+      links: {
+        ...(art.links || {}),
+        requirements: [
+          requirementItem.id,
+          ...((art.links?.requirements || []).filter(r => r !== requirementItem.id)),
+        ],
+      },
+    }));
+    const preview = await buildMultiArtifactDraftPreview({
+      repoRecord,
+      draftFilesOverlayDir: overlayDir,
+      draft: { artifacts: normArtifacts },
+    });
+    return {
+      ...preview,
+      generatedBy: 'agent',
+      hostId: resolved.hostId,
+      sourceRequirementId: requirementItem.id,
+      sourceRequirementTitle: reqTitle,
+      draft: { artifacts: normArtifacts },
+    };
+  } finally {
+    await rm(traceDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+export async function handlePostArtifactLifecycleRoutes(ctx, mut, req, res, url, pathname, reqMethod) {
+  if (pathname === '/api/studio/requirements/status') {
+    await (async () => {
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (!mut.requireV1Csrf()) return;
+      if (await mut.rejectIfConsumerLocked('流转需求生命周期状态')) return;
+      const { catalog, record } = await mut.resolveExplicitRepoRecord();
+      if (!record) return;
+      const storageRoot = ctx.resolveStorageRootForRecord(record, Boolean(mut.body.repo || mut.body.repoId));
+      const draftCtx = await ctx.resolveActiveDraftContext({
+        storageRoot,
+        requestedTrack: mut.body.track || null,
+        requestedSliceId: mut.body.sliceId || null,
+        allowAmbiguous: false,
+      });
+      const extraSecrets = await ctx.getExtraSecrets();
+      const draftOverlayDir = draftCtx.track === 'draft' ? (draftCtx.rawFilesDir || draftCtx.filesDir) : null;
+      const statusOut = await ctx.enqueueWrite(async () => {
+        const out = await updateRequirementStatus({
+          repoRecord: record,
+          catalog,
+          runtimeDir: ctx.activeLayout.runtimeDir,
+          writable: ctx.activeWritable,
+          payload: mut.body,
+          extraSecrets,
+          homeDir: ctx.effectiveHomeDir,
+          runtimeBaseDir: ctx.runtimeBaseDir,
+          draftFilesOverlayDir: draftOverlayDir,
+        });
+        if (out?.writtenToDraftOverlay && draftCtx.track === 'draft' && draftCtx.sliceId) {
+          await ctx.syncIterationDraftMetadataAfterWrite({ storageRoot, sliceId: draftCtx.sliceId });
+        }
+        return out;
+      });
+      if (statusOut?.ok) {
+        invalidateAndBroadcastRepo(ctx, record, 'requirement-status', {
+          reqId: statusOut.updated?.id || null,
+          status: statusOut.updated?.status || null,
+        });
+      }
+      sendJson(res, 200, { ...statusOut, ...mut.issueNextCsrfFields() });
+    })();
+    return true;
+  }
+
+  if (pathname === '/api/studio/artifacts/draft-preview') {
+    await (async () => {
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (!mut.requireV1Csrf()) return;
+      const { record } = await mut.resolveExplicitRepoRecord();
+      if (!record) return;
+      const storageRoot = ctx.resolveStorageRootForRecord(record, Boolean(mut.body.repo || mut.body.repoId));
+      const draftCtx = await ctx.resolveActiveDraftContext({
+        storageRoot,
+        requestedTrack: mut.body.track || null,
+        requestedSliceId: mut.body.sliceId || null,
+        allowAmbiguous: false,
+      });
+      const extraSecrets = await ctx.getExtraSecrets();
+      const draftOverlayDir = draftCtx.track === 'draft' ? (draftCtx.rawFilesDir || draftCtx.filesDir) : null;
+      const rawDraft = mut.body.draft && typeof mut.body.draft === 'object'
+        ? mut.body.draft
+        : { artifacts: Array.isArray(mut.body.artifacts) ? mut.body.artifacts : [] };
+      const preview = await buildMultiArtifactDraftPreview({
+        repoRecord: record,
+        draftFilesOverlayDir: draftOverlayDir,
+        draft: rawDraft,
+        extraSecrets,
+        homeDir: ctx.effectiveHomeDir,
+        runtimeBaseDir: ctx.runtimeBaseDir,
+      });
+      sendJson(res, 200, { ...preview, ...mut.issueNextCsrfFields() });
+    })();
+    return true;
+  }
+
+  if (pathname === '/api/studio/artifacts/apply-draft' || pathname === '/api/studio/artifacts/create') {
+    await (async () => {
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (!mut.requireV1Csrf()) return;
+      if (await mut.rejectIfConsumerLocked('创建制品并补齐关联边')) return;
+      const { record } = await mut.resolveExplicitRepoRecord();
+      if (!record) return;
+      const storageRoot = ctx.resolveStorageRootForRecord(record, Boolean(mut.body.repo || mut.body.repoId));
+      const draftCtx = await ctx.resolveActiveDraftContext({
+        storageRoot,
+        requestedTrack: mut.body.track || null,
+        requestedSliceId: mut.body.sliceId || null,
+        allowAmbiguous: false,
+      });
+      const extraSecrets = await ctx.getExtraSecrets();
+      const draftOverlayDir = draftCtx.track === 'draft' ? (draftCtx.rawFilesDir || draftCtx.filesDir) : null;
+      const rawDraft = pathname === '/api/studio/artifacts/create'
+        ? { artifacts: [mut.body.artifact && typeof mut.body.artifact === 'object' ? mut.body.artifact : mut.body] }
+        : (mut.body.draft && typeof mut.body.draft === 'object'
+            ? mut.body.draft
+            : { artifacts: Array.isArray(mut.body.artifacts) ? mut.body.artifacts : [] });
+
+      const appliedOut = await ctx.enqueueWrite(async () => {
+        const out = await applyMultiArtifactDraft({
+          repoRecord: record,
+          writable: ctx.activeWritable,
+          draftFilesOverlayDir: draftOverlayDir,
+          draft: rawDraft,
+          extraSecrets,
+          homeDir: ctx.effectiveHomeDir,
+          runtimeBaseDir: ctx.runtimeBaseDir,
+        });
+        if (out?.writtenToDraftOverlay && draftCtx.track === 'draft' && draftCtx.sliceId) {
+          await ctx.syncIterationDraftMetadataAfterWrite({ storageRoot, sliceId: draftCtx.sliceId });
+        }
+        return out;
+      });
+      if (appliedOut?.ok) {
+        invalidateAndBroadcastRepo(ctx, record, 'artifact-draft-applied', {
+          createdIds: (appliedOut.created || []).map(c => c.id),
+        });
+      }
+      sendJson(res, 200, { ...appliedOut, ...mut.issueNextCsrfFields() });
+    })();
+    return true;
+  }
+
+  if (pathname === '/api/studio/requirements/decompose') {
+    await (async () => {
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (!mut.requireV1Csrf()) return;
+      if (mut.body.apply === true && await mut.rejectIfConsumerLocked('拆解需求并生成下游制品')) return;
+      const { catalog, record } = await mut.resolveExplicitRepoRecord();
+      if (!record) return;
+      const storageRoot = ctx.resolveStorageRootForRecord(record, Boolean(mut.body.repo || mut.body.repoId));
+      const draftCtx = await ctx.resolveActiveDraftContext({
+        storageRoot,
+        requestedTrack: mut.body.track || null,
+        requestedSliceId: mut.body.sliceId || null,
+        allowAmbiguous: false,
+      });
+      const extraSecrets = await ctx.getExtraSecrets();
+      const draftOverlayDir = draftCtx.track === 'draft' ? (draftCtx.rawFilesDir || draftCtx.filesDir) : null;
+      const rawReqId = String(mut.body.reqId ?? mut.body.id ?? '').replace(/^requirement:/i, '').trim();
+      if (!rawReqId) {
+        sendJson(res, 400, { ok: false, error: '请指定待拆解的需求编号 reqId。', ...mut.issueNextCsrfFields() });
+        return;
+      }
+      const listed = await listInteractiveRequirements({
+        repoRecord: record,
+        catalog,
+        runtimeDir: ctx.activeLayout.runtimeDir,
+        draftFilesOverlayDir: draftOverlayDir,
+      });
+      const requirementItem = (listed.items || []).find(it => it.id === rawReqId || it.uid === `requirement:${rawReqId}`);
+      if (!requirementItem) {
+        sendJson(res, 404, { ok: false, error: `未找到目标需求：${rawReqId}`, ...mut.issueNextCsrfFields() });
+        return;
+      }
+
+      const mode = String(mut.body.mode || 'template').trim().toLowerCase();
+      const previewOut = mode === 'agent'
+        ? await generateAgentDecomposeDraft(ctx, {
+            repoRecord: record,
+            requirementItem,
+            overlayDir: draftOverlayDir,
+            hostId: mut.body.hostId || ctx.activePreferredHostId || 'auto',
+            includeTypes: mut.body.includeTypes,
+          })
+        : await buildRequirementDecomposeDraft({
+            repoRecord: record,
+            requirementItem,
+            draftFilesOverlayDir: draftOverlayDir,
+            includeTypes: mut.body.includeTypes,
+            linkDesignIds: mut.body.linkDesignIds,
+            initialStatus: mut.body.initialStatus || null,
+            extraSecrets,
+            homeDir: ctx.effectiveHomeDir,
+            runtimeBaseDir: ctx.runtimeBaseDir,
+          });
+
+      if (mut.body.apply === true) {
+        const appliedOut = await ctx.enqueueWrite(async () => {
+          const out = await applyMultiArtifactDraft({
+            repoRecord: record,
+            writable: ctx.activeWritable,
+            draftFilesOverlayDir: draftOverlayDir,
+            draft: previewOut.draft,
+            extraSecrets,
+            homeDir: ctx.effectiveHomeDir,
+            runtimeBaseDir: ctx.runtimeBaseDir,
+          });
+          if (out?.writtenToDraftOverlay && draftCtx.track === 'draft' && draftCtx.sliceId) {
+            await ctx.syncIterationDraftMetadataAfterWrite({ storageRoot, sliceId: draftCtx.sliceId });
+          }
+          return out;
+        });
+        if (appliedOut?.ok) {
+          invalidateAndBroadcastRepo(ctx, record, 'requirement-decomposed', {
+            reqId: requirementItem.id,
+            createdIds: (appliedOut.created || []).map(c => c.id),
+          });
+        }
+        sendJson(res, 200, { ...appliedOut, preview: previewOut, ...mut.issueNextCsrfFields() });
+        return;
+      }
+
+      sendJson(res, 200, { ...previewOut, ...mut.issueNextCsrfFields() });
+    })();
+    return true;
+  }
+
+  if (pathname === '/api/studio/requirements/update') {
+    await (async () => {
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (!mut.requireV1Csrf()) return;
+      if (await mut.rejectIfConsumerLocked('原位修订需求条目')) return;
+      const { catalog, record } = await mut.resolveExplicitRepoRecord();
+      if (!record) return;
+      const storageRoot = ctx.resolveStorageRootForRecord(record, Boolean(mut.body.repo || mut.body.repoId));
+      const draftCtx = await ctx.resolveActiveDraftContext({
+        storageRoot,
+        requestedTrack: mut.body.track || null,
+        requestedSliceId: mut.body.sliceId || null,
+        allowAmbiguous: false,
+      });
+      const extraSecrets = await ctx.getExtraSecrets();
+      const draftOverlayDir = draftCtx.track === 'draft' ? (draftCtx.rawFilesDir || draftCtx.filesDir) : null;
+      const updateOut = await ctx.enqueueWrite(async () => {
+        const out = await updateRequirementRecord({
+          repoRecord: record,
+          catalog,
+          runtimeDir: ctx.activeLayout.runtimeDir,
+          writable: ctx.activeWritable,
+          payload: mut.body,
+          extraSecrets,
+          homeDir: ctx.effectiveHomeDir,
+          runtimeBaseDir: ctx.runtimeBaseDir,
+          draftFilesOverlayDir: draftOverlayDir,
+        });
+        if (out?.writtenToDraftOverlay && draftCtx.track === 'draft' && draftCtx.sliceId) {
+          await ctx.syncIterationDraftMetadataAfterWrite({ storageRoot, sliceId: draftCtx.sliceId });
+        }
+        return out;
+      });
+      if (updateOut?.ok) {
+        invalidateAndBroadcastRepo(ctx, record, 'requirement-updated', {
+          reqId: updateOut.updated?.id || null,
+          status: updateOut.updated?.status || null,
+        });
+      }
+      sendJson(res, 200, { ...updateOut, ...mut.issueNextCsrfFields() });
+    })();
+    return true;
+  }
+
+  if (pathname === '/api/studio/artifacts/update') {
+    await (async () => {
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (!mut.requireV1Csrf()) return;
+      if (await mut.rejectIfConsumerLocked('修订下游或受管制品')) return;
+      const { record } = await mut.resolveExplicitRepoRecord();
+      if (!record) return;
+      const storageRoot = ctx.resolveStorageRootForRecord(record, Boolean(mut.body.repo || mut.body.repoId));
+      const draftCtx = await ctx.resolveActiveDraftContext({
+        storageRoot,
+        requestedTrack: mut.body.track || null,
+        requestedSliceId: mut.body.sliceId || null,
+        allowAmbiguous: false,
+      });
+      const extraSecrets = await ctx.getExtraSecrets();
+      const draftOverlayDir = draftCtx.track === 'draft' ? (draftCtx.rawFilesDir || draftCtx.filesDir) : null;
+      const artOut = await ctx.enqueueWrite(async () => {
+        const out = await updateRepoArtifactRecord({
+          repoRecord: record,
+          writable: ctx.activeWritable,
+          payload: mut.body,
+          extraSecrets,
+          homeDir: ctx.effectiveHomeDir,
+          runtimeBaseDir: ctx.runtimeBaseDir,
+          draftFilesOverlayDir: draftOverlayDir,
+        });
+        if (out?.writtenToDraftOverlay && draftCtx.track === 'draft' && draftCtx.sliceId) {
+          await ctx.syncIterationDraftMetadataAfterWrite({ storageRoot, sliceId: draftCtx.sliceId });
+        }
+        return out;
+      });
+      if (artOut?.ok) {
+        invalidateAndBroadcastRepo(ctx, record, 'artifact-updated', {
+          id: artOut.updated?.id || null,
+          type: artOut.updated?.type || null,
+        });
+      }
+      sendJson(res, 200, { ...artOut, ...mut.issueNextCsrfFields() });
+    })();
+    return true;
+  }
+
+  return false;
+}

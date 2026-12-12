@@ -173,13 +173,13 @@ export function renderPreEntryReadinessCard(doc, { state, dlg, opts, apiPost, on
         // 与 buildSetupInstallPlan 保持完全一致顺序：先配套命令行工具，再工作流扩展
         const missList = mk('div', null, 'st-setup-missing-list');
         for (const c of missComp) {
-          const row = mk('div', `• 命令：${c.displayName}（未装）`, 'st-muted-xs');
+          const row = mk('div', `${c.displayName}（命令未装）`, 'st-muted-xs');
           row.dataset.companionBin = c.bin;
           missList.append(row);
         }
         for (const p of missPlug) {
           const reasonShort = p.missingReason ? formatPlugMissingReason(p.missingReason) : '未装';
-          const row = mk('div', `• 扩展：${p.displayName}（${reasonShort === '尚未安装' ? '未装' : reasonShort}）`, 'st-muted-xs');
+          const row = mk('div', `${p.displayName}（${reasonShort === '尚未安装' ? '未装' : reasonShort}）`, 'st-muted-xs');
           row.dataset.pluginId = p.pluginId;
           missList.append(row);
         }

@@ -14,6 +14,7 @@ import {
   executeWriteTransaction,
   syncDraftWorktreeToOverlay,
 } from '../execution-txn-manager.mjs';
+import { buildStudioChildEnv } from '../runtime-store.mjs';
 import { isDirNoFollow, readManagedReplyFromTrace } from './environment.mjs';
 import { buildManagedSessionMetadata, resolveHostForExecution } from './sandbox.mjs';
 import { DEFAULT_EXPLORE_CONTEXT_WINDOW_MAP, buildExploratoryPrompt } from './session-helpers.mjs';
@@ -39,6 +40,53 @@ function normalizeTouchedRelPath(rawPath, cwdRoot, layoutRootReal) {
   return s.replace(/\\/g, '/').replace(/^\.\//, '');
 }
 
+function buildStage1CliPromptEnvelope(promptText, {
+  anchor = null,
+  dispatchTier = 'think',
+  anchorArtifactContext = '',
+  sampleText = '',
+} = {}) {
+  const raw = String(promptText ?? '');
+  if (!raw.trim()) {
+    return raw;
+  }
+  const anchorKind = anchor?.kind || 'stage';
+  if (anchorKind !== 'stage' && anchorKind !== 'artifact') {
+    return raw;
+  }
+  const contextSections = [];
+  if (anchorArtifactContext && String(anchorArtifactContext).trim()) {
+    contextSections.push(String(anchorArtifactContext).trim());
+  }
+  if (sampleText && String(sampleText).trim()) {
+    contextSections.push(`【附带样例/补充材料】\n${String(sampleText).trim()}`);
+  }
+  const assembledBody = contextSections.length > 0
+    ? `${contextSections.join('\n\n')}\n\n---\n【用户当前诉求】\n${raw}`
+    : raw;
+
+  if (dispatchTier === 'think') {
+    return [
+      assembledBody,
+      '',
+      '---',
+      '【工作台阶段①只读分析与草案协议】',
+      '1. 当前轮次为只读计划（plan/think）模式：上方已内联锚定制品全文与仓内制品索引。请直接基于已有文本与至多 3-5 个最核心设计/契约文档完成精炼分析，严禁通读 src/ 大文件、长测试文件或 traceability-version-lock.json，严禁调用写文件工具、run_command、派生异步子智能体（invoke_subagent）或读取工作区外路径（../），确保在 60 秒内直接作答；',
+      '2. 回复正文控制在 500~1000 字精炼要点；若用户需要新建/拆解/修改需求、用户故事、产品特性、验收场景、架构决策、设计文档、CLI 契约、数据契约、技能规格或测试方案，请在答复末尾附加结构化多制品草案块（工作台将渲染可视化预览与“确认创建至仓库”按钮）：',
+      '```studio-artifact-draft',
+      '{"summary":"一句话说明拟新建或联动的制品范围","artifacts":[{"type":"requirement|user_story|feature|scenario|decision|design|spec|cli_contract|data_contract|agent_skill|skill_test_plan","title":"自然中文动宾标题","status":"active","summary":"业务目的摘要","content":"详细正文或验收条件","acceptanceCriteria":["可验收条件1"],"links":{"requirements":["$0"],"designDocs":[]}}]}',
+      '```',
+      '3. 若仍需追问业务边界（目标/边界/异常/验收四维），可同时附加 ```studio-tail JSON 块（包含 proposals、nextQuestion、quickOptions）；严禁以“计划模式受限”为由空白拒答，也不要在等待子工具时提前结束。',
+    ].join('\n');
+  }
+  return [
+    assembledBody,
+    '',
+    '---',
+    '【工作台阶段①受控执行提示】当前轮次允许受控写入（exec）。涉及新建需求或下游制品时，可直接写入合规范的 artifacts/**/*.md 文件；如需由人工确认再批量落盘，也可以在答复末尾输出 ```studio-artifact-draft JSON 草案块。',
+  ].join('\n');
+}
+
 async function runAgentCoreForTurn({
   cwdRoot,
   markTouched,
@@ -57,6 +105,7 @@ async function runAgentCoreForTurn({
   resolvedHostId,
   effectiveCheckpointPrefix,
   graphContextSummary,
+  anchorArtifactContext = '',
   effectiveAnchor,
   cleanParentTxnId,
   resolvedDraftSliceId,
@@ -184,6 +233,8 @@ async function runAgentCoreForTurn({
           contextWindowTokens: effectiveWinTokens,
           toolProfile: effectiveToolProfile,
           cliEnvInitScript: effectiveCliEnvInitScript,
+          sourceEnv: buildStudioChildEnv(process.env),
+          timeoutMs: effectiveDispatchTier === 'exec' ? 300000 : 240000,
           useOsSandbox: true,
         });
         poolEntry = {
@@ -201,8 +252,15 @@ async function runAgentCoreForTurn({
       touchHostPoolEntry(hostPool, poolKey, poolEntry, idleTimeoutMs);
       run.activeHostSession = poolEntry.hostSession;
 
+      const effectiveCliPrompt = buildStage1CliPromptEnvelope(safePrompt, {
+        anchor: effectiveAnchor,
+        dispatchTier: effectiveDispatchTier,
+        anchorArtifactContext,
+        sampleText: safeSample,
+      });
+
       const driverRes = await poolEntry.hostSession.sendTurn({
-        prompt: safePrompt,
+        prompt: effectiveCliPrompt,
         runId,
         contextWindowTokens: effectiveWinTokens,
         toolProfile: effectiveToolProfile,
@@ -216,8 +274,17 @@ async function runAgentCoreForTurn({
       if (driverRes?.hostSessionId) hostSessionIdOut = driverRes.hostSessionId;
       run.transportMode = driverRes?.transportMode || poolEntry.hostSession?.transportMode || null;
       run.fallbackReason = driverRes?.fallbackReason || null;
-      if (typeof driverRes?.assistantText === 'string' && driverRes.assistantText.trim() && !run.assistantText.trim()) {
-        emitFrame('message_delta', { blockId: `msg-${runId}`, deltaText: driverRes.assistantText.trim() });
+      if (typeof driverRes?.assistantText === 'string' && driverRes.assistantText.trim()) {
+        const resTrimmed = driverRes.assistantText.trim();
+        const curTrimmed = String(run.assistantText || '').trim();
+        if (!curTrimmed) {
+          emitFrame('message_delta', { blockId: `msg-${runId}`, deltaText: resTrimmed });
+        } else if (resTrimmed.startsWith(curTrimmed) && resTrimmed.length > curTrimmed.length) {
+          const tail = resTrimmed.slice(curTrimmed.length).trimStart();
+          if (tail) {
+            emitFrame('message_delta', { blockId: `msg-${runId}`, deltaText: `\n\n${tail}` });
+          }
+        }
       }
       if (
         driverRes?.usage
@@ -233,7 +300,11 @@ async function runAgentCoreForTurn({
       if (driverRes?.aborted) {
         run.aborted = true;
         stopReason = 'aborted_by_user';
-      } else if (run.deferredTurnCompletePayload?.stopReason === 'permission_denied') {
+      } else if (
+        run.deferredTurnCompletePayload?.stopReason === 'permission_denied'
+        || (Array.isArray(driverRes?.permissionDenials) && driverRes.permissionDenials.length > 0)
+        || (Array.isArray(run.permissionDenials) && run.permissionDenials.length > 0)
+      ) {
         stopReason = 'permission_denied';
       } else {
         stopReason = driverRes?.ok === false ? 'process_failed' : 'end_turn';
@@ -252,16 +323,24 @@ async function runAgentCoreForTurn({
           const sessionMeta = buildManagedSessionMetadata(safeSessionId, bundleId);
           await driver.runManagedHostCliSession({
             hostId: resolvedFallback.hostId,
-            prompt: `${graphContextSummary ? `${graphContextSummary}\n` : ''}${buildExploratoryPrompt(
-              latestSessionDoc.turns.map(t => ({ role: 'user', content: t.prompt })),
-              safeSample,
-            )}`,
+            prompt: buildStage1CliPromptEnvelope(
+              `${graphContextSummary ? `${graphContextSummary}\n` : ''}${buildExploratoryPrompt(
+                latestSessionDoc.turns.map(t => ({ role: 'user', content: t.prompt })),
+                safeSample,
+              )}`,
+              {
+                anchor: effectiveAnchor,
+                dispatchTier: effectiveDispatchTier,
+                anchorArtifactContext,
+              },
+            ),
             workspaceRoot: cwdRoot,
             toolProfile: effectiveToolProfile,
             traceOutputDir: traceDir,
             bundleId,
             subject: sessionMeta.subject,
             attempt: sessionMeta.attempt,
+            sourceEnv: buildStudioChildEnv(process.env),
             launchRoleSpec: { role: 'worker', duty: '探索工作台对话' },
             signal: run.abortController.signal,
             timeoutMs: 90000,
@@ -331,6 +410,7 @@ export async function executeManagedTurnRun({
     safeSample,
     effectiveCliEnvInitScript,
     graphContextSummary,
+    anchorArtifactContext = '',
     effectiveOnTxnCommitted,
     effectiveOnTurnFinalized,
     mockRunner,
@@ -377,6 +457,7 @@ export async function executeManagedTurnRun({
         resolvedHostId,
         effectiveCheckpointPrefix,
         graphContextSummary,
+        anchorArtifactContext,
         effectiveAnchor,
         cleanParentTxnId,
         resolvedDraftSliceId,

@@ -354,14 +354,26 @@ export function renderGuidePanel() {
   const guideShell = el('div', null, 'st-guide-shell');
   const guideTocAside = el('aside', null, 'st-card st-guide-toc-aside');
   guideTocAside.setAttribute('data-testid', 'guide-left-toc');
+  const guideSearchWrap = el('div', null, 'st-guide-search-wrap');
   const guideSearchInp = el('input', null, 'st-input');
   guideSearchInp.type = 'search';
   guideSearchInp.placeholder = '搜索手册章节或关键词…';
   guideSearchInp.setAttribute('data-testid', 'guide-search-input');
+  const clearSearchBtn = el('button', '×', 'st-guide-search-clear');
+  clearSearchBtn.type = 'button';
+  clearSearchBtn.hidden = true;
+  clearSearchBtn.setAttribute('aria-label', '清空搜索关键词');
+  clearSearchBtn.setAttribute('data-testid', 'guide-search-clear-btn');
+  guideSearchWrap.append(guideSearchInp, clearSearchBtn);
+
+  const guideHitBadge = el('span', '', 'st-badge st-badge-indigo st-guide-hit-badge');
+  guideHitBadge.hidden = true;
+  guideHitBadge.setAttribute('data-testid', 'guide-search-hit-badge');
+
   const guideTocList = el('div', null, 'st-guide-toc-list');
   const guideEmptyMatch = el('div', '没有匹配该关键词的手册章节，请换一个词试试。', 'st-muted-xs');
   guideEmptyMatch.hidden = true;
-  guideTocAside.append(el('strong', '手册目录'), guideSearchInp, guideTocList);
+  guideTocAside.append(el('strong', '手册目录'), guideSearchWrap, guideHitBadge, guideTocList);
 
   const guideMain = el('div', null, 'st-guide-main-col');
   guideMain.append(guideHeader, guideEmptyMatch);
@@ -607,38 +619,32 @@ export function renderGuidePanel() {
     const cliDet = el('details', null, 'st-details-box');
     cliDet.append(elRich('summary', '附录：脚本自动化 CLI 与 `.studio-workspace.json` 配置参考（日常由智能体代劳，按需展开）'));
     const cliBody = el('div', null, 'st-details-body');
-    cliBody.append(el('pre', [
-      '# 只读探测当前仓库角色（单仓 / 高阶仓 / 子技能项目）与推荐启动参数',
-      'npx skill-family-studio inspect-setup --root /absolute/project/path --json',
-      '',
-      '# 按单仓或关联套组安全生成 .studio-workspace.json',
-      'npx skill-family-studio init-workspace --root /absolute/project/path --mode related',
-      '',
-      '# 幂等守护启动或复用单端口控制台（若已有实例未收录当前仓，会自动隔离分配空闲端口）',
-      'npx skill-family-studio ensure --root /absolute/project/path --port 57630',
-      '',
-      '# 离线导出设计态、双向对齐与运行态快照',
-      'npx skill-family-studio snapshot --root /absolute/project/path',
-      '',
-      '# 核验本地 Node.js 版本、离线前端资产与仓库发现状态',
-      'npx skill-family-studio doctor --root /absolute/project/path',
-    ].join('\n'), 'st-code-block'));
-    cliBody.append(
-      elRich('p', '声明式多仓配置 `.studio-workspace.json` 示例（可放在高阶规划仓根目录，或等价写入 `artifact-graph.config.yaml` 顶层 `studio` 节）：', 'st-muted-xs'),
-      el('pre', [
-        '{',
-        '  "schemaVersion": "1.0",',
-        '  "role": "portfolio",',
-        '  "title": "我的业务域规划工作区",',
-        '  "scanRoots": ["..", "../sub-skills"],',
-        '  "groupLabels": { "my-domain": "业务域技能族" },',
-        '  "collections": [',
-        '    { "id": "domain-stories", "kind": "lifecycle-story-pack", "storiesJson": "artifacts/stories/stories.json", "explanationsDir": "artifacts/stories/explanations" },',
-        '    { "id": "business-diagrams", "kind": "archify-model-scenes", "manifestJson": "artifacts/diagrams/model-and-scenes.json" }',
-        '  ]',
-        '}',
-      ].join('\n'), 'st-code-block'),
-    );
+  const cliLines = [
+    '# 只读探测当前仓库角色（单仓 / 高阶仓 / 子技能项目）与推荐启动参数',
+    'npx skill-family-studio inspect-setup --root /absolute/project/path --json',
+    '# 按单仓或关联套组安全生成 .studio-workspace.json',
+    'npx skill-family-studio init-workspace --root /absolute/project/path --mode related',
+    '# 幂等守护启动或复用单端口控制台（未收录当前仓时自动隔离分配空闲端口）',
+    'npx skill-family-studio ensure --root /absolute/project/path --port 57630',
+    '# 离线导出设计态、双向对齐与运行态快照 / 核验本地 Node 与离线资产',
+    'npx skill-family-studio snapshot --root /absolute/project/path && npx skill-family-studio doctor --root /absolute/project/path',
+  ].join('\n');
+  const wsExample = JSON.stringify({
+    schemaVersion: '1.0',
+    role: 'portfolio',
+    title: '我的业务域规划工作区',
+    scanRoots: ['..', '../sub-skills'],
+    groupLabels: { 'my-domain': '业务域技能族' },
+    collections: [
+      { id: 'domain-stories', kind: 'lifecycle-story-pack', storiesJson: 'artifacts/stories/stories.json', explanationsDir: 'artifacts/stories/explanations' },
+      { id: 'business-diagrams', kind: 'archify-model-scenes', manifestJson: 'artifacts/diagrams/model-and-scenes.json' },
+    ],
+  }, null, 2);
+  cliBody.append(
+    el('pre', cliLines, 'st-code-block'),
+    elRich('p', '声明式多仓配置 `.studio-workspace.json` 示例（可放在高阶规划仓根目录，或等价写入 `artifact-graph.config.yaml` 顶层 `studio` 节）：', 'st-muted-xs'),
+    el('pre', wsExample, 'st-code-block'),
+  );
     cliDet.append(cliBody);
     fCard.append(cliDet);
     sectionHost.append(fCard);
@@ -682,22 +688,110 @@ export function renderGuidePanel() {
     tocButtons.push(btn);
     guideTocList.append(btn);
   });
-  guideSearchInp.addEventListener('input', () => {
+  const highlightRecords = [];
+  const autoOpenedDetails = [];
+  const restoreGuideHighlights = () => {
+    while (autoOpenedDetails.length) { const d = autoOpenedDetails.pop(); if (d) d.open = false; }
+    for (let i = highlightRecords.length - 1; i >= 0; i -= 1) {
+      const rec = highlightRecords[i];
+      if (!rec?.parent) continue;
+      if (rec.hadNoChildren) {
+        if (typeof rec.parent.replaceChildren === 'function') rec.parent.replaceChildren();
+        else if (Array.isArray(rec.parent.children)) rec.parent.children = [];
+        rec.parent.textContent = rec.prevTextContent;
+      } else if (typeof rec.parent.insertBefore === 'function' && rec.replacementNodes[0]?.parentNode === rec.parent) {
+        rec.parent.insertBefore(rec.originalNode, rec.replacementNodes[0]);
+        for (const rep of rec.replacementNodes) { if (rep.parentNode === rec.parent) rec.parent.removeChild(rep); }
+      } else if (Array.isArray(rec.parent.children)) {
+        const idx = rec.parent.children.indexOf(rec.replacementNodes[0]);
+        if (idx >= 0) rec.parent.children.splice(idx, rec.replacementNodes.length, rec.originalNode);
+      }
+    }
+    highlightRecords.length = 0;
+  };
+  const buildHighlightNodes = (rawText, qLower) => {
+    const lower = rawText.toLowerCase();
+    let pos = lower.indexOf(qLower);
+    if (pos < 0) return null;
+    const out = [];
+    let cursor = 0;
+    while (pos >= 0) {
+      if (pos > cursor) out.push(document.createTextNode(rawText.slice(cursor, pos)));
+      out.push(el('mark', rawText.slice(pos, pos + qLower.length), 'st-guide-hl'));
+      cursor = pos + qLower.length;
+      pos = lower.indexOf(qLower, cursor);
+    }
+    if (cursor < rawText.length) out.push(document.createTextNode(rawText.slice(cursor)));
+    return out;
+  };
+  const skipHighlightTags = new Set(['svg', 'script', 'style', 'input', 'textarea', 'select', 'mark']);
+  const openAncestorDetails = elNode => {
+    for (let cur = elNode; cur; cur = cur.parentNode) {
+      if (String(cur.tagName || '').toLowerCase() === 'details' && !cur.open) { cur.open = true; autoOpenedDetails.push(cur); }
+    }
+  };
+  const highlightSectionMatches = (node, qLower) => {
+    if (!node || skipHighlightTags.has(String(node.tagName || '').toLowerCase())) return;
+    const kids = node.childNodes ? [...node.childNodes] : (Array.isArray(node.children) ? [...node.children] : []);
+    if (kids.length === 0 && node.nodeType === undefined && typeof node.textContent === 'string' && node.textContent) {
+      const nodes = buildHighlightNodes(node.textContent, qLower);
+      if (nodes) { highlightRecords.push({ parent: node, hadNoChildren: true, prevTextContent: node.textContent }); node.textContent = ''; node.append(...nodes); openAncestorDetails(node); }
+      return;
+    }
+    for (const ch of kids) {
+      if (ch.nodeType !== 3 && ch.tagName !== '#text') { highlightSectionMatches(ch, qLower); continue; }
+      const raw = typeof ch.textContent === 'string' ? ch.textContent : '';
+      const repNodes = raw ? buildHighlightNodes(raw, qLower) : null;
+      if (!repNodes) continue;
+      if (typeof node.insertBefore === 'function' && ch.parentNode === node) {
+        for (const rn of repNodes) node.insertBefore(rn, ch);
+        node.removeChild(ch);
+        highlightRecords.push({ parent: node, hadNoChildren: false, originalNode: ch, replacementNodes: repNodes });
+        openAncestorDetails(node);
+      } else if (Array.isArray(node.children)) {
+        const idx = node.children.indexOf(ch);
+        if (idx >= 0) { node.children.splice(idx, 1, ...repNodes); highlightRecords.push({ parent: node, hadNoChildren: false, originalNode: ch, replacementNodes: repNodes }); openAncestorDetails(node); }
+      }
+    }
+  };
+  const applyGuideSearch = () => {
+    restoreGuideHighlights();
     const q = guideSearchInp.value.trim().toLowerCase();
+    clearSearchBtn.hidden = !q;
     let visibleCnt = 0;
+    let firstVisibleTocIdx = -1;
     allGuideSections.forEach((sec, idx) => {
       const hit = !q || (sec.textContent || '').toLowerCase().includes(q);
       sec.hidden = !hit;
       if (tocButtons[idx]) tocButtons[idx].hidden = !hit;
-      if (hit) visibleCnt += 1;
+      if (hit) {
+        if (firstVisibleTocIdx < 0) firstVisibleTocIdx = idx;
+        visibleCnt += 1;
+        if (q) highlightSectionMatches(sec, q);
+      }
     });
+    tocButtons.forEach((btn, idx) => btn.classList.toggle('is-active', idx === firstVisibleTocIdx));
+    guideHitBadge.hidden = !q;
+    guideHitBadge.textContent = q ? (visibleCnt > 0 ? `命中 ${visibleCnt} 节` : '未命中章节') : '';
     guideEmptyMatch.hidden = visibleCnt > 0;
     const mc = document.getElementById('st-main-canvas');
     if (mc) mc.scrollTop = 0;
     const pg = document.getElementById('st-panel-guide');
     if (pg) pg.scrollTop = 0;
-    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
-      window.scrollTo(0, 0);
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') window.scrollTo(0, 0);
+  };
+
+  guideSearchInp.addEventListener('input', applyGuideSearch);
+  guideSearchInp.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape' && guideSearchInp.value) {
+      ev.stopPropagation();
+      guideSearchInp.value = '';
+      applyGuideSearch();
     }
+  });
+  clearSearchBtn.addEventListener('click', () => {
+    guideSearchInp.value = '';
+    applyGuideSearch();
+    guideSearchInp.focus?.();
   });
 }

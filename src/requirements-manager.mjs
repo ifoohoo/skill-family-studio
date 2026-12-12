@@ -13,4 +13,19 @@ export {
   allocateNextRequirementId,
   createRequirementEntry,
   updateRequirementDisposition,
+  updateRequirementStatus,
 } from './requirements-manager/mutations.mjs';
+
+export {
+  allocateNextArtifactIdForType,
+  applyMultiArtifactDraft,
+  buildMultiArtifactDraftPreview,
+  buildRequirementDecomposeDraft,
+  inspectRepoArtifactMeta,
+} from './requirements-manager/downstream.mjs';
+
+export {
+  readRepoArtifactEditable,
+  updateRepoArtifactRecord,
+  updateRequirementRecord,
+} from './requirements-manager/artifact-edit.mjs';

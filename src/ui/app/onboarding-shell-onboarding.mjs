@@ -109,6 +109,7 @@ export function shouldShowFirstRunOnboarding() {
   if (typeof document === 'undefined') return false;
   if (!isCleanShellActive()) return false;
   if (isCleanReadOnlyConsumer()) return false;
+  if (state.writable === false) return false;
   // 等待首屏项目快照与环境探测水合完成；已引导过首屏且仅后台刷新时保持稳定不闪烁
   const hasReadySnap = Boolean(state.snap || (state.bootLoaded && Array.isArray(state.repos) && state.repos.length > 0));
   const isConfirmedEmptyWorkspace = Boolean(state._reposLoaded && Array.isArray(state.repos) && state.repos.length === 0);
@@ -249,7 +250,7 @@ async function completeFirstRunOnboarding() {
 }
 
 export async function startReplayOnboarding() {
-  if (isCleanReadOnlyConsumer()) return;
+  if (isCleanReadOnlyConsumer() || state.writable === false) return;
   writeLocalOnboardingMirror(null);
   state.onboardingAutoCollapsed = false;
   state.onboardingExplicitlyReplayed = true;
@@ -298,6 +299,7 @@ export function syncFirstRunOnboardingBar() {
     const showReopen = Boolean(
       isCleanShellActive()
       && !isCleanReadOnlyConsumer()
+      && state.writable !== false
       && ((baseEligible && state.onboardingAutoCollapsed) || (isMatureTakeoverRepo() && !visible)),
     );
     reopenPill.hidden = !showReopen;

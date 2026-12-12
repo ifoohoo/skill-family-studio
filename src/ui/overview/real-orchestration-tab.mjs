@@ -52,9 +52,9 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
   const topHead = mk('div', null, 'st-focus-card-head');
   const hLeft = mk('div');
   hLeft.append(
-    mk('strong', '真实业务里程碑与多宿主主/子会话编排'),
+    mk('strong', '真实业务里程碑与智能体分工协作'),
     ...(!isOrchEmpty
-      ? [mk('div', '点击左侧业务任务可高亮右侧关联主/子会话，点击右侧会话可反向高亮所属任务（再次点击取消过滤）。', 'st-muted-xs')]
+      ? [mk('div', '点击左侧开发任务可高亮右侧关联会话，点击右侧会话可反向高亮所属任务（再次点击取消高亮）。', 'st-muted-xs')]
       : []),
   );
   topHead.append(hLeft);
@@ -71,7 +71,7 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
   root.append(topHead);
 
   if (!orchData) {
-    root.append(mk('div', '正在采集当前仓库的业务里程碑与本机多宿主会话记录…', 'st-muted-xs'));
+    root.append(mk('div', '正在采集当前项目的里程碑与本地协作会话记录…', 'st-muted-xs'));
     return root;
   }
 
@@ -84,7 +84,7 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
     if (typeof opts.onNavigateTab === 'function') {
       const emptyActs = mk('div', null, 'st-graph-controls');
       emptyActs.append(
-        testBtn('从已有需求派生开发任务', 'orch-empty-go-dialogue-btn', 'st-btn', () => {
+        testBtn('从已有需求派生开发任务', 'orch-empty-go-dialogue-btn', 'st-btn st-btn-install-cta', () => {
           if (typeof opts.onCreateTasksFromRequirements === 'function') {
             opts.onCreateTasksFromRequirements();
           } else {
@@ -578,8 +578,8 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
 
   if (topSessions.length === 0) {
     sessCol.append(
-      mk('div', '当前暂无已关联任务的主/子会话。', 'st-muted-xs'),
-      mk('div', '提示：在「① 构想与对话」或任意制品节点发起智能体协作后，主/子会话与复核进度将在此处自动呈现并支持绑定切换。', 'st-muted-xs'),
+      mk('div', '当前暂无已关联任务的协作会话。', 'st-muted-xs'),
+      mk('div', '提示：在「① 构想与对话」或任意方案文档发起智能体协作后，主任务与子协作会话的进度会在此自动显示。', 'st-muted-xs'),
     );
   } else {
     for (const s of topSessions) {

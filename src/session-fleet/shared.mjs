@@ -4,7 +4,7 @@
 
 import { lstat, open } from 'node:fs/promises';
 import { isAbsolute, resolve } from 'node:path';
-import { cleanInlinePlain, sanitizePublicText } from '../markdown-render.mjs';
+import { cleanInlinePlain, sanitizePublicText, stripSafeHtmlTags } from '../markdown-render.mjs';
 
 export const AG_WRITE_TOOLS = new Set([
   'edit_file',
@@ -63,9 +63,11 @@ export function cleanFleetTitleText(value) {
 }
 
 export function summarizeDutyFromPrompt(rawPrompt, fallback = '子智能体专项任务') {
-  const sanitized = sanitizeFleetText(rawPrompt)
-    .replace(/<\/?(?:CONTEXT_SUMMARY|subagent_reminder|user_rules|messaging|artifacts|guidelines|instructions|system|task)[^>]*>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ');
+  const sanitized = stripSafeHtmlTags(
+    sanitizeFleetText(rawPrompt)
+      .replace(/<\/?(?:CONTEXT_SUMMARY|subagent_reminder|user_rules|messaging|artifacts|guidelines|instructions|system|task)[^>]*>/gi, ' '),
+    ' ',
+  );
   const lines = sanitized
     .split(/\r?\n/)
     .map(l => cleanInlinePlain(l).replace(/^[#\s>*-]+/, '').trim())

@@ -300,6 +300,7 @@ export async function createStudioServer({
 
   const webappSupervisors = new Map();
   const sessionRegistry = pipelineOverrides?.sessionRegistry || new WorkspaceSessionRegistry({
+    driverLoader: typeof pipelineOverrides?.loadExecutionDriver === 'function' ? pipelineOverrides.loadExecutionDriver : null,
     onTransactionCommitted: handleL2TransactionCommitted,
     onTurnFinalized: handleL3TurnFinalized,
   });

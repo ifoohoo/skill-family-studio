@@ -28,7 +28,7 @@ function addArrowMarker(doc, defs, id, color) {
 
 export function buildReviewStatusFlowSvg(doc = document) {
   const svg = svgNode(doc, 'svg', {
-    viewBox: '0 0 920 265',
+    viewBox: '0 0 920 285',
     class: 'st-guide-svg',
     role: 'img',
     'aria-label': '审阅五态流转图（自动感知与手动签收）',
@@ -52,27 +52,27 @@ export function buildReviewStatusFlowSvg(doc = document) {
   };
 
   drawBox({
-    x: 34, y: 84, w: 190, h: 72,
+    x: 34, y: 102, w: 190, h: 72,
     title: '待审阅 (pending)', sub: '初始队列 | 无未解决批注',
     fill: 'var(--st-zinc-bg)', stroke: 'var(--st-zinc-bd)', fg: 'var(--st-zinc-fg)',
   });
   drawBox({
-    x: 342, y: 84, w: 206, h: 72,
+    x: 342, y: 102, w: 206, h: 72,
     title: '审阅中 (reviewing)', sub: '含未解决批注（自动感知）',
     fill: 'var(--st-indigo-bg)', stroke: 'var(--st-indigo-bd)', fg: 'var(--st-indigo-fg)',
   });
   drawBox({
-    x: 682, y: 18, w: 208, h: 66,
+    x: 682, y: 36, w: 208, h: 66,
     title: '已通过 (approved)', sub: '确认合格并签收（跳过待审）',
     fill: 'var(--st-emerald-bg)', stroke: 'var(--st-emerald-bd)', fg: 'var(--st-emerald-fg)',
   });
   drawBox({
-    x: 682, y: 98, w: 208, h: 66,
+    x: 682, y: 116, w: 208, h: 66,
     title: '需修改 (changes)', sub: '退回作者按批注返工整改',
     fill: 'var(--st-amber-bg)', stroke: 'var(--st-amber-bd)', fg: 'var(--st-amber-fg)',
   });
   drawBox({
-    x: 682, y: 178, w: 208, h: 66,
+    x: 682, y: 196, w: 208, h: 66,
     title: '暂缓 (deferred)', sub: '留待后续波次处理',
     fill: 'var(--st-purple-bg)', stroke: 'var(--st-purple-bd)', fg: 'var(--st-purple-fg)',
   });
@@ -80,39 +80,39 @@ export function buildReviewStatusFlowSvg(doc = document) {
   // pending <-> reviewing 自动感知双向弧线
   svg.append(
     svgNode(doc, 'path', {
-      d: 'M 224 104 C 266 64, 300 64, 342 104',
+      d: 'M 224 122 C 266 82, 300 82, 342 122',
       fill: 'none', stroke: 'var(--st-indigo-fg)', 'stroke-width': 2.2, 'marker-end': 'url(#st-flow-arrow-indigo)',
     }),
-    svgNode(doc, 'text', { x: 283, y: 66, 'text-anchor': 'middle', fill: 'var(--st-indigo-fg)', 'font-size': 11.5, 'font-weight': 600 }, '+1 条未解决批注'),
+    svgNode(doc, 'text', { x: 283, y: 84, 'text-anchor': 'middle', fill: 'var(--st-indigo-fg)', 'font-size': 11.5, 'font-weight': 600 }, '+1 条未解决批注'),
     svgNode(doc, 'path', {
-      d: 'M 342 138 C 300 178, 266 178, 224 138',
+      d: 'M 342 156 C 300 196, 266 196, 224 156',
       fill: 'none', stroke: 'var(--st-zinc-fg)', 'stroke-width': 2, 'stroke-dasharray': '5 3', 'marker-end': 'url(#st-flow-arrow-zinc)',
     }),
-    svgNode(doc, 'text', { x: 283, y: 186, 'text-anchor': 'middle', fill: 'var(--st-fg-muted)', 'font-size': 11.5 }, '批注清零 / 全解决'),
+    svgNode(doc, 'text', { x: 283, y: 204, 'text-anchor': 'middle', fill: 'var(--st-fg-muted)', 'font-size': 11.5 }, '批注清零 / 全解决'),
   );
 
   // reviewing / pending -> 三个终态
   svg.append(
     svgNode(doc, 'path', {
-      d: 'M 548 102 C 600 102, 622 50, 682 50',
+      d: 'M 548 120 C 600 120, 622 68, 682 68',
       fill: 'none', stroke: 'var(--st-emerald-fg)', 'stroke-width': 2.2, 'marker-end': 'url(#st-flow-arrow-emerald)',
     }),
-    svgNode(doc, 'text', { x: 612, y: 54, 'text-anchor': 'middle', fill: 'var(--st-emerald-fg)', 'font-size': 11.5, 'font-weight': 600 }, '点「已通过」'),
+    svgNode(doc, 'text', { x: 612, y: 72, 'text-anchor': 'middle', fill: 'var(--st-emerald-fg)', 'font-size': 11.5, 'font-weight': 600 }, '点「已通过」'),
     svgNode(doc, 'path', {
-      d: 'M 548 122 L 682 130',
+      d: 'M 548 140 L 682 148',
       fill: 'none', stroke: 'var(--st-amber-fg)', 'stroke-width': 2.2, 'marker-end': 'url(#st-flow-arrow-amber)',
     }),
-    svgNode(doc, 'text', { x: 614, y: 118, 'text-anchor': 'middle', fill: 'var(--st-amber-fg)', 'font-size': 11.5, 'font-weight': 600 }, '点「需修改」'),
+    svgNode(doc, 'text', { x: 614, y: 136, 'text-anchor': 'middle', fill: 'var(--st-amber-fg)', 'font-size': 11.5, 'font-weight': 600 }, '点「需修改」'),
     svgNode(doc, 'path', {
-      d: 'M 548 142 C 600 156, 622 212, 682 212',
+      d: 'M 548 160 C 600 174, 622 230, 682 230',
       fill: 'none', stroke: 'var(--st-purple-fg)', 'stroke-width': 2.2, 'marker-end': 'url(#st-flow-arrow-purple)',
     }),
-    svgNode(doc, 'text', { x: 612, y: 204, 'text-anchor': 'middle', fill: 'var(--st-purple-fg)', 'font-size': 11.5, 'font-weight': 600 }, '点「暂缓」'),
+    svgNode(doc, 'text', { x: 612, y: 222, 'text-anchor': 'middle', fill: 'var(--st-purple-fg)', 'font-size': 11.5, 'font-weight': 600 }, '点「暂缓」'),
     svgNode(doc, 'path', {
-      d: 'M 129 84 C 129 14, 595 14, 682 32',
+      d: 'M 129 102 C 129 28, 595 28, 682 50',
       fill: 'none', stroke: 'var(--st-emerald-fg)', 'stroke-width': 1.5, 'stroke-dasharray': '4 3', 'marker-end': 'url(#st-flow-arrow-emerald)',
     }),
-    svgNode(doc, 'text', { x: 400, y: 26, 'text-anchor': 'middle', fill: 'var(--st-fg-muted)', 'font-size': 11 }, '亦可直接签收通过（无批注快速过稿）'),
+    svgNode(doc, 'text', { x: 400, y: 20, 'text-anchor': 'middle', fill: 'var(--st-fg-muted)', 'font-size': 11 }, '亦可直接签收通过（无批注快速过稿）'),
   );
 
   return svg;

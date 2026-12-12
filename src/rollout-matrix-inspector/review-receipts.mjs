@@ -111,16 +111,25 @@ export async function scanReviewReceipts(repoReal, graphInfo) {
 
     const reviewerRaw = doc.acceptance?.reviewer?.name || doc.reviewer?.name || (typeof doc.reviewer === 'string' ? doc.reviewer : null) || doc.producer?.name || null;
     const reviewedAtRaw = doc.reviewedAt || doc.reviewed_at || doc.acceptance?.reviewedAt || doc.timestamp || null;
+    const redactAbsPaths = s => String(s || '').replace(/\/Volumes\/[^/\n"']+(?:\/[^\s"']*)?|\/Users\/[^\s"']+/g, '<PATH>');
+    const rawWarnings = Array.isArray(doc.warnings)
+      ? doc.warnings
+          .map(w => (typeof w === 'string' ? w : (w?.message || w?.summary || w?.title || w?.id || '')))
+          .map(s => redactAbsPaths(s).trim())
+          .filter(Boolean)
+          .slice(0, 5)
+      : [];
     rawReceipts.push({
       reviewFile: revRel,
       fileName,
       runId: typeof doc.run_id === 'string' ? doc.run_id : null,
       decision: decisionOrVerdict !== undefined && decisionOrVerdict !== null ? String(decisionOrVerdict).trim() : null,
       status: doc.status !== undefined && doc.status !== null ? String(doc.status).trim() : null,
-      reviewer: reviewerRaw ? String(reviewerRaw).replace(/\/Users\/[^\s"']+|\/Volumes\/[^\s"']+/g, '<PATH>') : null,
+      reviewer: reviewerRaw ? redactAbsPaths(reviewerRaw) : null,
       skill: doc.acceptance?.reviewer?.skill || doc.producer?.skill || null,
       reviewedAt: reviewedAtRaw ? String(reviewedAtRaw).trim() : null,
-      summary: typeof doc.summary === 'string' ? doc.summary : null,
+      summary: typeof doc.summary === 'string' ? redactAbsPaths(doc.summary) : null,
+      warnings: rawWarnings,
       isPassing,
       fileTargetMap,
     });
@@ -148,6 +157,8 @@ export async function scanReviewReceipts(repoReal, graphInfo) {
         decision: rMeta?.decision || rMeta?.status || 'FAILED',
         reviewer: rMeta?.reviewer || null,
         reviewedAt: rMeta?.reviewedAt || null,
+        summary: rMeta?.summary || null,
+        warnings: rMeta?.warnings || [],
         isPassing: false,
         hashStatus: 'failed',
       };
@@ -172,6 +183,8 @@ export async function scanReviewReceipts(repoReal, graphInfo) {
       decision: rMeta?.decision || rMeta?.status || 'PASS',
       reviewer: rMeta?.reviewer || null,
       reviewedAt: rMeta?.reviewedAt || null,
+      summary: rMeta?.summary || null,
+      warnings: rMeta?.warnings || [],
       isPassing: true,
       hashStatus: matched ? 'matched' : 'drifted',
     };

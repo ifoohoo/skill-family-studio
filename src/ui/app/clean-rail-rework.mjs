@@ -56,11 +56,20 @@ export function openCrossRoleReworkDialog({ defaultStage = 'clarify', defaultTar
   card.setAttribute('aria-modal', 'false');
   card.setAttribute('aria-label', '记录本地返工单');
 
+  let onDrawerKeydown = null;
+  const closeDrawer = () => {
+    backdrop.remove();
+    if (onDrawerKeydown) {
+      document.removeEventListener('keydown', onDrawerKeydown);
+      onDrawerKeydown = null;
+    }
+  };
+
   const head = el('div', null, 'st-focus-card-head');
   const closeBtn = el('button', '×', 'st-btn st-btn-xs');
   closeBtn.type = 'button';
   closeBtn.setAttribute('aria-label', '关闭弹窗');
-  closeBtn.addEventListener('click', () => backdrop.remove());
+  closeBtn.addEventListener('click', closeDrawer);
   head.append(el('strong', '记录本地返工单'), closeBtn);
 
   const docContextLine = defaultTargetLabel
@@ -117,7 +126,7 @@ export function openCrossRoleReworkDialog({ defaultStage = 'clarify', defaultTar
   const actRow = el('div', null, 'st-graph-controls st-rework-modal-actions');
   const cancelBtn = el('button', '取消', 'st-btn st-btn-xs');
   cancelBtn.type = 'button';
-  cancelBtn.addEventListener('click', () => backdrop.remove());
+  cancelBtn.addEventListener('click', closeDrawer);
   const submitBtn = el('button', '保存到本地返工清单', 'st-btn st-btn-xs st-btn-rework-submit');
   submitBtn.type = 'button';
   submitBtn.setAttribute('data-testid', 'rework-confirm-submit-btn');
@@ -159,16 +168,45 @@ export function openCrossRoleReworkDialog({ defaultStage = 'clarify', defaultTar
         summary: summaryWithAssignee,
         colleagueNote: summaryWithAssignee,
       });
+      const relCleanState = ensureCleanShellState(state).release;
       if (Array.isArray(res?.returnSamples)) {
-        ensureCleanShellState(state).release.returnSamplesByRepo[activeRepoKey] = res.returnSamples;
+        relCleanState.returnSamplesByRepo[activeRepoKey] = res.returnSamples;
+      } else {
+        const prevList = Array.isArray(relCleanState.returnSamplesByRepo[activeRepoKey])
+          ? relCleanState.returnSamplesByRepo[activeRepoKey]
+          : [];
+        relCleanState.returnSamplesByRepo[activeRepoKey] = [
+          ...prevList,
+          {
+            returnId: res?.returnId || `RET-${Date.now()}`,
+            sampleId: sampleLabel.slice(0, 80),
+            targetCat: targetStageText,
+            summary: summaryWithAssignee,
+            colleagueNote: summaryWithAssignee,
+            resolved: false,
+            status: 'open',
+          },
+        ];
       }
-      backdrop.remove();
-      await appActions.silentRefreshRepoAndState({ refresh: true });
+      if (Array.isArray(state.returnSamples)) {
+        state.returnSamples = relCleanState.returnSamplesByRepo[activeRepoKey];
+      }
+      const openCnt = relCleanState.returnSamplesByRepo[activeRepoKey]
+        .filter(r => r && !r.resolved && r.status !== 'resolved' && r.status !== 'cancelled')
+        .length;
+      if (state.lifecycleProgress?.threeTruthGate?.details) {
+        state.lifecycleProgress.threeTruthGate.details.openReturnedSampleCount = openCnt;
+      }
+      if (state.snap?.lifecycleProgress?.threeTruthGate?.details) {
+        state.snap.lifecycleProgress.threeTruthGate.details.openReturnedSampleCount = openCnt;
+      }
+      closeDrawer();
       notifyRailRender();
       if (!appActions.isCleanShellActive() && state.tab === 'review') {
         appActions.renderActiveTab();
       }
       showStudioToast('已保存至本地返工清单（可随时查看、复制并人工交接）', { tone: 'emerald' });
+      void Promise.resolve(appActions.silentRefreshRepoAndState?.({ refresh: true })).catch(() => null);
     } catch (err) {
       errEl.textContent = err?.message || '保存本地返工单失败';
       errEl.hidden = false;
@@ -201,16 +239,15 @@ export function openCrossRoleReworkDialog({ defaultStage = 'clarify', defaultTar
     backdrop.style.width = '300px';
     backdrop.style.right = '0';
   }
-  const onDrawerKeydown = ev => {
+  onDrawerKeydown = ev => {
     if (ev.key === 'Escape') {
-      backdrop.remove();
-      document.removeEventListener('keydown', onDrawerKeydown);
+      closeDrawer();
     }
   };
   document.addEventListener('keydown', onDrawerKeydown);
   backdrop.append(card);
   document.body.append(backdrop);
-  requestAnimationFrame(() => { reasonTa.focus(); });
+  requestAnimationFrame(() => { reasonTa.focus?.(); });
 }
 
 export async function hydrateRepoReturnSamples(repoId = state.repoId, signal = undefined) {

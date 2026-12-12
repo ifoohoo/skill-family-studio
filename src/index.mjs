@@ -80,11 +80,20 @@ export {
 } from './ecosystem.mjs';
 
 export {
+  allocateNextArtifactIdForType,
   allocateNextRequirementId,
+  applyMultiArtifactDraft,
+  buildMultiArtifactDraftPreview,
+  buildRequirementDecomposeDraft,
   checkRequirementDuplicates,
   createRequirementEntry,
+  inspectRepoArtifactMeta,
   listInteractiveRequirements,
+  readRepoArtifactEditable,
+  updateRepoArtifactRecord,
   updateRequirementDisposition,
+  updateRequirementRecord,
+  updateRequirementStatus,
 } from './requirements-manager.mjs';
 
 export {
@@ -283,6 +292,7 @@ export {
   migrateLegacySessionClarifyDraftOnce,
   migrateUiStateV1ToV2,
   normalizeSliceId,
+  parseArtifactDraftBlock,
   parseGrillMeTailBlock,
   prepareCleanStagingTree,
   promoteIterationDraft,

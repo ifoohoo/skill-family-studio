@@ -42,7 +42,7 @@ export function renderReleaseGateCard({
   l3Card.setAttribute('data-testid', 'clean-l3-preflight-card');
   const l3Head = mk('div', null, 'st-focus-card-head');
   l3Head.append(
-    mk('strong', '受控发布准出批准门禁'),
+    mk('strong', '正式版发布前检查与批准'),
     badge(
       promoteBlockedAny
         ? `准出检查：待补齐（缺 ${Math.max(1, gateMissingReasons.length)} 项）`
@@ -102,17 +102,22 @@ export function renderReleaseGateCard({
   }
 
   const l3Btns = mk('div', null, 'st-graph-controls');
-  l3Btns.append(
-    testBtn(
-      promoteBlockedAny
-        ? '完成上方待办后解锁发布批准'
-        : '确认批准启用当前正式版本',
-      'clean-l3-promote-btn',
-      promoteBlockedAny ? 'st-btn' : 'st-btn st-btn-emerald',
-      () => { void handlePromoteLive(); },
-      promoteBlockedAny || !writable,
-    ),
+  const isPromoteDisabled = Boolean(promoteBlockedAny || !writable);
+  const promoteLabel = promoteBlockedAny ? '完成上方待办后解锁发布批准' : '确认批准启用当前正式版本';
+  const promoteBtn = testBtn(
+    isPromoteDisabled ? null : promoteLabel,
+    'clean-l3-promote-btn',
+    promoteBlockedAny ? 'st-btn st-btn-promote-locked' : 'st-btn st-btn-emerald',
+    () => { void handlePromoteLive(); },
+    isPromoteDisabled,
   );
+  if (isPromoteDisabled) {
+    const lockIcon = mk('span', '🔒', 'st-btn-lock-icon');
+    lockIcon.setAttribute('aria-hidden', 'true');
+    promoteBtn.dataset.locked = '1';
+    promoteBtn.append(lockIcon, mk('span', promoteLabel));
+  }
+  l3Btns.append(promoteBtn);
   l3Card.append(l3Btns);
   return l3Card;
 }
@@ -173,7 +178,7 @@ export function renderReleaseDiagnosticsFold({
       detail: gateTruth1Ok
         ? (gateTotalReviewCount > 0 ? `已审阅签收 ${gateApprovedCount}/${gateTotalReviewCount}，未解决批注与退回单 0 条` : '无未解决批注与退回单')
         : [
-            gateHasUnreviewedDocs ? `尚有 ${gateUnreviewedCount} 篇文档待审阅（未完成首次人工审阅）` : '',
+            gateHasUnreviewedDocs ? `尚有 ${gateUnreviewedCount} 篇文档待审阅` : '',
             gateUnresolvedAnns > 0 ? `未解决批注 ${gateUnresolvedAnns} 条` : '',
             gateChangesReq > 0 ? `需修改 ${gateChangesReq} 项` : '',
             gateOpenReturns > 0 ? `未闭环退回单 ${gateOpenReturns} 张` : '',
@@ -181,7 +186,7 @@ export function renderReleaseDiagnosticsFold({
           ].filter(Boolean).join('；'),
     },
     {
-      label: `2. ${testRunPhrase}通过记录`,
+      label: '2. 全量测试通过记录',
       ok: gateTruth2Ok,
       tone: gateTruth2Ok ? 'emerald' : 'amber',
       statusText: gateTruth2Ok ? '已通过' : '未满足',
@@ -197,7 +202,7 @@ export function renderReleaseDiagnosticsFold({
         : '请检查发布署名配置与隐私脱敏规则',
     },
     {
-      label: '4. 独立盲测核验',
+      label: '4. 独立盲测结果核验',
       ok: gateTruth3Ok,
       tone: gateTruth3Ok ? 'emerald' : (gateDeterministicExempt ? 'zinc' : 'amber'),
       statusText: gateTruth3Ok ? '已通过' : (gateDeterministicExempt ? '待测试覆盖' : '未满足'),

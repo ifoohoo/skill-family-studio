@@ -9,6 +9,7 @@
 
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { readRepoArtifactEditable } from '../requirements-manager.mjs';
 import { cleanString } from '../review-state.mjs';
 import {
   normalizeSliceId,
@@ -25,6 +26,7 @@ import {
   getWorkbenchProfilesPayload,
 } from '../guided-workbench.mjs';
 import {
+  maskDeepStringsWithSecrets,
   resolveEffectiveEndpointTier,
   sendJson,
   sendXlsxBuffer,
@@ -334,6 +336,41 @@ export async function handleReadWorkbenchCoreRoutes(ctx, req, res, url, pathname
         repoId: target.targetRecord?.id || null,
         ...wuStatus,
       });
+      return;
+    })();
+    return true;
+  }
+
+  if (pathname === '/api/studio/artifacts/read') {
+    await (async () => {
+      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+      const catalog = await ctx.getCatalog(url.searchParams.get('refresh') === '1');
+      const rawRepoParam = url.searchParams.get('repo') ?? url.searchParams.get('repoId');
+      const repoId = rawRepoParam !== null ? rawRepoParam.trim() : catalog.primaryRepoId;
+      const record = repoId ? catalog.byId.get(repoId) : null;
+      if (!record) {
+        sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${rawRepoParam ?? ''}` });
+        return;
+      }
+      const storageRoot = ctx.resolveStorageRootForRecord(record, Boolean(rawRepoParam));
+      const draftCtx = await ctx.resolveActiveDraftContext({
+        storageRoot,
+        requestedTrack: url.searchParams.get('track') || null,
+        requestedSliceId: url.searchParams.get('sliceId') || null,
+        allowAmbiguous: false,
+      });
+      const draftOverlayDir = draftCtx.track === 'draft' ? (draftCtx.rawFilesDir || draftCtx.filesDir) : null;
+      const extraSecrets = await ctx.getExtraSecrets();
+      const cachedSnap = ctx.repoCache?.get(record.id) || null;
+      const readOut = await readRepoArtifactEditable({
+        repoRecord: record,
+        draftFilesOverlayDir: draftOverlayDir,
+        target: url.searchParams.get('target') || url.searchParams.get('uid') || url.searchParams.get('id') || '',
+        path: url.searchParams.get('path') || '',
+        knownNodes: cachedSnap?.nodes || null,
+        includeMeta: url.searchParams.get('includeMeta') !== '0',
+      });
+      sendJson(res, 200, maskDeepStringsWithSecrets(readOut, extraSecrets));
       return;
     })();
     return true;

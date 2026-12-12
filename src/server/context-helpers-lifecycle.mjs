@@ -235,6 +235,13 @@ export function createLifecycleGateHelpers(
       || it.disposition === 'allocated',
     ).length;
     const decomposedCount = Number(reqListRes?.summary?.decomposedCount ?? allocatedCount);
+    const gv = resolvedEntry?.publicSnapshot?.graphValidation || null;
+    const isolatedNodesCount = Number(
+      gv?.isolatedCount
+      ?? resolvedEntry?.publicSnapshot?.counts?.isolatedNodes
+      ?? snapNodes.filter(n => n?.isIsolated).length,
+    );
+    const graphErrorCount = Number(gv?.errorCount || 0);
     const repoInfo = {
       id: record?.id || null,
       realPath: resolvedRepoReal,
@@ -242,6 +249,8 @@ export function createLifecycleGateHelpers(
       hasVersionLock: Boolean(lockObj?.present ?? existsSync(join(resolvedRepoReal, 'artifacts', 'traceability-version-lock.json'))),
       lockDrift,
       lockIssuesCount,
+      isolatedNodesCount,
+      graphErrorCount,
       hasSpecs: existsSync(join(resolvedRepoReal, 'artifacts', 'specs')),
       hasSkillFiles: hasSkillInOverlay || existsSync(join(resolvedRepoReal, 'skills')),
       hasSrcFiles: hasSrcInOverlay || existsSync(join(resolvedRepoReal, 'src')),

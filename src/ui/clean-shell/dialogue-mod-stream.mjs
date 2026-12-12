@@ -18,6 +18,12 @@ import {
   formatStudioHostLabel,
 } from './state-and-tree.mjs';
 import { renderTxnDiffCard } from './dialogue-mod-session-topbar.mjs';
+import {
+  extractInlineArtifactDraftFromText,
+  isPlanRestrictionReply,
+  renderDialogueArtifactDraftCard,
+  renderPlanRestrictedRecoveryCard,
+} from './dialogue-mod-draft-card.mjs';
 
 export function renderDialogueStreamSection(doc, {
   host,
@@ -39,10 +45,12 @@ export function renderDialogueStreamSection(doc, {
   apiJson,
   apiPost,
   onToast,
+  onOpenTab,
   onEnableUiPack,
   rerenderDialogue,
 }) {
   const { mk, badge, testBtn } = createDom(doc);
+  const openTab = typeof onOpenTab === 'function' ? onOpenTab : opts?.onOpenTab;
 
   const streamEl = mk('div', null, 'acp-stream clean-dialogue-stream');
   streamEl.setAttribute('data-preserve-scroll', 'clean-dialogue-stream');
@@ -97,16 +105,16 @@ export function renderDialogueStreamSection(doc, {
           'st-muted-xs',
         ),
       );
-      if (typeof onOpenTab === 'function') {
+      if (typeof openTab === 'function') {
         const ctaRow = mk('div', null, 'st-graph-controls');
         ctaRow.append(
-          testBtn(`进入逐篇文档审阅 (${decidedReviewCount}/${reviewItemsForLanding.length}) ›`, 'landing-open-review-btn', 'st-btn st-btn-xs st-btn-install-cta', () => {
+          testBtn('开始逐篇审阅 ›', 'landing-open-review-btn', 'st-btn st-btn-xs', () => {
             ensureCleanShellState(state).requirements.subView = 'review';
-            onOpenTab('requirements');
+            openTab('requirements');
           }),
           testBtn('查看需求清单', 'landing-open-req-list-btn', 'st-btn st-btn-xs', () => {
             ensureCleanShellState(state).requirements.subView = 'ledger';
-            onOpenTab('requirements');
+            openTab('requirements');
           }),
         );
         emptyBox.append(ctaRow);
@@ -185,15 +193,55 @@ export function renderDialogueStreamSection(doc, {
 
       if (turn.role === 'assistant' && !turn.isStreaming && (turn.txnId || (Array.isArray(turn.changes) && turn.changes.length > 0))) {
         if (turn.txnId) shownTxnIds.add(turn.txnId);
-        const diffEl = renderTxnDiffCard(doc, txnCardCtx, turn.txnId, turn.changes || turn.fileDiffs || []);
+        const diffEl = renderTxnDiffCard(doc, txnCardCtx, turn.txnId, turn.changes || turn.fileDiffs || [], {
+          confirmed: turn.txnStatus === 'confirmed',
+          discarded: turn.txnStatus === 'discarded',
+        });
         if (diffEl) msgCard.append(diffEl);
+      }
+
+      if (turn.role === 'assistant' && !turn.isStreaming) {
+        if (!turn.artifactDraft && turn.text) {
+          const parsedDraft = extractInlineArtifactDraftFromText(turn.text);
+          if (parsedDraft) turn.artifactDraft = parsedDraft;
+        }
+        if (turn.artifactDraft) {
+          const draftCard = renderDialogueArtifactDraftCard(doc, {
+            state,
+            turn,
+            dlg,
+            curRepoId,
+            writable,
+            apiPost,
+            onToast,
+            opts,
+            rerenderDialogue,
+          });
+          if (draftCard) msgCard.append(draftCard);
+        }
+        if (isPlanRestrictionReply(turn)) {
+          msgCard.append(renderPlanRestrictedRecoveryCard(doc, {
+            turn,
+            turns,
+            idx,
+            dlg,
+            writable,
+            triggerRetryExec: async promptText => {
+              await dlg._triggerDialogueSend?.(promptText, { dispatchTier: 'exec', toolProfile: 'doc_edit' });
+            },
+            rerenderDialogue,
+          }));
+        }
       }
 
       if (turn.role === 'assistant' && !turn.isStreaming && turn.stopReason === 'permission_denied') {
         const authCard = mk('div', null, 'st-notice-banner is-warn st-session-auth-card');
         authCard.setAttribute('data-testid', 'session-permission-denied-card');
+        const deniedList = Array.isArray(turn.permissionDenials) && turn.permissionDenials.length > 0
+          ? turn.permissionDenials.map(d => String(d?.toolName || '受限工具')).filter(Boolean).join('、')
+          : '';
         authCard.append(
-          mk('span', '该步骤触及写文件或测试执行权限边界（permission_denied），经您确认后可授权续跑：'),
+          mk('span', `该步骤触及只读/沙箱权限边界（permission_denied${deniedList ? `：${deniedList}` : ''}），经您确认后可授权续跑或改问只读分析问题：`),
           (() => {
             const authBtn = testBtn('授权并续跑', 'session-authorize-continue-btn', 'st-btn st-btn-emerald st-btn-xs', async () => {
               if (typeof apiPost !== 'function' || !writable || dlg.streamingActive) return;
@@ -253,7 +301,20 @@ export function renderDialogueStreamSection(doc, {
                           if (Array.isArray(d.changes)) contTurn.changes = d.changes;
                           if (d.usage) contTurn.usage = d.usage;
                           if (d.stopReason) contTurn.stopReason = d.stopReason;
+                          if (d.artifactDraft) contTurn.artifactDraft = d.artifactDraft;
+                          if (Array.isArray(d.permissionDenials)) contTurn.permissionDenials = d.permissionDenials;
+                          if (typeof d.assistantText === 'string' && d.assistantText.trim()) {
+                            const curTxt = String(contTurn.text || '').trim();
+                            const nextTxt = d.assistantText.trim();
+                            if (!curTxt || (nextTxt.startsWith(curTxt) && nextTxt.length > curTxt.length)) {
+                              contTurn.text = nextTxt;
+                            }
+                          }
                         } catch {}
+                        if (!contTurn.artifactDraft && contTurn.text) {
+                          const parsedDraft = extractInlineArtifactDraftFromText(contTurn.text);
+                          if (parsedDraft) contTurn.artifactDraft = parsedDraft;
+                        }
                         if (dlg.eventSource === es) dlg.eventSource = null;
                         clearStreamTicker();
                         if (contTurn.startedAt) {

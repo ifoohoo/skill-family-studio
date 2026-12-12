@@ -163,10 +163,10 @@ export async function mountDocumentReader(container, item, options = {}) {
       badgeEl.classList.remove('st-badge-emerald');
       badgeEl.classList.add('st-badge-zinc');
       const rawSt = String(badgeEl.getAttribute('data-raw-status') || '').toLowerCase();
-      if (rawSt === 'active' || rawSt === 'approved') {
-        badgeEl.textContent = '审阅状态：待人工审阅';
+      if (rawSt === 'active' || rawSt === 'approved' || rawSt === 'verified') {
+        badgeEl.textContent = '正文已定稿（待人工审阅）';
       } else {
-        badgeEl.textContent = String(badgeEl.textContent || '').replace(/^状态：/, '文档状态：');
+        badgeEl.textContent = String(badgeEl.textContent || '').replace(/^状态：/, '原文状态：');
       }
     });
   }

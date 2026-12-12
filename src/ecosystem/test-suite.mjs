@@ -77,6 +77,46 @@ export async function buildRepoTestSuite(realPath, graphNodesOrLockData = [], op
   const e2eSpecs = [];
   const extraReadablePaths = [];
 
+  // 预构建图谱验证边（test -> scenario/e2e_test/feature）与特性覆盖边（feature -> scenario）
+  const nodePathByUid = new Map();
+  for (const n of graphNodes) {
+    if (n?.uid && n?.path) nodePathByUid.set(n.uid, n.path);
+  }
+  const verifiesByPath = new Map();
+  const verifiesTestsByTargetUid = new Map();
+  const featuresCoveringScenario = new Map();
+  for (const e of graphEdges) {
+    if (!e) continue;
+    if (e.kind === 'verifies') {
+      const p = e.sourcePath || nodePathByUid.get(e.from) || '';
+      if (p) {
+        verifiesByPath.set(p, (verifiesByPath.get(p) || 0) + 1);
+        if (isRealTestFilePath(p) && e.to) {
+          if (!verifiesTestsByTargetUid.has(e.to)) verifiesTestsByTargetUid.set(e.to, new Set());
+          verifiesTestsByTargetUid.get(e.to).add(p);
+        }
+      }
+    } else if (
+      (e.kind === 'covers' || e.kind === 'references')
+      && String(e.from || '').startsWith('feature:')
+      && String(e.to || '').startsWith('scenario:')
+    ) {
+      if (!featuresCoveringScenario.has(e.to)) featuresCoveringScenario.set(e.to, new Set());
+      featuresCoveringScenario.get(e.to).add(e.from);
+    }
+  }
+  const resolveScenarioCoverage = targetUid => {
+    const direct = [...(verifiesTestsByTargetUid.get(targetUid) || [])].sort((a, b) => a.localeCompare(b));
+    if (direct.length > 0) return { linkedTestFiles: direct, coverageLinkKind: 'direct' };
+    const viaSet = new Set();
+    for (const fUid of (featuresCoveringScenario.get(targetUid) || [])) {
+      for (const tp of (verifiesTestsByTargetUid.get(fUid) || [])) viaSet.add(tp);
+    }
+    const via = [...viaSet].sort((a, b) => a.localeCompare(b));
+    if (via.length > 0) return { linkedTestFiles: via, coverageLinkKind: 'via_feature' };
+    return { linkedTestFiles: [], coverageLinkKind: 'unlinked' };
+  };
+
   // 1. 解析 artifacts/e2e/*.md 与 artifacts/tests/e2e/*.md 中的真实 TC-* 测试规格
   for (const e2eRelDir of ['artifacts/e2e', 'artifacts/tests/e2e']) {
     const e2eDir = join(realPath, e2eRelDir);
@@ -94,10 +134,17 @@ export async function buildRepoTestSuite(realPath, graphNodesOrLockData = [], op
           extraReadablePaths.push(rel);
           const specId = basename(ent.name, '.md');
           const cleanSpecTitle = humanizeDocumentBaseTitle(rel, parsed.docTitle || '') || parsed.docTitle || specId;
-          const cleanedCases = parsed.cases.map(c => ({
-            ...c,
-            title: stripLeadingMachineIdPrefix(c.title || '') || c.title,
-          }));
+          const cleanedCases = parsed.cases.map(c => {
+            const caseUid = `e2e_test:${specId}:${c.id}`;
+            const linkedTestFiles = [...(verifiesTestsByTargetUid.get(caseUid) || [])].sort((a, b) => a.localeCompare(b));
+            return {
+              ...c,
+              uid: caseUid,
+              title: stripLeadingMachineIdPrefix(c.title || '') || c.title,
+              linkedTestFiles,
+              coverageLinkKind: linkedTestFiles.length > 0 ? 'direct' : 'unlinked',
+            };
+          });
           e2eSpecs.push({
             specId,
             fileName: ent.name,
@@ -112,25 +159,28 @@ export async function buildRepoTestSuite(realPath, graphNodesOrLockData = [], op
     } catch {}
   }
 
-  // 1b. 若仓库无独立 artifacts/e2e/*.md，则从图谱中的 scenario（场景剧本）节点同源投影，确保阶段 ② 与阶段 ④ 场景计数单一事实源一致
+  // 1b. 若仓库无独立 artifacts/e2e/*.md，则从图谱中的 scenario（场景剧本）节点同源投影为覆盖追踪，绑定 verifies 测试脚本
   if (e2eSpecs.length === 0) {
     const scenarioNodes = graphNodes.filter(n => n && n.type === 'scenario');
     if (scenarioNodes.length > 0) {
       const scenarioCases = scenarioNodes.map(sn => {
         const cleanTitle = humanizeDocumentBaseTitle(sn.path || '', sn.title || '') || stripLeadingMachineIdPrefix(sn.title || '') || sn.code || sn.uid;
+        const cov = resolveScenarioCoverage(sn.uid || '');
         return {
           id: sn.code || sn.uid || 'S-001',
           title: cleanTitle,
-          tier: 'full',
+          tier: 'scenario_trace',
           specPath: sn.path || '',
           uid: sn.uid || '',
+          linkedTestFiles: cov.linkedTestFiles,
+          coverageLinkKind: cov.coverageLinkKind,
         };
       });
       e2eSpecs.push({
         specId: 'scenario-scripts',
         fileName: 'scenario-scripts',
         path: scenarioNodes[0]?.path || '',
-        title: '业务场景剧本（源自方案设计）',
+        title: '阶段②验收场景覆盖追踪',
         caseCount: scenarioCases.length,
         smokeCount: 0,
         isScenarioProjection: true,
@@ -140,16 +190,6 @@ export async function buildRepoTestSuite(realPath, graphNodesOrLockData = [], op
   }
 
   // 2. 从图节点收集并严格过滤真实测试脚本文件（排除 src/ / bin/ / skills/），并统计 verifies 验证锁条数
-  const verifiesByPath = new Map();
-  const nodePathByUid = new Map();
-  for (const n of graphNodes) {
-    if (n.uid && n.path) nodePathByUid.set(n.uid, n.path);
-  }
-  for (const e of graphEdges) {
-    if (e.kind !== 'verifies') continue;
-    const p = e.sourcePath || nodePathByUid.get(e.from) || '';
-    if (p) verifiesByPath.set(p, (verifiesByPath.get(p) || 0) + 1);
-  }
 
   const testFilesMap = new Map();
   for (const n of graphNodes) {
@@ -378,6 +418,8 @@ export async function buildRepoTestSuite(realPath, graphNodesOrLockData = [], op
       e2eSpecCount: e2eSpecs.length,
       e2eCaseCount: allE2eCases.length,
       smokeCaseCount: allE2eCases.filter(c => c.tier === 'smoke').length,
+      scenarioProjectionOnly: Boolean(e2eSpecs.length > 0 && e2eSpecs.every(s => s.isScenarioProjection)),
+      coveredScenarioCount: allE2eCases.filter(c => Array.isArray(c.linkedTestFiles) && c.linkedTestFiles.length > 0).length,
       testFileCount: testFiles.length,
       planItemCount,
       acceptanceCount: planCriteria.length || planItemCount,

@@ -203,6 +203,35 @@ export function renderCleanShell() {
     },
   };
 
+  const openReqDecomposeHandler = (targetReqId = null, openDownstreamCreate = false) => {
+    const cs = ensureCleanShellState(state);
+    const rqState = cs.requirements;
+    rqState.subView = 'ledger';
+    if (targetReqId) {
+      const cleanReqId = String(targetReqId).replace(/^requirement:/i, '').trim();
+      rqState.highlightedReqId = cleanReqId;
+      rqState.expandedDetailId = cleanReqId;
+      rqState.decomposeOpenReqId = cleanReqId;
+      rqState.downstreamCreateOpen = false;
+    } else if (openDownstreamCreate) {
+      rqState.downstreamCreateOpen = true;
+      rqState.decomposeOpenReqId = null;
+    }
+    switchCleanTab('requirements');
+  };
+  const openArtifactEditHandler = (targetUidOrPath = null) => {
+    const cs = ensureCleanShellState(state);
+    const rqState = cs.requirements;
+    rqState.subView = 'ledger';
+    rqState.artifactEditOpen = true;
+    rqState.editingArtifactTarget = targetUidOrPath || null;
+    rqState.loadedArtifactEdit = null;
+    rqState.artifactEditSaveMsg = null;
+    switchCleanTab('requirements');
+  };
+  appActions.openRequirementDecompose = openReqDecomposeHandler;
+  appActions.openArtifactEditor = openArtifactEditHandler;
+
   appActions.renderCleanRightProgressRail();
 
   try {
@@ -301,6 +330,8 @@ export function renderCleanShell() {
           renderCleanShell();
         },
         onOpenTab: nextTab => switchCleanTab(nextTab),
+        onOpenRequirementDecompose: openReqDecomposeHandler,
+        onOpenArtifactEditor: openArtifactEditHandler,
         onGoDialogueProfiles: () => {
           ensureCleanShellState(state).dialogue.activeToolDrawer = 'profiles';
           switchCleanTab('dialogue');
@@ -362,6 +393,10 @@ export function renderCleanShell() {
         state,
         repo: curRepo,
         repoId: state.repoId,
+        snap: state.snap,
+        writable: state.writable,
+        apiJson,
+        onToast: showStudioToast,
         ...sharedCleanCtx,
         onBeforeReplace: parkManagedPanelsHome,
         onOpenTab: nextTab => switchCleanTab(nextTab),

@@ -39,8 +39,10 @@ import {
 import { syncCleanModuleTabs } from './onboarding-shell-tabs.mjs';
 import { renderCleanShell } from './onboarding-shell-render.mjs';
 
-let silentRefreshSeq = 0;
+let explicitRefreshSeq = 0;
+let sseRefreshSeq = 0;
 let pendingSilentIncludeEnv = false;
+const lastAppliedByRepo = new Map();
 
 function shouldSkipCleanHostRemountOnSse() {
   if (typeof document === 'undefined') return false;
@@ -76,15 +78,25 @@ export async function silentRefreshRepoAndState({
   updateSidebar = false,
   fromSse = false,
 } = {}) {
-  const mySeq = ++silentRefreshSeq;
+  const reqRepoId = state.repoId || null;
+  const myExplicitSeq = fromSse ? explicitRefreshSeq : ++explicitRefreshSeq;
+  const explicitSeqAtStart = explicitRefreshSeq;
+  const mySseSeq = fromSse ? ++sseRefreshSeq : sseRefreshSeq;
+  const isStaleRefresh = () => {
+    if (reqRepoId && state.repoId !== reqRepoId) return true;
+    if (!fromSse) return myExplicitSeq !== explicitRefreshSeq;
+    if (explicitRefreshSeq > explicitSeqAtStart) return true;
+    return mySseSeq !== sseRefreshSeq;
+  };
   const mutSeqAtStart = Number(state._envMutationSeq) || 0;
   const needEnv = Boolean(includeEnv || pendingSilentIncludeEnv);
   if (needEnv) pendingSilentIncludeEnv = true;
+  if (refresh) state.wbRemediation = null;
   const activeModule = state.cleanTab || 'dialogue';
-  const repoQuery = state.repoId ? `&repo=${encodeURIComponent(state.repoId)}` : '';
+  const repoQuery = reqRepoId ? `&repo=${encodeURIComponent(reqRepoId)}` : '';
   const stateUrl = `/api/studio/state?module=${encodeURIComponent(activeModule)}${repoQuery}${refresh ? '&refresh=1' : ''}`;
-  const repoUrl = state.repoId
-    ? `/api/studio/repo?repo=${encodeURIComponent(state.repoId)}&module=${encodeURIComponent(activeModule)}${refresh ? '&refresh=1' : ''}`
+  const repoUrl = reqRepoId
+    ? `/api/studio/repo?repo=${encodeURIComponent(reqRepoId)}&module=${encodeURIComponent(activeModule)}${refresh ? '&refresh=1' : ''}`
     : null;
   const relUrl = '/api/studio/releases/current';
 
@@ -93,9 +105,19 @@ export async function silentRefreshRepoAndState({
     repoUrl ? apiJson(repoUrl, { cache: 'no-store' }).catch(() => null) : Promise.resolve(null),
     apiJson(relUrl, { cache: 'no-store' }).catch(() => null),
     needEnv ? apiJson('/api/studio/env', { cache: 'no-store' }).catch(() => null) : Promise.resolve(null),
-    state.repoId ? appActions.hydrateRepoReturnSamples(state.repoId) : Promise.resolve(null),
+    reqRepoId ? appActions.hydrateRepoReturnSamples(reqRepoId) : Promise.resolve(null),
   ]);
-  if (mySeq !== silentRefreshSeq) return null;
+  if (isStaleRefresh()) return null;
+  const completedAtMs = Date.now();
+  const repoCacheKey = reqRepoId || '__default__';
+  const prevApplied = lastAppliedByRepo.get(repoCacheKey);
+  if (fromSse && prevApplied && prevApplied.explicitSeq >= explicitSeqAtStart && completedAtMs < prevApplied.completedAtMs) {
+    return null;
+  }
+  lastAppliedByRepo.set(repoCacheKey, {
+    completedAtMs: Math.max(completedAtMs, prevApplied?.completedAtMs || 0),
+    explicitSeq: Math.max(myExplicitSeq, prevApplied?.explicitSeq || 0),
+  });
   pendingSilentIncludeEnv = false;
 
   if (freshState) {
@@ -153,13 +175,22 @@ export async function silentRefreshRepoAndState({
   }
   if (includeOrch && state.repoId) {
     await appActions.fetchRealOrchestration(state.repoId, { force: true }).catch(() => null);
-    if (mySeq !== silentRefreshSeq) return null;
+    if (isStaleRefresh()) return null;
   }
   if (includeSession || activeModule === 'dialogue') {
     await hydrateCleanExploreSession(state.repoId || null, { replaceTurns: false }).catch(() => null);
-    if (mySeq !== silentRefreshSeq) return null;
+    if (isStaleRefresh()) return null;
   }
   const csForTests = ensureCleanShellState(state);
+  if (state.cleanTab === 'dialogue' && csForTests.dialogue?.activeToolDrawer === 'remediation' && state.repoId) {
+    state.wbRemediation = null;
+    const remRes = await apiJson(
+      `/api/studio/workbench/remediation?repo=${encodeURIComponent(state.repoId)}${refresh ? '&refresh=1' : ''}`,
+      { cache: 'no-store' },
+    ).catch(() => null);
+    if (isStaleRefresh()) return null;
+    if (remRes) state.wbRemediation = remRes;
+  }
   csForTests.tests.needsStatusRefresh = true;
   if (state.cleanTab === 'tests' || state.cleanTab === 'release') {
     const cs = csForTests;
@@ -171,7 +202,7 @@ export async function silentRefreshRepoAndState({
       { useReleaseSelectedTrack: state.cleanTab === 'release' },
     );
     const tsRes = await apiJson(statusUrl, { cache: 'no-store' }).catch(() => null);
-    if (mySeq !== silentRefreshSeq) return null;
+    if (isStaleRefresh()) return null;
     if (tsRes?.ok) {
       cs.tests.statusByKey[statusKey] = tsRes;
       cs.tests.statusByRepo[curRepoId] = tsRes;

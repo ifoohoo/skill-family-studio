@@ -25,6 +25,7 @@ import {
 import { assertSafeChatOrSampleInput, resolveSecurityContext } from './sandbox.mjs';
 import {
   VALID_SESSION_ROLES,
+  buildAnchorArtifactPromptContext,
   buildDeterministicArtifactContextSummary,
   normalizeExploreHostId,
   normalizeSessionAnchor,
@@ -356,16 +357,26 @@ export async function prepareAndPersistTurnStart({
     }).catch(() => {});
   }
 
-  // 首轮或锚定轮确定性提取 10..15 行上下游图谱摘要
+  // 首轮或锚定轮确定性提取 10..15 行上下游图谱摘要及锚点上下文摘录
   let graphContextSummary = '';
+  let anchorArtifactContext = '';
   if (injectGraphSummary !== false && effectiveAnchor?.kind === 'artifact' && effectiveAnchor.uid && turnIndex === 0) {
-    const graphRes = await buildDeterministicArtifactContextSummary({
-      repoRoot: layout.rootReal,
-      anchorUid: effectiveAnchor.uid,
-      maxLines: 15,
-    }).catch(() => null);
+    const [graphRes, anchorCtxText] = await Promise.all([
+      buildDeterministicArtifactContextSummary({
+        repoRoot: layout.rootReal,
+        anchorUid: effectiveAnchor.uid,
+        maxLines: 15,
+      }).catch(() => null),
+      buildAnchorArtifactPromptContext({
+        repoRoot: layout.rootReal,
+        anchorUid: effectiveAnchor.uid,
+      }).catch(() => ''),
+    ]);
     if (graphRes?.ok && graphRes.summaryText) {
       graphContextSummary = graphRes.summaryText;
+    }
+    if (anchorCtxText) {
+      anchorArtifactContext = anchorCtxText;
     }
   }
 
@@ -406,6 +417,7 @@ export async function prepareAndPersistTurnStart({
     assistantText: '',
     fileDiffs: [],
     planItems: [],
+    permissionDenials: [],
     usage: null,
     extraSecrets: securityCtx.secretLiterals,
     endpointTier: securityCtx.endpointTier,
@@ -455,6 +467,7 @@ export async function prepareAndPersistTurnStart({
       safeSample,
       effectiveCliEnvInitScript,
       graphContextSummary,
+      anchorArtifactContext,
       effectiveOnTxnCommitted,
       effectiveOnTurnFinalized,
       mockRunner,

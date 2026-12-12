@@ -121,11 +121,16 @@ export function renderCleanRightProgressRail() {
       el('span', '体检', 'st-rail-slim-label'),
       el('span', rail.classList.contains('is-rail-popover-open') ? '▸' : '◂', 'st-rail-slim-arrow'),
     );
+    const setRailPopoverOpen = nextOpen => {
+      rail.classList.toggle('is-rail-popover-open', nextOpen);
+      slimTrigger.setAttribute('aria-expanded', String(nextOpen));
+      const arrowEl = slimTrigger.querySelector?.('.st-rail-slim-arrow');
+      if (arrowEl) arrowEl.textContent = nextOpen ? '▸' : '◂';
+    };
     slimTrigger.addEventListener('click', ev => {
       ev.stopPropagation();
       const nextOpen = !rail.classList.contains('is-rail-popover-open');
-      rail.classList.toggle('is-rail-popover-open', nextOpen);
-      slimTrigger.setAttribute('aria-expanded', String(nextOpen));
+      setRailPopoverOpen(nextOpen);
     });
     rail.append(slimTrigger);
 
@@ -297,9 +302,9 @@ export function renderCleanRightProgressRail() {
         } else if (activeClean === 'release') {
           quietOk.append(el('span', '✓', 'st-clean-rail-symbol'), el('span', '暂无本地返工单'));
         } else if (activePendingCount > 0) {
-          quietOk.append(el('span', '○', 'st-clean-rail-symbol'), el('span', `暂无返工单（待补齐 ${activePendingCount} 项）`));
+          quietOk.append(el('span', '○', 'st-clean-rail-symbol'), el('span', '暂无本地返工单'));
         } else if (pendingMacroStages > 0) {
-          quietOk.append(el('span', '○', 'st-clean-rail-symbol'), el('span', `暂无返工单（余 ${pendingMacroStages} 个阶段）`));
+          quietOk.append(el('span', '○', 'st-clean-rail-symbol'), el('span', '暂无本地返工单'));
         } else {
           quietOk.append(el('span', '✓', 'st-clean-rail-symbol'), el('span', '五阶段达标且无返工'));
         }
@@ -377,23 +382,65 @@ export function renderCleanRightProgressRail() {
         return dimNodes.length > 0 ? 4 : 1;
       };
 
-      const formatClarifyHdr = dimIdx => (
-        remainingCount === 0
-          ? '四维目标与验收边界已全部确认 (4/4)'
-          : `业务四维澄清（第 ${dimIdx}/4 维 | 已确认 ${confirmedDims}/4 | 预计还剩约 ${remainingCount} 题待澄清）`
-      );
-      const clarifyHdr = el(
-        'div',
-        formatClarifyHdr(resolveDimX()),
-        'st-clean-clarify-header',
-      );
+      const renderClarifyHdrContent = (hdrNode, dimIdx) => {
+        hdrNode.replaceChildren();
+        if (remainingCount === 0) {
+          hdrNode.append(
+            el('span', '四维目标与验收边界已全部确认'),
+            document.createTextNode(' '),
+            el('span', '(4/4)', 'st-clean-rail-nowrap'),
+          );
+        } else {
+          hdrNode.textContent = `业务四维澄清（第 ${dimIdx}/4 维 | 已确认 ${confirmedDims}/4 | 预计还剩约 ${remainingCount} 题待澄清）`;
+        }
+      };
+      const clarifyHdr = el('div', null, 'st-clean-rail-subhead st-clean-clarify-header');
+      renderClarifyHdrContent(clarifyHdr, resolveDimX());
       clarifyHdr.setAttribute('data-testid', 'clean-clarify-remaining-header');
 
-      const activeDlgSub = dlg.focusedClarifyDimId || state._activeSubpathByModule?.dialogue || null;
+      const curRepoObjForRail = state.repos.find(r => r.id === state.repoId) || null;
+      const curRepoKeyForRail = state.repoId || 'default';
+      const ovForRail = state.snap?.unconfiguredOverview || null;
+      const treeEntriesForRail = Array.isArray(dlg.treeByRepo?.[curRepoKeyForRail]?.entries)
+        ? dlg.treeByRepo[curRepoKeyForRail].entries
+        : (Array.isArray(dlg.treeByRepo?.[curRepoKeyForRail]) ? dlg.treeByRepo[curRepoKeyForRail] : []);
+      const hasCodeAssetsForRail = Boolean(
+        (Array.isArray(ovForRail?.scripts) && ovForRail.scripts.length > 0)
+        || curRepoObjForRail?.hasSrcFiles
+        || treeEntriesForRail.some(e => e?.category === 'code' || /\.(?:mjs|js|ts|py|sh|java|go|rs)$/i.test(String(e?.path || e?.relPath || e?.name || ''))),
+      );
+      const isPureBusinessUnconfigured = Boolean(isUnconfigured && ovForRail && !hasCodeAssetsForRail);
+
+      let preflightTargetHost = microWrap;
       if (preflightNodes.length > 0 || (isUnconfigured && !roConsumer)) {
-        microWrap.append(el('div', '前置环境与配置就绪', 'st-clean-rail-subhead'));
-        prependUnconfiguredInitNode();
+        if (isPureBusinessUnconfigured) {
+          const engFold = el('details', null, 'st-clean-rail-eng-fold');
+          engFold.setAttribute('data-testid', 'clean-rail-eng-fold');
+          engFold.append(el('summary', '工程配置与引擎检查（可选）', 'st-clean-rail-subhead st-clean-rail-eng-summary'));
+          const engBody = el('div', null, 'st-clean-rail-list');
+          engFold.append(engBody);
+          microWrap.append(engFold);
+          preflightTargetHost = engBody;
+        } else {
+          microWrap.append(el('div', '前置环境与配置就绪', 'st-clean-rail-subhead'));
+        }
+        if (isUnconfigured && !roConsumer && activeClean !== 'guide') {
+          const initBtn = el('button', null, 'st-clean-rail-node is-clickable is-pending is-init-guide');
+          initBtn.type = 'button';
+          initBtn.setAttribute('data-testid', 'micro-subpath-node-init_trace_config');
+          initBtn.setAttribute('data-node-state', 'pending');
+          const rowHead = el('div', null, 'st-clean-rail-node-head');
+          const rowTitle = el('span', null, 'st-clean-rail-node-title');
+          rowTitle.append(el('span', '○', 'st-clean-rail-symbol'), el('span', '项目配置：待初始化'));
+          rowHead.append(rowTitle);
+          initBtn.append(rowHead);
+          initBtn.addEventListener('click', () => {
+            navigateToSubpathTarget(activeClean, 'init_trace_config');
+          });
+          preflightTargetHost.append(initBtn);
+        }
       }
+      const activeDlgSub = dlg.focusedClarifyDimId || state._activeSubpathByModule?.dialogue || null;
       const orderedDialogueNodes = [...preflightNodes, ...dimNodes];
       let insertedClarifyHdr = false;
       for (const node of orderedDialogueNodes) {
@@ -425,7 +472,7 @@ export function renderCleanRightProgressRail() {
         nodeBtn.addEventListener('click', () => {
           if (isDim) {
             dlg.focusedClarifyDimId = node.id;
-            clarifyHdr.textContent = formatClarifyHdr(Number(node.id.slice(1)) || resolveDimX());
+            renderClarifyHdrContent(clarifyHdr, Number(node.id.slice(1)) || resolveDimX());
           }
           state._activeSubpathByModule = state._activeSubpathByModule || {};
           state._activeSubpathByModule.dialogue = node.id;
@@ -433,7 +480,7 @@ export function renderCleanRightProgressRail() {
           nodeBtn.classList.add('is-active');
           navigateToSubpathTarget('dialogue', node.id);
         });
-        microWrap.append(nodeBtn);
+        (isDim ? microWrap : preflightTargetHost).append(nodeBtn);
 
         if (isDim && Array.isArray(node.children) && node.children.length > 0) {
           const sqList = el('div', null, 'st-clean-rail-subq-list');
@@ -451,7 +498,7 @@ export function renderCleanRightProgressRail() {
             }
             sqBtn.addEventListener('click', () => {
               dlg.focusedClarifyDimId = node.id;
-              clarifyHdr.textContent = formatClarifyHdr(Number(node.id.slice(1)) || resolveDimX());
+              renderClarifyHdrContent(clarifyHdr, Number(node.id.slice(1)) || resolveDimX());
               navigateToSubpathTarget('dialogue', node.id);
             });
             sqList.append(sqBtn);
@@ -533,7 +580,7 @@ export function renderCleanRightProgressRail() {
         }
         if (!isReadOnlyInactive) {
           btn.addEventListener('click', () => {
-            rail.classList.remove('is-rail-popover-open');
+            setRailPopoverOpen(false);
             if (isGuideNode) {
               const gs = ensureGuideRailState();
               gs.visitedIds[node.id] = true;

@@ -12,12 +12,14 @@
 
 import {
   formatEntityHoverTooltip,
+  formatHumanStatus,
   humanizeDocumentBaseTitle,
 } from '../../human-semantic-summary.mjs';
 import { createDom } from './shared-dom.mjs';
 
 export function renderRequirementsCreateForm(doc, {
   rq,
+  payload = null,
   curRepoId,
   writable,
   isUnconfRepo,
@@ -87,11 +89,63 @@ export function renderRequirementsCreateForm(doc, {
   const fOut = mkField('期望结果（交付完变成什么样）', 'req-input-outcome', rq.draftForm.outcome, true, '完成后用户可见的可验收结果…');
   fOut.inp.addEventListener('input', () => { rq.draftForm.outcome = fOut.inp.value; });
 
+  const reqMeta = payload?.requirementMeta || null;
+  const allowedStatuses = Array.isArray(reqMeta?.allowedStatuses) && reqMeta.allowedStatuses.length > 0
+    ? reqMeta.allowedStatuses
+    : ['planned', 'active', 'accepted', 'verified', 'done', 'deprecated'];
+  const effectiveStatus = rq.draftForm.status && allowedStatuses.includes(rq.draftForm.status)
+    ? rq.draftForm.status
+    : (reqMeta?.defaultStatus && allowedStatuses.includes(reqMeta.defaultStatus)
+      ? reqMeta.defaultStatus
+      : allowedStatuses[0]);
+  rq.draftForm.status = effectiveStatus;
+
+  const metaRow = mk('div', null, 'grid-2');
+  const statusBox = mk('label', null, 'st-field');
+  statusBox.append(mk('span', '初始生命周期状态 *', 'st-field-label'));
+  const statusSel = mk('select', null, 'st-select');
+  statusSel.setAttribute('data-testid', 'req-input-status');
+  for (const stVal of allowedStatuses) {
+    const opt = mk('option', formatHumanStatus(stVal) || stVal);
+    opt.value = stVal;
+    if (stVal === effectiveStatus) opt.selected = true;
+    statusSel.append(opt);
+  }
+  statusSel.addEventListener('change', () => {
+    rq.draftForm.status = statusSel.value;
+  });
+  statusBox.append(statusSel);
+
+  const customIdHint = reqMeta?.nextAutoId
+    ? `留空自动分配（下一可用：${reqMeta.nextAutoId}）`
+    : '留空将按现有编号规则自动顺延';
+  const fCustomId = mkField('需求编号（留空自动分配）', 'req-input-custom-id', rq.draftForm.customId, false, customIdHint);
+  fCustomId.inp.addEventListener('input', () => { rq.draftForm.customId = fCustomId.inp.value; });
+  metaRow.append(statusBox, fCustomId.box);
+
   const rowTopFields = mk('div', null, 'grid-2');
   rowTopFields.append(fTitle.box, fQ.box);
   const rowAreaFields = mk('div', null, 'grid-2');
   rowAreaFields.append(fQuote.box, fOut.box);
-  formCard.append(rowTopFields, rowAreaFields, fCtx.box);
+  formCard.append(metaRow, rowTopFields, rowAreaFields, fCtx.box);
+
+  if (reqMeta?.nextAutoId || reqMeta?.idPattern) {
+    const ruleDet = mk('details', null, 'st-page-diagnostics-fold');
+    ruleDet.setAttribute('data-testid', 'req-id-rule-preview');
+    ruleDet.setAttribute('data-preserve-key', 'req-id-rule-preview');
+    ruleDet.append(mk(
+      'summary',
+      reqMeta?.nextAutoId
+        ? `自动编号预览：${reqMeta.nextAutoId}（留空将自动按规则递增，点击查看正则）`
+        : '编号规则与下一自动编号说明（留空将自动按规则递增）',
+    ));
+    const rBody = mk('div', null, 'st-page-diagnostics-body');
+    rBody.append(
+      mk('div', `下一自动可用编号：${reqMeta?.nextAutoId || '自动分配'}${reqMeta?.idPattern ? ` | 仓库编号正则：${reqMeta.idPattern}` : ''}`, 'st-muted-xs st-tabular'),
+    );
+    ruleDet.append(rBody);
+    formCard.append(ruleDet);
+  }
 
   const hasCheckedDedup = Boolean(rq.dedupResult);
   const actBar = mk('div', null, 'st-wb-action-bar');
@@ -150,6 +204,8 @@ export function renderRequirementsCreateForm(doc, {
             expectedOutcome: rq.draftForm.outcome.trim(),
             openQuestions: rq.draftForm.pendingQuestions.trim(),
             demandKind: rq.draftForm.category,
+            status: rq.draftForm.status || undefined,
+            customId: rq.draftForm.customId?.trim() || undefined,
             quote: rq.draftForm.quote.trim(),
             context: rq.draftForm.context.trim(),
             outcome: rq.draftForm.outcome.trim(),
@@ -163,7 +219,7 @@ export function renderRequirementsCreateForm(doc, {
             const createdId = res?.created?.id || res?.id || res?.requirement?.id || null;
             rq.createFormOpen = false;
             rq.highlightedReqId = createdId;
-            rq.draftForm = { title: '', quote: '', context: '', outcome: '', pendingQuestions: '', category: 'business' };
+            rq.draftForm = { title: '', quote: '', context: '', outcome: '', pendingQuestions: '', category: 'business', status: '', customId: '' };
             rq.dedupResult = null;
             delete rq.dataByRepo[curRepoId];
             triggerLoadRequirements(true);

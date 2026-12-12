@@ -206,7 +206,7 @@ export function buildReaderDock({
   const dockDocAnchor = el('div', null, 'st-reader-dock-doc-anchor');
   dockDocAnchor.setAttribute('data-testid', 'reader-dock-current-doc');
   dockDocAnchor.append(
-    el('span', '当前审阅文档', 'st-muted-xs'),
+    el('span', '当前文档：', 'st-muted-xs'),
     el('strong', itemHumanTitle, 'st-reader-dock-doc-title'),
   );
   manualSignoffGroup.append(dockDocAnchor);
@@ -216,13 +216,17 @@ export function buildReaderDock({
   const reworkCountPill = el(
     'button',
     `本地返工清单 (${openReturnsForDock.length})`,
-    `st-btn st-btn-xs ${openReturnsForDock.length > 0 ? 'st-btn-amber' : ''}`,
+    `st-btn st-btn-xs ${openReturnsForDock.length > 0 ? 'st-btn-amber' : 'st-btn-ghost st-rework-empty-pill'}`,
   );
+  if (openReturnsForDock.length === 0) {
+    reworkCountPill.style.borderStyle = 'dashed';
+    reworkCountPill.style.opacity = '0.78';
+  }
   reworkCountPill.type = 'button';
   reworkCountPill.setAttribute('data-testid', 'reader-local-rework-count');
   reworkCountPill.title = '查看当前项目的本地人工返工退回单，支持复制交接或标为已处理';
   const reworkInlinePanel = el('div', null, 'st-reader-rework-inline-list');
-  reworkInlinePanel.hidden = true;
+  reworkInlinePanel.hidden = state.writable ? true : openReturnsForDock.length === 0;
   if (openReturnsForDock.length === 0) {
     reworkInlinePanel.append(el('div', '当前项目暂无未闭环的本地返工单。', 'st-muted-xs'));
   } else {
@@ -292,25 +296,36 @@ export function buildReaderDock({
   manualSignoffGroup.append(signoffHeadRow, reworkInlinePanel);
   const signoffLegacySr = el('span', '审阅签收', 'st-sr-only');
   manualSignoffGroup.append(signoffLegacySr);
-  for (const [stKey, tone, label, btnTitle] of [
-    ['approved', 'emerald', '标为已通过', '确认内容准确并签收通过'],
-    ['reviewing', 'indigo', '标为审阅中', '作为阅读书签暂时搁置或标为正在梳理意见（写批注也会自动转入审阅中）'],
-    ['changes_requested', 'amber', '需修改', '退回作者根据批注整改（需填写批注或说明）'],
-    ['deferred', 'purple', '暂缓', '本轮不阻断，留待后续波次处理'],
-    ['pending', 'zinc', '重置待审', '清除终态结论与备注，重置回待审状态'],
-  ]) {
-    const b = el('button', null, `st-btn${eff === stKey ? ' is-active' : ''}`);
-    b.type = 'button';
-    b.title = btnTitle;
-    b.disabled = !state.writable;
-    b.append(createStatusDotNode(document, tone), el('span', label));
-    b.addEventListener('click', () => handleStatusCommit(stKey, false));
-    statusGroup.append(b);
+  const statusSignoffBtns = [];
+  if (state.writable) {
+    for (const [stKey, tone, label, btnTitle] of [
+      ['approved', 'emerald', '标为已通过', '仅标记当前篇为已通过并停留在当前文档（如需签收并跳往下一待审文档，请点正文顶部「通过并审下一项 →」）'],
+      ['reviewing', 'indigo', '标为审阅中', '作为阅读书签暂时搁置或标为正在梳理意见（写批注也会自动转入审阅中）'],
+      ['changes_requested', 'amber', '需修改', '退回作者根据批注整改（需填写批注或说明）'],
+      ['deferred', 'purple', '暂缓', '本轮不阻断，留待后续波次处理'],
+      ['pending', 'zinc', '重置待审', '清除终态结论与备注，重置回待审状态'],
+    ]) {
+      const extraCls = stKey === 'approved' ? ' st-btn-approve-doc' : '';
+      const b = el('button', null, `st-btn${extraCls}${eff === stKey ? ' is-active' : ''}`);
+      b.type = 'button';
+      b.title = btnTitle;
+      b.disabled = !state.writable;
+      b.append(createStatusDotNode(document, tone), el('span', label));
+      b.addEventListener('click', () => handleStatusCommit(stKey, false));
+      statusGroup.append(b);
+      statusSignoffBtns.push(b);
+    }
+    noteInput.addEventListener('keydown', e => {
+      if (e.key === 'Enter') handleStatusCommit(curDec.status || eff, false);
+    });
+    const signoffHint = el('div', '下方按钮仅标记当前篇；顶部「通过并审下一项 →」会签收并自动跳往下一待审文档。', 'st-muted-xs');
+    signoffHint.setAttribute('data-testid', 'reader-signoff-scope-hint');
+    manualSignoffGroup.append(statusGroup, signoffHint, noteInput);
+  } else {
+    const roLockNotice = el('div', '当前为只读浏览模式，已锁定签收与批注写入。', 'st-notice-banner is-info');
+    roLockNotice.setAttribute('data-testid', 'reader-readonly-lock-notice');
+    manualSignoffGroup.append(roLockNotice);
   }
-  noteInput.addEventListener('keydown', e => {
-    if (e.key === 'Enter') handleStatusCommit(curDec.status || eff, false);
-  });
-  manualSignoffGroup.append(statusGroup, noteInput);
 
   if (!isColleagueViewer) {
     const returnUpstreamBtn = el('button', '记录本地返工单', 'st-btn st-btn-xs st-btn-amber st-reader-return-upstream-btn');
@@ -380,7 +395,7 @@ export function buildReaderDock({
 
   const addAnnBtn = el('button', '＋ 添加批注（自动转入审阅中）', appActions.isCleanShellActive() ? 'st-btn' : 'st-btn st-btn-primary');
   addAnnBtn.type = 'button';
-  addAnnBtn.style.marginTop = '8px';
+  addAnnBtn.style.marginTop = '4px';
   addAnnBtn.disabled = !state.writable;
   addAnnBtn.addEventListener('click', async () => {
     if (addAnnBtn.disabled) return;
@@ -456,29 +471,35 @@ export function buildReaderDock({
       }
       head.append(
         headLeft,
-        (() => {
-          const g = el('div', null, 'st-graph-controls');
-          const tBtn = el('button', a.resolved ? '重新打开' : '标为已解决', 'st-btn');
-          tBtn.type = 'button';
-          tBtn.disabled = !state.writable;
-          tBtn.addEventListener('click', () => mutateAnnotation({ action: 'toggle', id: a.id }));
-          const dBtn = el('button', '删除', 'st-btn');
-          dBtn.type = 'button';
-          dBtn.disabled = !state.writable;
-          dBtn.addEventListener('click', () => mutateAnnotation({ action: 'delete', id: a.id }));
-          g.append(tBtn, dBtn);
-          return g;
-        })(),
+        state.writable
+          ? (() => {
+              const g = el('div', null, 'st-graph-controls');
+              const tBtn = el('button', a.resolved ? '重新打开' : '标为已解决', 'st-btn');
+              tBtn.type = 'button';
+              tBtn.disabled = !state.writable;
+              tBtn.addEventListener('click', () => mutateAnnotation({ action: 'toggle', id: a.id }));
+              const dBtn = el('button', '删除', 'st-btn');
+              dBtn.type = 'button';
+              dBtn.disabled = !state.writable;
+              dBtn.addEventListener('click', () => mutateAnnotation({ action: 'delete', id: a.id }));
+              g.append(tBtn, dBtn);
+              return g;
+            })()
+          : el('span', '只读视图', 'st-muted-xs'),
       );
       row.append(head, el('div', a.body, ''));
       annListEl.append(row);
     }
     annBox.append(annListEl);
   }
-  annBox.append(anchorPillBtn, annInput, guardErrEl, addAnnBtn);
-  dockCol.append(quickStatusRow, annBox);
-
-  const statusSignoffBtns = [...statusGroup.querySelectorAll('button')];
+  if (state.writable) {
+    annBox.append(anchorPillBtn, annInput, guardErrEl, addAnnBtn);
+    dockCol.append(quickStatusRow, annBox);
+  } else if (anns.length > 0) {
+    dockCol.append(quickStatusRow, annBox);
+  } else {
+    dockCol.append(quickStatusRow);
+  }
 
   return {
     dockCol,
@@ -495,6 +516,7 @@ export function buildReaderDock({
       });
     },
     selectHeadingAnchor: hitAnchorId => {
+      if (!state.writable) return;
       pendingAnchorId = hitAnchorId;
       pendingAnchorLabel = resolveHeadingLabelByAnchor(hitAnchorId);
       syncAnchorPill();

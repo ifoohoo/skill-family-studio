@@ -14,6 +14,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { buildStudioChildEnv } from '../runtime-store.mjs';
 import { PROCESS_BRIDGE_ERROR_CODES, makeBridgeError } from './governance.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -70,6 +71,7 @@ export async function runResidentE2eSession({
 
   const resolvedProject = resolve(String(projectRoot || '.'));
   const child = spawn(process.execPath, [resolvedRunner, '--session', '--json'], {
+    env: buildStudioChildEnv(process.env),
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
   });
@@ -252,7 +254,7 @@ export async function runL3ReleasePreflight({
   const resolvedRepo = resolve(String(repoRoot || '.'));
   const runCmd = execRunner || (async (cmd, args) => {
     try {
-      const res = await execFileAsync(cmd, args, { cwd: resolvedRepo, encoding: 'utf8', timeout: 20000 });
+      const res = await execFileAsync(cmd, args, { cwd: resolvedRepo, env: buildStudioChildEnv(process.env), encoding: 'utf8', timeout: 20000 });
       return { exitCode: 0, stdout: res.stdout, stderr: res.stderr };
     } catch (err) {
       if (typeof err?.code === 'number' && typeof err?.stdout === 'string' && err.stdout.trim()) {

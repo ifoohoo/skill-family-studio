@@ -11,6 +11,7 @@ import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { readFileContained, writeFileAtomic } from 'skill-family-harness-node';
 import { sanitizePublicText } from '../markdown-render.mjs';
+import { buildStudioChildEnv } from '../runtime-store.mjs';
 import {
   assertNoSymlinkAncestors,
   isContainedNonSymlinkFile,
@@ -172,7 +173,7 @@ export async function runSopReverseEngineering({
             safeReq,
           ],
           cwd: stageDir,
-          env: { PATH: process.env.PATH || '', HOME: process.env.HOME || '' },
+          env: buildStudioChildEnv({ PATH: process.env.PATH || '', HOME: process.env.HOME || '' }),
           timeoutMs: 25000,
         });
         if (scanProc.exitCode === 0) {
@@ -181,7 +182,7 @@ export async function runSopReverseEngineering({
             command: process.execPath,
             args: [scriptPath, 'validate', '--root', stageDir, '--candidate-dir', candidateRelDir],
             cwd: stageDir,
-            env: { PATH: process.env.PATH || '', HOME: process.env.HOME || '' },
+            env: buildStudioChildEnv({ PATH: process.env.PATH || '', HOME: process.env.HOME || '' }),
             timeoutMs: 25000,
           });
           validateResult = JSON.parse(valProc.stdoutText || '{"ok":false}');

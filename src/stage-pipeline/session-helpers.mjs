@@ -373,19 +373,15 @@ export function normalizeSessionAnchor(rawAnchor) {
 /**
  * 确定性提取锚定制品的 10 至 15 行上下游图谱关联摘要（零 LLM 调用，供首轮或锚定轮注入）。
  */
-export async function buildDeterministicArtifactContextSummary({
-  repoRoot,
-  anchorUid,
-  maxLines = 15,
-} = {}) {
-  const cleanUid = String(anchorUid ?? '').trim();
-  const cappedMax = Math.max(10, Math.min(15, Number(maxLines) || 15));
-  if (!repoRoot || !cleanUid) {
-    return { ok: false, anchorUid: cleanUid || null, lines: [], summaryText: '', upstreamIds: [], downstreamIds: [], anchorPath: null };
-  }
-  const absRoot = await realpath(resolve(String(repoRoot))).catch(() => resolve(String(repoRoot)));
-  const artifactsDir = join(absRoot, 'artifacts');
+function stripArtifactUidTypePrefix(rawUid) {
+  return String(rawUid || '')
+    .trim()
+    .replace(/^(?:requirement|user_story|feature|scenario|decision|design|spec|cli_contract|data_contract|agent_skill|skill_test_plan):/i, '')
+    .trim();
+}
 
+async function collectRepoArtifactSummaries(absRoot) {
+  const artifactsDir = join(absRoot, 'artifacts');
   const collectedDocs = [];
   const walkArtifacts = async (dirAbs, depth = 0) => {
     if (depth > 4 || collectedDocs.length >= 200) return;
@@ -414,6 +410,14 @@ export async function buildDeterministicArtifactContextSummary({
             'related_scenarios',
             'related_design_docs',
             'related_specs',
+            'related_stories',
+            'related_decisions',
+            'related_skills',
+            'related_tests',
+            'related_cli_contracts',
+            'related_data_contracts',
+            'carried_into',
+            'parent_requirement',
             'upstream',
             'derived_from',
             'implements',
@@ -429,6 +433,7 @@ export async function buildDeterministicArtifactContextSummary({
           }
           collectedDocs.push({
             id: docId,
+            type: String(fm.type || '').trim() || 'artifact',
             title,
             status: String(fm.status || '').trim() || 'active',
             relPath: rel,
@@ -440,6 +445,34 @@ export async function buildDeterministicArtifactContextSummary({
     }
   };
   await walkArtifacts(artifactsDir);
+  return { artifactsDir, collectedDocs };
+}
+
+function findMatchingArtifactDoc(collectedDocs, anchorUid) {
+  const cleanUid = String(anchorUid ?? '').trim();
+  const bareUid = stripArtifactUidTypePrefix(cleanUid);
+  return collectedDocs.find(
+    d => d.id === cleanUid
+      || (bareUid && d.id === bareUid)
+      || d.relPath === cleanUid
+      || (bareUid && d.relPath === bareUid)
+      || basename(d.relPath) === cleanUid
+      || (bareUid && basename(d.relPath) === bareUid),
+  ) || null;
+}
+
+export async function buildDeterministicArtifactContextSummary({
+  repoRoot,
+  anchorUid,
+  maxLines = 15,
+} = {}) {
+  const cleanUid = String(anchorUid ?? '').trim();
+  const cappedMax = Math.max(10, Math.min(15, Number(maxLines) || 15));
+  if (!repoRoot || !cleanUid) {
+    return { ok: false, anchorUid: cleanUid || null, lines: [], summaryText: '', upstreamIds: [], downstreamIds: [], anchorPath: null };
+  }
+  const absRoot = await realpath(resolve(String(repoRoot))).catch(() => resolve(String(repoRoot)));
+  const { artifactsDir, collectedDocs } = await collectRepoArtifactSummaries(absRoot);
 
   let lockStatus = '未检测到 traceability-version-lock.json';
   const lockFile = join(artifactsDir, 'traceability-version-lock.json');
@@ -453,14 +486,18 @@ export async function buildDeterministicArtifactContextSummary({
   } catch {}
 
   const hasGraphConfig = existsSync(join(absRoot, 'artifact-graph.config.yaml'));
-  const anchorDoc = collectedDocs.find(
-    d => d.id === cleanUid || d.relPath === cleanUid || basename(d.relPath) === cleanUid,
-  ) || null;
+  const bareUid = stripArtifactUidTypePrefix(cleanUid);
+  const anchorDoc = findMatchingArtifactDoc(collectedDocs, cleanUid);
 
   const upstreamIds = anchorDoc ? [...anchorDoc.refs] : [];
   const downstreamDocs = collectedDocs.filter(
-    d => d.id !== (anchorDoc?.id || cleanUid)
-      && (d.refs.includes(cleanUid) || (anchorDoc && d.refs.includes(anchorDoc.id)) || d.textSample.includes(cleanUid)),
+    d => d.id !== (anchorDoc?.id || bareUid || cleanUid)
+      && (
+        d.refs.includes(cleanUid)
+        || (bareUid && d.refs.includes(bareUid))
+        || (anchorDoc && d.refs.includes(anchorDoc.id))
+        || d.textSample.includes(bareUid || cleanUid)
+      ),
   );
   const downstreamIds = [...new Set(downstreamDocs.map(d => d.id))];
 
@@ -472,14 +509,14 @@ export async function buildDeterministicArtifactContextSummary({
     `上游依赖数量：${upstreamIds.length}`,
     ...(upstreamIds.length > 0
       ? upstreamIds.slice(0, 4).map(uid => {
-          const hit = collectedDocs.find(d => d.id === uid);
+          const hit = findMatchingArtifactDoc(collectedDocs, uid);
           return `  - 上游 ${uid}${hit ? ` (${hit.relPath}${hit.title ? ` / ${hit.title}` : ''})` : ''}`;
         })
       : ['  - 上游：无显式声明上游依赖']),
     `下游受影响数量：${downstreamIds.length}`,
     ...(downstreamIds.length > 0
       ? downstreamIds.slice(0, 4).map(uid => {
-          const hit = collectedDocs.find(d => d.id === uid);
+          const hit = findMatchingArtifactDoc(collectedDocs, uid);
           return `  - 下游 ${uid}${hit ? ` (${hit.relPath}${hit.title ? ` / ${hit.title}` : ''})` : ''}`;
         })
       : ['  - 下游：暂未检出引用本锚点的下游制品']),
@@ -503,6 +540,49 @@ export async function buildDeterministicArtifactContextSummary({
     lines: boundedLines,
     summaryText: `${boundedLines.join('\n')}\n`,
   };
+}
+
+/**
+ * 为只读/受控制品探索回合准备紧凑的锚点全文摘录与仓内既有制品 ID 清单，
+ * 避免 CLI 因缺少前置上下文而盲目派生慢子代理或越界读取工作区外文件。
+ */
+export async function buildAnchorArtifactPromptContext({
+  repoRoot,
+  anchorUid,
+  maxBodyChars = 1800,
+} = {}) {
+  const cleanUid = String(anchorUid ?? '').trim();
+  if (!repoRoot || !cleanUid) return '';
+  const absRoot = await realpath(resolve(String(repoRoot))).catch(() => resolve(String(repoRoot)));
+  const { collectedDocs } = await collectRepoArtifactSummaries(absRoot);
+  if (collectedDocs.length === 0) return '';
+
+  const anchorDoc = findMatchingArtifactDoc(collectedDocs, cleanUid);
+  const byType = new Map();
+  for (const doc of collectedDocs) {
+    const k = doc.type || 'artifact';
+    if (!byType.has(k)) byType.set(k, []);
+    const arr = byType.get(k);
+    if (arr.length < 18) {
+      arr.push(`${doc.id}${doc.relPath ? `(${doc.relPath})` : ''}`);
+    }
+  }
+  const inventoryLines = [...byType.entries()]
+    .slice(0, 10)
+    .map(([typeKey, entries]) => `- ${typeKey}: ${entries.join(', ')}`);
+
+  const sections = [];
+  if (anchorDoc?.textSample) {
+    const safeSample = sanitizePublicText(anchorDoc.textSample).slice(0, maxBodyChars).trim();
+    sections.push(
+      `【锚定制品当前正文 (${anchorDoc.relPath})】`,
+      safeSample,
+    );
+  }
+  if (inventoryLines.length > 0) {
+    sections.push('【当前仓库已有制品索引（只读上下文，可直接引用现有 ID）】', ...inventoryLines);
+  }
+  return sections.join('\n');
 }
 
 /**

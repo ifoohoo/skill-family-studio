@@ -8,24 +8,29 @@
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, realpath } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
+import { VERSION_LOCK_PATH } from 'artifact-graph';
 import { readFileContained, resolveContained, writeFileAtomic } from 'skill-family-harness-node';
-import { parse as parseYaml } from 'yaml';
 import { applyDecisionMutation, cleanString } from '../review-state.mjs';
-import { assertSafePathWithinBase, computePathDigest } from '../runtime-store.mjs';
+import { assertSafePathWithinBase, computePathDigest, defaultVersionLockQueue } from '../runtime-store.mjs';
 import { maskSensitiveLiterals } from '../sheet-guard.mjs';
 import {
+  DEFAULT_FALLBACK_STATUSES,
   VALID_REQUIREMENT_DISPOSITIONS,
+  allocateNextRequirementId,
+  chooseInitialRequirementStatus,
   existsNonSymlink,
   makeHttpError,
   normalizeOpenQuestions,
   normalizeStringList,
   readJsonSafeContained,
+  readRequirementGraphConfig,
   resolveReqExtraSecrets,
 } from './shared.mjs';
 import {
   buildRequirementSummary,
   renderRequirementMarkdown,
   updateMarkdownDispositionPreservingOriginal,
+  updateMarkdownStatusPreservingOriginal,
 } from './markdown-codec.mjs';
 import {
   getOrCreateRepoBucket,
@@ -34,83 +39,55 @@ import {
 } from './ledger.mjs';
 import { listInteractiveRequirements } from './query.mjs';
 
-/**
- * 依据当前仓库已有需求编号风格自动顺延下一个编号。
- */
-export function allocateNextRequirementId(existingIds = [], idPattern = null) {
-  const existingSet = new Set(existingIds.map(id => String(id || '').trim()).filter(Boolean));
-  const groups = new Map();
+export { allocateNextRequirementId };
 
-  for (const id of existingSet) {
-    const m = /^([A-Za-z][A-Za-z0-9_-]*-)(\d+)$/.exec(id);
-    if (!m) continue;
-    const prefix = m[1];
-    const numStr = m[2];
-    const num = Number.parseInt(numStr, 10);
-    if (!Number.isFinite(num)) continue;
-    const prev = groups.get(prefix) || { prefix, count: 0, maxNum: 0, width: numStr.length };
-    prev.count += 1;
-    if (num > prev.maxNum) prev.maxNum = num;
-    if (numStr.length > prev.width) prev.width = numStr.length;
-    groups.set(prefix, prev);
+export function validateRequirementStatusInput(rawStatus, allowedStatuses) {
+  const clean = cleanString(rawStatus, 60);
+  if (!clean) return null;
+  const pool = Array.isArray(allowedStatuses) && allowedStatuses.length > 0
+    ? allowedStatuses
+    : DEFAULT_FALLBACK_STATUSES;
+  if (!pool.includes(clean)) {
+    throw makeHttpError(
+      400,
+      `无效的需求生命周期状态 "${clean}"；当前仓库允许的状态为：${pool.join('、')}。`,
+      'INVALID_STATUS',
+    );
   }
+  return clean;
+}
 
-  let chosenPrefix = 'REQ-';
-  let nextNum = 1;
-  let width = 3;
-
-  if (groups.size > 0) {
-    const sorted = [...groups.values()].sort((a, b) => (
-      b.count - a.count
-      || b.prefix.length - a.prefix.length
-      || b.maxNum - a.maxNum
-    ));
-    const best = sorted[0];
-    chosenPrefix = best.prefix;
-    nextNum = best.maxNum + 1;
-    width = best.width;
-  } else if (typeof idPattern === 'string' && idPattern.trim()) {
+function validateCustomRequirementId(rawCustomId, existingIds, idPattern) {
+  const clean = cleanString(rawCustomId, 120).replace(/^requirement:/i, '').trim();
+  if (!clean) return null;
+  if (!/^[A-Za-z0-9._-]+$/.test(clean) || clean.includes('..')) {
+    throw makeHttpError(400, `非法需求编号 "${clean}"：只能包含字母、数字、点、短横线或下划线。`, 'INVALID_REQUIREMENT_ID');
+  }
+  if (existingIds.includes(clean)) {
+    throw makeHttpError(409, `需求编号 ${clean} 已存在，请换一个编号或留空由系统自动分配。`, 'DUPLICATE_REQUIREMENT_ID');
+  }
+  if (typeof idPattern === 'string' && idPattern.trim()) {
+    let matched = true;
     try {
-      const rx = new RegExp(idPattern.trim());
-      if (!rx.test('REQ-001')) {
-        const pm = /^\^?([A-Za-z][A-Za-z0-9_-]*-)/.exec(idPattern.trim());
-        if (pm) chosenPrefix = pm[1];
-      }
+      matched = new RegExp(idPattern.trim()).test(clean);
     } catch {}
+    if (!matched) {
+      throw makeHttpError(
+        400,
+        `需求编号 "${clean}" 不符合当前仓库规则（期望正则：${idPattern}）。`,
+        'INVALID_REQUIREMENT_ID',
+      );
+    }
   }
-
-  let candidate = `${chosenPrefix}${String(nextNum).padStart(width, '0')}`;
-  while (existingSet.has(candidate)) {
-    nextNum += 1;
-    candidate = `${chosenPrefix}${String(nextNum).padStart(width, '0')}`;
-  }
-  return candidate;
+  return clean;
 }
 
-async function readRequirementGraphConfig(repoReal) {
-  try {
-    const raw = await readFileContained(repoReal, 'artifact-graph.config.yaml', { encoding: 'utf8' });
-    const parsed = parseYaml(raw);
-    const idPattern = parsed?.idPatterns?.requirement || null;
-    const rawStatuses = Array.isArray(parsed?.types?.requirement?.statuses)
-      ? parsed.types.requirement.statuses
-      : (Array.isArray(parsed?.statuses) ? parsed.statuses : null);
-    const allowedStatuses = Array.isArray(rawStatuses)
-      ? rawStatuses.map(s => String(s ?? '').trim()).filter(Boolean)
-      : null;
-    return { idPattern, allowedStatuses };
-  } catch {
-    return { idPattern: null, allowedStatuses: null };
-  }
-}
-
-function chooseInitialRequirementStatus(allowedStatuses) {
-  if (!Array.isArray(allowedStatuses) || allowedStatuses.length === 0) return 'captured';
-  if (allowedStatuses.includes('captured')) return 'captured';
-  for (const cand of ['draft', 'proposed', 'planned', 'pending', 'active']) {
-    if (allowedStatuses.includes(cand)) return cand;
-  }
-  return allowedStatuses[0];
+export async function refreshRepoVersionLockIfPresent(writeTargetRoot) {
+  if (!writeTargetRoot) return false;
+  const hasLock = await existsNonSymlink(join(writeTargetRoot, VERSION_LOCK_PATH));
+  if (!hasLock) return false;
+  await defaultVersionLockQueue.refreshVersionLock(writeTargetRoot, { all: true }).catch(() => null);
+  return true;
 }
 
 /**
@@ -156,8 +133,10 @@ export async function createRequirementEntry({
   const existingIds = existing.items.map(i => i.id);
   const reqGraphCfg = hasGraphConfig ? await readRequirementGraphConfig(repoReal) : { idPattern: null, allowedStatuses: null };
   const idPattern = reqGraphCfg.idPattern;
-  const initialStatus = chooseInitialRequirementStatus(reqGraphCfg.allowedStatuses);
-  const nextId = allocateNextRequirementId(existingIds, idPattern);
+  const requestedStatus = validateRequirementStatusInput(payload.status, reqGraphCfg.allowedStatuses);
+  const initialStatus = requestedStatus || chooseInitialRequirementStatus(reqGraphCfg.allowedStatuses);
+  const customId = validateCustomRequirementId(payload.customId ?? payload.id, existingIds, idPattern);
+  const nextId = customId || allocateNextRequirementId(existingIds, idPattern);
 
   const rawQuote = maskReqText(cleanString(payload.rawQuote, 2000));
   const problemContext = maskReqText(cleanString(payload.problemContext, 4000));
@@ -227,6 +206,10 @@ export async function createRequirementEntry({
       }
     }
 
+    if (!overlayReal) {
+      await refreshRepoVersionLockIfPresent(writeTargetRoot);
+    }
+
     return {
       ok: true,
       writtenToDraftOverlay: Boolean(overlayReal),
@@ -236,6 +219,7 @@ export async function createRequirementEntry({
         title,
         summary,
         demandKind,
+        status: initialStatus,
         disposition: 'retained',
         sourcePath: relPath,
         storageOrigin: 'repo_markdown',
@@ -258,7 +242,7 @@ export async function createRequirementEntry({
     expectedOutcome,
     openQuestions,
     demandKind,
-    status: 'captured',
+    status: initialStatus,
     disposition: 'retained',
     dispositionNote: '仓外台账新采集',
     mergedInto: null,
@@ -278,6 +262,7 @@ export async function createRequirementEntry({
       title,
       summary,
       demandKind,
+      status: initialStatus,
       disposition: 'retained',
       sourcePath,
       storageOrigin: 'runtime_ledger',
@@ -345,6 +330,10 @@ export async function updateRequirementDisposition({
     : null;
   const hasGraphConfig = await existsNonSymlink(join(repoReal, 'artifact-graph.config.yaml'));
   const configStatus = hasGraphConfig ? 'ok' : 'unconfigured';
+  const reqGraphCfg = hasGraphConfig ? await readRequirementGraphConfig(repoReal) : { idPattern: null, allowedStatuses: null };
+  const nextLifecycleStatus = payload.status !== undefined && payload.status !== null && String(payload.status).trim() !== ''
+    ? validateRequirementStatusInput(payload.status, reqGraphCfg.allowedStatuses)
+    : null;
 
   const existing = await listInteractiveRequirements({
     repoRecord: { ...repoRecord, realPath: repoReal },
@@ -414,18 +403,25 @@ export async function updateRequirementDisposition({
 
   if (mdRelPath && writable && configStatus !== 'unconfigured' && payload.writeToRepo !== false) {
     const origRaw = await readFileContained(mdSourceRoot, mdRelPath, { encoding: 'utf8' });
-    const updatedMd = maskReqText(updateMarkdownDispositionPreservingOriginal(origRaw, {
+    let updatedMd = updateMarkdownDispositionPreservingOriginal(origRaw, {
       disposition,
       reason,
       mergedInto: disposition === 'merged' ? mergedInto : null,
       remainingScope,
       nowIso,
-    }));
+    });
+    if (nextLifecycleStatus) {
+      updatedMd = updateMarkdownStatusPreservingOriginal(updatedMd, { status: nextLifecycleStatus });
+    }
+    updatedMd = maskReqText(updatedMd);
     await mkdir(dirname(join(writeTargetRoot, mdRelPath)), { recursive: true });
     await writeFileAtomic(writeTargetRoot, mdRelPath, updatedMd);
     newSourceDigest = `sha256:${createHash('sha256').update(updatedMd, 'utf8').digest('hex')}`;
     appliedToRepo = true;
     storageOrigin = 'repo_markdown';
+    if (!overlayReal) {
+      await refreshRepoVersionLockIfPresent(writeTargetRoot);
+    }
   }
 
   const portfolioRel = 'artifacts/portfolio-allocations.json';
@@ -458,6 +454,7 @@ export async function updateRequirementDisposition({
     const ledgerItem = bucket.items.find(it => it?.id === reqId);
     if (ledgerItem) {
       ledgerItem.disposition = disposition;
+      if (nextLifecycleStatus) ledgerItem.status = nextLifecycleStatus;
       if (reason) ledgerItem.dispositionNote = reason;
       ledgerItem.mergedInto = disposition === 'merged' ? mergedInto : null;
       ledgerItem.remainingScope = remainingScope;
@@ -467,6 +464,7 @@ export async function updateRequirementDisposition({
     bucket.overrides[reqId] = {
       id: reqId,
       disposition,
+      ...(nextLifecycleStatus ? { status: nextLifecycleStatus } : {}),
       reason,
       mergedInto: disposition === 'merged' ? mergedInto : null,
       remainingScope,
@@ -500,10 +498,141 @@ export async function updateRequirementDisposition({
       id: reqId,
       uid: `requirement:${reqId}`,
       disposition,
+      ...(nextLifecycleStatus ? { status: nextLifecycleStatus } : { status: targetItem.status }),
       reason,
       mergedInto: disposition === 'merged' ? mergedInto : null,
       remainingScope,
       storageOrigin,
+    },
+  };
+}
+
+/**
+ * 原地流转需求生命周期 status（例如 planned -> active），仅改写 frontmatter status 与台账，不篡改原正文。
+ */
+export async function updateRequirementStatus({
+  repoRecord,
+  catalog = null,
+  runtimeDir = null,
+  writable = true,
+  payload = {},
+  extraSecrets = [],
+  homeDir = null,
+  runtimeBaseDir = null,
+  draftFilesOverlayDir = null,
+} = {}) {
+  if (!repoRecord?.realPath) {
+    throw makeHttpError(400, '缺少有效的目标仓库记录。', 'INVALID_REPO');
+  }
+  const mergedSecrets = await resolveReqExtraSecrets({ extraSecrets, homeDir, runtimeBaseDir });
+  const maskReqText = val => maskSensitiveLiterals(String(val ?? ''), { extraSecrets: mergedSecrets });
+
+  const rawReqId = cleanString(payload.reqId ?? payload.id, 120);
+  const reqId = rawReqId.replace(/^requirement:/i, '').trim();
+  if (!reqId) {
+    throw makeHttpError(400, '请提供有效需求编号 reqId。', 'MISSING_REQ_ID');
+  }
+
+  const repoReal = await realpath(resolve(String(repoRecord.realPath))).catch(() => resolve(String(repoRecord.realPath)));
+  const overlayReal = draftFilesOverlayDir
+    ? await realpath(resolve(String(draftFilesOverlayDir))).catch(() => resolve(String(draftFilesOverlayDir)))
+    : null;
+  const hasGraphConfig = await existsNonSymlink(join(repoReal, 'artifact-graph.config.yaml'));
+  const configStatus = hasGraphConfig ? 'ok' : 'unconfigured';
+  const reqGraphCfg = hasGraphConfig ? await readRequirementGraphConfig(repoReal) : { idPattern: null, allowedStatuses: null };
+  const nextStatus = validateRequirementStatusInput(payload.status, reqGraphCfg.allowedStatuses);
+  if (!nextStatus) {
+    throw makeHttpError(400, '请提供有效需求生命周期状态 status。', 'MISSING_STATUS');
+  }
+
+  const existing = await listInteractiveRequirements({
+    repoRecord: { ...repoRecord, realPath: repoReal },
+    catalog,
+    runtimeDir,
+    draftFilesOverlayDir: overlayReal,
+  });
+  const targetItem = existing.items.find(it => it.id === reqId || it.uid === rawReqId);
+  if (!targetItem) {
+    throw makeHttpError(404, `未在当前仓库找到指定需求条目：${reqId}`, 'REQUIREMENT_NOT_FOUND');
+  }
+
+  let mdRelPath = null;
+  let mdSourceRoot = repoReal;
+  if (targetItem.sourcePath && targetItem.sourcePath.endsWith('.md')) {
+    for (const candidateRoot of [overlayReal, repoReal].filter(Boolean)) {
+      try {
+        const abs = await resolveContained(candidateRoot, targetItem.sourcePath);
+        const st = await lstat(abs);
+        if (!st.isSymbolicLink() && st.isFile()) {
+          mdRelPath = targetItem.sourcePath;
+          mdSourceRoot = candidateRoot;
+          break;
+        }
+      } catch {}
+    }
+  }
+
+  if (!writable) {
+    let handoffMarkdown = '';
+    if (mdRelPath) {
+      const origRaw = await readFileContained(mdSourceRoot, mdRelPath, { encoding: 'utf8' });
+      handoffMarkdown = maskReqText(updateMarkdownStatusPreservingOriginal(origRaw, { status: nextStatus }));
+    } else {
+      handoffMarkdown = `# ${reqId} 状态流转转交单\n\n- status: ${nextStatus}\n`;
+    }
+    return {
+      ok: false,
+      code: 'READONLY_HANDOFF_REQUIRED',
+      message: '当前控制台处于只读模式，未修改任何文件；已生成状态变更转交文稿。',
+      handoffMarkdown,
+    };
+  }
+
+  let appliedToRepo = false;
+  let storageOrigin = targetItem.storageOrigin;
+  const writeTargetRoot = overlayReal || repoReal;
+  if (mdRelPath && configStatus !== 'unconfigured' && payload.writeToRepo !== false) {
+    const origRaw = await readFileContained(mdSourceRoot, mdRelPath, { encoding: 'utf8' });
+    const updatedMd = maskReqText(updateMarkdownStatusPreservingOriginal(origRaw, { status: nextStatus }));
+    await mkdir(dirname(join(writeTargetRoot, mdRelPath)), { recursive: true });
+    await writeFileAtomic(writeTargetRoot, mdRelPath, updatedMd);
+    appliedToRepo = true;
+    storageOrigin = 'repo_markdown';
+    if (!overlayReal) {
+      await refreshRepoVersionLockIfPresent(writeTargetRoot);
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  if (runtimeDir) {
+    const repoDigest = computePathDigest(repoReal);
+    const ledger = await readRequirementsLedger(runtimeDir);
+    const bucket = getOrCreateRepoBucket(ledger, repoDigest, repoRecord.id);
+    const ledgerItem = bucket.items.find(it => it?.id === reqId);
+    if (ledgerItem) {
+      ledgerItem.status = nextStatus;
+      ledgerItem.updatedAt = nowIso;
+      if (!appliedToRepo) storageOrigin = 'runtime_ledger';
+    }
+    bucket.overrides[reqId] = {
+      ...(bucket.overrides[reqId] && typeof bucket.overrides[reqId] === 'object' ? bucket.overrides[reqId] : { id: reqId }),
+      status: nextStatus,
+      updatedAt: nowIso,
+      appliedToRepo,
+      storageOrigin,
+    };
+    await writeRequirementsLedger(runtimeDir, ledger);
+  }
+
+  return {
+    ok: true,
+    writtenToDraftOverlay: Boolean(overlayReal && appliedToRepo),
+    updated: {
+      id: reqId,
+      uid: `requirement:${reqId}`,
+      status: nextStatus,
+      storageOrigin,
+      sourcePath: targetItem.sourcePath,
     },
   };
 }

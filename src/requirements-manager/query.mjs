@@ -13,17 +13,22 @@ import { cleanInlinePlain, sanitizePublicText } from '../markdown-render.mjs';
 import { cleanString, qualifyRepoTargetId } from '../review-state.mjs';
 import { computePathDigest } from '../runtime-store.mjs';
 import {
+  DEFAULT_FALLBACK_STATUSES,
   FORBIDDEN_KEYS,
   IN_REPO_TARGET_TYPES,
   TARGET_TYPE_LABELS_ZH,
   VALID_REQUIREMENT_DISPOSITIONS,
+  allocateNextRequirementId,
+  chooseInitialRequirementStatus,
   existsNonSymlink,
   makeHttpError,
   normalizeOpenQuestions,
   normalizeStringList,
+  readRequirementGraphConfig,
 } from './shared.mjs';
 import { scanRepoRequirementMarkdownFiles } from './markdown-codec.mjs';
 import { readRequirementsLedger } from './ledger.mjs';
+import { inspectRepoArtifactMeta } from './downstream-preview.mjs';
 
 function computeInRepoRequirementTargetDetails(snapshot, reqUid) {
   const nodes = Array.isArray(snapshot?.nodes) ? snapshot.nodes : [];
@@ -223,6 +228,9 @@ export async function listInteractiveRequirements({
       if (VALID_REQUIREMENT_DISPOSITIONS.has(ov.disposition)) {
         item.disposition = ov.disposition;
       }
+      if (typeof ov.status === 'string' && ov.status.trim()) {
+        item.status = ov.status.trim();
+      }
       if (typeof ov.reason === 'string' && ov.reason) {
         item.dispositionNote = ov.reason;
       }
@@ -300,6 +308,16 @@ export async function listInteractiveRequirements({
 
   for (const it of items) {
     it.displayTitle = humanizeDocumentBaseTitle(it.sourcePath || '', it.title || '') || it.title || it.id;
+    const snapHit = snapNodeByCode.get(it.uid || '') || snapNodeByCode.get(it.id || '') || null;
+    if (snapHit) {
+      it.inDegree = Number(snapHit.inDegree || 0);
+      it.outDegree = Number(snapHit.outDegree || 0);
+      it.isIsolated = Boolean(snapHit.isIsolated ?? (it.inDegree === 0 && it.outDegree === 0));
+    } else {
+      it.inDegree = 0;
+      it.outDegree = 0;
+      it.isIsolated = hasGraphConfig && (it.inRepoTargets?.length || 0) === 0 && (it.allocations?.length || 0) === 0;
+    }
     if (!Array.isArray(it.resolvedTargets) || it.resolvedTargets.length === 0) {
       if (Array.isArray(it.allocations) && it.allocations.length > 0) {
         it.resolvedTargets = it.allocations.map(alloc => {
@@ -377,12 +395,40 @@ export async function listInteractiveRequirements({
     }
   }
 
+  const reqGraphCfg = hasGraphConfig
+    ? await readRequirementGraphConfig(repoReal)
+    : { idPattern: null, allowedStatuses: null };
+  const allowedStatuses = Array.isArray(reqGraphCfg.allowedStatuses) && reqGraphCfg.allowedStatuses.length > 0
+    ? reqGraphCfg.allowedStatuses
+    : [...DEFAULT_FALLBACK_STATUSES];
+  const requirementMeta = {
+    isConfigured: Boolean(hasGraphConfig),
+    idPattern: reqGraphCfg.idPattern || null,
+    nextAutoId: allocateNextRequirementId(items.map(i => i.id), reqGraphCfg.idPattern),
+    allowedStatuses,
+    defaultStatus: chooseInitialRequirementStatus(reqGraphCfg.allowedStatuses),
+    existingIds: items.map(i => i.id),
+  };
+
+  const artifactMeta = await inspectRepoArtifactMeta({
+    repoRecord,
+    draftFilesOverlayDir: overlayReal,
+  }).catch(() => ({
+    ok: true,
+    configured: false,
+    creatableTypes: [],
+    existingArtifactsByType: {},
+    allowedStatuses,
+  }));
+
   return {
     ok: true,
     repoId: repoRecord.id,
     repoName: repoRecord.name,
     repoRole: repoRecord.repoRole || (snapshot?.configStatus === 'unconfigured' || !hasGraphConfig ? 'uninitialized' : 'standalone'),
     writable: Boolean(writable),
+    requirementMeta,
+    artifactMeta,
     summary,
     items,
   };

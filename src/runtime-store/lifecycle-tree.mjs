@@ -256,8 +256,16 @@ export function deriveLifecycleAndSubpathTree({
 
   const openReturnListForStage = Array.isArray(uiState?.returnSamples)
     ? uiState.returnSamples.filter(s => s && !s.resolved && s.status !== 'resolved' && s.status !== 'cancelled')
-    : [];
-  const hasClarifyTargetedReturn = openReturnListForStage.some(s => /(?:①|构想|clarify)/i.test(String(s?.targetCat || '')));
+    : (uiState?.returnedSampleTodo && !uiState.returnedSampleTodo.resolved && uiState.returnedSampleTodo.status !== 'resolved' && uiState.returnedSampleTodo.status !== 'cancelled' ? [uiState.returnedSampleTodo] : []);
+  const classifyRetStage = cat => (!String(cat || '').trim() ? 'unspecified'
+    : (/(?:①|构想|澄清|clarify)/i.test(cat) ? 'clarify'
+      : (/(?:②|方案设计|设计|修订文档|design)/i.test(cat) ? 'design'
+        : (/(?:③|开发|任务|修正实现|build)/i.test(cat) ? 'build'
+          : (/(?:④|测试|验证|盲测|补齐用例|verify)/i.test(cat) ? 'verify' : 'unspecified')))));
+  const hasUnspecifiedOpenReturn = openReturnedSampleCount > openReturnListForStage.length || openReturnListForStage.some(s => classifyRetStage(s?.targetCat) === 'unspecified');
+  const hasClarifyTargetedReturn = openReturnListForStage.some(s => classifyRetStage(s?.targetCat) === 'clarify');
+  const hasDesignTargetedReturn = hasUnspecifiedOpenReturn || openReturnListForStage.some(s => classifyRetStage(s?.targetCat) === 'design');
+  const hasBuildTargetedReturn = hasUnspecifiedOpenReturn || openReturnListForStage.some(s => classifyRetStage(s?.targetCat) === 'build');
 
   // 1. 阶段一：clarify（构想澄清）
   let clarifyStatus;
@@ -276,6 +284,9 @@ export function deriveLifecycleAndSubpathTree({
 
   const lockDriftCount = Number(repoInfo?.lockDrift ?? repoInfo?.lockIssuesCount ?? 0);
   const hasLockDrift = lockDriftCount > 0;
+  const isolatedNodesCount = Number(repoInfo?.isolatedNodesCount || 0);
+  const graphErrorCount = Number(repoInfo?.graphErrorCount || 0);
+  const hasTopologyGap = isolatedNodesCount > 0 || graphErrorCount > 0;
   const reviewedCount = Number(
     reviewSummary?.reviewed
     ?? (approvedReviewCount
@@ -284,6 +295,9 @@ export function deriveLifecycleAndSubpathTree({
       + Number(reviewSummary?.deferredCount || 0)),
   );
   const zeroReviewed = totalReviewCount > 0 && reviewedCount === 0;
+  const pendingReviewCount = totalReviewCount > 0
+    ? Math.max(Number(reviewSummary?.pendingCount ?? 0), Math.max(0, totalReviewCount - reviewedCount))
+    : Number(reviewSummary?.pendingCount || 0);
 
   const explicitNodeCount = Array.isArray(repoInfo?.nodes)
     ? repoInfo.nodes.length
@@ -303,20 +317,20 @@ export function deriveLifecycleAndSubpathTree({
 
   // 2. 阶段二：design（制品与规则设计）
   let designStatus;
-  if (changesRequestedCount > 0 || unresolvedAnnotationsCount > 0 || openReturnedSampleCount > 0) {
+  if (changesRequestedCount > 0 || unresolvedAnnotationsCount > 0 || hasDesignTargetedReturn) {
     designStatus = (everCompletedIds.has('design') || requirementsCount > 0 || hasLiveRelease)
       ? 'rework'
       : 'pending';
-  } else if (hasLockDrift) {
+  } else if (hasLockDrift || (graphErrorCount > 0 && hasPopulatedGraph)) {
     designStatus = (repoInfo?.hasVersionLock || everCompletedIds.has('design') || requirementsCount > 0 || hasPopulatedGraph)
       ? 'rework'
       : 'pending';
   } else if (requirementsCount > 0 || hasPopulatedGraph) {
     const pendingReviewOnly = Boolean(
       reviewSummary
-      && Number(reviewSummary.approvedCount || 0) === 0
-      && (Number(reviewSummary.pendingCount || 0) > 0 || zeroReviewed)
-      && !hasLiveRelease,
+      && !hasLiveRelease
+      && ((totalReviewCount > 0 && pendingReviewCount > 0)
+        || (Number(reviewSummary.approvedCount || 0) === 0 && (Number(reviewSummary.pendingCount || 0) > 0 || zeroReviewed))),
     );
     designStatus = pendingReviewOnly ? 'pending' : 'completed';
   } else if (everCompletedIds.has('design')) {
@@ -335,7 +349,7 @@ export function deriveLifecycleAndSubpathTree({
     || testStatus?.hasValidPassReceipt,
   );
   let buildStatus;
-  if (openReturnedSampleCount > 0 && (everCompletedIds.has('build') || hasBuildArtifacts)) {
+  if (hasBuildTargetedReturn && (everCompletedIds.has('build') || hasBuildArtifacts)) {
     buildStatus = 'rework';
   } else if (changesRequestedCount > 0 && everCompletedIds.has('build')) {
     buildStatus = 'rework';
@@ -390,12 +404,14 @@ export function deriveLifecycleAndSubpathTree({
     releaseStatus = 'pending';
   }
 
-  const designReworkReason = (changesRequestedCount > 0 || openReturnedSampleCount > 0)
+  const designReworkReason = (changesRequestedCount > 0 || hasDesignTargetedReturn)
     ? '存在未解决审阅驳回或退回'
     : (unresolvedAnnotationsCount > 0
         ? `有 ${unresolvedAnnotationsCount} 条审阅批注尚未解决`
-        : (hasLockDrift ? '版本锁漂移，待刷新' : null));
-  const buildReworkReason = (openReturnedSampleCount > 0 || changesRequestedCount > 0)
+        : (graphErrorCount > 0
+            ? `图谱校验发现 ${graphErrorCount} 项拓扑问题`
+            : (hasLockDrift ? '版本锁漂移，待刷新' : null)));
+  const buildReworkReason = (hasBuildTargetedReturn || changesRequestedCount > 0)
     ? '存在退回重修单据或规则驳回'
     : (hasLockDrift ? '版本锁漂移，待刷新' : null);
   const verifyOwnReason = !truth2TestsOk
@@ -500,10 +516,10 @@ export function deriveLifecycleAndSubpathTree({
         makeTreeNode(
           'req_review_mark',
           '逐篇阅读与批注审阅',
-          changesRequestedCount > 0 || unresolvedAnnotationsCount > 0 || openReturnedSampleCount > 0
+          changesRequestedCount > 0 || unresolvedAnnotationsCount > 0 || hasDesignTargetedReturn
             ? 'rework'
             : (!zeroReviewed && requirementsCount > 0 && truth1ReviewAndReturnsOk && designStatus === 'completed' ? 'completed' : 'pending'),
-          !truth1ReviewAndReturnsOk ? '存在未解决批注或需修改项' : null,
+          (changesRequestedCount > 0 || unresolvedAnnotationsCount > 0 || hasDesignTargetedReturn || hasUnreviewedDocs) ? '存在未解决批注或需修改项' : null,
         ),
       ],
     },
@@ -511,7 +527,18 @@ export function deriveLifecycleAndSubpathTree({
       moduleId: 'graph',
       title: '本页核对：图谱与对齐',
       nodes: [
-        makeTreeNode('graph_topology', '依赖拓扑连通检查', hasPopulatedGraph ? (changesRequestedCount > 0 ? 'rework' : 'completed') : 'pending'),
+        makeTreeNode(
+          'graph_topology',
+          isolatedNodesCount > 0
+            ? `依赖拓扑连通检查（${isolatedNodesCount} 项孤立）`
+            : '依赖拓扑连通检查',
+          hasPopulatedGraph
+            ? ((changesRequestedCount > 0 || hasTopologyGap) ? 'rework' : 'completed')
+            : 'pending',
+          graphErrorCount > 0
+            ? `图谱校验发现 ${graphErrorCount} 项拓扑结构问题`
+            : (isolatedNodesCount > 0 ? `有 ${isolatedNodesCount} 个孤立需求/制品尚无上下游连线，待拆解补链` : null),
+        ),
         makeTreeNode('graph_archify', '结构视图核对', hasPopulatedGraph && truth1ReviewAndReturnsOk ? 'completed' : (changesRequestedCount > 0 && hasPopulatedGraph ? 'rework' : 'pending')),
         makeTreeNode(
           'graph_version_lock',
@@ -554,8 +581,8 @@ export function deriveLifecycleAndSubpathTree({
         const dirtyZeroReason = dirtyZeroStatus === 'rework'
           ? (testStatus?.dirtySinceLastPass && testStatus?.lastPassedReceipt
             ? '源码变更后测试收据已过期，需重跑验证'
-            : (!truth2TestsOk ? '尚未完成全量测试收据核验' : '存在未闭环返工单或待补测项'))
-          : (singlePassedOnly ? '单脚本抽测已通过，待完成全量测试收据核验' : null);
+            : (!truth2TestsOk ? '尚未完成全量测试核验' : '存在未闭环返工单或待补测项'))
+          : null;
         const detWaitingTests = Boolean(isDeterministicScriptExempt && !truth2TestsOk);
         return [
           makeTreeNode(
@@ -566,31 +593,27 @@ export function deriveLifecycleAndSubpathTree({
           ),
           makeTreeNode(
             'blind_eval_calibrate',
-            isDeterministicScriptExempt
-              ? (detWaitingTests ? '纯脚本工具免模型盲测（待全量测试通过后自动满足）' : '纯脚本工具免模型盲测（确定性测试覆盖）')
-              : (isPureDocsExempt ? '纯文档项目免模型盲测' : '人工盲测定标核验'),
+            isDeterministicScriptExempt ? '纯脚本工具免模型盲测' : (isPureDocsExempt ? '纯文档项目免模型盲测' : '人工盲测定标核验'),
             detWaitingTests ? 'inactive' : blindCalibStatus,
-            detWaitingTests ? null : (blindCalibStatus === 'rework' ? '规则改动或盲测失败需重测' : null),
+            detWaitingTests
+              ? '待全量测试通过后自动满足'
+              : (isDeterministicScriptExempt ? '确定性测试覆盖' : (blindCalibStatus === 'rework' ? '规则改动或盲测失败需重测' : null)),
             detWaitingTests ? { isInformational: true } : {},
           ),
           makeTreeNode(
             'tests_blind_sandbox',
-            isDeterministicScriptExempt
-              ? (detWaitingTests ? '确定性脚本测试边界校验（随全量测试自动覆盖）' : '确定性脚本测试边界校验')
-              : '最小样例与盲测沙箱校验',
+            isDeterministicScriptExempt ? '确定性脚本测试边界' : '沙箱样例与盲测核验',
             detWaitingTests ? 'inactive' : (truth3BlindEvalOk ? 'completed' : (blindCalibStatus === 'rework' ? 'rework' : 'pending')),
-            detWaitingTests ? null : (blindCalibStatus === 'rework' ? '盲测未通过或指纹已漂移' : null),
+            detWaitingTests ? '随全量测试自动覆盖' : (!isDeterministicScriptExempt && blindCalibStatus === 'rework' ? '盲测未通过或指纹已漂移' : null),
             detWaitingTests ? { isInformational: true } : {},
           ),
           makeTreeNode(
             'tests_dirty_zero',
-            dirtyZeroStatus === 'completed'
+            (dirtyZeroStatus === 'completed' || dirtyZeroStatus === 'inactive')
               ? '无待重跑改动项'
-              : (dirtyZeroStatus === 'inactive'
-                ? '无待重跑改动项（首次实测通过后生效）'
-                : (dirtyZeroStatus === 'rework' ? '存在代码变动待重跑验证' : '待完成本机全量实测')),
+              : (dirtyZeroStatus === 'rework' ? '存在代码变动待重跑验证' : (singlePassedOnly ? '源码未改动（待跑全量）' : '待完成本机全量实测')),
             dirtyZeroStatus,
-            dirtyZeroReason,
+            dirtyZeroStatus === 'inactive' ? '首次实测通过后生效' : dirtyZeroReason,
             dirtyZeroStatus === 'inactive' ? { isInformational: true } : {},
           ),
         ];
@@ -618,26 +641,14 @@ export function deriveLifecycleAndSubpathTree({
         const releaseReviewOk = Boolean(truth1ReviewAndReturnsOk);
         if (!hasLiveRelease) {
           const preReleaseNodes = [
-            makeTreeNode(
-              'release_live_verify',
-              '首次发版（发布后生效）',
-              'inactive',
-              null,
-              { isInformational: true },
-            ),
-            makeTreeNode(
-              'release_draft_track',
-              '首次发版隔离预检（可选）',
-              'inactive',
-              null,
-              { isInformational: true },
-            ),
+            makeTreeNode('release_live_verify', '首次发版', 'inactive', '发布后生效', { isInformational: true }),
+            makeTreeNode('release_draft_track', '新版草稿预检', 'inactive', '可选', { isInformational: true }),
             makeTreeNode(
               'release_gate_review',
               releaseReviewOk
                 ? '审阅签收与退回单清零'
                 : (hasUnreviewedDocs && changesRequestedCount === 0 && unresolvedAnnotationsCount === 0 && openReturnedSampleCount === 0 && effectivePendingConfirmCount === 0
-                  ? `尚有 ${unreviewedDocsCount} 篇待审阅（未完成首次人工审阅）`
+                  ? `尚有 ${unreviewedDocsCount} 篇待审阅`
                   : '审阅驳回与退回单清零'),
               releaseReviewOk
                 ? 'completed'
@@ -646,16 +657,16 @@ export function deriveLifecycleAndSubpathTree({
                   : 'rework'),
               !releaseReviewOk
                 ? (hasUnreviewedDocs && changesRequestedCount === 0 && unresolvedAnnotationsCount === 0 && openReturnedSampleCount === 0 && effectivePendingConfirmCount === 0
-                  ? `请先在 ② 方案设计完成首次人工审阅签收（当前 0/${totalReviewCount}）`
+                  ? '尚未完成首次人工审阅'
                   : '存在未解决审阅驳回、批注或同事退回单')
                 : null,
             ),
             makeTreeNode(
               'release_gate_tests',
-              '本机全量测试收据',
+              '全量自动化测试通过',
               truth2TestsOk ? 'completed' : ((hadPriorVerification && !truth2TestsOk) ? 'rework' : 'pending'),
               !truth2TestsOk
-                ? (!hasValidPassReceipt ? '尚未在本机跑通全量测试收据' : '代码变动后需重跑全量测试')
+                ? (!hasValidPassReceipt ? '尚未在本机跑通全量测试' : '代码变动后需重跑全量测试')
                 : null,
             ),
             makeTreeNode(
@@ -663,8 +674,8 @@ export function deriveLifecycleAndSubpathTree({
               isDeterministicScriptExempt
                 ? (truth2TestsOk
                   ? '纯脚本工具免模型盲测，已由确定性测试覆盖'
-                  : '纯脚本工具免模型盲测（待上方本机全量测试通过后自动满足）')
-                : (isPureDocsExempt ? '纯文档项目免模型盲测' : '独立盲测题库核验'),
+                  : '纯脚本工具免模型盲测，待上方本机全量测试通过后自动满足')
+                : (isPureDocsExempt ? '纯文档项目免模型盲测' : '独立盲测通过核验'),
               isDeterministicScriptExempt && !truth2TestsOk
                 ? 'inactive'
                 : (truth3BlindEvalOk ? 'completed' : (blindCalibStatus === 'rework' ? 'rework' : 'pending')),

@@ -207,6 +207,10 @@ export function bindStudioBootDomEvents() {
     const rightRailEl = document.getElementById('cleanRightProgressRail');
     if (rightRailEl?.classList.contains('is-rail-popover-open') && !rightRailEl.contains(ev.target)) {
       rightRailEl.classList.remove('is-rail-popover-open');
+      const slimBtn = rightRailEl.querySelector('.st-rail-slim-trigger');
+      if (slimBtn) slimBtn.setAttribute('aria-expanded', 'false');
+      const arrowEl = rightRailEl.querySelector('.st-rail-slim-arrow');
+      if (arrowEl) arrowEl.textContent = '◂';
     }
     if (
       state.envPopoverOpen

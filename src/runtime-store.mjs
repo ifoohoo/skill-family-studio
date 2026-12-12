@@ -16,6 +16,8 @@ export { ALL_COMPLETENESS_DIMENSIONS } from 'artifact-graph';
 export {
   STUDIO_UI_STATE_SCHEMA_VERSION,
   STUDIO_RELEASE_POINTER_SCHEMA,
+  STUDIO_SESSION_ENV_KEY,
+  buildStudioChildEnv,
   getStudioNowMs,
   getStudioNowIso,
   resolveEffectiveRuntimeLlm,
@@ -68,6 +70,10 @@ export {
   CLARIFY_CANONICAL_DIM_IDS,
   validateAndNormalizeClarifyDraft,
 } from './runtime-store/clarify-draft.mjs';
+
+export {
+  parseArtifactDraftBlock,
+} from './runtime-store/artifact-draft.mjs';
 
 export {
   createDefaultSliceState,

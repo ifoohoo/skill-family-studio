@@ -14,6 +14,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolveContained } from 'skill-family-harness-node';
 import { sanitizePublicText } from '../markdown-render.mjs';
+import { buildStudioChildEnv } from '../runtime-store.mjs';
 import { maskSensitiveLiterals } from '../sheet-guard.mjs';
 
 export const WORKBENCH_SLICE_COLUMNS = Object.freeze([
@@ -283,7 +284,7 @@ export async function resolveStreamingProcessRunner() {
   } catch {}
   return function runBoundedFallback({ command, args, cwd, env, timeoutMs = 60000, onStdoutChunk = null, onStderrChunk = null }) {
     return new Promise((resolveProc, rejectProc) => {
-      const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = spawn(command, args, { cwd, env: buildStudioChildEnv(env), stdio: ['ignore', 'pipe', 'pipe'] });
       const outDec = new StringDecoder('utf8');
       const errDec = new StringDecoder('utf8');
       const streamOutDec = typeof onStdoutChunk === 'function' ? new StringDecoder('utf8') : null;

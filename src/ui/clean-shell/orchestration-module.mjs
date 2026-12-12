@@ -11,12 +11,194 @@
 
 import { preserveScrollAndFocus } from '../dom-preserve.mjs';
 import { renderRealOrchestrationSubTab } from '../overview-ui.mjs';
+import { normalizeRequirementsPayload } from './requirements-mod-shared.mjs';
 import {
   areModuleExitAssertionsAllPassed,
   createDom,
   renderCanonicalPageSummaryStrip,
 } from './shared-dom.mjs';
 import { ensureCleanShellState } from './state-and-tree.mjs';
+
+function buildDeriveTasksPrompt(curRepoName, selectedReqs = []) {
+  if (!Array.isArray(selectedReqs) || selectedReqs.length === 0) {
+    return `请根据当前项目「${curRepoName}」的需求清单，拆解出可执行的开发与验证任务列表（注明涉及文件与验收标准）。`;
+  }
+  const lines = selectedReqs.map(it => {
+    const id = String(it.id || '').trim();
+    const title = String(it.title || '').trim();
+    const status = String(it.status || 'planned').trim();
+    const summary = String(it.expectedOutcome || it.summary || '').trim().slice(0, 140);
+    return `- [${id}]（${status}）${title}${summary ? `：${summary}` : ''}`;
+  });
+  return [
+    `请根据当前项目「${curRepoName}」以下已选需求，拆解出可执行的开发与验证任务列表（注明涉及文件、前置依赖与验收标准）：`,
+    ...lines,
+  ].join('\n');
+}
+
+function renderRequirementTaskPickerCard(doc, {
+  mk,
+  testBtn,
+  cleanState,
+  orchState,
+  curRepoId,
+  curRepoName,
+  writable,
+  onOpenTab,
+  onToast,
+  onOpenAnchorSession,
+  remountOrchestrationIfActive,
+}) {
+  const rq = cleanState.requirements;
+  const payload = rq.dataByRepo?.[curRepoId] || null;
+  const allItems = Array.isArray(payload?.requirements)
+    ? payload.requirements
+    : (Array.isArray(payload?.items) ? payload.items : []);
+  const activeItems = allItems.filter(it => String(it?.disposition || '') !== 'dropped');
+  const displayItems = activeItems.length > 0 ? activeItems : allItems;
+  const loading = Boolean(rq.loadingByRepo?.[curRepoId]);
+
+  if (!orchState.deriveSelectedIdsByRepo || typeof orchState.deriveSelectedIdsByRepo !== 'object') {
+    orchState.deriveSelectedIdsByRepo = {};
+  }
+  if (!Array.isArray(orchState.deriveSelectedIdsByRepo[curRepoId]) && displayItems.length > 0) {
+    const actionable = displayItems.filter(it => (
+      !['done', 'verified', 'accepted'].includes(String(it?.status || ''))
+      && it?.satisfaction !== 'verified_satisfied'
+      && it?.computedSatisfaction !== 'verified_satisfied'
+    ));
+    const pool = actionable.length > 0
+      ? actionable
+      : displayItems.filter(it => ['active', 'planned', 'draft'].includes(String(it?.status || '')));
+    const picked = (pool.length > 0 ? pool : displayItems).slice(-5);
+    orchState.deriveSelectedIdsByRepo[curRepoId] = picked.map(it => it.id);
+  }
+  const selectedIdSet = new Set(Array.isArray(orchState.deriveSelectedIdsByRepo[curRepoId]) ? orchState.deriveSelectedIdsByRepo[curRepoId] : []);
+  const selectedReqs = displayItems.filter(it => selectedIdSet.has(it.id));
+
+  const card = mk('div', null, 'st-card st-wb-section-stack');
+  card.setAttribute('data-testid', 'orch-derive-from-req-panel');
+
+  const hdr = mk('div', null, 'st-graph-controls');
+  hdr.append(mk('strong', `从已有需求派生开发任务 - ${curRepoName}`));
+  hdr.append(testBtn('收起', 'orch-derive-close-btn', 'st-btn st-btn-xs', () => {
+    orchState.derivePickerOpen = false;
+    remountOrchestrationIfActive();
+  }));
+  card.append(hdr);
+
+  if (loading) {
+    card.append(mk('div', '正在读取当前仓库需求清单...', 'st-muted-xs'));
+    return card;
+  }
+
+  if (displayItems.length === 0) {
+    card.append(mk('div', `当前仓库「${curRepoName}」暂无可选需求条目；可直接前往 ① 对话生成任务，或先在 ② 新建需求。`, 'st-muted-xs'));
+    const fallbackRow = mk('div', null, 'st-graph-controls');
+    fallbackRow.append(
+      testBtn('带入默认指令到 ① 对话', 'orch-derive-fallback-dialogue-btn', 'st-btn st-btn-xs st-btn-emerald', () => {
+        cleanState.dialogue.composerText = buildDeriveTasksPrompt(curRepoName, []);
+        orchState.derivePickerOpen = false;
+        onOpenTab?.('dialogue');
+        onToast?.('已在对话输入框预填任务拆解指令，点击发送即可生成开发任务', { tone: 'indigo' });
+      }),
+      testBtn('前往 ② 需求清单新建需求', 'orch-derive-goto-reqs-btn', 'st-btn st-btn-xs', () => {
+        cleanState.requirements.subView = 'ledger';
+        cleanState.requirements.createFormOpen = true;
+        orchState.derivePickerOpen = false;
+        onOpenTab?.('requirements');
+      }),
+    );
+    card.append(fallbackRow);
+    return card;
+  }
+
+  const bulkRow = mk('div', null, 'st-graph-controls');
+  bulkRow.append(
+    mk('span', `已选 ${selectedReqs.length}/${displayItems.length} 项需求`, 'st-muted-xs st-tabular'),
+    testBtn('全选未淘汰', 'orch-derive-select-all-btn', 'st-btn st-btn-xs', () => {
+      orchState.deriveSelectedIdsByRepo[curRepoId] = displayItems.map(it => it.id);
+      remountOrchestrationIfActive();
+    }),
+    testBtn('清空', 'orch-derive-clear-all-btn', 'st-btn st-btn-xs', () => {
+      orchState.deriveSelectedIdsByRepo[curRepoId] = [];
+      remountOrchestrationIfActive();
+    }),
+  );
+  card.append(bulkRow);
+
+  const listWrap = mk('div', null, 'st-wb-section-stack');
+  for (const item of displayItems) {
+    const row = mk('label', null, 'st-graph-controls');
+    row.setAttribute('data-testid', `orch-derive-req-item-${item.id}`);
+    const cb = doc.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = selectedIdSet.has(item.id);
+    cb.setAttribute('data-testid', `orch-derive-req-check-${item.id}`);
+    cb.addEventListener('change', () => {
+      const next = new Set(Array.isArray(orchState.deriveSelectedIdsByRepo[curRepoId]) ? orchState.deriveSelectedIdsByRepo[curRepoId] : []);
+      if (cb.checked) next.add(item.id);
+      else next.delete(item.id);
+      orchState.deriveSelectedIdsByRepo[curRepoId] = [...next];
+      remountOrchestrationIfActive();
+    });
+    row.append(
+      cb,
+      mk('span', item.id, 'st-tabular'),
+      mk('span', String(item.title || ''), 'st-strong-sm'),
+      mk('span', `${item.status || 'planned'} / ${item.disposition || 'pending'}`, 'st-muted-xs'),
+    );
+    listWrap.append(row);
+  }
+  card.append(listWrap);
+
+  const actRow = mk('div', null, 'st-graph-controls');
+  const submitDialogueBtn = testBtn('带入选中需求到 ① 对话派生任务', 'orch-derive-submit-dialogue-btn', 'st-btn st-btn-xs st-btn-emerald', () => {
+    const picked = selectedReqs.length > 0 ? selectedReqs : [displayItems[0]];
+    cleanState.dialogue.composerText = buildDeriveTasksPrompt(curRepoName, picked);
+    orchState.derivePickerOpen = false;
+    onOpenTab?.('dialogue');
+    onToast?.(`已将 ${picked.length} 项需求带入 ① 对话输入框，点击发送即可派生开发任务`, { tone: 'indigo' });
+  });
+  actRow.append(submitDialogueBtn);
+
+  if (selectedReqs.length === 1 && typeof onOpenAnchorSession === 'function') {
+    const onlyReq = selectedReqs[0];
+    actRow.append(testBtn(`为 ${onlyReq.id} 开启专项会话`, 'orch-derive-anchor-session-btn', 'st-btn st-btn-xs', () => {
+      orchState.derivePickerOpen = false;
+      void onOpenAnchorSession({
+        anchor: {
+          kind: 'requirement',
+          uid: onlyReq.uid || `requirement:${onlyReq.id}`,
+          code: onlyReq.id,
+          path: onlyReq.sourcePath || '',
+          title: onlyReq.title || onlyReq.id,
+        },
+        dispatchTier: 'think',
+        role: 'clarify',
+        title: `任务拆解：${onlyReq.id} ${onlyReq.title || ''}`.trim(),
+        repoId: curRepoId,
+        prompt: buildDeriveTasksPrompt(curRepoName, [onlyReq]),
+        autoSend: false,
+      });
+    }));
+  }
+
+  actRow.append(testBtn(writable ? '前往 ② 拆解下游制品' : '前往 ② 查看需求清单', 'orch-derive-goto-downstream-btn', 'st-btn st-btn-xs', () => {
+    const picked = selectedReqs[0] || displayItems[0];
+    cleanState.requirements.subView = 'ledger';
+    if (picked?.id) {
+      cleanState.requirements.highlightedReqId = picked.id;
+      cleanState.requirements.expandedDetailId = picked.id;
+      cleanState.requirements.decomposeOpenReqId = picked.id;
+    }
+    orchState.derivePickerOpen = false;
+    onOpenTab?.('requirements');
+  }));
+  card.append(actRow);
+
+  return card;
+}
 
 export function mountCleanOrchestrationModule(host, opts = {}) {
   const {
@@ -25,6 +207,11 @@ export function mountCleanOrchestrationModule(host, opts = {}) {
     snap = state?.snap || null,
     repo,
     repoId,
+    writable = true,
+    apiJson,
+    onToast,
+    onOpenTab,
+    onOpenAnchorSession,
     onStateChange,
     onBindRealSession,
     mountExistingRuntimePanel,
@@ -33,10 +220,29 @@ export function mountCleanOrchestrationModule(host, opts = {}) {
   const cleanState = ensureCleanShellState(state);
   const orchState = cleanState.orchestration;
   const curRepoId = repoId || state?.repoId || 'default';
+  const resolvedRepo = repo || (Array.isArray(state?.repos) ? state.repos.find(r => r.id === curRepoId) : null) || null;
+  const curRepoName = resolvedRepo?.name || snap?.repoName || curRepoId;
   const remountOrchestrationIfActive = () => {
     if ((!state?.cleanTab || state.cleanTab === 'orchestration') && (!state?.repoId || state.repoId === curRepoId)) {
       mountCleanOrchestrationModule(host, opts);
     }
+  };
+  const triggerLoadRepoRequirements = (force = false) => {
+    const rq = cleanState.requirements;
+    if (!force && (Object.hasOwn(rq.dataByRepo, curRepoId) || rq.loadingByRepo[curRepoId])) return;
+    if (typeof apiJson !== 'function') return;
+    rq.loadingByRepo[curRepoId] = true;
+    void apiJson(`/api/studio/requirements?repo=${encodeURIComponent(curRepoId)}`)
+      .then(res => {
+        rq.dataByRepo[curRepoId] = normalizeRequirementsPayload(res, snap);
+      })
+      .catch(() => {
+        rq.dataByRepo[curRepoId] = normalizeRequirementsPayload(null, snap);
+      })
+      .finally(() => {
+        rq.loadingByRepo[curRepoId] = false;
+        remountOrchestrationIfActive();
+      });
   };
 
   preserveScrollAndFocus(host, () => {
@@ -119,6 +325,22 @@ export function mountCleanOrchestrationModule(host, opts = {}) {
       return;
     }
 
+    if (orchState.derivePickerOpen) {
+      primaryCanvas.append(renderRequirementTaskPickerCard(doc, {
+        mk,
+        testBtn,
+        cleanState,
+        orchState,
+        curRepoId,
+        curRepoName,
+        writable,
+        onOpenTab,
+        onToast,
+        onOpenAnchorSession,
+        remountOrchestrationIfActive,
+      }));
+    }
+
     primaryCanvas.append(renderRealOrchestrationSubTab(
       doc,
       state,
@@ -126,14 +348,15 @@ export function mountCleanOrchestrationModule(host, opts = {}) {
       state.realOrchestration,
       {
         onCreateTasksFromRequirements: () => {
-          const cs = ensureCleanShellState(state);
-          cs.dialogue.composerText = `请根据当前项目「${curRepoName}」的需求清单，拆解出可执行的开发与验证任务列表（注明涉及文件与验收标准）。`;
-          onOpenTab?.('dialogue');
-          onToast?.('已在对话输入框预填任务拆解指令，点击发送即可生成开发任务', { tone: 'indigo' });
+          orchState.derivePickerOpen = !orchState.derivePickerOpen;
+          if (orchState.derivePickerOpen) {
+            triggerLoadRepoRequirements(false);
+          }
+          remountOrchestrationIfActive();
         },
-        repo: repo || (Array.isArray(state.repos) ? state.repos.find(r => r.id === (repoId || state.repoId)) : null),
+        repo: resolvedRepo,
         onBindRealSession,
-        onNavigateTab: opts.onOpenTab,
+        onNavigateTab: onOpenTab,
       },
       () => {
         onStateChange?.();
@@ -146,7 +369,7 @@ export function mountCleanOrchestrationModule(host, opts = {}) {
     const orchFold = mk('details', null, 'st-card st-page-diagnostics-fold');
     orchFold.setAttribute('data-testid', 'orch-diagnostics-fold');
     orchFold.setAttribute('data-preserve-key', 'orch-diagnostics-fold');
-    orchFold.append(mk('summary', `多宿主会话索引与绑定明细（${tasksCount} 任务 / ${sessionsCount} 会话）`));
+    orchFold.append(mk('summary', `协作会话索引与绑定明细（${tasksCount} 任务 / ${sessionsCount} 会话）`));
     const orchFoldBody = mk('div', null, 'st-page-diagnostics-body');
     orchFoldBody.append(mk('div', `已扫描任务 ${tasksCount} | 已绑定会话 ${sessionsCount} | 待归属池 ${unboundCount}`, 'st-muted-xs st-tabular'));
     orchFold.append(orchFoldBody);

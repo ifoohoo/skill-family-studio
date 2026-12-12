@@ -28,6 +28,18 @@ import { defaultWriteLeaseManager } from '../execution-txn-manager/write-lease.m
 
 export const STUDIO_UI_STATE_SCHEMA_VERSION = 2;
 export const STUDIO_RELEASE_POINTER_SCHEMA = 'studio-release-pointer@1';
+export const STUDIO_SESSION_ENV_KEY = 'SKILL_FAMILY_STUDIO_SESSION';
+
+/**
+ * 为 Studio 派生的全部受控子进程注入会话身份标记，配合根目录防绕过护栏精确放行正门写入。
+ */
+export function buildStudioChildEnv(baseEnv = process.env, extra = {}) {
+  return {
+    ...(baseEnv && typeof baseEnv === 'object' ? baseEnv : {}),
+    ...(extra && typeof extra === 'object' ? extra : {}),
+    [STUDIO_SESSION_ENV_KEY]: '1',
+  };
+}
 
 /**
  * 后端可选测试时钟注入点（仅读取环境变量 STUDIO_TEST_CLOCK_ISO，严禁向浏览器 DOM 注入）。

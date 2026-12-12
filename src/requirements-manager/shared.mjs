@@ -84,16 +84,17 @@ export function parseFrontmatterSafe(rawText) {
 }
 
 export function normalizeOpenQuestions(raw) {
+  const stripBullet = s => String(s || '')
+    .trim()
+    .replace(/^(?:[-*+]|\d+\.)\s+/, '')
+    .replace(/^\[[ xX]?\]\s*/, '')
+    .trim();
+  const isPlaceholder = s => !s || s === '暂无' || s === '无' || s === '—' || s === '无（已澄清闭合）';
   if (Array.isArray(raw)) {
-    return raw
-      .map(v => cleanString(v, 500).replace(/^(?:[-*+]|\d+\.)\s+/, '').trim())
-      .filter(Boolean);
+    return raw.map(v => stripBullet(cleanString(v, 500))).filter(s => !isPlaceholder(s));
   }
   if (typeof raw === 'string') {
-    return raw
-      .split(/\r?\n/)
-      .map(line => line.trim().replace(/^(?:[-*+]|\d+\.)\s+/, '').trim())
-      .filter(line => line && line !== '暂无' && line !== '无' && line !== '—');
+    return raw.split(/\r?\n/).map(stripBullet).filter(s => !isPlaceholder(s));
   }
   return [];
 }
@@ -117,4 +118,98 @@ export async function resolveReqExtraSecrets({ extraSecrets = [], homeDir = null
     ...(Array.isArray(extraSecrets) ? extraSecrets : []),
     ...(bound.secretLiterals || []),
   ])];
+}
+
+export const DEFAULT_FALLBACK_STATUSES = Object.freeze([
+  'planned',
+  'active',
+  'accepted',
+  'verified',
+  'done',
+  'deprecated',
+  'captured',
+  'draft',
+  'open',
+  'approved',
+  'proposed',
+  'pending',
+]);
+
+/**
+ * 依据当前仓库已有编号与正则约束自动顺延下一个编号（如 REQ-WDN-008 / REQ-009）。
+ */
+export function allocateNextRequirementId(existingIds = [], idPattern = null, defaultPrefix = 'REQ-') {
+  const existingSet = new Set(existingIds.map(id => String(id || '').trim()).filter(Boolean));
+  const groups = new Map();
+
+  for (const id of existingSet) {
+    const m = /^([A-Za-z][A-Za-z0-9_-]*-)(\d+)$/.exec(id);
+    if (!m) continue;
+    const prefix = m[1];
+    const numStr = m[2];
+    const num = Number.parseInt(numStr, 10);
+    if (!Number.isFinite(num)) continue;
+    const prev = groups.get(prefix) || { prefix, count: 0, maxNum: 0, width: numStr.length };
+    prev.count += 1;
+    if (num > prev.maxNum) prev.maxNum = num;
+    if (numStr.length > prev.width) prev.width = numStr.length;
+    groups.set(prefix, prev);
+  }
+
+  let chosenPrefix = defaultPrefix;
+  let nextNum = 1;
+  let width = 3;
+
+  if (groups.size > 0) {
+    const sorted = [...groups.values()].sort((a, b) => (
+      b.count - a.count
+      || b.prefix.length - a.prefix.length
+      || b.maxNum - a.maxNum
+    ));
+    const best = sorted[0];
+    chosenPrefix = best.prefix;
+    nextNum = best.maxNum + 1;
+    width = best.width;
+  } else if (typeof idPattern === 'string' && idPattern.trim()) {
+    try {
+      const rx = new RegExp(idPattern.trim());
+      if (!rx.test(`${defaultPrefix}001`)) {
+        const pm = /^\^?([A-Za-z][A-Za-z0-9_-]*-)/.exec(idPattern.trim());
+        if (pm) chosenPrefix = pm[1];
+      }
+    } catch {}
+  }
+
+  let candidate = `${chosenPrefix}${String(nextNum).padStart(width, '0')}`;
+  while (existingSet.has(candidate)) {
+    nextNum += 1;
+    candidate = `${chosenPrefix}${String(nextNum).padStart(width, '0')}`;
+  }
+  return candidate;
+}
+
+export async function readRequirementGraphConfig(repoReal) {
+  try {
+    const raw = await readFileContained(repoReal, 'artifact-graph.config.yaml', { encoding: 'utf8' });
+    const parsed = parseYaml(raw);
+    const idPattern = parsed?.idPatterns?.requirement || null;
+    const rawStatuses = Array.isArray(parsed?.types?.requirement?.statuses)
+      ? parsed.types.requirement.statuses
+      : (Array.isArray(parsed?.statuses) ? parsed.statuses : null);
+    const allowedStatuses = Array.isArray(rawStatuses)
+      ? rawStatuses.map(s => String(s ?? '').trim()).filter(Boolean)
+      : null;
+    return { idPattern, allowedStatuses };
+  } catch {
+    return { idPattern: null, allowedStatuses: null };
+  }
+}
+
+export function chooseInitialRequirementStatus(allowedStatuses) {
+  if (!Array.isArray(allowedStatuses) || allowedStatuses.length === 0) return 'captured';
+  if (allowedStatuses.includes('captured')) return 'captured';
+  for (const cand of ['draft', 'proposed', 'planned', 'pending', 'active']) {
+    if (allowedStatuses.includes(cand)) return cand;
+  }
+  return allowedStatuses[0];
 }

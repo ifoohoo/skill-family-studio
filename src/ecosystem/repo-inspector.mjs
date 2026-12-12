@@ -13,6 +13,8 @@ import {
   isVersionLockIssueBlocking,
   matchesConfiguredArtifactPath,
   scanArtifacts,
+  validateGraph,
+  validateScenarioPrdLinks,
 } from 'artifact-graph';
 import { readFileContained, resolveContained } from 'skill-family-harness-node';
 import { parse as parseYaml } from 'yaml';
@@ -187,6 +189,15 @@ export async function inspectProjectRepo(record, emptyScanDir, { runtimeDir = nu
   }
 
   const graph = await scanArtifacts(emptyScanDir, schema, { contents });
+  const validationIssues = [
+    ...(validateGraph(graph, schema) || []),
+    ...(validateScenarioPrdLinks(graph, schema) || []),
+  ];
+  const isolatedUidSet = new Set(
+    validationIssues
+      .filter(i => i?.code === 'CUSTOM_ARTIFACT_ISOLATED' && i.node)
+      .map(i => String(i.node)),
+  );
   const inDeg = new Map(), outDeg = new Map();
   for (const e of graph.edges) {
     outDeg.set(e.from, (outDeg.get(e.from) ?? 0) + 1);
@@ -222,6 +233,12 @@ export async function inspectProjectRepo(record, emptyScanDir, { runtimeDir = nu
     const cleanNodeTitle = nd.title && !/^[-*#|]/.test(String(nd.title).trim())
       ? cleanInlinePlain(nd.title)
       : brief.title;
+    const nodeInDeg = inDeg.get(nd.uid) ?? 0;
+    const nodeOutDeg = outDeg.get(nd.uid) ?? 0;
+    const isIsolatedNode = !isCode && (
+      isolatedUidSet.has(nd.uid)
+      || (['requirement', 'user_story', 'feature', 'scenario', 'decision'].includes(nd.type) && nodeInDeg === 0 && nodeOutDeg === 0)
+    );
     return {
       uid: nd.uid,
       target: nd.uid,
@@ -241,8 +258,9 @@ export async function inspectProjectRepo(record, emptyScanDir, { runtimeDir = nu
       isMachineContract,
       fileFormat,
       formatLabel,
-      inDegree: inDeg.get(nd.uid) ?? 0,
-      outDegree: outDeg.get(nd.uid) ?? 0,
+      inDegree: nodeInDeg,
+      outDegree: nodeOutDeg,
+      isIsolated: isIsolatedNode,
     };
   });
 
@@ -547,6 +565,28 @@ export async function inspectProjectRepo(record, emptyScanDir, { runtimeDir = nu
   const { _extraReadablePaths = [], ...publicTestSuite } = testSuiteRaw;
   for (const ep of _extraReadablePaths) companionPaths.add(ep);
 
+  const isolatedNodes = graphNodes
+    .filter(n => n.isIsolated)
+    .map(n => ({
+      uid: n.uid,
+      id: n.code,
+      type: n.type,
+      typeLabel: n.typeLabel,
+      title: n.title,
+      path: n.path,
+    }));
+  const normalizedValidationIssues = validationIssues
+    .map(it => ({
+      code: it.code,
+      severity: it.severity || 'error',
+      message: sanitizePublicText(it.message || ''),
+      path: sanitizePublicText(it.path || ''),
+      node: it.node || null,
+    }))
+    .slice(0, 60);
+  const graphErrorCount = normalizedValidationIssues.filter(i => i.severity === 'error').length;
+  const graphWarningCount = normalizedValidationIssues.filter(i => i.severity !== 'error').length;
+
   return {
     publicSnapshot: {
       repoId: record.id,
@@ -566,9 +606,17 @@ export async function inspectProjectRepo(record, emptyScanDir, { runtimeDir = nu
         edges: edges.length,
         reviewItems: publicItems.length,
         archifyDiagrams: colResult.archifyDiagrams.length,
+        isolatedNodes: isolatedNodes.length,
       },
       layers: DEFAULT_LAYERS,
       versionLock,
+      graphValidation: {
+        isolatedCount: isolatedNodes.length,
+        isolatedNodes,
+        errorCount: graphErrorCount,
+        warningCount: graphWarningCount,
+        issues: normalizedValidationIssues,
+      },
       nodes: graphNodes,
       edges,
       categories,

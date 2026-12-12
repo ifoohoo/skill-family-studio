@@ -21,6 +21,7 @@ import { readFileContained, writeFileAtomic } from 'skill-family-harness-node';
 import { evaluateWebUsabilityStageGate } from '../web-usability-bridge.mjs';
 import { collectGraphTrackedMarkdown, probeBootstrapRolloutMatrix } from '../rollout-matrix-inspector.mjs';
 import {
+  buildStudioChildEnv,
   computePathDigest,
   defaultVersionLockQueue,
   ensureStudioRuntimeDirs,
@@ -191,6 +192,7 @@ export async function runBuildTestAndVerifyPipeline(
             bundleId,
             subject: sessionMeta.subject,
             attempt: sessionMeta.attempt,
+            sourceEnv: buildStudioChildEnv(process.env),
             extraArgs: resolved.hostId === 'claude-code' ? ['--tools', ''] : [],
             launchRoleSpec: { role: 'worker', duty: '隔离沙箱样例试跑' },
             signal: job.abortController?.signal ?? null,

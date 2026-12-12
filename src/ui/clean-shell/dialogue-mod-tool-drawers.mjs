@@ -62,12 +62,15 @@ export function createWorkbenchToolController({
       }
     } else if (toolKey === 'remediation' && !state.wbRemediation && !dlg._remediationLoading && typeof apiJson === 'function') {
       dlg._remediationLoading = true;
+      dlg._remediationAttemptedNullByRepo = dlg._remediationAttemptedNullByRepo || {};
       try {
-        state.wbRemediation = await apiJson(`/api/studio/workbench/remediation?repo=${encodeURIComponent(curRepoId)}`).catch(() => null);
+        const remRes = await apiJson(`/api/studio/workbench/remediation?repo=${encodeURIComponent(curRepoId)}&refresh=1`).catch(() => null);
+        state.wbRemediation = remRes;
+        dlg._remediationAttemptedNullByRepo[curRepoId] = !remRes;
       } finally {
         dlg._remediationLoading = false;
       }
-      if (state.cleanTab === 'dialogue' && state.repoId === curRepoId) {
+      if ((!state.cleanTab || state.cleanTab === 'dialogue') && (!state.repoId || state.repoId === curRepoId)) {
         rerenderDialogue();
       }
     } else if (toolKey === 'handoff' && !dlg.handoffLoadingByRepo[curRepoId] && typeof apiJson === 'function') {
@@ -116,6 +119,7 @@ export function renderDialogueToolPills(doc, {
         dlg.activeToolDrawer = active ? null : tKey;
         if (!active) {
           dlg.previewCollapsed = true;
+          if (tKey === 'remediation') dlg._remediationAttemptedNullByRepo = {};
           void loadWorkbenchToolData(tKey);
         }
         rerenderDialogue();
@@ -211,6 +215,9 @@ export function renderDialogueExclusiveToolDrawer(doc, {
   } else if (dlg.activeToolDrawer === 'sop-reverse') {
     drawerBox.append(renderSopReverseView(doc, state, wbOpts));
   } else if (dlg.activeToolDrawer === 'remediation') {
+    if (!state.wbRemediation && !dlg._remediationLoading && !dlg._remediationAttemptedNullByRepo?.[curRepoId]) {
+      void loadWorkbenchToolData('remediation');
+    }
     drawerBox.append(renderRemediationView(doc, state, wbOpts));
   } else if (dlg.activeToolDrawer === 'sheet-guard') {
     drawerBox.append(renderInlineSheetGuardCard(doc, cleanState, treeEntries, curRepoId, apiPost, onToast, () => rerenderDialogue()));

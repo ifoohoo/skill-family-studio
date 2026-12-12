@@ -17,7 +17,7 @@ import {
 import { readFileContained, writeFileAtomic } from 'skill-family-harness-node';
 import { inspectDownstreamExecutionReceipt } from '../alignment-inspector.mjs';
 import { sanitizePublicText } from '../markdown-render.mjs';
-import { computePathDigest, defaultVersionLockQueue } from '../runtime-store.mjs';
+import { buildStudioChildEnv, computePathDigest, defaultVersionLockQueue } from '../runtime-store.mjs';
 import { collectGraphTrackedMarkdown, scanReviewReceipts } from '../rollout-matrix-inspector.mjs';
 import { runSampleTrial } from '../stb-bridge.mjs';
 import {
@@ -237,7 +237,7 @@ export async function startStageExecutionJob({
             command: process.execPath,
             args,
             cwd: execRoot,
-            env: { PATH: process.env.PATH || '', HOME: process.env.HOME || '' },
+            env: buildStudioChildEnv({ PATH: process.env.PATH || '', HOME: process.env.HOME || '' }),
             timeoutMs: 60000,
             onStdoutChunk: txt => emitLines('stdout', txt),
             onStderrChunk: txt => emitLines('stderr', txt),

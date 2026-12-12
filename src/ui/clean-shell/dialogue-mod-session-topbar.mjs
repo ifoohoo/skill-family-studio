@@ -58,7 +58,7 @@ export function renderDialogueSessionTopbar(doc, {
   const hasCompletedAssistantTurn = turns.some(t => t && t.role === 'assistant' && !t.isStreaming);
   const tokenText = totalTokens > 0
     ? `上下文 ${totalTokens.toLocaleString()}${ratioPct ? ` (${ratioPct}%)` : ''}`
-    : (dlg.streamingActive ? '上下文统计中…' : (hasCompletedAssistantTurn ? '引擎未上报用量' : '上下文用量待统计'));
+    : (dlg.streamingActive ? '用量统计中…' : (hasCompletedAssistantTurn ? '引擎未上报用量' : '尚无对话用量'));
 
   const stageLabel = dlg.streamingActive
     ? (queuedAhead > 0 ? `排队中（前方 ${queuedAhead} 项事务）` : '运行中')
@@ -68,7 +68,7 @@ export function renderDialogueSessionTopbar(doc, {
   const chatHead = mk('div', null, 'st-focus-card-head st-session-topbar');
   chatHead.setAttribute('data-testid', 'studio-session-topbar');
   const chatHeadLeft = mk('div', null, 'st-graph-controls');
-  const hostRoleBadge = badge('主助手', 'indigo');
+  const hostRoleBadge = badge('主会话', 'indigo');
   hostRoleBadge.title = `当前执行引擎：${activeHostLabel}（可在左下角执行引擎面板切换）`;
   chatHeadLeft.append(
     mk('strong', isUnconfigured ? '需求梳理对话' : `协作会话 | ${anchorTitleLabel}`, 'st-primary-title'),
@@ -254,7 +254,7 @@ export function renderDialogueSessionTopbar(doc, {
     );
     historyPanel.append(hHead);
     if (repoHistorySessions.length === 0) {
-      historyPanel.append(mk('div', '当前隔离工作区暂无已保存的历史会话；发送首条消息后将自动持久记录，后续可随时在此切换回看。', 'st-muted-xs'));
+      historyPanel.append(mk('div', '当前工作区暂无已保存的历史会话；发送首条消息后将自动持久记录，后续可随时在此切换回看。', 'st-muted-xs'));
     } else {
       const hList = mk('div', null, 'st-focus-stack');
       for (const hs of repoHistorySessions.slice(0, 8)) {
@@ -264,8 +264,13 @@ export function renderDialogueSessionTopbar(doc, {
         row.append(
           mk('span', `${sTitle}（${formatStudioHostLabel(hs.hostId || 'auto')}）`, 'st-muted-xs'),
           testBtn(sid === dlg.activeSessionId ? '当前会话' : '切换打开', `dialogue-open-history-${sid}`, 'st-btn st-btn-xs', async () => {
-            if (!sid || sid === dlg.activeSessionId || typeof apiJson !== 'function') return;
+            if (!sid || sid === dlg.activeSessionId || dlg.streamingActive || typeof apiJson !== 'function') return;
             try {
+              dlg.streamSeq = (dlg.streamSeq || 0) + 1;
+              if (dlg.eventSource && typeof dlg.eventSource.close === 'function') {
+                dlg.eventSource.close();
+                dlg.eventSource = null;
+              }
               const detail = await apiJson(`/api/studio/sessions/${encodeURIComponent(sid)}?repo=${encodeURIComponent(curRepoId)}`);
               const sessObj = detail?.session || detail;
               if (sessObj) {
@@ -279,7 +284,7 @@ export function renderDialogueSessionTopbar(doc, {
             } catch {
               onToast?.('加载该历史会话失败', { tone: 'warn' });
             }
-          }, sid === dlg.activeSessionId),
+          }, sid === dlg.activeSessionId || Boolean(dlg.streamingActive)),
         );
         hList.append(row);
       }
@@ -307,10 +312,29 @@ export function renderTxnDiffCard(doc, {
   diffCard.setAttribute('data-testid', 'session-txn-diff-card');
   if (txnId) diffCard.setAttribute('data-txn-id', String(txnId));
 
+  const actionFeedback = txnId ? dlg?.txnActionMsgById?.[txnId] : null;
+  const txnsData = curRepoId ? dlg?.txnsByRepo?.[curRepoId] : null;
+  const txnList = Array.isArray(txnsData?.transactions)
+    ? txnsData.transactions
+    : (Array.isArray(txnsData?.txns) ? txnsData.txns : []);
+  const txnRec = txnId ? txnList.find(t => t && (t.txnId === txnId || t.id === txnId)) : null;
+  const recStatus = String(txnRec?.status || '').toLowerCase();
+  const isDiscarded = Boolean(
+    extraMeta.discarded
+    || (actionFeedback && !actionFeedback.isError && (actionFeedback.outcome === 'discarded' || String(actionFeedback.message || '').includes('放弃')))
+    || recStatus === 'discarded' || recStatus === 'rolled_back' || recStatus === 'aborted',
+  );
+  const isConfirmed = !isDiscarded && Boolean(
+    extraMeta.confirmed
+    || (actionFeedback && !actionFeedback.isError && (actionFeedback.outcome === 'confirmed' || String(actionFeedback.message || '').includes('已确认采纳')))
+    || recStatus === 'confirmed' || recStatus === 'committed',
+  );
+  const isBusy = Boolean(txnId && dlg?.txnInFlightById?.[txnId]);
+
   const dHead = mk('div', null, 'st-focus-card-head');
   dHead.append(
     mk('strong', `修订变更对比（${safeChanges.length} 处文件）`),
-    badge(extraMeta.confirmed ? '已确认采纳' : (extraMeta.discarded ? '已放弃回滚' : '待确认'), extraMeta.confirmed ? 'emerald' : (extraMeta.discarded ? 'zinc' : 'amber'), { withDot: true }),
+    badge(isConfirmed ? '已确认采纳' : (isDiscarded ? '已放弃回滚' : '待确认'), isConfirmed ? 'emerald' : (isDiscarded ? 'zinc' : 'amber'), { withDot: true }),
   );
   diffCard.append(dHead);
 
@@ -358,62 +382,86 @@ export function renderTxnDiffCard(doc, {
   renderDiffGroup('智能体写入', attributed, 'indigo');
   renderDiffGroup('归属不明（疑似并发外部改动）', unattributed, 'amber');
 
-  const actionFeedback = txnId ? dlg.txnActionMsgById?.[txnId] : null;
   if (actionFeedback) {
     diffCard.append(mk('div', actionFeedback.message, actionFeedback.isError ? 'st-wb-inline-error' : 'st-muted-xs'));
   }
 
-  if (txnId && !extraMeta.confirmed && !extraMeta.discarded) {
+  const settleTxnCache = outcome => {
+    dlg.txnActionMsgById = dlg.txnActionMsgById || {};
+    dlg.txnActionMsgById[txnId] = {
+      message: outcome === 'confirmed' ? '已确认采纳本次修订并解除待确认门禁。' : '已按前像原子放弃修订并恢复原文件。',
+      isError: false,
+      outcome,
+    };
+    dlg.txnsByRepo = dlg.txnsByRepo || {};
+    const curBucket = dlg.txnsByRepo[curRepoId];
+    if (curBucket && Array.isArray(curBucket.pendingConfirmItems)) {
+      curBucket.pendingConfirmItems = curBucket.pendingConfirmItems.filter(p => p && p.txnId !== txnId);
+      curBucket.pendingConfirmCount = curBucket.pendingConfirmItems.length;
+    }
+  };
+
+  if (txnId && !isConfirmed && !isDiscarded) {
     const dActs = mk('div', null, 'st-graph-controls');
     dActs.append(
-      testBtn('确认采纳', `txn-confirm-btn-${txnId}`, 'st-btn st-btn-emerald st-btn-xs', async () => {
-        if (typeof apiPost !== 'function' || !writable) return;
+      testBtn(isBusy ? '确认中…' : '确认采纳', `txn-confirm-btn-${txnId}`, 'st-btn st-btn-emerald st-btn-xs', async () => {
+        if (typeof apiPost !== 'function' || !writable || dlg.txnInFlightById?.[txnId]) return;
+        dlg.txnInFlightById = dlg.txnInFlightById || {};
+        dlg.txnInFlightById[txnId] = true;
+        rerenderDialogue();
         try {
           await apiPost('/api/studio/txn/confirm', {
             repo: curRepoId,
             txnId,
             approveReviews: true,
           });
-          dlg.txnActionMsgById[txnId] = { message: '已确认采纳本次修订并解除待确认门禁。', isError: false };
+          settleTxnCache('confirmed');
           if (typeof apiJson === 'function') {
             dlg.txnsByRepo[curRepoId] = await apiJson(`/api/studio/txns?repo=${encodeURIComponent(curRepoId)}&limit=10`).catch(() => dlg.txnsByRepo[curRepoId]);
           }
           await opts.onRefreshEnvAndRail?.();
           opts.onSessionsChanged?.();
           onToast?.('已确认采纳修订事务', { tone: 'emerald' });
-          rerenderDialogue();
         } catch (err) {
+          dlg.txnActionMsgById = dlg.txnActionMsgById || {};
           dlg.txnActionMsgById[txnId] = { message: err?.message || '确认采纳失败', isError: true };
           onToast?.(dlg.txnActionMsgById[txnId].message, { tone: 'warn' });
+        } finally {
+          delete dlg.txnInFlightById[txnId];
           rerenderDialogue();
         }
-      }, !writable),
-      testBtn('放弃修订', `txn-discard-btn-${txnId}`, 'st-btn st-btn-xs', async () => {
-        if (typeof apiPost !== 'function' || !writable) return;
+      }, !writable || isBusy),
+      testBtn(isBusy ? '处理中…' : '放弃修订', `txn-discard-btn-${txnId}`, 'st-btn st-btn-xs', async () => {
+        if (typeof apiPost !== 'function' || !writable || dlg.txnInFlightById?.[txnId]) return;
+        dlg.txnInFlightById = dlg.txnInFlightById || {};
+        dlg.txnInFlightById[txnId] = true;
+        rerenderDialogue();
         try {
           await apiPost('/api/studio/txn/discard', {
             repo: curRepoId,
             txnId,
           });
-          dlg.txnActionMsgById[txnId] = { message: '已按前像原子放弃修订并恢复原文件。', isError: false };
+          settleTxnCache('discarded');
           if (typeof apiJson === 'function') {
             dlg.txnsByRepo[curRepoId] = await apiJson(`/api/studio/txns?repo=${encodeURIComponent(curRepoId)}&limit=10`).catch(() => dlg.txnsByRepo[curRepoId]);
           }
           await opts.onRefreshEnvAndRail?.();
           opts.onSessionsChanged?.();
           onToast?.('已放弃本次修订', { tone: 'emerald' });
-          rerenderDialogue();
         } catch (err) {
           const { status, code } = extractErrorCodeAndStatus(err);
           const isSuperseded = status === 409 || code === 'ROLLBACK_SUPERSEDED';
           const msg = isSuperseded
             ? '目标文件已被后续修订覆盖（409 ROLLBACK_SUPERSEDED），已保护最新改动未被回滚覆盖，请核对最新变更后再处理。'
             : (err?.message || '放弃修订失败');
+          dlg.txnActionMsgById = dlg.txnActionMsgById || {};
           dlg.txnActionMsgById[txnId] = { message: msg, isError: true };
           onToast?.(msg, { tone: 'warn' });
+        } finally {
+          delete dlg.txnInFlightById[txnId];
           rerenderDialogue();
         }
-      }, !writable),
+      }, !writable || isBusy),
     );
     diffCard.append(dActs);
   }

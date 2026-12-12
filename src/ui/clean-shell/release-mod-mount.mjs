@@ -157,10 +157,10 @@ export function mountCleanReleaseModule(host, opts = {}) {
       && areModuleExitAssertionsAllPassed(state, snap, opts, 'release', true);
     const verifyStageButtonLabel = (gateDeterministicExempt || gatePureDocsExempt)
       ? '前往 ④ 运行脚本测试 →'
-      : '前往 ④ 测试与验证 →';
+      : '前往 ④ 测试与盲测 →';
     const verifyStageShortLabel = (gateDeterministicExempt || gatePureDocsExempt)
       ? '前往 ④ 运行脚本测试'
-      : '前往 ④ 测试与验证';
+      : '前往 ④ 测试与盲测';
     const refreshReleaseAction = {
       label: '刷新发布状态',
       testId: 'page-primary-release-refresh-btn',

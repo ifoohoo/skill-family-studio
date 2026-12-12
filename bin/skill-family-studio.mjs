@@ -34,6 +34,8 @@ import {
   writeLatestHandoffPointer,
 } from '../src/handoff-collector.mjs';
 import {
+  STUDIO_SESSION_ENV_KEY,
+  buildStudioChildEnv,
   ensureStudioRuntimeDirs,
   resolveStudioRuntimeLayout,
   writeAtomicWithFsync,
@@ -325,11 +327,10 @@ export async function ensureStudioDaemon({
       cwd: resolvedRoot,
       detached: true,
       stdio: ['ignore', logFd.fd, logFd.fd],
-      env: {
-        ...process.env,
+      env: buildStudioChildEnv(process.env, {
         ...(hasProxyEnv && !process.env.NODE_USE_ENV_PROXY ? { NODE_USE_ENV_PROXY: '1' } : {}),
         SF_MONITOR_READY_FILE: readyFile,
-      },
+      }),
     });
     child.unref();
     await logFd.close();
@@ -655,6 +656,7 @@ function resolveEntryRealPath(targetPath) {
 }
 
 if (process.argv[1] && resolveEntryRealPath(process.argv[1]) === resolveEntryRealPath(CLI_PATH)) {
+  process.env[STUDIO_SESSION_ENV_KEY] = '1';
   main().catch(err => {
     process.stderr.write(`[skill-family-studio] ${err?.message || err}\n`);
     process.exitCode = 1;

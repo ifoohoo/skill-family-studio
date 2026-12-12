@@ -145,14 +145,26 @@ export function mountCleanTestsModule(host, opts = {}) {
     const root = mk('div', null, 'st-wb-section-stack st-clean-page-stack');
     root.setAttribute('data-testid', 'clean-panel-tests');
 
-    root.append(renderCanonicalPageSummaryStrip(doc, {
+    const isInitialStatusSyncing = Boolean(!statusPayload && tsState.loadingByKey[statusKey]);
+    const effectiveGateMeta = isInitialStatusSyncing
+      ? { label: '正在同步本机测试状态…', tone: 'zinc' }
+      : gateMeta;
+    const effectiveConclusionText = isInitialStatusSyncing
+      ? `${effectiveGateMeta.label} | ${testFiles.length > 0 ? `已发现 ${testFiles.length} 个验证脚本，正在核对运行收据` : '正在拉取本机测试台账与运行收据'}。`
+      : `${gateMeta.label} | ${testsMetricsSentence}`;
+
+    const summaryStrip = renderCanonicalPageSummaryStrip(doc, {
       pageId: 'tests',
-      statusTone: gateMeta.tone,
-      exitAssertionsPassed: gateMeta.tone === 'emerald' && areModuleExitAssertionsAllPassed(state, snap, opts, 'tests', true),
-      conclusionText: `${gateMeta.label} | ${testsMetricsSentence}`,
+      statusTone: effectiveGateMeta.tone,
+      exitAssertionsPassed: !isInitialStatusSyncing && effectiveGateMeta.tone === 'emerald' && areModuleExitAssertionsAllPassed(state, snap, opts, 'tests', true),
+      conclusionText: effectiveConclusionText,
       metaBadges: summaryMeta,
       secondaryActions: [],
-    }));
+    });
+    if (isInitialStatusSyncing) {
+      summaryStrip.setAttribute('data-tests-status-syncing', '1');
+    }
+    root.append(summaryStrip);
 
     renderExecToolbarAndConsole(root, {
       isSmokeAvailable,
@@ -202,9 +214,13 @@ export function mountCleanTestsModule(host, opts = {}) {
       testBtn,
       state,
       tsState,
+      statusPayload,
       normalizedSuite,
+      isFullSuiteValidPass,
+      hasHistoricalSftPassOnly,
       writable,
       onOpenArtifactDoc,
+      startTestRun,
       opts,
     });
     primaryCanvas.append(e2eCard);

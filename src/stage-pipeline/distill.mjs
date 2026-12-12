@@ -24,7 +24,12 @@ import { stringify as stringifyYaml } from 'yaml';
 import { assertSafePathWithinBase } from '../app-installer.mjs';
 import { listEvalVaultCases, upsertEvalVaultCase } from '../blind-eval-runner.mjs';
 import { sanitizePublicText } from '../markdown-render.mjs';
-import { ensureStudioRuntimeDirs, resolveStudioRuntimeLayout, writeAtomicWithFsync } from '../runtime-store.mjs';
+import {
+  buildStudioChildEnv,
+  ensureStudioRuntimeDirs,
+  resolveStudioRuntimeLayout,
+  writeAtomicWithFsync,
+} from '../runtime-store.mjs';
 import { maskSensitiveLiterals } from '../sheet-guard.mjs';
 import {
   deriveSafeProjectSlug,
@@ -545,6 +550,7 @@ export async function distillExploratoryToDraftSkill({
         bundleId,
         subject: sessionMeta.subject,
         attempt: sessionMeta.attempt,
+        sourceEnv: buildStudioChildEnv(process.env),
         extraArgs: resolvedExec.hostId === 'claude-code' ? ['--tools', ''] : [],
         launchRoleSpec: { role: 'worker', duty: '提炼技能步骤流草稿' },
         timeoutMs: 90000,

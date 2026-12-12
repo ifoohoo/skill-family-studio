@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
+import { buildStudioChildEnv } from '../runtime-store.mjs';
 import {
   execBlindwalkCli,
   invokeBlindwalkGate,
@@ -228,8 +229,8 @@ export async function runWebUsabilityCheck({
     cliArgs.push('--web-capture-bin', resolvedWebCapture);
   }
 
-  // 外层盲测者子进程完整保留开发者真实 hostEnv，绝不覆盖登录凭据
-  const childEnv = { ...(env || process.env), ...(hostEnv || {}) };
+  // 外层盲测者子进程完整保留开发者真实 hostEnv，并注入 Studio 会话身份标记，绝不覆盖登录凭据
+  const childEnv = buildStudioChildEnv(env || process.env, hostEnv || {});
   const runCli = await execBlindwalkCli({
     args: cliArgs,
     blindwalkBin,

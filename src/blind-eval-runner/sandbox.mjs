@@ -14,7 +14,11 @@ import { existsSync } from 'node:fs';
 import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { assertSafePathWithinBase, writeAtomicWithFsync } from '../runtime-store.mjs';
+import {
+  assertSafePathWithinBase,
+  buildStudioChildEnv,
+  writeAtomicWithFsync,
+} from '../runtime-store.mjs';
 import { maskSensitiveLiterals } from '../sheet-guard.mjs';
 import { isInsideBase, normalizePosixRel } from './vault.mjs';
 
@@ -238,14 +242,14 @@ export async function materializeSandboxForDraft({ repoReal, filesMap }) {
 
 function buildMinimalSubprocessEnv() {
   const effectivePath = `${dirname(process.execPath)}${delimiter}${process.env.PATH || ''}`;
-  return {
+  return buildStudioChildEnv({
     PATH: effectivePath,
     HOME: tmpdir(),
     TMPDIR: tmpdir(),
     LANG: process.env.LANG || 'C.UTF-8',
     CI: '1',
     NO_COLOR: '1',
-  };
+  });
 }
 
 export async function spawnBlindEvalSubprocess({ entryAbsPath, cwd, payload, timeoutMs = 30_000, extraSecrets = [] }) {

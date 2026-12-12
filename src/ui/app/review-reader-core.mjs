@@ -230,6 +230,7 @@ export async function submitDecision(rawTarget, status, note, andAdvance = false
       } else finishedAll = allCompleted;
     }
     appActions.updateTopbarSummary();
+    appActions.syncCleanModuleTabs?.();
     appActions.renderActiveTab();
     restoreReviewScroll(scrollSnap);
 
@@ -261,6 +262,7 @@ export async function submitDecision(rawTarget, status, note, andAdvance = false
           const fresh = await apiJson('/api/studio/state');
           state.decisions = fresh.decisions || {};
           appActions.updateTopbarSummary();
+          appActions.syncCleanModuleTabs?.();
           appActions.renderActiveTab();
         },
       });
@@ -290,6 +292,7 @@ export async function mutateAnnotation(payload, { silentRender = false } = {}) {
       target: payload?.target || null,
     });
     appActions.updateTopbarSummary();
+    appActions.syncCleanModuleTabs?.();
     if (!silentRender) {
       appActions.renderActiveTab();
       restoreReviewScroll(scrollSnap);

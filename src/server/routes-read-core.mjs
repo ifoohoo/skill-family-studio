@@ -316,7 +316,8 @@ if (pathname === '/api/studio/repos') {
 if (pathname === '/api/studio/repo') {
   await (async () => {
         if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
-        const catalog = await ctx.getCatalog(false);
+        const force = url.searchParams.get('refresh') === '1';
+        const catalog = await ctx.getCatalog(force);
         const rawRepoParam = url.searchParams.get('repo') ?? url.searchParams.get('repoId');
         const repoId = rawRepoParam !== null ? rawRepoParam.trim() : catalog.primaryRepoId;
         const record = repoId ? catalog.byId.get(repoId) : null;
@@ -327,7 +328,6 @@ if (pathname === '/api/studio/repo') {
         const activeModule = cleanString(url.searchParams.get('module') || 'dialogue', 60) || 'dialogue';
         const trackOverride = url.searchParams.get('track') || null;
         const sliceIdOverride = url.searchParams.get('sliceId') || null;
-        const force = url.searchParams.get('refresh') === '1';
         const entry = await ctx.getRepoEntry(record, force);
         const targetBundle = await ctx.computeTargetLifecycleBundle({
           record,

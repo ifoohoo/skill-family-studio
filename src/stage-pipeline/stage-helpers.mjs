@@ -25,7 +25,12 @@ import { readFileContained, writeFileAtomic } from 'skill-family-harness-node';
 import { parse as parseYaml } from 'yaml';
 import { assertSafePathWithinBase } from '../app-installer.mjs';
 import { sanitizePublicText, stripYamlFrontmatter } from '../markdown-render.mjs';
-import { ensureStudioRuntimeDirs, resolveStudioRuntimeLayout, writeAtomicWithFsync } from '../runtime-store.mjs';
+import {
+  buildStudioChildEnv,
+  ensureStudioRuntimeDirs,
+  resolveStudioRuntimeLayout,
+  writeAtomicWithFsync,
+} from '../runtime-store.mjs';
 import { maskSensitiveLiterals } from '../sheet-guard.mjs';
 import {
   deriveSafeProjectSlug,
@@ -405,6 +410,7 @@ export async function runRoleAgent({
       bundleId,
       subject: sessionMeta.subject,
       attempt: sessionMeta.attempt,
+      sourceEnv: buildStudioChildEnv(process.env),
       allowedPatterns: isReviewer
         ? []
         : ['artifacts/requirements/**', 'artifacts/stories/**', 'artifacts/scenarios/**', 'artifacts/tests/**', 'skills/**', 'plugin.json', '.claude-plugin/**', '.codex-plugin/**'],

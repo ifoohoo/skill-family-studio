@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.0
+
+- **阶段①与阶段②制品创作正门闭环（`REQ-STUDIO-026`）**：在阶段①流式探索中支持解析结构化制品草案并确认落盘，打通阶段②全类型下游制品直建、原位编辑与需求状态流转，在制品图谱标黄高亮孤立节点并提供直达拆解引导，同时为全链路子进程统一注入 `SKILL_FAMILY_STUDIO_SESSION=1` 身份标记以配合防绕过护栏；同步修复阶段③派生任务作用域异常、影响面流式提前收口与摘要比较运算符（`<=` / `>=`）被误剥离问题。
+- **阶段④测试结果可读化与验收场景覆盖追踪（`REQ-STUDIO-025`）**：新增 Node TAP v13 增量解析器，将单脚本与套件试跑面板升级为默认人类可读结果摘要、失败置顶卡与按需展开原始日志折叠区；区分「验收场景覆盖追踪」与「端到端验收用例」，显式呈现 `S-01` 等场景编号徽章与关联脚本验证状态，消除切入闪跳、计时 1 秒漂移与试跑中计数回退。
+- **全站真机体验缺陷与无障碍集中清零（`IDEA-0009` 至 `IDEA-0040`）**：修复 Markdown 首段摘要去重与嵌套有序列表序号重置、阶段②待审阅未清零前禁止提前标绿、逐篇审阅页签计数同步、执行抽屉刷新版本锁后的顶栏与存量体检队列即时刷新、事务卡片确认采纳终态更新、右栏收起态浮层避让（`right: 68px`）与 `aria-expanded` 同步、阶段⑤禁用主按钮锁标、窄栏防孤立括号换行、`--readonly` 审阅只读收折、SOP 角色抽取精度（`DEF-02`）、操作手册全文检索高亮与一键清空以及第 7 章状态流转 SVG 零重叠；执行驱动包同步升级至 `skill-family-execution-driver@0.3.1`。
+
 ## 0.10.0
 
 - **多 CLI 原生双向 `stdin` 持续会话（B.2）**：在既有 `DeepSeek Harness`（ACP v1 over stdio）之外，为 **Kimi Code**（原生 `kimi acp`）、**Codex CLI**（原生 `codex app-server --stdio` JSON-RPC 2.0，支持 `thread/start` / `turn/start` / `turn/steer` / `turn/interrupt` 与交互式权限审批）与 **Claude Code**（`-p --input-format stream-json --output-format stream-json` 双向长流）新增常驻进程会话适配层，接入 `WorkspaceSessionRegistry` 4 路连接池与 15 分钟空闲回收；旧版 CLI 不支持双向协议时自动无缝降级回单轮 `--resume` 并上报 `transportMode`。

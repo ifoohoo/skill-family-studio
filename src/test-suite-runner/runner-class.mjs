@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import {
+  buildStudioChildEnv,
   computePathDigest,
   normalizeSliceId,
   resolveStudioRuntimeLayout,
@@ -188,11 +189,10 @@ export class StudioTestSuiteRunner {
     }
 
     const effectivePathEnv = `${dirname(process.execPath)}${delimiter}${process.env.PATH || ''}`;
-    const childEnv = {
-      ...process.env,
+    const childEnv = buildStudioChildEnv(process.env, {
       PATH: effectivePathEnv,
       CI: '1',
-    };
+    });
     delete childEnv.NODE_TEST_CONTEXT;
 
     let cmd;

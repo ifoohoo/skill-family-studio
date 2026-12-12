@@ -44,6 +44,15 @@ export function normalizeRealTestSuite(snap) {
       (acc, sp) => acc + (Array.isArray(sp.cases) ? sp.cases.filter(c => c.tier === 'smoke').length : 0),
       0,
     );
+    const scenarioProjectionOnly = Boolean(
+      rawSum.scenarioProjectionOnly ?? (e2eSpecs.length > 0 && e2eSpecs.every(s => s.isScenarioProjection)),
+    );
+    const coveredScenarioCount = Number(
+      rawSum.coveredScenarioCount ?? e2eSpecs.reduce(
+        (acc, sp) => acc + (Array.isArray(sp.cases) ? sp.cases.filter(c => Array.isArray(c.linkedTestFiles) && c.linkedTestFiles.length > 0).length : 0),
+        0,
+      ),
+    ) || 0;
     return {
       available: ts.available !== false,
       fromFallback: false,
@@ -54,6 +63,8 @@ export function normalizeRealTestSuite(snap) {
       summary: {
         e2eCaseCount: Number(rawSum.e2eCaseCount ?? computedCases) || 0,
         smokeCaseCount: Number(rawSum.smokeCaseCount ?? computedSmoke) || 0,
+        scenarioProjectionOnly,
+        coveredScenarioCount,
         acceptanceCount: Number(rawSum.acceptanceCount ?? planCriteria.length) || 0,
         executedTotal: Number(rawSum.executedTotal ?? runItems.length) || 0,
         passedCount: Number(rawSum.passedCount ?? runItems.filter(r => classifyRunItemOutcome(r).kind === 'passed').length) || 0,
@@ -69,27 +80,68 @@ export function normalizeRealTestSuite(snap) {
   const e2eNodes = nodes.filter(n => n.type === 'e2e_test');
   const scenarioNodes = e2eNodes.length === 0 ? nodes.filter(n => n.type === 'scenario') : [];
   const testNodes = nodes.filter(n => n.type === 'test');
+  const nodePathByUid = new Map(nodes.filter(n => n?.uid && n?.path).map(n => [n.uid, n.path]));
+  const verifiesByTarget = new Map();
+  const featuresCoveringScenario = new Map();
+  const isFallbackTestPath = p => /(?:^|\/)(?:test|tests)\/.+\.(?:test|spec)\.(?:mjs|cjs|js|ts)$|(?:^|\/)test\/.+_test\.py$|\.(?:test|spec)\.(?:mjs|cjs|js|ts)$/i.test(String(p || ''));
+  for (const e of edges) {
+    if (!e) continue;
+    if (e.kind === 'verifies' && e.to) {
+      const p = e.sourcePath || nodePathByUid.get(e.from) || '';
+      if (!isFallbackTestPath(p)) continue;
+      if (!verifiesByTarget.has(e.to)) verifiesByTarget.set(e.to, new Set());
+      verifiesByTarget.get(e.to).add(p);
+    } else if (
+      (e.kind === 'covers' || e.kind === 'references')
+      && String(e.from || '').startsWith('feature:')
+      && String(e.to || '').startsWith('scenario:')
+    ) {
+      if (!featuresCoveringScenario.has(e.to)) featuresCoveringScenario.set(e.to, new Set());
+      featuresCoveringScenario.get(e.to).add(e.from);
+    }
+  }
+  const resolveFallbackScenarioLinks = scenarioUid => {
+    const direct = [...(verifiesByTarget.get(scenarioUid) || [])].sort();
+    if (direct.length > 0) return { linkedTestFiles: direct, coverageLinkKind: 'direct' };
+    const viaSet = new Set();
+    for (const fUid of (featuresCoveringScenario.get(scenarioUid) || [])) {
+      for (const tp of (verifiesByTarget.get(fUid) || [])) viaSet.add(tp);
+    }
+    const via = [...viaSet].sort();
+    if (via.length > 0) return { linkedTestFiles: via, coverageLinkKind: 'via_feature' };
+    return { linkedTestFiles: [], coverageLinkKind: 'unlinked' };
+  };
   const e2eSpecs = e2eNodes.length > 0
     ? e2eNodes.map(n => ({
         specId: n.code || n.uid,
         uid: n.uid,
         title: n.title || n.code || n.uid,
         path: n.path || '',
-        cases: Array.isArray(n.cases) ? n.cases : [],
+        cases: (Array.isArray(n.cases) ? n.cases : []).map(c => {
+          const cid = c.uid || `e2e_test:${n.code || n.uid}:${c.id}`;
+          const linked = [...(verifiesByTarget.get(cid) || [])].sort();
+          return { ...c, linkedTestFiles: linked, coverageLinkKind: linked.length > 0 ? 'direct' : 'unlinked' };
+        }),
       }))
     : (scenarioNodes.length > 0
       ? [{
           specId: 'scenario-scripts',
           uid: scenarioNodes[0].uid || 'scenario-scripts',
-          title: '业务场景剧本（源自方案设计）',
+          title: '阶段②验收场景覆盖追踪',
           path: scenarioNodes[0].path || '',
           isScenarioProjection: true,
-          cases: scenarioNodes.map(n => ({
-            id: n.code || n.uid,
-            title: n.title || n.code || n.uid,
-            tier: 'full',
-            specPath: n.path || '',
-          })),
+          cases: scenarioNodes.map(n => {
+            const { linkedTestFiles, coverageLinkKind } = resolveFallbackScenarioLinks(n.uid);
+            return {
+              id: n.code || n.uid,
+              title: n.title || n.code || n.uid,
+              tier: 'scenario_trace',
+              specPath: n.path || '',
+              uid: n.uid || '',
+              linkedTestFiles,
+              coverageLinkKind,
+            };
+          }),
         }]
       : []);
   const testFiles = testNodes.map(n => {
@@ -102,6 +154,11 @@ export function normalizeRealTestSuite(snap) {
     };
   });
   const e2eCaseCount = e2eSpecs.reduce((acc, s) => acc + (s.cases.length || 1), 0);
+  const scenarioProjectionOnly = Boolean(e2eSpecs.length > 0 && e2eSpecs.every(s => s.isScenarioProjection));
+  const coveredScenarioCount = e2eSpecs.reduce(
+    (acc, sp) => acc + (Array.isArray(sp.cases) ? sp.cases.filter(c => Array.isArray(c.linkedTestFiles) && c.linkedTestFiles.length > 0).length : 0),
+    0,
+  );
   return {
     available: e2eSpecs.length > 0 || testFiles.length > 0,
     fromFallback: true,
@@ -112,6 +169,8 @@ export function normalizeRealTestSuite(snap) {
     summary: {
       e2eCaseCount,
       smokeCaseCount: 0,
+      scenarioProjectionOnly,
+      coveredScenarioCount,
       acceptanceCount: 0,
       executedTotal: 0,
       passedCount: 0,
@@ -150,7 +209,12 @@ export function renderRealTestsSubTab(doc, snap, navState, opts) {
     badge(`实测通过 ${ts.summary.passedCount} / ${ts.summary.executedTotal}`, ts.summary.passedCount > 0 ? 'emerald' : 'zinc'),
     badge(`已跳过 ${ts.summary.skippedCount}`, ts.summary.skippedCount > 0 ? 'amber' : 'zinc'),
     badge(`失败 ${ts.summary.failedCount}`, ts.summary.failedCount > 0 ? 'rose' : 'zinc'),
-    badge(`E2E 用例 ${ts.summary.e2eCaseCount} (冒烟 ${ts.summary.smokeCaseCount})`, 'indigo'),
+    badge(
+      ts.summary.scenarioProjectionOnly
+        ? `验收场景覆盖 ${ts.summary.coveredScenarioCount ?? 0} / ${ts.summary.e2eCaseCount}`
+        : `E2E 用例 ${ts.summary.e2eCaseCount} (冒烟 ${ts.summary.smokeCaseCount})`,
+      'indigo',
+    ),
     badge(`测试脚本 ${ts.summary.testFileCount}`, 'blue'),
   );
   banner.append(metricsRow);
@@ -160,7 +224,12 @@ export function renderRealTestsSubTab(doc, snap, navState, opts) {
   const e2eCard = mk('section', null, 'st-card st-focus-card real-repo-panel-card');
   e2eCard.setAttribute('data-testid', 'real-repo-e2e-specs-card');
   const e2eHead = mk('div', null, 'st-focus-card-head');
-  e2eHead.append(mk('strong', `E2E 规格与用例清单 (${ts.e2eSpecs.length} 份规格 / ${ts.summary.e2eCaseCount} 条用例)`));
+  e2eHead.append(mk(
+    'strong',
+    ts.summary.scenarioProjectionOnly
+      ? `阶段②验收场景覆盖追踪 (${ts.summary.e2eCaseCount} 条场景)`
+      : `E2E 规格与用例清单 (${ts.e2eSpecs.length} 份规格 / ${ts.summary.e2eCaseCount} 条用例)`,
+  ));
   e2eCard.append(e2eHead);
 
   if (ts.e2eSpecs.length === 0) {
@@ -235,9 +304,14 @@ export function renderRealTestsSubTab(doc, snap, navState, opts) {
             cLeft.append(disEl);
           }
           const cRight = mk('div', null, 'st-focus-title-row');
-          cRight.append(
-            badge(isSmoke ? '冒烟集' : '全量回归', isSmoke ? 'emerald' : 'indigo'),
-          );
+          if (sp.isScenarioProjection) {
+            const linkedCount = Array.isArray(c.linkedTestFiles) ? c.linkedTestFiles.length : 0;
+            cRight.append(badge(linkedCount > 0 ? `已绑 ${linkedCount} 个脚本` : '未绑验证脚本', linkedCount > 0 ? 'emerald' : 'amber'));
+          } else {
+            cRight.append(
+              badge(isSmoke ? '冒烟集' : '全量回归', isSmoke ? 'emerald' : 'indigo'),
+            );
+          }
           cRow.append(cLeft, cRight);
           cList.append(cRow);
         });

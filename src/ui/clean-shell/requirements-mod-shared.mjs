@@ -62,6 +62,8 @@ export function normalizeRequirementsPayload(rawRes, snap) {
       fromFallback: false,
       requirements: rawItems.map(normalizeInteractiveReqItem),
       stats: rawRes.stats || rawRes.summary || null,
+      requirementMeta: rawRes.requirementMeta || null,
+      artifactMeta: rawRes.artifactMeta || null,
       ledgerPath: rawRes.ledgerPath || rawRes.sourcePath || '',
       readonly: rawRes.writable === false || Boolean(rawRes.readonly),
     };
@@ -71,6 +73,7 @@ export function normalizeRequirementsPayload(rawRes, snap) {
     id: n.code || n.uid,
     title: n.title || n.code || n.uid,
     quote: n.summary || '',
+    status: n.status || undefined,
     disposition: n.status === 'deferred' ? 'deferred' : 'retained',
     satisfaction: 'uncovered',
     allocatedTargets: (snap?.edges || [])

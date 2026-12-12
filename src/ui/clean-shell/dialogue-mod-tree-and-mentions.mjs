@@ -121,7 +121,7 @@ export function buildDialogueTreePane(doc, {
   );
   const treeSearch = mk('input', null, 'st-input');
   treeSearch.type = 'search';
-  treeSearch.placeholder = '过滤当前项目真实文件…';
+  treeSearch.placeholder = '过滤项目文件…';
   treeSearch.value = dlg.treeFilter || '';
   treeSearch.setAttribute('data-testid', 'dialogue-tree-filter');
   treeSearch.setAttribute('data-preserve-focus', 'dialogue-tree-filter');

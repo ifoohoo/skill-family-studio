@@ -22,6 +22,7 @@ import {
   renderClarifyHealthBar,
 } from './dialogue-clarify-eval-cards.mjs';
 import { scrollDialogueStreamToBottom } from './dialogue-mod-runtime.mjs';
+import { extractInlineArtifactDraftFromText } from './dialogue-mod-draft-card.mjs';
 import { renderMentionsListInPlace } from './dialogue-mod-tree-and-mentions.mjs';
 
 export function renderDialogueComposerAndClarify(doc, {
@@ -63,7 +64,7 @@ export function renderDialogueComposerAndClarify(doc, {
   compTa.setAttribute('data-clean-composer', 'clean-dialogue-composer-input');
   compTa.setAttribute('data-preserve-focus', 'clean-acp-composer');
   compTa.placeholder = writable
-    ? '描述任务目标、规则修订，或键入 @ 引用当前项目真实文件…'
+    ? '描述任务目标、规则修订，或键入 @ 引用项目文件…'
     : '当前处于只读浏览模式（--readonly），仅可浏览项目资料与记录本地返工清单';
   compTa.disabled = !writable;
   compTa.value = dlg.composerText || '';
@@ -127,6 +128,8 @@ export function renderDialogueComposerAndClarify(doc, {
       startedAt: nowMs,
       thoughtSeconds: '0.3',
       text: '',
+      userPrompt: safePrompt,
+      dispatchTier: sendExtra.dispatchTier || 'think',
       isStreaming: true,
       hostId: sendExtra.hostId || activeHostId || 'auto',
     };
@@ -228,9 +231,57 @@ export function renderDialogueComposerAndClarify(doc, {
                 }
               } catch {}
             },
-            permission_denied() {
+            permission_denied(ev) {
               if (dlg.streamSeq !== myStreamSeq) return;
               assistantTurn.stopReason = 'permission_denied';
+              try {
+                const d = JSON.parse(ev.data || '{}');
+                if (!Array.isArray(assistantTurn.permissionDenials)) assistantTurn.permissionDenials = [];
+                if (d.toolName || d.name || d.sanitizedTarget || d.target) {
+                  assistantTurn.permissionDenials.push({
+                    toolName: String(d.toolName || d.name || 'restricted_tool'),
+                    sanitizedTarget: String(d.sanitizedTarget || d.target || 'workspace'),
+                    reason: String(d.reason || 'permission_denied'),
+                  });
+                }
+              } catch {}
+            },
+            tool_call(ev) {
+              if (dlg.streamSeq !== myStreamSeq) return;
+              try {
+                const d = JSON.parse(ev.data || '{}');
+                const toolName = String(d.toolName || d.name || 'tool');
+                const target = String(d.sanitizedTarget || d.target || '').trim();
+                const line = `[工具调用] ${toolName}${target ? `：${target}` : ''}（执行中）`;
+                if (assistantTurn.thoughtIsPlaceholder) {
+                  assistantTurn.thought = line;
+                  assistantTurn.thoughtIsPlaceholder = false;
+                } else if (!String(assistantTurn.thought || '').includes(line)) {
+                  assistantTurn.thought = `${assistantTurn.thought ? `${assistantTurn.thought}\n` : ''}${line}`;
+                }
+                const thEl = host.querySelector?.(`[data-clean-thought-body="${assistantTurn.id}"]`);
+                if (thEl) thEl.textContent = assistantTurn.thought;
+                scrollDialogueStreamToBottom(host, streamEl, dlg, false);
+              } catch {}
+            },
+            tool_call_update(ev) {
+              if (dlg.streamSeq !== myStreamSeq) return;
+              try {
+                const d = JSON.parse(ev.data || '{}');
+                const toolName = String(d.toolName || d.name || 'tool');
+                const status = String(d.status || 'done');
+                const preview = String(d.outputPreview || '').trim();
+                const line = `[工具完成] ${toolName}（${status}）${preview ? `：${preview.slice(0, 120)}` : ''}`;
+                if (assistantTurn.thoughtIsPlaceholder) {
+                  assistantTurn.thought = line;
+                  assistantTurn.thoughtIsPlaceholder = false;
+                } else {
+                  assistantTurn.thought = `${assistantTurn.thought ? `${assistantTurn.thought}\n` : ''}${line}`;
+                }
+                const thEl = host.querySelector?.(`[data-clean-thought-body="${assistantTurn.id}"]`);
+                if (thEl) thEl.textContent = assistantTurn.thought;
+                scrollDialogueStreamToBottom(host, streamEl, dlg, false);
+              } catch {}
             },
             async turn_complete(ev) {
               if (dlg.streamSeq !== myStreamSeq) return;
@@ -242,10 +293,22 @@ export function renderDialogueComposerAndClarify(doc, {
                 if (d.stopReason) assistantTurn.stopReason = d.stopReason;
                 if (d.hostId) assistantTurn.hostId = d.hostId;
                 if (d.aborted) assistantTurn.aborted = true;
-                if (typeof d.assistantText === 'string' && d.assistantText.trim() && !String(assistantTurn.text || '').trim()) {
-                  assistantTurn.text = d.assistantText.trim();
+                if (d.artifactDraft) assistantTurn.artifactDraft = d.artifactDraft;
+                if (Array.isArray(d.permissionDenials) && d.permissionDenials.length > 0) {
+                  assistantTurn.permissionDenials = d.permissionDenials;
+                }
+                if (typeof d.assistantText === 'string' && d.assistantText.trim()) {
+                  const curTxt = String(assistantTurn.text || '').trim();
+                  const nextTxt = d.assistantText.trim();
+                  if (!curTxt || (nextTxt.startsWith(curTxt) && nextTxt.length > curTxt.length)) {
+                    assistantTurn.text = nextTxt;
+                  }
                 }
               } catch {}
+              if (!assistantTurn.artifactDraft && assistantTurn.text) {
+                const parsedDraft = extractInlineArtifactDraftFromText(assistantTurn.text);
+                if (parsedDraft) assistantTurn.artifactDraft = parsedDraft;
+              }
               if (!String(assistantTurn.text || '').trim()) {
                 if (assistantTurn.stopReason === 'permission_denied') {
                   assistantTurn.text = '当前只读模式下该操作触发了权限边界，未产出直接正文；可点击下方「授权并续跑」或在输入框改问只读分析问题。';
@@ -375,12 +438,22 @@ export function renderDialogueComposerAndClarify(doc, {
     }
     await dispatchSendPrompt(prompt, sendExtra, { fromOverride });
   };
+  dlg._triggerDialogueSend = (overridePrompt, sendExtra = {}) => triggerSend(overridePrompt, sendExtra);
 
   const sendBtn = testBtn('发送', 'clean-acp-send-btn', 'st-btn st-btn-send', () => { void triggerSend(); }, !writable || Boolean(dlg.streamingActive));
+  const execBtn = testBtn('受控执行', 'clean-acp-exec-btn', 'st-btn st-btn-secondary', () => {
+    void triggerSend(null, { dispatchTier: 'exec', toolProfile: 'doc_edit' });
+  }, !writable || Boolean(dlg.streamingActive));
+  execBtn.title = writable
+    ? '以受控执行模式（exec / accept-edits）运行本轮构想，支持按确认或工作树写盘'
+    : '当前为只读模式（--readonly），无法触发受控执行';
+  execBtn.setAttribute('data-dispatch', 'exec');
+
   const syncSendBtnVisual = () => {
     const hasInputText = String(compTa.value || '').trim().length > 0;
     const isDisabled = !writable || Boolean(dlg.streamingActive);
     sendBtn.disabled = isDisabled;
+    execBtn.disabled = isDisabled;
     sendBtn.className = (!isDisabled && hasInputText)
       ? 'st-btn st-btn-send st-btn-install-cta'
       : (isDisabled ? 'st-btn st-btn-send st-btn-disabled-neutral' : 'st-btn st-btn-send');
@@ -399,6 +472,8 @@ export function renderDialogueComposerAndClarify(doc, {
   sendBtn.setAttribute('data-dispatch', 'think');
   sendBtn.hidden = Boolean(dlg.streamingActive);
   sendBtn.classList?.toggle('hidden', Boolean(dlg.streamingActive));
+  execBtn.hidden = Boolean(dlg.streamingActive) || !writable;
+  execBtn.classList?.toggle('hidden', Boolean(dlg.streamingActive) || !writable);
 
   const abortBtn = testBtn('停止并改写', 'clean-acp-abort-btn', 'st-btn st-btn-amber clean-acp-abort-btn', async () => {
     dlg.streamSeq = (Number(dlg.streamSeq) || 0) + 1;
@@ -439,13 +514,13 @@ export function renderDialogueComposerAndClarify(doc, {
     mk(
       'span',
       writable
-        ? 'Enter 发送，Shift+Enter 换行；键入 @ 可引用项目文件'
+        ? '「发送」仅做只读探讨（Enter），「受控执行」可生成草稿并预览确认；Shift+Enter 换行，@ 引用文件'
         : '当前为只读浏览模式（--readonly），对话发送已禁用；可前往 ② 方案设计逐篇查阅并记录本地返工清单',
-      'st-muted-xs',
+      'st-composer-legend',
     ),
     (() => {
       const btnPair = mk('div', null, 'st-graph-controls');
-      btnPair.append(sendBtn, abortBtn);
+      btnPair.append(sendBtn, execBtn, abortBtn);
       return btnPair;
     })(),
   );

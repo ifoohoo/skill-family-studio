@@ -11,18 +11,25 @@ export { adoptHandoffToSession } from './handoff-collector.mjs';
 
 export {
   ALLOWED_PIPELINE_STAGES,
+  loadExecutionDriver,
   getStudioEnvironmentState,
   updateStudioEnvironmentConfig,
   extractTextFromJsonlTranscript,
+  readManagedReplyFromTrace,
 } from './stage-pipeline/environment.mjs';
 
-export { preparePipelineDraftSandbox, buildManagedSessionMetadata } from './stage-pipeline/sandbox.mjs';
+export {
+  preparePipelineDraftSandbox,
+  buildManagedSessionMetadata,
+  resolveHostForExecution,
+} from './stage-pipeline/sandbox.mjs';
 
 export {
   EXPLORE_CANONICAL_HOST_IDS,
   EXPLORE_STREAM_EVENT_TYPES,
   normalizeExploreHostId,
   listExploreMentions,
+  buildAnchorArtifactPromptContext,
   buildDeterministicArtifactContextSummary,
   evaluateHeterogeneousReviewEligibility,
   normalizeExploreSessionRecord,

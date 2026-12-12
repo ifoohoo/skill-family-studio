@@ -9,6 +9,7 @@ import { getStudioNowIso } from '../runtime-store.mjs';
 import { previewStudioTemplateScaffold } from '../template-wizard.mjs';
 import { composeWorkbenchProfiles, runSopReverseEngineering } from '../guided-workbench.mjs';
 import { maskDeepStringsWithSecrets, sendJson } from './http-security.mjs';
+import { handlePostArtifactLifecycleRoutes } from './routes-post-artifacts.mjs';
 
 export async function handlePostReadonlyAllowedRoutes(ctx, mut, req, res, url, pathname, reqMethod) {
 if (pathname === '/api/studio/env') {
@@ -479,6 +480,10 @@ if (pathname === '/api/studio/requirements/disposition') {
   })();
   return true;
 }
+
+  if (await handlePostArtifactLifecycleRoutes(ctx, mut, req, res, url, pathname, reqMethod)) {
+    return true;
+  }
 
   return false;
 }

@@ -37,6 +37,7 @@ import {
   state,
 } from './state-and-dom.mjs';
 import { showStudioToast } from './api-and-feedback.mjs';
+import { isGraphNodeIsolated, splitGraphNodeTwoLines } from './graph-panel-helpers.mjs';
 
 let graphResizeObserver = null;
 let graphResizeRafId = 0;
@@ -167,13 +168,30 @@ export function renderGraphPanel() {
       id: curNode.code || curNode.uid || '',
       path: curNode.path || '',
     });
+    const isZeroEdgeNode = isGraphNodeIsolated(curNode, upEdges.length, downEdges.length);
     locatorLeft.append(
       el('span', '当前位置：', 'st-muted-xs'),
       layerBadge,
       curTitleEl,
-      el('span', `上游 ${upEdges.length} 项 / 下游 ${downEdges.length} 项`, 'st-muted-xs'),
+      el('span', `上游 ${upEdges.length} 项 / 下游 ${downEdges.length} 项`, 'st-graph-rel-count st-chip st-reader-dock-group-title st-tabular'),
     );
-    if (state.focusSubgraph && upEdges.length === 0 && downEdges.length === 0) {
+    if (isZeroEdgeNode) {
+      const isoBadge = el('span', '当前节点暂无上下游连线', 'st-badge st-badge-amber');
+      isoBadge.setAttribute('data-testid', 'graph-locator-isolated-badge');
+      locatorLeft.append(isoBadge);
+      if (typeof appActions.openRequirementDecompose === 'function') {
+        const decJump = el('button', '一键拆解补链 ›', 'st-btn st-btn-amber st-btn-xs');
+        decJump.type = 'button';
+        decJump.setAttribute('data-testid', 'graph-locator-decompose-btn');
+        decJump.addEventListener('click', () => {
+          appActions.openRequirementDecompose(
+            curNode.type === 'requirement' ? (curNode.code || curNode.uid) : null,
+            curNode.type !== 'requirement',
+          );
+        });
+        locatorRight.append(decJump);
+      }
+    } else if (state.focusSubgraph && upEdges.length === 0 && downEdges.length === 0) {
       locatorLeft.append(el('span', '当前节点暂无上下游连线', 'st-badge st-badge-amber'));
     }
     const EDGE_KIND_LABELS_ZH = {
@@ -462,7 +480,15 @@ export function renderGraphPanel() {
     svg.setAttribute('class', 'st-graph-svg');
     svgRef = svg;
     viewport.append(svg);
-    leftCard.append(viewport);
+    const scrollHint = el('div', '更多图谱卡片在下方，可在画布内上下滚动查看', 'st-graph-scroll-hint');
+    scrollHint.setAttribute('data-testid', 'graph-viewport-scroll-hint');
+    leftCard.append(viewport, scrollHint);
+    const syncGraphScrollHint = () => {
+      const hasOverflow = viewport.scrollHeight > viewport.clientHeight + 8;
+      const atBottom = viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 8;
+      scrollHint.classList.toggle('is-visible', hasOverflow && !atBottom && !state.fullscreenGraph);
+    };
+    viewport.addEventListener('scroll', syncGraphScrollHint, { passive: true });
 
     const updateSelectionInPlace = () => {
       svg.querySelectorAll('.st-node-group').forEach(g => {
@@ -530,7 +556,7 @@ export function renderGraphPanel() {
         if (layerList.length >= 2 && distinctTypes.size === 1) {
           uniformTypeByLayer.set(b.id, [...distinctTypes][0]);
         }
-        const labelTxt = `${b.label}（${b.total} 项${allPending ? ' | 待审阅' : ''}${b.rows > 1 ? ` | ${b.rows} 行` : ''}）`;
+        const labelTxt = `${b.label}（${b.total} 项${allPending ? ' | 待审阅' : ''}）`;
         const pillW = Math.min(b.w - 24, Math.max(132, Math.round(labelTxt.length * 12.2 + 24)));
         const pillG = svgEl('g', { class: 'st-lane-header-group' });
         pillG.append(svgEl('rect', { x: b.x + 12, y: b.y + 9, width: pillW, height: 25, rx: 12.5, class: 'st-lane-pill' }));
@@ -551,46 +577,8 @@ export function renderGraphPanel() {
         });
       }
 
-      const GRAPH_NO_START_PUNCT = new Set(['、', '，', '。', '：', '；', '！', '？', '）', '】', '」', '』', '》', ']', ')', ',', '.', ':', ';']);
-      const GRAPH_NO_END_PUNCT = new Set(['（', '【', '「', '『', '《', '(', '[']);
-      const isGraphAsciiTokenChar = ch => Boolean(ch && /[A-Za-z0-9._]/.test(ch));
-      const splitGraphNodeTwoLines = (text, maxLine1, maxLine2) => {
-        const src = String(text || '').trim();
-        if (src.length <= maxLine1) {
-          return { singleLine: true, line1: src, line2: '', isTrunc: false };
-        }
-        let cut = maxLine1;
-        if (isGraphAsciiTokenChar(src[cut - 1]) && isGraphAsciiTokenChar(src[cut])) {
-          const minBack = Math.max(1, cut - 5);
-          for (let k = cut - 1; k >= minBack; k -= 1) {
-            const prevCh = src[k - 1];
-            if (/\s/.test(prevCh) || prevCh === '-' || prevCh === '/' || !isGraphAsciiTokenChar(prevCh)) {
-              cut = k;
-              break;
-            }
-          }
-        }
-        if (cut < src.length && GRAPH_NO_START_PUNCT.has(src[cut])) {
-          if (cut + 1 < src.length && !GRAPH_NO_START_PUNCT.has(src[cut + 1])) {
-            cut += 1;
-          } else if (cut > 1) {
-            cut -= 1;
-          }
-        }
-        if (cut > 1 && GRAPH_NO_END_PUNCT.has(src[cut - 1])) {
-          cut -= 1;
-        }
-        const l1 = src.slice(0, cut).replace(/\s+$/, '');
-        const rest = src.slice(cut).replace(/^\s+/, '');
-        if (!rest) {
-          return { singleLine: true, line1: l1, line2: '', isTrunc: false };
-        }
-        const isTrunc = rest.length > maxLine2;
-        const l2 = isTrunc ? `${rest.slice(0, Math.max(1, maxLine2 - 1)).replace(/\s+$/, '')}…` : rest;
-        return { singleLine: false, line1: l1, line2: l2, isTrunc };
-      };
-
       for (const nd of layout.nodes) {
+        const isIsolatedNode = isGraphNodeIsolated(nd);
         const eff = getEffectiveStatus(nd.target || nd.uid);
         const sm = STATUS_META[eff] || STATUS_META.pending;
         const dNode = svgNodeDisambigByUid.get(nd.uid);
@@ -599,12 +587,13 @@ export function renderGraphPanel() {
         const parentBand = bandByLayer.get(nd.layer) || null;
         const isUniformPending = false;
         const g = svgEl('g', {
-          class: `st-node-group${nd.uid === state.selectedUid ? ' is-selected' : ''}`,
+          class: `st-node-group${nd.uid === state.selectedUid ? ' is-selected' : ''}${isIsolatedNode ? ' is-isolated' : ''}`,
           role: 'button',
           tabindex: '0',
         });
         g.dataset.uid = nd.uid;
         if (nd.code) g.dataset.nodeCode = nd.code;
+        if (isIsolatedNode) g.dataset.isolated = '1';
         if (dNode?.isColliding) g.dataset.disambig = '1';
         const fullHoverText = formatEntityHoverTooltip({
           title: `${ndHumanTitle}${nd.code ? ` (${nd.code})` : ''}`,
@@ -618,7 +607,7 @@ export function renderGraphPanel() {
           svgTitleEl,
           svgEl('rect', { x: nd.x, y: nd.y, width: nd.w, height: nd.h, rx: 6, class: 'st-node-rect' }),
         );
-        const statusReservePx = isUniformPending ? 22 : 76;
+        const statusReservePx = isIsolatedNode ? 92 : (isUniformPending ? 22 : 76);
         const charsLine1 = Math.max(9, Math.floor((nd.w - statusReservePx - 16) / 13));
         const charsLine2 = Math.max(11, Math.floor((nd.w - 22) / 13));
         const tTxt = svgEl('text', { x: nd.x + 10, y: nd.y + 20, class: 'st-node-title' });
@@ -635,8 +624,16 @@ export function renderGraphPanel() {
           ts2.textContent = splitTitle.line2;
           tTxt.append(ts1, ts2);
         }
-        const sTxt = svgEl('text', { x: nd.x + nd.w - 10, y: nd.y + 19, 'text-anchor': 'end', fill: sm.color, class: 'st-node-status' });
-        sTxt.textContent = isUniformPending ? sm.dot : `${sm.dot} ${sm.label}`;
+        const sTxt = svgEl('text', {
+          x: nd.x + nd.w - 10,
+          y: nd.y + 19,
+          'text-anchor': 'end',
+          fill: isIsolatedNode ? 'var(--st-amber-fg)' : sm.color,
+          class: 'st-node-status',
+        });
+        sTxt.textContent = isIsolatedNode
+          ? '◉ 孤立待补链'
+          : (isUniformPending ? sm.dot : `${sm.dot} ${sm.label}`);
         g.append(tTxt, sTxt);
 
         const rawTypeLine = String(nd.typeLabel || '').trim();
@@ -645,10 +642,12 @@ export function renderGraphPanel() {
           || rawTypeLine === bandLbl
           || (bandLbl && bandLbl.includes(rawTypeLine))
           || uniformTypeByLayer.get(nd.layer) === rawTypeLine;
-        if (!isDuplicateBandType) {
+        const showCardCode = Boolean(nd.code && !ndFullTitle.includes(nd.code));
+        const bottomMeta = [showCardCode ? nd.code : '', isDuplicateBandType ? '' : rawTypeLine].filter(Boolean).join(' | ');
+        if (bottomMeta) {
           const cTxt = svgEl('text', { x: nd.x + 10, y: nd.y + 56, class: 'st-node-code' });
           const maxCodeChars = Math.max(12, Math.floor((nd.w - 20) / 8));
-          cTxt.textContent = rawTypeLine.length > maxCodeChars ? `${rawTypeLine.slice(0, maxCodeChars - 1)}…` : rawTypeLine;
+          cTxt.textContent = bottomMeta.length > maxCodeChars ? `${bottomMeta.slice(0, maxCodeChars - 1)}…` : bottomMeta;
           g.append(cTxt);
         }
         const selectCurrentNode = () => {
@@ -676,6 +675,7 @@ export function renderGraphPanel() {
       }
       viewport.scrollTop = prevTop;
       viewport.scrollLeft = prevLeft;
+      syncGraphScrollHint();
     };
 
     viewport.addEventListener('wheel', ev => {

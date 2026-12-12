@@ -1,17 +1,19 @@
 // @feature STU003
 // 运行态计划摘要解析器（支持 Markdown 复选框/表格、JSON 阶段树/运行收据与 CSV 进度清单）
 
-import { sanitizePublicText } from '../markdown-render.mjs';
+import { sanitizePublicText, stripSafeHtmlTags } from '../markdown-render.mjs';
 
 function cleanMarkdownInline(text) {
-  return String(text ?? '')
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/\*\*([^*]+)\*\*/g, '$1')
-    .replace(/\*([^*]+)\*/g, '$1')
-    .replace(/<br\s*\/?>/gi, ' | ')
-    .replace(/<[^>]+>/g, '')
+  return stripSafeHtmlTags(
+    String(text ?? '')
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/\*([^*]+)\*/g, '$1')
+      .replace(/<br\s*\/?>/gi, ' | '),
+    '',
+  )
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -30,6 +32,16 @@ function normalizeTaskStatus(raw) {
   if (/尚未|待推进|未启动|未完成|待办/.test(text)) return 'todo';
   if (/已完成|全部通过|验证通过|核对通过|全绿|完成/.test(text)) return 'done';
   return null;
+}
+
+function stripInlineMachineCodesFromHeadline(text) {
+  const raw = sanitizePublicText(text);
+  const cleaned = raw
+    .replace(/\s*[（(][^()（）]*\b(?:REQ|US|CHG|TC|SPEC|STU|S|LC)-\d+[A-Za-z0-9-]*[^()（）]*[）)]/g, '')
+    .replace(/^(?:REQ|US|CHG|TC|SPEC)-[A-Za-z0-9-]+\s*[:：\-]?\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned || raw;
 }
 
 function parseCsvRows(csvText) {
@@ -265,7 +277,7 @@ export function parsePlanSummary(content, ext = '.md', sourceLabel = 'plan') {
             const humanTitle = it.title ? String(it.title) : (firstClause || rawId);
             return {
               id: rawId,
-              title: sanitizePublicText(humanTitle),
+              title: stripInlineMachineCodesFromHeadline(humanTitle),
               kind: 'step',
               depth: 0,
               status,

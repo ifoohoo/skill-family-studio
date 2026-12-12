@@ -124,6 +124,20 @@ export function buildReaderTopBars({
         showStudioToast(`已切换至逐篇审阅并定位到「${itemHumanTitle}」批注区。`, { tone: 'indigo' });
       });
       rightBtns.append(goReviewAnnotateBtn);
+      if (state.writable && !item.isMachineContract && typeof item.path === 'string' && item.path.endsWith('.md')) {
+        const isReqItem = String(item.uid || '').startsWith('requirement:') || item.type === 'requirement';
+        const editDirectBtn = el('button', isReqItem ? '在 ② 拆解/编辑 ›' : '在 ② 编辑制品 ›', 'st-btn st-btn-xs');
+        editDirectBtn.type = 'button';
+        editDirectBtn.setAttribute('data-testid', 'graph-node-edit-artifact-btn');
+        editDirectBtn.addEventListener('click', () => {
+          if (isReqItem) {
+            appActions.openRequirementDecompose?.(item.code || item.uid);
+          } else {
+            appActions.openArtifactEditor?.(item.uid || item.code || item.path);
+          }
+        });
+        rightBtns.append(editDirectBtn);
+      }
     }
   }
   if (!options.inModal && !options.inGraphInspector && Array.isArray(state.snap?.reviewItems)) {

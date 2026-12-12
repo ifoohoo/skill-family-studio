@@ -109,28 +109,22 @@ export function renderEnvPill() {
   railSvg.setAttribute('viewBox', '0 0 24 24');
   railSvg.setAttribute('fill', 'none');
   railSvg.setAttribute('stroke', 'currentColor');
-  railSvg.setAttribute('stroke-width', '1.6');
+  railSvg.setAttribute('stroke-width', '1.5');
   railSvg.setAttribute('stroke-linecap', 'round');
   railSvg.setAttribute('stroke-linejoin', 'round');
   railSvg.setAttribute('aria-hidden', 'true');
   for (const [tag, attrs] of [
-    ['rect', { x: '4', y: '4', width: '16', height: '16', rx: '2' }],
-    ['rect', { x: '9', y: '9', width: '6', height: '6' }],
-    ['line', { x: '9', y1: '1', x2: '9', y2: '4' }],
-    ['line', { x: '15', y1: '1', x2: '15', y2: '4' }],
-    ['line', { x: '9', y1: '20', x2: '9', y2: '23' }],
-    ['line', { x: '15', y1: '20', x2: '15', y2: '23' }],
-    ['line', { x: '20', y1: '9', x2: '23', y2: '9' }],
-    ['line', { x: '20', y1: '15', x2: '23', y2: '15' }],
-    ['line', { x: '1', y1: '9', x2: '4', y2: '9' }],
-    ['line', { x: '1', y1: '15', x2: '4', y2: '15' }],
+    ['rect', { x: '3', y: '4', width: '18', height: '16', rx: '2.5' }],
+    ['polyline', { points: '7.5 9.5 10.5 12 7.5 14.5' }],
+    ['line', { x1: '12.5', y1: '14.5', x2: '16.5', y2: '14.5' }],
   ]) {
     const shape = document.createElementNS(svgNs, tag);
     for (const [k, v] of Object.entries(attrs)) shape.setAttribute(k, v);
     railSvg.append(shape);
   }
-  const railDot = el('span', null, 'st-env-dot');
-  railIconWrap.append(railSvg, railDot);
+  const railDot = el('span', null, 'st-env-dot st-env-collapsed-dot');
+  railDot.setAttribute('aria-hidden', 'true');
+  railIconWrap.append(railSvg);
   const railShortLbl = el('span', '引擎', 'st-rail-short-label');
   railShortLbl.setAttribute('aria-hidden', 'true');
 
@@ -157,7 +151,7 @@ export function renderEnvPill() {
   const bottomRow = el('span', null, 'st-env-pill-bottom');
   bottomRow.append(rwSeg, tierSeg);
 
-  pillBtn.append(srProj, railIconWrap, railShortLbl, topRow, bottomRow);
+  pillBtn.append(srProj, railDot, railIconWrap, railShortLbl, topRow, bottomRow);
   pillBtn.title = `${activeName} | 执行引擎：${explicitEngineName} | ${tierLabel} | ${fullRwTitle} (⌘,)`;
   pillBtn.setAttribute('aria-expanded', String(Boolean(state.envPopoverOpen)));
   const collapsedBtn = typeof document !== 'undefined' ? document.getElementById('sidebarCollapsedEnvBtn') : null;

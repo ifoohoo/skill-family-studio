@@ -8,6 +8,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'n
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { buildStudioChildEnv } from '../runtime-store.mjs';
 import { FORBIDDEN_WALKER_SPECS, WORKSPACE_ROOT, tryParseJsonOutput } from './shared.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -280,7 +281,7 @@ export async function execBlindwalkCli({ args, blindwalkBin = null, env = proces
       encoding: 'utf8',
       timeout: timeoutMs,
       maxBuffer: 10 * 1024 * 1024,
-      env: { ...env },
+      env: buildStudioChildEnv(env),
       windowsHide: true,
     });
     const parsed = tryParseJsonOutput(res.stdout) || tryParseJsonOutput(res.stderr);

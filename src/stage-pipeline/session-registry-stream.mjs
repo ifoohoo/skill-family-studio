@@ -75,6 +75,13 @@ export function createRunEmitter(run, { rootReal, maxEventsPerRun }) {
       if (typeof touched === 'string' && touched.trim()) run.activeMarkTouched(touched);
     } else if (safeType === 'plan_update' && Array.isArray(payload.planItems)) {
       run.planItems = payload.planItems;
+    } else if (safeType === 'permission_denied') {
+      if (!Array.isArray(run.permissionDenials)) run.permissionDenials = [];
+      run.permissionDenials.push({
+        toolName: String(payload.toolName || payload.name || 'restricted_tool'),
+        sanitizedTarget: String(payload.sanitizedTarget || payload.target || 'workspace'),
+        reason: String(payload.reason || 'permission_denied'),
+      });
     } else if (safeType === 'turn_complete') {
       run.turnCompleteEmitted = true;
       if (payload.usage) run.usage = payload.usage;

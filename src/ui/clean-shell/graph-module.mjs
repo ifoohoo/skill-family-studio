@@ -9,7 +9,7 @@
 // @scenario S-027
 // @design design-studio-ui-architecture
 
-import { describeDocumentIdentity } from '../../human-semantic-summary.mjs';
+import { describeDocumentIdentity, humanizeDocumentBaseTitle } from '../../human-semantic-summary.mjs';
 import { preserveScrollAndFocus } from '../dom-preserve.mjs';
 import {
   areModuleExitAssertionsAllPassed,
@@ -279,12 +279,21 @@ export function mountCleanGraphModule(host, opts = {}) {
       return;
     }
 
+    const isolatedNodesList = Array.isArray(activeSnap?.graphValidation?.isolatedNodes) && activeSnap.graphValidation.isolatedNodes.length > 0
+      ? activeSnap.graphValidation.isolatedNodes
+      : (Array.isArray(activeSnap?.nodes) ? activeSnap.nodes.filter(n => n?.isIsolated) : []);
+    const isolatedCount = Number(activeSnap?.graphValidation?.isolatedCount ?? isolatedNodesList.length);
+    const graphErrorCount = Number(activeSnap?.graphValidation?.errorCount || 0);
+    const hasTopologyGap = isolatedCount > 0 || graphErrorCount > 0;
+
     // Tier 1: 已建链图谱内联副标题与标签栏操作（全页唯一实心主按钮）
     wrap.append(renderCanonicalPageSummaryStrip(doc, {
       pageId: 'graph',
-      statusTone: lockStale ? 'amber' : (nodeCount > 0 ? 'emerald' : 'zinc'),
-      exitAssertionsPassed: !lockStale && nodeCount > 0 && areModuleExitAssertionsAllPassed(state, activeSnap, opts, 'graph', true),
-      conclusionText: `「${curRepoName}」依赖图谱共包含 ${nodeCount} 个制品节点与 ${edgeCount} 条追溯边（${lockLabel}）；点击任意节点可对照右侧正文审阅。`,
+      statusTone: (lockStale || hasTopologyGap) ? 'amber' : (nodeCount > 0 ? 'emerald' : 'zinc'),
+      exitAssertionsPassed: !lockStale && !hasTopologyGap && nodeCount > 0 && areModuleExitAssertionsAllPassed(state, activeSnap, opts, 'graph', true),
+      conclusionText: hasTopologyGap
+        ? `「${curRepoName}」依赖图谱共包含 ${nodeCount} 个制品节点与 ${edgeCount} 条追溯边，发现 ${isolatedCount} 个无上下游连线的孤立节点（${lockLabel}）；请先拆解并补齐追溯边。`
+        : `「${curRepoName}」依赖图谱共包含 ${nodeCount} 个制品节点与 ${edgeCount} 条追溯边（${lockLabel}）；点击任意节点可对照右侧正文审阅。`,
       secondaryActions: typeof onStartGuidedReview === 'function'
         ? [{ label: '刷新图谱分析', testId: 'clean-graph-refresh-btn', onClick: () => { void onRefreshRepo?.(); } }]
         : [],
@@ -301,6 +310,47 @@ export function mountCleanGraphModule(host, opts = {}) {
           },
     }));
 
+    if (hasTopologyGap) {
+      const isoAlert = mk('div', null, 'st-notice-banner is-warn st-graph-isolated-alert');
+      isoAlert.setAttribute('data-testid', 'graph-isolated-alert-banner');
+      const leftInfo = mk('div', null, 'st-graph-controls');
+      leftInfo.append(mk('span', `发现 ${isolatedCount} 个孤立制品尚无上下游连线：`));
+      for (const iso of isolatedNodesList.slice(0, 5)) {
+        const isoCode = iso.id || iso.code || '';
+        const isoHuman = humanizeDocumentBaseTitle(iso.path || '', iso.title || '') || iso.title || '待补链节点';
+        const chipBtn = testBtn(isoHuman, `graph-isolated-chip-${isoCode}`, 'st-btn st-btn-xs', () => {
+          if (iso.type === 'requirement' && typeof opts.onOpenRequirementDecompose === 'function') {
+            opts.onOpenRequirementDecompose(isoCode, false);
+          } else if (iso.type !== 'requirement' && typeof opts.onOpenArtifactEditor === 'function') {
+            opts.onOpenArtifactEditor(iso.uid || isoCode || iso.path);
+          } else if (typeof opts.onOpenRequirementDecompose === 'function') {
+            opts.onOpenRequirementDecompose(null, true);
+          } else {
+            onOpenTab?.('requirements');
+          }
+        });
+        chipBtn.dataset.nodeUid = iso.uid || '';
+        chipBtn.dataset.reqId = isoCode;
+        chipBtn.title = `${isoHuman} (${isoCode}) | 点击前往阶段②拆解补链`;
+        leftInfo.append(chipBtn);
+      }
+      const firstReqIso = isolatedNodesList.find(n => n.type === 'requirement') || isolatedNodesList[0] || null;
+      const gotoBtn = testBtn(
+        '前往 ② 拆解补链 ›',
+        'graph-isolated-goto-decompose-btn',
+        'st-btn st-btn-amber st-btn-xs',
+        () => {
+          if (typeof opts.onOpenRequirementDecompose === 'function') {
+            opts.onOpenRequirementDecompose(firstReqIso?.type === 'requirement' ? (firstReqIso.id || firstReqIso.code) : null, firstReqIso?.type !== 'requirement');
+          } else {
+            onOpenTab?.('requirements');
+          }
+        },
+      );
+      isoAlert.append(leftInfo, gotoBtn);
+      wrap.append(isoAlert);
+    }
+
     // Tier 2: 托管 #st-panel-graph 主画布
     const graphSlot = mk('div', null, 'clean-graph-slot st-page-primary-canvas');
     wrap.append(graphSlot);
@@ -309,11 +359,11 @@ export function mountCleanGraphModule(host, opts = {}) {
     const gFold = mk('details', null, 'st-card st-page-diagnostics-fold');
     gFold.setAttribute('data-testid', 'graph-diagnostics-fold');
     gFold.setAttribute('data-preserve-key', 'graph-diagnostics-fold');
-    gFold.append(mk('summary', `图谱拓扑基线与版本锁核对明细（${nodeCount} 节点 / ${edgeCount} 边）`));
+    gFold.append(mk('summary', `图谱拓扑基线与版本锁核对明细（${nodeCount} 节点 / ${edgeCount} 边${isolatedCount > 0 ? ` / ${isolatedCount} 孤立` : ''}）`));
     const gFoldBody = mk('div', null, 'st-page-diagnostics-body');
     gFoldBody.append(mk(
       'div',
-      `节点 ${nodeCount} | 关系边 ${edgeCount} | Archify 架构图 ${archifyCount} 张 | 版本锁状态：${lockLabel}`,
+      `节点 ${nodeCount} | 关系边 ${edgeCount} | 孤立节点 ${isolatedCount} | Archify 架构图 ${archifyCount} 张 | 版本锁状态：${lockLabel}`,
       'st-muted-xs st-tabular',
     ));
     gFold.append(gFoldBody);

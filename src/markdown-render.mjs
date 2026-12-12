@@ -30,16 +30,59 @@ export function sanitizePublicText(value) {
     .replace(/\/Users\/[A-Za-z0-9._-]+/g, '<USER_HOME>');
 }
 
+const KNOWN_HTML_TAG_NAMES = new Set([
+  'a', 'abbr', 'b', 'bdi', 'bdo', 'blockquote', 'body', 'br', 'button',
+  'caption', 'cite', 'code', 'col', 'colgroup', 'data', 'dd', 'del', 'details',
+  'dfn', 'div', 'dl', 'dt', 'em', 'figcaption', 'figure', 'footer', 'h1', 'h2',
+  'h3', 'h4', 'h5', 'h6', 'head', 'header', 'hgroup', 'hr', 'html', 'i', 'img',
+  'input', 'ins', 'kbd', 'label', 'legend', 'li', 'link', 'main', 'mark', 'meta',
+  'meter', 'nav', 'ol', 'optgroup', 'option', 'output', 'p', 'path', 'picture',
+  'pre', 'progress', 'q', 'rp', 'rt', 'ruby', 's', 'samp', 'script', 'section',
+  'select', 'small', 'source', 'span', 'strong', 'style', 'sub', 'summary', 'sup',
+  'svg', 'table', 'tbody', 'td', 'textarea', 'tfoot', 'th', 'thead', 'time',
+  'title', 'tr', 'track', 'u', 'ul', 'var', 'video', 'wbr',
+]);
+
+const BOOLEAN_HTML_ATTR_RE = /^(?:open|disabled|checked|selected|readonly|hidden|controls|muted|loop|autoplay|novalidate|required|multiple|defer|async)$/i;
+
+export function stripSafeHtmlTags(text, replacement = ' ') {
+  return String(text ?? '')
+    .replace(/<\/([a-zA-Z][a-zA-Z0-9-]*)\s*>/g, (full, tag) => (
+      KNOWN_HTML_TAG_NAMES.has(String(tag).toLowerCase()) || String(tag).includes('-') ? replacement : full
+    ))
+    .replace(
+      /<([a-zA-Z][a-zA-Z0-9-]*)((?:\s+[a-zA-Z_:][a-zA-Z0-9_.:-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*(\/?)>/g,
+      (full, tag, attrs, selfClose) => {
+        const lower = String(tag).toLowerCase();
+        const attrStr = String(attrs || '').trim();
+        const hasValuedAttr = /=/.test(attrStr);
+        if (hasValuedAttr || selfClose === '/') {
+          return KNOWN_HTML_TAG_NAMES.has(lower) || lower.includes('-') ? replacement : full;
+        }
+        if (!attrStr) {
+          return KNOWN_HTML_TAG_NAMES.has(lower) ? replacement : full;
+        }
+        const bareTokens = attrStr.split(/\s+/).filter(Boolean);
+        if (KNOWN_HTML_TAG_NAMES.has(lower) && bareTokens.every(tok => BOOLEAN_HTML_ATTR_RE.test(tok))) {
+          return replacement;
+        }
+        return full;
+      },
+    );
+}
+
 export function cleanInlinePlain(text) {
-  return sanitizePublicText(String(text ?? ''))
-    .replace(/<!--[\s\S]*?-->/g, ' ')
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/\*\*([^*]+)\*\*/g, '$1')
-    .replace(/\*([^*]+)\*/g, '$1')
-    .replace(/\*{2,}/g, '')
-    .replace(/<[^>]+>/g, ' ')
+  return stripSafeHtmlTags(
+    sanitizePublicText(String(text ?? ''))
+      .replace(/<!--[\s\S]*?-->/g, ' ')
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/\*([^*]+)\*/g, '$1')
+      .replace(/\*{2,}/g, ''),
+    ' ',
+  )
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -256,9 +299,26 @@ export function renderMarkdownToHtml(markdown, { idPrefix = 'sec', stripNavLine 
   const headings = [];
   const blocks = [];
   const storyCardPlainTexts = [];
+  let leadingBlockquotePlain = '';
   let i = 0;
   let seq = 0;
   let title = '';
+
+  const normalizeLeadCompareText = txt => cleanInlinePlain(txt)
+    .replace(/…$/, '')
+    .replace(/[\s，。；：、！？,.!?;:（）()【】\[\]「」『』"'“”‘’\-—…]+/g, '')
+    .toLowerCase();
+  const isDuplicateLeadSummary = (aText, bText) => {
+    const a = normalizeLeadCompareText(aText);
+    const b = normalizeLeadCompareText(bText);
+    if (!a || !b) return false;
+    if (a === b) return true;
+    const minLen = Math.min(a.length, b.length);
+    if (minLen < 8) return false;
+    if (a.startsWith(b) || b.startsWith(a)) return true;
+    const prefixLen = Math.min(24, minLen);
+    return minLen >= 16 && a.slice(0, prefixLen) === b.slice(0, prefixLen);
+  };
 
   const CALLOUT_LABELS = {
     NOTE: ['note', '备注说明'],
@@ -313,7 +373,7 @@ export function renderMarkdownToHtml(markdown, { idPrefix = 'sec', stripNavLine 
       blocks.push(`<details class="st-details-box"><summary>${escapeHtml(sumText)}</summary><div class="st-details-body">${sub.html}</div></details>`);
       continue;
     }
-    const hMatch = /^(#{2,4})\s+(.+?)(?:\s*\{#([A-Za-z0-9_-]+)\})?$/.exec(trimmed);
+    const hMatch = /^(#{2,6})\s+(.+?)(?:\s*\{#([A-Za-z0-9_-]+)\})?$/.exec(trimmed);
     if (hMatch) {
       seq++;
       const level = hMatch[1].length;
@@ -322,7 +382,7 @@ export function renderMarkdownToHtml(markdown, { idPrefix = 'sec', stripNavLine 
       const id = hMatch[3] || `${idPrefix}-${seq}`;
       headings.push({ id, level, title: plain });
       const hCls = level === 2 ? 'st-prose-heading st-prose-h2' : 'st-prose-heading st-prose-h3';
-      blocks.push(`<h${level} id="${escapeHtml(id)}" class="${hCls}">${renderInlineMarkdown(rawTitle)}<button type="button" class="st-heading-anchor" data-anchor-id="${escapeHtml(id)}">#章节批注</button></h${level}>`);
+      blocks.push(`<h${level} id="${escapeHtml(id)}" class="${hCls}">${renderInlineMarkdown(rawTitle)}<button type="button" class="st-heading-anchor" data-anchor-id="${escapeHtml(id)}">批注本节</button></h${level}>`);
       i++;
       continue;
     }
@@ -340,6 +400,22 @@ export function renderMarkdownToHtml(markdown, { idPrefix = 'sec', stripNavLine 
       while (i < lines.length && lines[i].trim().startsWith('>')) { q.push(lines[i].trim().replace(/^>\s?/, '')); i++; }
       const firstLine = q[0] || '';
       const alertMatch = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(.*)$/i.exec(firstLine);
+      const quoteRaw = alertMatch ? [alertMatch[2], ...q.slice(1)].filter(Boolean).join(' ') : q.join(' ');
+      const hasMoreAfterQuote = lines.slice(i).some(l => {
+        const lt = l.trim();
+        return lt && !lt.startsWith('# ');
+      });
+      if (
+        blocks.length === 0
+        && heroMeta?.summary
+        && hasMoreAfterQuote
+        && isDuplicateLeadSummary(quoteRaw, heroMeta.summary)
+      ) {
+        continue;
+      }
+      if (blocks.length === 0) {
+        leadingBlockquotePlain = cleanInlinePlain(quoteRaw);
+      }
       if (alertMatch) {
         const [kindCls, badgeLabel] = CALLOUT_LABELS[alertMatch[1].toUpperCase()] || ['note', '提示'];
         const rest = [alertMatch[2], ...q.slice(1)].filter(Boolean).join(' ');
@@ -349,6 +425,7 @@ export function renderMarkdownToHtml(markdown, { idPrefix = 'sec', stripNavLine 
       }
       continue;
     }
+    const getIndentWidth = ln => (String(ln ?? '').match(/^(\s*)/)?.[1] || '').replace(/\t/g, '  ').length;
     const isListContinuationStop = ln => {
       const lt = ln.trim();
       return !lt
@@ -373,42 +450,102 @@ export function renderMarkdownToHtml(markdown, { idPrefix = 'sec', stripNavLine 
       }
       return acc;
     };
-    if (/^[-*+]\s+/.test(trimmed)) {
-      const items = [];
-      while (i < lines.length && /^[-*+]\s+/.test(lines[i].trim())) {
-        const parts = [lines[i].trim().replace(/^[-*+]\s+/, '')];
+    const formatUlLi = lineBody => {
+      const kvMatch = /^\*\*([^*：:]{1,28})\*\*\s*[：:]\s*(.+)$/.exec(lineBody);
+      if (kvMatch) {
+        return `<li class="st-kv-item"><span class="st-kv-key">${escapeHtml(kvMatch[1].trim())}</span><span class="st-kv-val">${renderInlineMarkdown(kvMatch[2].trim())}</span></li>`;
+      }
+      return `<li>${renderInlineMarkdown(lineBody)}</li>`;
+    };
+    const collectUlItems = (minIndent = -1) => {
+      const ulItems = [];
+      while (i < lines.length) {
+        const curTrim = lines[i].trim();
+        const curIndent = getIndentWidth(lines[i]);
+        if (!/^[-*+]\s+/.test(curTrim) || (minIndent >= 0 && curIndent <= minIndent)) break;
+        const parts = [curTrim.replace(/^[-*+]\s+/, '')];
         i++;
         while (i < lines.length && !isListContinuationStop(lines[i])) {
           parts.push(lines[i].trim());
           i++;
         }
-        const lineBody = joinSoftLines(parts);
-        const kvMatch = /^\*\*([^*：:]{1,28})\*\*\s*[：:]\s*(.+)$/.exec(lineBody);
-        if (kvMatch) {
-          items.push(`<li class="st-kv-item"><span class="st-kv-key">${escapeHtml(kvMatch[1].trim())}</span><span class="st-kv-val">${renderInlineMarkdown(kvMatch[2].trim())}</span></li>`);
-        } else {
-          items.push(`<li>${renderInlineMarkdown(lineBody)}</li>`);
+        ulItems.push(formatUlLi(joinSoftLines(parts)));
+        if (minIndent >= 0 && i < lines.length && !lines[i].trim()) {
+          let j = i;
+          while (j < lines.length && !lines[j].trim()) j++;
+          if (j < lines.length && /^[-*+]\s+/.test(lines[j].trim()) && getIndentWidth(lines[j]) > minIndent) {
+            i = j;
+          }
         }
       }
+      return ulItems;
+    };
+    if (/^[-*+]\s+/.test(trimmed)) {
+      const items = collectUlItems(-1);
       blocks.push(`<ul class="st-prose-list">${items.join('')}</ul>`);
       continue;
     }
-    if (/^\d+\.\s+/.test(trimmed)) {
+    const collectOlHtml = () => {
+      const olIndent = getIndentWidth(lines[i]);
+      const firstNumMatch = /^(\d+)\.\s+/.exec(lines[i].trim());
+      const firstNum = firstNumMatch ? Number(firstNumMatch[1]) : 1;
       const items = [];
-      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
-        const parts = [lines[i].trim().replace(/^\d+\.\s+/, '')];
+      while (i < lines.length) {
+        const curTrim = lines[i].trim();
+        const curIndent = getIndentWidth(lines[i]);
+        if (!/^\d+\.\s+/.test(curTrim) || curIndent !== olIndent) break;
+        const parts = [curTrim.replace(/^\d+\.\s+/, '')];
+        const nestedHtml = [];
         i++;
-        while (i < lines.length && !isListContinuationStop(lines[i])) {
-          parts.push(lines[i].trim());
-          i++;
+        while (i < lines.length) {
+          if (!isListContinuationStop(lines[i])) {
+            parts.push(lines[i].trim());
+            i++;
+            continue;
+          }
+          const subTrim = lines[i].trim();
+          const subIndent = getIndentWidth(lines[i]);
+          if (/^[-*+]\s+/.test(subTrim) && subIndent > olIndent) {
+            const nestedUl = collectUlItems(olIndent);
+            if (nestedUl.length > 0) nestedHtml.push(`<ul class="st-prose-list">${nestedUl.join('')}</ul>`);
+            continue;
+          }
+          if (/^\d+\.\s+/.test(subTrim) && subIndent > olIndent) {
+            nestedHtml.push(collectOlHtml());
+            continue;
+          }
+          if (!subTrim) {
+            let j = i;
+            while (j < lines.length && !lines[j].trim()) j++;
+            if (j < lines.length && getIndentWidth(lines[j]) > olIndent && (/^[-*+]\s+/.test(lines[j].trim()) || /^\d+\.\s+/.test(lines[j].trim()))) {
+              i = j;
+              continue;
+            }
+          }
+          break;
         }
-        items.push(`<li>${renderInlineMarkdown(joinSoftLines(parts))}</li>`);
+        items.push(`<li>${renderInlineMarkdown(joinSoftLines(parts))}${nestedHtml.join('')}</li>`);
+        if (i < lines.length && !lines[i].trim()) {
+          let j = i;
+          while (j < lines.length && !lines[j].trim()) j++;
+          if (j < lines.length && /^\d+\.\s+/.test(lines[j].trim()) && getIndentWidth(lines[j]) === olIndent) {
+            i = j;
+          }
+        }
       }
-      blocks.push(`<ol class="st-prose-list">${items.join('')}</ol>`);
+      const startAttr = firstNum > 1 ? ` start="${firstNum}"` : '';
+      return `<ol class="st-prose-list"${startAttr}>${items.join('')}</ol>`;
+    };
+    if (/^\d+\.\s+/.test(trimmed)) {
+      blocks.push(collectOlHtml());
       continue;
     }
     const p = [];
     while (i < lines.length && lines[i].trim() && !/^(?:#|```|>|\||[-*+]\s+|\d+\.\s+)/.test(lines[i].trim())) {
+      p.push(lines[i].trim());
+      i++;
+    }
+    if (p.length === 0 && i < lines.length) {
       p.push(lines[i].trim());
       i++;
     }
@@ -443,7 +580,9 @@ export function renderMarkdownToHtml(markdown, { idPrefix = 'sec', stripNavLine 
     && (heroMeta.frontmatter.summary || heroMeta.frontmatter.description || heroMeta.frontmatter.purpose),
   );
   let displayHeroSummary = heroMeta?.summary || '';
-  if (displayHeroSummary && !hasExplicitFmSummaryFinal) {
+  if (displayHeroSummary && leadingBlockquotePlain && isDuplicateLeadSummary(leadingBlockquotePlain, displayHeroSummary)) {
+    displayHeroSummary = '';
+  } else if (displayHeroSummary && !hasExplicitFmSummaryFinal) {
     const cleanHeroSum = cleanInlinePlain(displayHeroSummary).replace(/…$/, '').replace(/[，、；：,\s]+$/, '');
     const leadingBodyPlain = cleanInlinePlain(blocks.slice(0, 6).join(' '));
     const duplicatesStoryCard = cleanHeroSum.length >= 20 && (

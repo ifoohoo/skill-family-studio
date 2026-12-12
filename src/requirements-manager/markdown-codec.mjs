@@ -216,8 +216,18 @@ export async function scanRepoRequirementMarkdownFiles(repoReal, draftFilesOverl
     .map(([, val]) => val);
 }
 
+function pickNonPlaceholderSummarySource(...candidates) {
+  for (const cand of candidates) {
+    const clean = cleanInlinePlain(cand);
+    if (!clean) continue;
+    if (/^待补充(?:当前问题处境|可验收期望结果|问题处境|期望结果)?[。.]?$/.test(clean)) continue;
+    return clean;
+  }
+  return '';
+}
+
 export function buildRequirementSummary({ rawQuote, problemContext, expectedOutcome, title }) {
-  const base = cleanInlinePlain(expectedOutcome || problemContext || rawQuote || title || '');
+  const base = pickNonPlaceholderSummarySource(expectedOutcome, problemContext, rawQuote, title);
   if (base.length <= 105) return base;
   return `${base.slice(0, 99).replace(/[，、；：,\s]+$/, '')}…`;
 }
@@ -282,6 +292,89 @@ export function renderRequirementMarkdown({
     `- disposition: ${disposition}`,
     '',
   ].join('\n');
+}
+
+export function escapeRegExpLiteral(str) {
+  return String(str ?? '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * 原位更新 Markdown frontmatter 字段与列表型关联边，并按需维护正文内 **关联字段**： 列表行。
+ */
+export function updateMarkdownFrontmatterFields(rawMd, {
+  setFields = {},
+  ensureListItems = {},
+  ensureBodyRelations = {},
+} = {}) {
+  const normalized = String(rawMd ?? '').replace(/\r\n/g, '\n');
+  const { frontmatterRaw, body, hasFrontmatter } = stripYamlFrontmatter(normalized);
+
+  let fmParsed = {};
+  if (hasFrontmatter) {
+    try {
+      const p = parseYaml(frontmatterRaw);
+      if (p && typeof p === 'object' && !Array.isArray(p)) fmParsed = { ...p };
+    } catch {}
+  }
+
+  for (const [key, val] of Object.entries(setFields || {})) {
+    if (!key) continue;
+    if (val === undefined) {
+      delete fmParsed[key];
+    } else {
+      fmParsed[key] = val;
+    }
+  }
+
+  for (const [key, rawItems] of Object.entries(ensureListItems || {})) {
+    if (!key || !Array.isArray(rawItems) || rawItems.length === 0) continue;
+    const prevVal = fmParsed[key];
+    const list = Array.isArray(prevVal)
+      ? prevVal.map(x => String(x ?? '').trim()).filter(Boolean)
+      : (typeof prevVal === 'string' && prevVal.trim() ? [prevVal.trim()] : []);
+    for (const rawItem of rawItems) {
+      const item = String(rawItem ?? '').trim();
+      if (item && !list.includes(item)) list.push(item);
+    }
+    fmParsed[key] = list;
+  }
+
+  const fmYaml = stringifyYaml(fmParsed, { lineWidth: 0 }).trim();
+  const nextFmBlock = fmYaml ? `---\n${fmYaml}\n---\n` : '';
+  let nextBody = body;
+
+  for (const [fieldLabel, rawItems] of Object.entries(ensureBodyRelations || {})) {
+    if (!fieldLabel || !Array.isArray(rawItems) || rawItems.length === 0) continue;
+    const cleanItems = rawItems.map(x => String(x ?? '').trim()).filter(Boolean);
+    if (cleanItems.length === 0) continue;
+    const labelRx = new RegExp(`(^\\*\\*${escapeRegExpLiteral(fieldLabel)}\\*\\*\\s*[：:]\\s*)([^\\n]*)$`, 'm');
+    const matched = labelRx.exec(nextBody);
+    if (matched) {
+      const curTokens = matched[2]
+        .split(/[,，、\s]+/)
+        .map(s => s.trim())
+        .filter(Boolean);
+      for (const item of cleanItems) {
+        if (!curTokens.includes(item)) curTokens.push(item);
+      }
+      nextBody = nextBody.replace(labelRx, `$1${curTokens.join(', ')}`);
+    } else {
+      const headingMatch = /^(##?\s+[^\n]+)\n+/m.exec(nextBody);
+      const relationLine = `**${fieldLabel}**：${cleanItems.join(', ')}\n`;
+      if (headingMatch) {
+        const insertAt = headingMatch.index + headingMatch[0].length;
+        nextBody = `${nextBody.slice(0, insertAt)}${relationLine}\n${nextBody.slice(insertAt)}`;
+      } else {
+        nextBody = `\n${relationLine}\n${nextBody.replace(/^\n+/, '')}`;
+      }
+    }
+  }
+
+  return `${nextFmBlock}${nextBody.replace(/^\n+/, '\n')}`;
+}
+
+export function updateMarkdownStatusPreservingOriginal(rawMd, { status }) {
+  return updateMarkdownFrontmatterFields(rawMd, { setFields: { status } });
 }
 
 export function updateMarkdownDispositionPreservingOriginal(rawMd, {

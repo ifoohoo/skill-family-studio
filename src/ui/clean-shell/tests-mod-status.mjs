@@ -132,6 +132,12 @@ export function deriveTestsStatusModel({
     && !isDirtyAfterSuitePass
     && !lastFailed,
   );
+  const isSmokeEmptyExplicit = Boolean(
+    statusPayload?.hasSmokeScript !== true
+    && normalizedSuite.summary.smokeCaseCount === 0
+    && (normalizedSuite.summary.executedTotal > 0 || normalizedSuite.summary.e2eCaseCount > 0),
+  );
+  const isSmokeAvailable = !isSmokeEmptyExplicit;
   const gateMeta = isDirtyAfterSuitePass
     ? { label: '代码变更后待重跑实测', tone: 'amber' }
     : (lastFailed
@@ -141,15 +147,9 @@ export function deriveTestsStatusModel({
         : (hasHistoricalSftPassOnly
           ? { label: '已有历史实测收据（本机待复验）', tone: 'indigo' }
           : (hasPassed
-            ? { label: '部分单测已过（整套冒烟待跑）', tone: 'amber' }
+            ? { label: isSmokeAvailable ? '部分单测已过（整套冒烟待跑）' : '单脚本已过（需跑全量解锁发布）', tone: 'amber' }
             : { label: '尚未在本机试跑', tone: 'zinc' }))));
 
-  const isSmokeEmptyExplicit = Boolean(
-    statusPayload?.hasSmokeScript !== true
-    && normalizedSuite.summary.smokeCaseCount === 0
-    && (normalizedSuite.summary.executedTotal > 0 || normalizedSuite.summary.e2eCaseCount > 0),
-  );
-  const isSmokeAvailable = !isSmokeEmptyExplicit;
   const elapsedSecNow = tsState.runStatus === 'running' && tsState.startedAtMs
     ? Math.max(0, Math.floor((Date.now() - tsState.startedAtMs) / 1000))
     : 0;
@@ -175,11 +175,19 @@ export function deriveTestsStatusModel({
           reason: `实测运行收据状态：${runtimeFallbackReceipt.status === 'passed' ? '全部通过' : '存在失败'}${testFiles.length > 0 ? `（覆盖 ${testFiles.length} 个验证脚本）` : ''}${runtimeFallbackReceipt.durationMs ? `，耗时 ${formatHumanDurationMs(runtimeFallbackReceipt.durationMs)}` : ''}。`,
         }]
       : []);
+  const allSpecCases = normalizedSuite.e2eSpecs.flatMap(s => s.cases || []);
+  const isScenarioTraceOnly = normalizedSuite.e2eSpecs.length > 0 && normalizedSuite.e2eSpecs.every(s => s.isScenarioProjection);
+  const linkedScenarioCount = allSpecCases.filter(c => Array.isArray(c.linkedTestFiles) && c.linkedTestFiles.length > 0).length;
+  const specCoverageClause = normalizedSuite.summary.e2eCaseCount > 0
+    ? (isScenarioTraceOnly
+      ? `验收场景覆盖 ${linkedScenarioCount} / ${normalizedSuite.summary.e2eCaseCount} 条`
+      : `端到端用例 ${normalizedSuite.summary.e2eCaseCount} 条（冒烟 ${normalizedSuite.summary.smokeCaseCount} 条）`)
+    : '';
   const testsMetricsSentence = normalizedSuite.summary.executedTotal > 0
-    ? `${!hasLocalPass ? '历史归档收据通过' : '实测通过'} ${normalizedSuite.summary.passedCount} / ${normalizedSuite.summary.executedTotal} | 场景剧本 ${normalizedSuite.summary.e2eCaseCount} 条（冒烟 ${normalizedSuite.summary.smokeCaseCount} 条）。`
+    ? `${!hasLocalPass ? '历史归档收据通过' : '实测通过'} ${normalizedSuite.summary.passedCount} / ${normalizedSuite.summary.executedTotal}${specCoverageClause ? ` | ${specCoverageClause}` : ''}。`
     : (runtimeFallbackReceipt && runtimeFallbackReceipt.status
-      ? `实测脚本通过 ${runtimeFallbackReceipt.status === 'passed' ? Math.max(testFiles.length, 1) : 0} / ${Math.max(testFiles.length, 1)}${normalizedSuite.summary.e2eCaseCount > 0 ? ` | 场景剧本 ${normalizedSuite.summary.e2eCaseCount} 条（冒烟 ${normalizedSuite.summary.smokeCaseCount} 条）` : `（共 ${Math.max(testFiles.length, 1)} 个验证脚本已核收）`}。`
-      : `${testFiles.length > 0 ? `共 ${testFiles.length} 个验证脚本待首次运行` : '尚未配置测试脚本'}${normalizedSuite.summary.e2eCaseCount > 0 ? ` | 场景剧本 ${normalizedSuite.summary.e2eCaseCount} 条` : ''}。`);
+      ? `实测脚本通过 ${runtimeFallbackReceipt.status === 'passed' ? Math.max(testFiles.length, 1) : 0} / ${Math.max(testFiles.length, 1)}${specCoverageClause ? ` | ${specCoverageClause}` : `（共 ${Math.max(testFiles.length, 1)} 个验证脚本已核收）`}。`
+      : `${testFiles.length > 0 ? `共 ${testFiles.length} 个验证脚本待首次运行` : '尚未配置测试脚本'}${specCoverageClause ? ` | ${specCoverageClause}` : ''}。`);
 
   return {
     normalizedSuite,

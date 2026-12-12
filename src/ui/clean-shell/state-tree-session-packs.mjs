@@ -91,6 +91,9 @@ export function hydrateSessionTurnsFromPayload(sess) {
     ...(t?.stopReason ? { stopReason: t.stopReason } : {}),
     ...(t?.hostId ? { hostId: t.hostId } : {}),
     ...(t?.dispatchTier ? { dispatchTier: t.dispatchTier } : {}),
+    ...(t?.artifactDraft ? { artifactDraft: t.artifactDraft } : {}),
+    ...(Array.isArray(t?.permissionDenials) && t.permissionDenials.length > 0 ? { permissionDenials: t.permissionDenials } : {}),
+    ...(t?.userPrompt ? { userPrompt: t.userPrompt } : {}),
     ...(t?.aborted ? { aborted: true } : {}),
   });
   if (rawTurns.length > 0 && rawTurns[0] && ('role' in rawTurns[0] || 'text' in rawTurns[0] || 'content' in rawTurns[0])) {
