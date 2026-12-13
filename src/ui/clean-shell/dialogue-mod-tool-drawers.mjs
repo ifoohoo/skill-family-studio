@@ -12,10 +12,12 @@
 
 import { describeDocumentIdentity } from '../../human-semantic-summary.mjs';
 import {
+  renderCodeBackfillView,
   renderProfilesQaView,
   renderRemediationView,
   renderSopReverseView,
 } from '../guided-workbench-ui.mjs';
+import { resolveDefaultProfileSelection } from '../guided-workbench/shared.mjs';
 import { createDom } from './shared-dom.mjs';
 import { resetDialogueViewportScroll } from './dialogue-mod-runtime.mjs';
 
@@ -29,31 +31,80 @@ export function createWorkbenchToolController({
   apiPost,
   rerenderDialogue,
 }) {
+  const resolveDefaultProfileKind = () => {
+    if (state.wbProfileKind) return state.wbProfileKind;
+    const sel = resolveDefaultProfileSelection({
+      declaredSpecs: state.wbProfilesData?.projectCheck?.declaredSpecs || state.snap?.profileContext?.declaredSpecs || [],
+      declaredCustomPaths: state.wbProfilesData?.declaredCustomPaths || [],
+      isUnconfigured: state.snap?.configStatus === 'unconfigured',
+    });
+    return sel.kind;
+  };
   const computeSelectedSpecs = () => {
-    const q1 = state.wbProfilesData?.questions?.[0]?.options?.find(o => o.id === (state.wbProfileKind || 'hybrid-skill-web'));
+    const kindId = resolveDefaultProfileKind();
+    const customSpecs = Array.isArray(state.wbProfileCustomSpecs) ? state.wbProfileCustomSpecs : [];
+    const q1 = state.wbProfilesData?.questions?.[0]?.options?.find(o => o.id === kindId);
     const q2Opts = state.wbProfilesData?.questions?.[1]?.options || [];
-    const specs = [...(q1?.specs || ['skill-family:L2', 'software-engineering:web'])];
+    const specs = kindId === 'custom-only'
+      ? [...customSpecs]
+      : [...(q1?.specs || (kindId === 'software-web' ? ['software-engineering:web'] : ['skill-family:L2', 'software-engineering:web'])), ...customSpecs];
     for (const extraId of state.wbProfileExtras || []) {
       const eo = q2Opts.find(o => o.id === extraId);
       for (const sp of eo?.addSpecs || []) specs.push(sp);
     }
-    return [...new Set(specs)];
+    return [...new Set(specs.filter(Boolean))];
+  };
+  const getSelectedCustomPaths = () => (
+    Array.isArray(state.wbProfileCustomPaths)
+      ? [...new Set(state.wbProfileCustomPaths.map(s => String(s || '').trim()).filter(Boolean))]
+      : []
+  );
+  const buildTypeOverridePayload = () => {
+    const overrides = state.wbProfileTypeOverrides;
+    if (!overrides || typeof overrides !== 'object' || Object.keys(overrides).length === 0) return {};
+    const enabledTypes = [];
+    const disabledTypes = [];
+    for (const [k, v] of Object.entries(overrides)) {
+      if (v === true) enabledTypes.push(k);
+      else if (v === false) disabledTypes.push(k);
+    }
+    return {
+      ...(enabledTypes.length > 0 ? { enabledTypes } : {}),
+      ...(disabledTypes.length > 0 ? { disabledTypes } : {}),
+    };
   };
 
   const loadWorkbenchToolData = async toolKey => {
     if (toolKey === 'profiles' && (!state.wbProfilesData || !state.wbProfileComposed) && !dlg._profilesLoading && typeof apiJson === 'function') {
       dlg._profilesLoading = true;
+      state._profilesLoadError = null;
       try {
-        const pRes = state.wbProfilesData || await apiJson(`/api/studio/workbench/profiles?repo=${encodeURIComponent(curRepoId)}`).catch(() => null);
+        const pRes = state.wbProfilesData || await apiJson(`/api/studio/workbench/profiles?repo=${encodeURIComponent(curRepoId)}`);
         state.wbProfilesData = pRes;
+        if (pRes && (!state.wbProfileKind || !Array.isArray(state.wbProfileCustomPaths))) {
+          const sel = resolveDefaultProfileSelection({
+            declaredSpecs: pRes.projectCheck?.declaredSpecs || state.snap?.profileContext?.declaredSpecs || [],
+            declaredCustomPaths: pRes.declaredCustomPaths || [],
+            isUnconfigured: state.snap?.configStatus === 'unconfigured',
+          });
+          if (!state.wbProfileKind) state.wbProfileKind = sel.kind;
+          if (!Array.isArray(state.wbProfileCustomPaths)) state.wbProfileCustomPaths = sel.customPaths;
+          if (!Array.isArray(state.wbProfileCustomSpecs)) state.wbProfileCustomSpecs = sel.customSpecs;
+        }
         if (pRes && !state.wbProfileComposed && typeof apiPost === 'function') {
+          const customPaths = getSelectedCustomPaths();
           const comp = await apiPost('/api/studio/workbench/profiles/compose', {
+            repo: curRepoId,
             specs: computeSelectedSpecs(),
+            ...(customPaths.length > 0 ? { customPaths } : {}),
             projectId: repo?.name || curRepoId || 'my-project',
             projectName: curRepoName || '我的研发项目',
+            ...buildTypeOverridePayload(),
           }).catch(err => ({ ok: false, error: err?.message || '组合失败' }));
           state.wbProfileComposed = comp;
         }
+      } catch (err) {
+        state._profilesLoadError = err?.message || '读取项目画像配置失败，请重试';
       } finally {
         dlg._profilesLoading = false;
       }
@@ -71,6 +122,20 @@ export function createWorkbenchToolController({
         dlg._remediationLoading = false;
       }
       if ((!state.cleanTab || state.cleanTab === 'dialogue') && (!state.repoId || state.repoId === curRepoId)) {
+        rerenderDialogue();
+      }
+    } else if (toolKey === 'code-backfill' && !state.wbCodeBackfill && !dlg._codeBackfillLoading && typeof apiJson === 'function') {
+      dlg._codeBackfillLoading = true;
+      state._codeBackfillLoadError = null;
+      try {
+        const bfRes = await apiJson(`/api/studio/workbench/code-backfill?repo=${encodeURIComponent(curRepoId)}&refresh=1`);
+        state.wbCodeBackfill = bfRes;
+      } catch (err) {
+        state._codeBackfillLoadError = err?.message || '扫描存量代码模块失败，请重试';
+      } finally {
+        dlg._codeBackfillLoading = false;
+      }
+      if (state.cleanTab === 'dialogue' && state.repoId === curRepoId) {
         rerenderDialogue();
       }
     } else if (toolKey === 'handoff' && !dlg.handoffLoadingByRepo[curRepoId] && typeof apiJson === 'function') {
@@ -102,7 +167,8 @@ export function renderDialogueToolPills(doc, {
   const { mk, testBtn } = createDom(doc);
   const toolPills = mk('div', null, 'st-segmented-control clean-tools-seg');
   const toolChoices = [
-    ['profiles', '初始化项目配置'],
+    ['profiles', isUnconfigured ? '初始化项目配置' : '调整项目画像'],
+    ['code-backfill', '从存量代码反推补全'],
     ...(!isUnconfigured || isToolExclusive ? [['sop-reverse', '从文档提取需求']] : []),
     ...(hasSpreadsheetFiles || dlg.activeToolDrawer === 'sheet-guard' ? [['sheet-guard', '表格敏感信息脱敏']] : []),
     ['handoff', '承接历史会话交接'],
@@ -150,6 +216,7 @@ export function renderDialogueExclusiveToolDrawer(doc, {
   onToast,
   onCopyText,
   onRefreshRepo,
+  onOpenTab,
   onOpenExecutionDrawer,
   rerenderDialogue,
 }) {
@@ -158,21 +225,39 @@ export function renderDialogueExclusiveToolDrawer(doc, {
   drawerBox.setAttribute('data-testid', 'dialogue-exclusive-tool-view');
   const drawerHead = mk('div', null, 'st-focus-card-head clean-tool-drawer-head');
   const drawerHeadLeft = mk('div', null, 'st-graph-controls');
+  const isUnconfDrawer = snap?.configStatus === 'unconfigured';
   const drawerHeadCopy = dlg.activeToolDrawer === 'sop-reverse'
     ? (state.wbSopPreview ? '只读预演结果已生成（未写入磁盘）' : '选择输入文档以试跑只读预演')
-    : (dlg.activeToolDrawer === 'profiles'
-      ? '选择项目类型并初始化配置'
-      : '工具面板（原文件保持只读）');
+    : (dlg.activeToolDrawer === 'code-backfill'
+      ? '只读盘点存量代码与测试覆盖，按模块派发生成制品草案（不改源码）'
+      : (dlg.activeToolDrawer === 'profiles'
+        ? (isUnconfDrawer ? '选择项目类型并初始化配置' : '调整当前项目画像、启用制品类型或接入自定义领域画像包')
+        : '工具面板（原文件保持只读）'));
   const statusLabelEl = mk('span', drawerHeadCopy, 'st-muted-xs');
   statusLabelEl.setAttribute('data-testid', 'dialogue-tool-status-copy');
   drawerHeadLeft.append(toolPills, statusLabelEl);
+  const closeToolDrawer = () => {
+    const wasProfiles = dlg.activeToolDrawer === 'profiles';
+    dlg.activeToolDrawer = null;
+    const retTab = wasProfiles ? state.returnTabBeforeProfileDrawer : null;
+    if (wasProfiles) state.returnTabBeforeProfileDrawer = null;
+    if (retTab && retTab !== 'dialogue' && retTab !== 'guide' && typeof onOpenTab === 'function') {
+      onOpenTab(retTab);
+      return;
+    }
+    rerenderDialogue();
+    resetDialogueViewportScroll(doc);
+  };
   drawerHead.append(
     drawerHeadLeft,
-    testBtn('← 返回对话', 'dialogue-close-tool-drawer-btn', 'st-btn st-btn-xs', () => {
-      dlg.activeToolDrawer = null;
-      rerenderDialogue();
-      resetDialogueViewportScroll(doc);
-    }),
+    testBtn(
+      dlg.activeToolDrawer === 'profiles' && state.returnTabBeforeProfileDrawer && state.returnTabBeforeProfileDrawer !== 'dialogue'
+        ? '← 返回原页面'
+        : '← 返回对话',
+      'dialogue-close-tool-drawer-btn',
+      'st-btn st-btn-xs',
+      closeToolDrawer,
+    ),
   );
   drawerBox.append(drawerHead);
   const wbOpts = {
@@ -190,28 +275,84 @@ export function renderDialogueExclusiveToolDrawer(doc, {
     }),
     apiJson,
     onStateChange: () => rerenderDialogue(),
-    onCloseDrawer: () => {
-      dlg.activeToolDrawer = null;
-      rerenderDialogue();
-      resetDialogueViewportScroll(doc);
-    },
+    onCloseDrawer: closeToolDrawer,
     onRefreshRepo,
     onToast,
     onCopyText,
     onOpenExecutionDrawer,
     onComposeProfile: async () => {
       if (typeof apiPost === 'function') {
+        const overrides = state.wbProfileTypeOverrides && typeof state.wbProfileTypeOverrides === 'object'
+          ? state.wbProfileTypeOverrides
+          : {};
+        const enabledTypes = Object.entries(overrides).filter(([, v]) => v === true).map(([k]) => k);
+        const disabledTypes = Object.entries(overrides).filter(([, v]) => v === false).map(([k]) => k);
+        const customPaths = Array.isArray(state.wbProfileCustomPaths)
+          ? [...new Set(state.wbProfileCustomPaths.map(s => String(s || '').trim()).filter(Boolean))]
+          : [];
         state.wbProfileComposed = await apiPost('/api/studio/workbench/profiles/compose', {
+          repo: curRepoId,
           specs: computeSelectedSpecs(),
+          ...(customPaths.length > 0 ? { customPaths } : {}),
           projectId: repo?.name || curRepoId || 'my-project',
           projectName: curRepoName || '我的研发项目',
+          ...(enabledTypes.length > 0 ? { enabledTypes } : {}),
+          ...(disabledTypes.length > 0 ? { disabledTypes } : {}),
         }).catch(err => ({ ok: false, error: err?.message || '组合失败' }));
       }
       rerenderDialogue();
     },
+    onReloadProfiles: () => {
+      state._profilesLoadError = null;
+      state.wbProfilesData = null;
+      state.wbProfileComposed = null;
+      void loadWorkbenchToolData('profiles');
+      rerenderDialogue();
+    },
+    onReloadCodeBackfill: () => {
+      state._codeBackfillLoadError = null;
+      state.wbCodeBackfill = null;
+      void loadWorkbenchToolData('code-backfill');
+      rerenderDialogue();
+    },
+    onSwitchToProfiles: () => {
+      dlg.activeToolDrawer = 'profiles';
+      state._profilesLoadError = null;
+      state.wbProfilesData = null;
+      state.wbProfileComposed = null;
+      void loadWorkbenchToolData('profiles');
+      rerenderDialogue();
+      resetDialogueViewportScroll(doc);
+    },
+    onDispatchCodeBackfill: payload => {
+      dlg.pendingBackfillDispatch = payload;
+      dlg.activeToolDrawer = null;
+      rerenderDialogue();
+      resetDialogueViewportScroll(doc);
+    },
+    onProfileApplied: () => {
+      if (cleanState?.requirements?.dataByRepo) delete cleanState.requirements.dataByRepo[curRepoId];
+      if (cleanState?.tests) cleanState.tests.needsStatusRefresh = true;
+      state.wbProfilesData = null;
+      state.wbProfileComposed = null;
+      state.wbProfileKind = null;
+      state.wbProfileCustomPaths = null;
+      state.wbProfileCustomSpecs = null;
+      state._profilesLoadError = null;
+      state.wbCodeBackfill = null;
+      state.wbRemediation = null;
+    },
   };
   if (dlg.activeToolDrawer === 'profiles') {
+    if ((!state.wbProfilesData || !state.wbProfileComposed) && !dlg._profilesLoading && !state._profilesLoadError) {
+      void loadWorkbenchToolData('profiles');
+    }
     drawerBox.append(renderProfilesQaView(doc, state, wbOpts));
+  } else if (dlg.activeToolDrawer === 'code-backfill') {
+    if (!state.wbCodeBackfill && !dlg._codeBackfillLoading && !state._codeBackfillLoadError) {
+      void loadWorkbenchToolData('code-backfill');
+    }
+    drawerBox.append(renderCodeBackfillView(doc, state, wbOpts));
   } else if (dlg.activeToolDrawer === 'sop-reverse') {
     drawerBox.append(renderSopReverseView(doc, state, wbOpts));
   } else if (dlg.activeToolDrawer === 'remediation') {

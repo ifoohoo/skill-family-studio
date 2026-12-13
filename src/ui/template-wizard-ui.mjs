@@ -163,8 +163,23 @@ export function mountTemplateWizardPanel(host, {
       return wrap;
     };
 
+    const projectIdField = mkInputField(
+      '产品短标识（小写英文与连字符，勿加 -workspace 后缀）*',
+      'projectId',
+      '例如：cost-audit-helper',
+      'wizard-project-id',
+    );
+    const projectIdHint = mkEl(
+      doc,
+      'span',
+      '仅填写不带 -workspace 后缀的产品短标识；系统会自动落盘为 <projectId>-workspace 目录，并对应私有父仓 <owner>/<projectId>-workspace 与公开插件仓 <owner>/<projectId>。',
+      'st-muted-xs',
+    );
+    projectIdHint.dataset.testid = 'wizard-project-id-hint';
+    projectIdField.append(projectIdHint);
+
     formGrid.append(
-      mkInputField('项目标识（小写英文与连字符）*', 'projectId', '例如：cost-audit-helper', 'wizard-project-id'),
+      projectIdField,
       mkInputField('项目中文名称 *', 'projectName', '例如：成本合规辅助技能族', 'wizard-project-name'),
       mkInputField('父目录路径（相对当前工作区）*', 'parentDir', '默认 .. （同级目录新建空文件夹）', 'wizard-parent-dir'),
     );
@@ -261,6 +276,27 @@ export function mountTemplateWizardPanel(host, {
       summaryStrip.append(item);
     }
     rightCol.append(summaryStrip);
+
+    const wsDir = pv.workspaceDirName
+      || pv.target?.workspaceDirName
+      || pv.repositoryConventions?.workspaceDirName
+      || (pv.project?.projectId ? `${pv.project.projectId}${'-workspace'}` : '');
+    const privRepo = pv.repositoryConventions?.privateWorkspaceRepo || (wsDir ? `<owner>/${wsDir}` : '');
+    const pubRepo = pv.repositoryConventions?.publicMirrorRepo || (pv.project?.projectId ? `<owner>/${pv.project.projectId}` : '');
+    if (wsDir || privRepo || pubRepo) {
+      const repoBox = mkEl(doc, 'div', null, 'st-lc-probe-box');
+      repoBox.dataset.testid = 'wizard-repo-conventions';
+      repoBox.append(
+        mkEl(doc, 'strong', `拟创建工作区目录与双仓坐标：${wsDir}`),
+        mkEl(
+          doc,
+          'div',
+          `私有开发父仓：${privRepo} | 公开镜像/插件仓：${pubRepo}`,
+          'st-lc-probe-source st-tabular',
+        ),
+      );
+      rightCol.append(repoBox);
+    }
 
     if (pv.template?.blueprintDigestSha256) {
       const bpBar = mkEl(doc, 'div', null, 'st-lc-probe-box');

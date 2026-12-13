@@ -30,3 +30,10 @@ export {
   normalizeDisambigTitle,
   summarizeStructuredJsonForHumans,
 } from './human-semantic-summary/structured-and-disambig.mjs';
+export { deriveVersionLockRailNodeState } from './human-semantic-summary/version-lock-rail.mjs';
+export {
+  CANONICAL_PROFILE_SPEC_LABELS,
+  deriveCanonicalProfileRoleLabel,
+  humanizeCanonicalProfileSpec,
+  humanizeCanonicalProfileSpecList,
+} from './human-semantic-summary/profile-labels.mjs';

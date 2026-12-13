@@ -49,6 +49,7 @@ export function buildReaderDock({
   anns,
   anchorId,
   isColleagueViewer,
+  hostContext = 'review',
   getBodyDiv,
 }) {
   const dockCol = el('div', null, 'st-reader-dock');
@@ -211,7 +212,7 @@ export function buildReaderDock({
   );
   manualSignoffGroup.append(dockDocAnchor);
   const signoffHeadRow = el('div', null, 'st-focus-card-head');
-  const signoffLbl = el('div', '人工审阅签收与退回上游', 'st-reader-dock-group-title');
+  const signoffLbl = el('div', '人工审阅结论与本地返工单', 'st-reader-dock-group-title');
   signoffLbl.title = GLOSSARY['review:statusRules']?.short || '';
   const reworkCountPill = el(
     'button',
@@ -296,10 +297,11 @@ export function buildReaderDock({
   manualSignoffGroup.append(signoffHeadRow, reworkInlinePanel);
   const signoffLegacySr = el('span', '审阅签收', 'st-sr-only');
   manualSignoffGroup.append(signoffLegacySr);
+  const isEmbeddedInGraph = hostContext === 'graph';
   const statusSignoffBtns = [];
   if (state.writable) {
     for (const [stKey, tone, label, btnTitle] of [
-      ['approved', 'emerald', '标为已通过', '仅标记当前篇为已通过并停留在当前文档（如需签收并跳往下一待审文档，请点正文顶部「通过并审下一项 →」）'],
+      ['approved', 'emerald', '标为已通过', isEmbeddedInGraph ? '标记当前选中节点为已通过；如需按序逐篇签收，请点顶部「按推荐顺序审阅」' : '仅标记当前篇为已通过并停留在当前文档（如需签收并跳往下一待审文档，请点正文顶部「通过并审下一项 →」）'],
       ['reviewing', 'indigo', '标为审阅中', '作为阅读书签暂时搁置或标为正在梳理意见（写批注也会自动转入审阅中）'],
       ['changes_requested', 'amber', '需修改', '退回作者根据批注整改（需填写批注或说明）'],
       ['deferred', 'purple', '暂缓', '本轮不阻断，留待后续波次处理'],
@@ -318,7 +320,13 @@ export function buildReaderDock({
     noteInput.addEventListener('keydown', e => {
       if (e.key === 'Enter') handleStatusCommit(curDec.status || eff, false);
     });
-    const signoffHint = el('div', '下方按钮仅标记当前篇；顶部「通过并审下一项 →」会签收并自动跳往下一待审文档。', 'st-muted-xs');
+    const signoffHint = el(
+      'div',
+      isEmbeddedInGraph
+        ? '上方按钮仅标记当前节点；点检视栏顶部「通过并审下一项 →」可签收并跳往下一待审文档。'
+        : '上方按钮仅标记当前篇；顶部「通过并审下一项 →」会签收并自动跳往下一待审文档。',
+      'st-muted-xs',
+    );
     signoffHint.setAttribute('data-testid', 'reader-signoff-scope-hint');
     manualSignoffGroup.append(statusGroup, signoffHint, noteInput);
   } else {
@@ -327,7 +335,8 @@ export function buildReaderDock({
     manualSignoffGroup.append(roLockNotice);
   }
 
-  if (!isColleagueViewer) {
+  const suppressDuplicateGraphReworkBtn = isEmbeddedInGraph && appActions.isCleanShellActive();
+  if (!isColleagueViewer && !suppressDuplicateGraphReworkBtn) {
     const returnUpstreamBtn = el('button', '记录本地返工单', 'st-btn st-btn-xs st-btn-amber st-reader-return-upstream-btn');
     returnUpstreamBtn.type = 'button';
     returnUpstreamBtn.disabled = false;

@@ -184,6 +184,53 @@ export function bindStudioBootDomEvents() {
       }
     });
   }
+  const repoRoleBadgeEl = document.getElementById('st-repo-role-badge');
+  if (repoRoleBadgeEl && !repoRoleBadgeEl.__profileSwitchBound) {
+    repoRoleBadgeEl.__profileSwitchBound = true;
+    const onActivateProfileSwitch = () => {
+      if (
+        appActions.isCleanShellActive()
+        && state.snap?.configStatus !== 'unconfigured'
+        && state.writable
+        && !appActions.isCleanReadOnlyConsumer()
+      ) {
+        const cs = ensureCleanShellState(state);
+        const alreadyOpen = state.cleanTab === 'dialogue' && cs.dialogue.activeToolDrawer === 'profiles';
+        if (alreadyOpen) {
+          cs.dialogue.activeToolDrawer = null;
+          const retTab = state.returnTabBeforeProfileDrawer;
+          state.returnTabBeforeProfileDrawer = null;
+          if (retTab && retTab !== 'dialogue' && retTab !== 'guide') {
+            appActions.switchCleanTab(retTab);
+          } else {
+            appActions.renderCleanShell();
+          }
+          appActions.updateTopbarSummary?.();
+          appActions.syncFirstRunOnboardingBar?.();
+          return;
+        }
+        state.returnTabBeforeProfileDrawer = state.cleanTab && state.cleanTab !== 'guide' ? state.cleanTab : 'dialogue';
+        cs.dialogue.activeToolDrawer = 'profiles';
+        cs.dialogue.previewCollapsed = true;
+        state.wbProfilesData = null;
+        state.wbProfileComposed = null;
+        state.wbProfileKind = null;
+        state.wbProfileCustomPaths = null;
+        state.wbProfileCustomSpecs = null;
+        state._profilesLoadError = null;
+        appActions.switchCleanTab('dialogue');
+        appActions.updateTopbarSummary?.();
+        appActions.syncFirstRunOnboardingBar?.();
+      }
+    };
+    repoRoleBadgeEl.addEventListener('click', onActivateProfileSwitch);
+    repoRoleBadgeEl.addEventListener('keydown', ev => {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        onActivateProfileSwitch();
+      }
+    });
+  }
   document.getElementById('studioModeToggleBtn')?.addEventListener('click', appActions.toggleUiMode);
   window.addEventListener('studio:toggle-ui-mode', () => appActions.toggleUiMode());
   window.addEventListener('studio:open-env-drawer', () => {

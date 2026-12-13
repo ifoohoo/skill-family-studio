@@ -11,12 +11,14 @@
 
 export {
   CLARIFY_DIM_META,
+  CLARIFY_DIM_META_ENGINEERING,
   SUPPORTED_CLI_POOL,
   ensureCleanShellState,
   extractErrorCodeAndStatus,
   extractNumbersAndComparators,
   formatHumanDurationMs,
   formatStudioHostLabel,
+  getClarifyDimMetaForProfile,
   normalizeClarifyDimKey,
   normalizeCleanSliceId,
   readClarifyDimensionEntry,

@@ -37,7 +37,12 @@ import {
   state,
 } from './state-and-dom.mjs';
 import { showStudioToast } from './api-and-feedback.mjs';
-import { isGraphNodeIsolated, splitGraphNodeTwoLines } from './graph-panel-helpers.mjs';
+import {
+  computeGraphNodeRelationSummary,
+  createGraphArrowDefs,
+  isGraphNodeIsolated,
+  splitGraphNodeTwoLines,
+} from './graph-panel-helpers.mjs';
 
 let graphResizeObserver = null;
 let graphResizeRafId = 0;
@@ -153,9 +158,7 @@ export function renderGraphPanel() {
       }
       return;
     }
-    const edges = state.snap.edges || [];
-    const upEdges = edges.filter(e => e.to === curNode.uid);
-    const downEdges = edges.filter(e => e.from === curNode.uid);
+    const { upEdges, downEdges, bidirectionalCount } = computeGraphNodeRelationSummary(state.snap, curNode);
     const layerBadge = el('span', curNode.layerLabel || curNode.layer, 'st-badge st-badge-indigo');
     layerBadge.title = GLOSSARY[`layer:${curNode.layer}`]?.short || '';
     const nodeHumanTitle = humanizeDocumentBaseTitle(curNode.path || '', curNode.title || '') || curNode.title || '图谱节点';
@@ -173,7 +176,7 @@ export function renderGraphPanel() {
       el('span', '当前位置：', 'st-muted-xs'),
       layerBadge,
       curTitleEl,
-      el('span', `上游 ${upEdges.length} 项 / 下游 ${downEdges.length} 项`, 'st-graph-rel-count st-chip st-reader-dock-group-title st-tabular'),
+      el('span', `上游 ${upEdges.length} 项 / 下游 ${downEdges.length} 项${bidirectionalCount > 0 ? '（含双向关联）' : ''}`, 'st-graph-rel-count st-chip st-reader-dock-group-title st-tabular'),
     );
     if (isZeroEdgeNode) {
       const isoBadge = el('span', '当前节点暂无上下游连线', 'st-badge st-badge-amber');
@@ -527,14 +530,21 @@ export function renderGraphPanel() {
         for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
         return n;
       };
+      svg.append(createGraphArrowDefs(svgEl));
       for (const b of layout.bands) {
         svg.append(svgEl('rect', { x: b.x, y: b.y, width: b.w, height: b.h, rx: 10, class: 'st-lane-rect' }));
       }
       for (const e of layout.edges) {
-        const hi = state.selectedUid && (e.from === state.selectedUid || e.to === state.selectedUid);
-        const pEl = svgEl('path', { d: e.path, class: `st-edge-path${hi ? ' is-hi' : ''}` });
+        const hasSel = Boolean(state.selectedUid);
+        const hi = hasSel && (e.from === state.selectedUid || e.to === state.selectedUid);
+        const pEl = svgEl('path', {
+          d: e.path,
+          class: `st-edge-path${hi ? ' is-hi' : (hasSel ? ' is-muted' : '')}`,
+          'marker-end': hi ? 'url(#st-arrow-hi)' : 'url(#st-arrow-default)',
+        });
         pEl.dataset.from = e.from;
         pEl.dataset.to = e.to;
+        if (e.bidirectional) pEl.dataset.bidirectional = '1';
         svg.append(pEl);
       }
       const nodesByLayer = new Map();

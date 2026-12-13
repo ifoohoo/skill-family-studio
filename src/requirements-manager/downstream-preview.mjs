@@ -228,23 +228,28 @@ export async function buildMultiArtifactDraftPreview({
       throw makeHttpError(400, `第 ${idx + 1} 项草案制品缺少标题 title。`, 'MISSING_TITLE');
     }
     const typePool = idsByType.get(type) || [];
-    const existingSet = new Set(typePool);
+    const normalizedPool = type === 'e2e_test'
+      ? typePool.map(x => (String(x || '').includes(':') ? String(x).split(':')[0].trim() : String(x || '').trim())).filter(Boolean)
+      : typePool;
+    const existingSet = new Set(normalizedPool);
     const idPattern = schema.idPatterns?.[type] || null;
-    const customId = validateSafeCustomArtifactId(item.customId ?? item.id, idPattern, existingSet);
+    const customId = validateSafeCustomArtifactId(item.customId ?? item.id, idPattern, existingSet, { type });
     const assignedId = customId || allocateNextArtifactIdForType(
       type,
-      typePool,
+      normalizedPool,
       idPattern,
       repoRecord.name || basename(repoReal),
     );
     typePool.push(assignedId);
     idsByType.set(type, typePool);
 
-    const allowedStatuses = pickStatusesForType(schema, type);
+    const allowedStatuses = type === 'e2e_test'
+      ? ['planned', 'active', 'done', 'deprecated']
+      : pickStatusesForType(schema, type);
     const reqStatus = cleanString(item.status, 60);
     const status = reqStatus && allowedStatuses.includes(reqStatus)
       ? reqStatus
-      : chooseInitialRequirementStatus(allowedStatuses);
+      : (type === 'e2e_test' ? 'planned' : chooseInitialRequirementStatus(allowedStatuses));
     const relPath = buildArtifactRelPath(type, assignedId, title, inferDirFromPaths(type, tc.paths));
     const alias = cleanString(item.alias || item.refKey || `$${idx}`, 80);
 
@@ -255,6 +260,7 @@ export async function buildMultiArtifactDraftPreview({
       typeLabel: tc.displayName || type,
       id: assignedId,
       uid: `${type}:${assignedId}`,
+      reviewUid: type === 'e2e_test' ? `e2e_test:${assignedId}:TC-001` : `${type}:${assignedId}`,
       title,
       status,
       summary: maskText(cleanString(item.summary, 1000)),
@@ -330,6 +336,8 @@ export async function buildMultiArtifactDraftPreview({
 
   const registerPair = (nodeA, nodeB) => {
     addDirectedEdge(nodeA, nodeB);
+    // P1-8: e2e_test 仅建立正向验证/引用边，不反向改写 scenario/feature 文件
+    if (nodeA?.type === 'e2e_test' || nodeB?.type === 'e2e_test') return;
     addDirectedEdge(nodeB, nodeA);
   };
 
@@ -342,6 +350,9 @@ export async function buildMultiArtifactDraftPreview({
       ['scenario', normalizeStringList(links.scenarios ?? links.related_scenarios)],
       ['decision', normalizeStringList(links.decisions ?? links.related_decisions)],
       ['design', normalizeStringList(links.designDocs ?? links.design_docs ?? links.related_design_docs)],
+      ['domain_model', normalizeStringList(links.domainModels ?? links.domain_models ?? links.related_domain_models)],
+      ['api_contract', normalizeStringList(links.apiContracts ?? links.api_contracts ?? links.related_api_contracts)],
+      ['ui_contract', normalizeStringList(links.uiContracts ?? links.ui_contracts ?? links.related_ui_contracts)],
       ['cli_contract', normalizeStringList(links.cliContracts ?? links.cli_contracts ?? links.related_cli_contracts)],
       ['data_contract', normalizeStringList(links.dataContracts ?? links.data_contracts ?? links.related_data_contracts)],
       ['agent_skill', normalizeStringList(links.skills ?? links.agentSkills ?? links.related_skills)],
@@ -409,6 +420,7 @@ export async function buildMultiArtifactDraftPreview({
     newFiles.push({
       action: 'create',
       uid: desc.uid,
+      reviewUid: desc.reviewUid || desc.uid,
       id: desc.id,
       type: desc.type,
       typeLabel: desc.typeLabel,

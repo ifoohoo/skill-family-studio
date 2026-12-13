@@ -26,18 +26,34 @@ import { renderTaskFleetDualPane } from './task-fleet-pane.mjs';
 import { renderCustomizePipelineModal } from './pipeline-modal.mjs';
 import { renderRealProjectInspector } from './real-inspector.mjs';
 
+const DEMO_ONLY_SCENARIOS = new Set(['studio', 'code_review', 'itsm', 'itsm_revision', 'travel', 'scratch_quote', 'scratch_blank']);
+
 /**
  * 挂载槽位 3「全局总览」主画布，严格保持与向导游标的双游标物理隔离，并无损收纳或连接原有工程详情区。
  */
 export function mountOverviewPanel(host, opts = {}) {
   if (!host) return;
-  if (
-    opts?.navState?.activeScenario === 'real_project'
-    && opts?.navState?.consumerLockMode !== 'locked_consumer'
-    && opts?.navState?.entryRole !== 'colleague'
-    && opts?.navState?.previewRole !== 'colleague'
-  ) {
-    renderRealProjectInspector(opts.doc || document, host, opts);
+  const sc = opts?.navState?.activeScenario || '';
+  const hasRealContext = Boolean(opts?.repo || opts?.snap);
+  const isRealEnv = sc === 'real_project'
+    || (opts?.isDemoMode === false && !DEMO_ONLY_SCENARIOS.has(sc))
+    || (hasRealContext && opts?.isDemoMode !== true && !DEMO_ONLY_SCENARIOS.has(sc));
+  if (isRealEnv) {
+    if (hasRealContext) {
+      renderRealProjectInspector(opts.doc || document, host, opts);
+      return;
+    }
+    const emptyDoc = opts.doc || document;
+    const { mk } = createDom(emptyDoc);
+    const emptyRoot = mk('div', null, 'st-overview-shell');
+    emptyRoot.setAttribute('data-testid', 'real-project-empty-overview');
+    const card = mk('section', null, 'st-card st-focus-card real-repo-panel-card');
+    card.append(
+      mk('h2', '当前未打开本地项目目录', 'st-focus-h2'),
+      mk('div', '当前工作区共有 0 个任务与 0 条关联会话；请先从左侧打开或导入本地项目目录。', 'st-muted-xs'),
+    );
+    emptyRoot.append(card);
+    preserveScrollAndFocus(host, () => { host.replaceChildren(emptyRoot); }, { doc: emptyDoc });
     return;
   }
   const {

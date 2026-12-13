@@ -54,10 +54,13 @@ if (pathname === '/api/studio/workbench/profiles/apply') {
             const profOut = await applyWorkbenchProfile({
               repoReal: target.repoReal || ctx.activeRootReal,
               specs: mut.body.specs,
+              customPaths: Array.isArray(mut.body.customPaths) ? mut.body.customPaths : null,
               projectId: mut.body.projectId,
               projectName: mut.body.projectName,
               syncGraphConfig: mut.body.syncGraphConfig !== false,
               draftFilesOverlayDir: draftOverlayDir,
+              enabledTypes: Array.isArray(mut.body.enabledTypes) ? mut.body.enabledTypes : null,
+              disabledTypes: Array.isArray(mut.body.disabledTypes) ? mut.body.disabledTypes : null,
               extraSecrets,
             });
             if (draftCtx.track === 'draft' && draftCtx.sliceId) {

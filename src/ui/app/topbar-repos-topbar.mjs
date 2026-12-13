@@ -20,6 +20,8 @@
 // @design design-studio-ui-architecture
 // 顶栏执行引擎胶囊、上下文提示条与仓库摘要渲染
 
+import { deriveCanonicalProfileRoleLabel } from '../../human-semantic-summary.mjs';
+import { ensureCleanShellState } from '../clean-shell-modules-ui.mjs';
 import { GLOSSARY } from '../tooltips.mjs';
 import {
   createStatusDotNode,
@@ -227,6 +229,10 @@ export function renderTopContextBars() {
   }
 }
 
+export function deriveCleanStandaloneRepoRoleLabel(profileCtx = null) {
+  return deriveCanonicalProfileRoleLabel(profileCtx, '通用工程');
+}
+
 export function updateTopbarSummary() {
   const curRepo = state.repos.find(r => r.id === state.repoId);
   const isSynchronizing = Boolean(
@@ -244,25 +250,63 @@ export function updateTopbarSummary() {
   const rolePair = document.getElementById('st-role-pair');
   const roleBadge = document.getElementById('st-repo-role-badge');
   const roleInfoSlot = document.getElementById('st-role-info-slot');
+  const clearRoleActionAttrs = () => {
+    if (!roleBadge) return;
+    roleBadge.removeAttribute('role');
+    roleBadge.removeAttribute('tabindex');
+    roleBadge.removeAttribute('data-testid');
+    roleBadge.removeAttribute('aria-expanded');
+    roleBadge.classList.remove('is-active');
+  };
   if (rolePair && roleBadge && curRepo && !isSynchronizing) {
     const isUnconf = state.snap?.configStatus === 'unconfigured';
     const rRole = isUnconf ? 'unconfigured' : (curRepo.repoRole || 'standalone');
+    const pCtx = state.snap?.profileContext || null;
+    const declaredSpecs = Array.isArray(pCtx?.declaredSpecs) ? pCtx.declaredSpecs : [];
+    const canSwitchProfileFromTopbar = Boolean(
+      appActions.isCleanShellActive()
+      && !isUnconf
+      && state.writable
+      && !appActions.isCleanReadOnlyConsumer(),
+    );
+    const isProfileDrawerActive = Boolean(
+      canSwitchProfileFromTopbar
+      && state.cleanTab === 'dialogue'
+      && ensureCleanShellState(state).dialogue?.activeToolDrawer === 'profiles',
+    );
     if (appActions.isCleanShellActive()) {
       const cleanRoleLabel = isUnconf
         ? '待梳理本地目录'
-        : (rRole === 'portfolio' ? '总规划项目' : (rRole === 'subproject' ? '独立模块' : '技能项目'));
-      roleBadge.textContent = cleanRoleLabel;
-      roleBadge.title = GLOSSARY[`role:${rRole}`]?.short || curRepo.repoRoleLabel || cleanRoleLabel;
+        : (rRole === 'portfolio' ? '总规划项目' : (rRole === 'subproject' ? '独立模块' : deriveCleanStandaloneRepoRoleLabel(pCtx)));
+      roleBadge.textContent = canSwitchProfileFromTopbar
+        ? `${cleanRoleLabel} ${isProfileDrawerActive ? '▴' : '▾'}`
+        : cleanRoleLabel;
+      roleBadge.title = [
+        canSwitchProfileFromTopbar ? (isProfileDrawerActive ? '点击收起画像调整并返回原页面' : '点击切换项目画像、启用制品类型或接入自定义领域画像包') : '',
+        declaredSpecs.length > 0 ? `画像包：${declaredSpecs.join(' + ')}` : '',
+        GLOSSARY[`role:${rRole}`]?.short || curRepo.repoRoleLabel || cleanRoleLabel,
+      ].filter(Boolean).join(' | ');
     } else {
       roleBadge.textContent = isUnconf ? '待收编本地目录' : (curRepo.repoRoleLabel || '单项目仓');
       roleBadge.title = GLOSSARY[`role:${rRole}`]?.short || '';
     }
-    roleBadge.className = `st-badge ${isUnconf || rRole === 'portfolio' ? 'st-badge-amber' : (rRole === 'subproject' ? 'st-badge-emerald' : 'st-badge-zinc')}`;
+    const baseRoleTone = isUnconf || rRole === 'portfolio' ? 'st-badge-amber' : (rRole === 'subproject' ? 'st-badge-emerald' : 'st-badge-zinc');
+    if (canSwitchProfileFromTopbar) {
+      roleBadge.className = `st-badge ${baseRoleTone} is-action-badge${isProfileDrawerActive ? ' is-active' : ''}`;
+      roleBadge.setAttribute('role', 'button');
+      roleBadge.tabIndex = 0;
+      roleBadge.setAttribute('aria-expanded', String(isProfileDrawerActive));
+      roleBadge.setAttribute('data-testid', 'topbar-profile-switch-badge');
+    } else {
+      clearRoleActionAttrs();
+      roleBadge.className = `st-badge ${baseRoleTone}`;
+    }
     if (roleInfoSlot) {
       roleInfoSlot.replaceChildren();
     }
     rolePair.hidden = false;
   } else if (rolePair) {
+    clearRoleActionAttrs();
     rolePair.hidden = true;
   }
 
@@ -302,10 +346,18 @@ export function updateTopbarSummary() {
       } else {
         lockBadge.textContent = rawLockLabel || '待核实';
       }
-      lockBadge.title = [rawLockLabel, GLOSSARY.versionLock?.short].filter(Boolean).join(' | ');
+      lockBadge.title = [
+        rawLockLabel,
+        '文档与代码的追溯指纹锁（traceability-version-lock.json），非 npm/pip 依赖锁文件',
+        GLOSSARY.versionLock?.short,
+      ].filter(Boolean).join(' | ');
     } else {
       lockBadge.textContent = rawLockLabel || vl.badgeLabel;
-      lockBadge.title = [rawLockLabel, GLOSSARY.versionLock?.short].filter(Boolean).join(' | ');
+      lockBadge.title = [
+        rawLockLabel,
+        '文档与代码的追溯指纹锁（traceability-version-lock.json），非 npm/pip 依赖锁文件',
+        GLOSSARY.versionLock?.short,
+      ].filter(Boolean).join(' | ');
     }
     lockBadge.className = `st-badge st-badge-${vl.badgeTone || 'zinc'}`;
   } else if (curRepo) {

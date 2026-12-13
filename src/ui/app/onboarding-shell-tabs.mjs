@@ -50,16 +50,23 @@ export function syncModuleTabStageStates(lpOverride = null) {
   const lp = lpOverride || (state.bootLoaded ? appActions.getEffectiveLifecycleProgress() : null);
   const stagesById = new Map((lp?.macroStages || []).map(s => [s.id, s]));
   const isExemptBlind = Boolean(lp?.threeTruthGate?.isDeterministicScriptExempt || lp?.threeTruthGate?.isPureDocsExempt);
+  const snapStageLabels = state?.snap?.profileContext?.stageLabels || null;
+  const verifyLabel = lp?.stageLabels?.verify || snapStageLabels?.verify || (isExemptBlind ? '测试与验证' : '测试与盲测');
+  const releaseLabel = lp?.stageLabels?.release || snapStageLabels?.release || '试用与发布';
   const stage4LabelEl = document.getElementById('stage4TabLabel');
   if (stage4LabelEl) {
-    stage4LabelEl.textContent = isExemptBlind ? '测试与验证' : '测试与盲测';
+    stage4LabelEl.textContent = verifyLabel;
+  }
+  const stage5LabelEl = document.getElementById('stage5TabLabel');
+  if (stage5LabelEl) {
+    stage5LabelEl.textContent = releaseLabel;
   }
   const baseLabels = {
     clarify: '① 构想与对话',
     design: '② 方案设计',
     build: '③ 开发与任务',
-    verify: isExemptBlind ? '④ 测试与验证' : '④ 测试与盲测',
-    release: '⑤ 试用与发布',
+    verify: `④ ${verifyLabel}`,
+    release: `⑤ ${releaseLabel}`,
   };
   const stageNumById = { clarify: '1', design: '2', build: '3', verify: '4', release: '5' };
   tabBar.querySelectorAll('[data-stage-id]').forEach(node => {
@@ -153,7 +160,9 @@ export function syncTopbarBackgroundTestBadge(info = null) {
     const sec = Number(curInfo?.elapsedSec ?? (tsState?.startedAtMs ? Math.max(0, Math.floor((Date.now() - tsState.startedAtMs) / 1000)) : 0));
     const modeTxt = (curInfo?.mode || tsState?.runningMode) === 'full' ? '全量测试' : '测试';
     badgeBtn.textContent = `后台${modeTxt}运行中 (${sec}s) | 查看`;
-    badgeBtn.title = '测试仍在后台运行中，点击切回「④ 测试与盲测」查看实时终端';
+    const curLp = state.bootLoaded ? appActions.getEffectiveLifecycleProgress() : null;
+    const vLbl = curLp?.stageLabels?.verify || state?.snap?.profileContext?.stageLabels?.verify || '测试与验证';
+    badgeBtn.title = `测试仍在后台运行中，点击切回「④ ${vLbl}」查看实时终端`;
   }
   if (!badgeBtn.dataset.bound) {
     badgeBtn.dataset.bound = '1';

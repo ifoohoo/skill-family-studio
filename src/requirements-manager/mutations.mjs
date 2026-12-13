@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, realpath } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { VERSION_LOCK_PATH } from 'artifact-graph';
+import { MANAGED_LOCK_PATH, runRelock } from 'skill-family-engineering-kit';
 import { readFileContained, resolveContained, writeFileAtomic } from 'skill-family-harness-node';
 import { applyDecisionMutation, cleanString } from '../review-state.mjs';
 import { assertSafePathWithinBase, computePathDigest, defaultVersionLockQueue } from '../runtime-store.mjs';
@@ -82,8 +83,42 @@ function validateCustomRequirementId(rawCustomId, existingIds, idPattern) {
   return clean;
 }
 
-export async function refreshRepoVersionLockIfPresent(writeTargetRoot) {
+const FOUNDATION_FILE_REGISTRY_PATH = '.foundation/file-registry.json';
+
+async function syncFoundationRelockForExplicitFiles(writeTargetRoot, writtenRelPaths = []) {
+  const cleanFiles = [...new Set(
+    (Array.isArray(writtenRelPaths) ? writtenRelPaths : [])
+      .map(p => String(p || '').trim().replace(/\\/g, '/').replace(/^\.\//, ''))
+      .filter(p => p && !p.startsWith('/') && !p.includes('..')),
+  )];
+  if (!writeTargetRoot || cleanFiles.length === 0) return { relocked: false, warning: null };
+  const hasManagedLock = await existsNonSymlink(join(writeTargetRoot, MANAGED_LOCK_PATH));
+  const hasRegistry = await existsNonSymlink(join(writeTargetRoot, FOUNDATION_FILE_REGISTRY_PATH));
+  if (!hasManagedLock || !hasRegistry) return { relocked: false, warning: null };
+  try {
+    const regDoc = await readJsonSafeContained(writeTargetRoot, FOUNDATION_FILE_REGISTRY_PATH);
+    const existingSet = new Set([
+      ...(Array.isArray(regDoc?.managed) ? regDoc.managed : []),
+      ...(Array.isArray(regDoc?.handwritten) ? regDoc.handwritten : []),
+      ...(Array.isArray(regDoc?.trackedToolLocks) ? regDoc.trackedToolLocks : []),
+    ].map(x => (typeof x === 'string' ? x : String(x?.path || ''))).filter(Boolean));
+    const pendingFiles = cleanFiles.filter(f => !existingSet.has(f));
+    if (pendingFiles.length === 0) return { relocked: false, warning: null };
+    await runRelock({ root: writeTargetRoot, files: pendingFiles });
+    return { relocked: true, warning: null };
+  } catch (err) {
+    return {
+      relocked: false,
+      warning: `Foundation 文件登记自动同步已跳过：${err?.message || '请手动运行 relock'}`,
+    };
+  }
+}
+
+export async function refreshRepoVersionLockIfPresent(writeTargetRoot, { writtenRelPaths = [] } = {}) {
   if (!writeTargetRoot) return false;
+  if (Array.isArray(writtenRelPaths) && writtenRelPaths.length > 0) {
+    await syncFoundationRelockForExplicitFiles(writeTargetRoot, writtenRelPaths).catch(() => null);
+  }
   const hasLock = await existsNonSymlink(join(writeTargetRoot, VERSION_LOCK_PATH));
   if (!hasLock) return false;
   await defaultVersionLockQueue.refreshVersionLock(writeTargetRoot, { all: true }).catch(() => null);
@@ -207,7 +242,7 @@ export async function createRequirementEntry({
     }
 
     if (!overlayReal) {
-      await refreshRepoVersionLockIfPresent(writeTargetRoot);
+      await refreshRepoVersionLockIfPresent(writeTargetRoot, { writtenRelPaths: [relPath] });
     }
 
     return {

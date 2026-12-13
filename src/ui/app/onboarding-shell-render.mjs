@@ -195,6 +195,7 @@ export function renderCleanShell() {
       if (shouldShowFirstRunOnboarding()) {
         syncFirstRunOnboardingBar();
       }
+      appActions.updateTopbarSummary?.();
       syncTopbarBackgroundTestBadge();
     },
     onOpenAnchorSession: appActions.openAnchorCollaborationSession,
@@ -330,6 +331,7 @@ export function renderCleanShell() {
           renderCleanShell();
         },
         onOpenTab: nextTab => switchCleanTab(nextTab),
+        onOpenExecutionDrawer: spec => appActions.openExecDrawer(spec),
         onOpenRequirementDecompose: openReqDecomposeHandler,
         onOpenArtifactEditor: openArtifactEditHandler,
         onGoDialogueProfiles: () => {
@@ -438,6 +440,7 @@ export function renderCleanShell() {
         onBeforeReplace: parkManagedPanelsHome,
         onToast: showStudioToast,
         onOpenTab: nextTab => switchCleanTab(nextTab),
+        onOpenExecutionDrawer: spec => appActions.openExecDrawer(spec),
         onRefreshRelease: async () => {
           await doSilentRefresh({ refresh: true });
         },

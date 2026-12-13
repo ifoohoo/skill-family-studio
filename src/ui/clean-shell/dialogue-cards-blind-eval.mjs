@@ -75,6 +75,7 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
     const exemptLeft = mk('div', null, 'st-graph-controls');
     exemptLeft.append(
       mk('strong', '独立盲测核验（当前项目免模型盲测）'),
+      badge('业务规则与提示词样本定标', 'zinc'),
       badge(
         ttForBlind?.isPureDocsExempt
           ? '纯文档项目已豁免'
@@ -107,6 +108,7 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
   const hLeft = mk('div', null, 'st-graph-controls');
   hLeft.append(
     mk('strong', '人工定标盲测台'),
+    badge('业务规则与提示词样本定标', 'zinc'),
     badge(`已定标 ${calibratedCount}/${cases.length}`, cases.length > 0 && calibratedCount === cases.length ? 'emerald' : 'amber', { withDot: true }),
   );
   const runBtn = testBtn(

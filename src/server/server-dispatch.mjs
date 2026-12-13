@@ -72,6 +72,7 @@ import { handlePostSheetsEvalDailyRoutes } from './routes-post-sheets-eval-daily
 import { handlePostWebappSkillpackRoutes } from './routes-post-webapp-skillpack.mjs';
 import { handlePostReleasesRoutes } from './routes-post-releases.mjs';
 import { handlePostWorkbenchMiscRoutes } from './routes-post-workbench-misc.mjs';
+import { handlePostErgonomicsRoutes } from './routes-post-ergonomics.mjs';
 import { handleStaticAssetRequest } from './static-assets.mjs';
 
 export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
@@ -260,6 +261,7 @@ export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
         };
 
         if (await handlePostReadonlyAllowedRoutes(ctx, mut, req, res, url, pathname, reqMethod)) return;
+        if (await handlePostErgonomicsRoutes(ctx, mut, req, res, url, pathname, reqMethod)) return;
 
         if (!ctx.activeWritable && pathname !== '/api/studio/return-samples') {
           sendJson(res, 403, { ok: false, error: '当前控制台处于只读模式；请去掉 --readonly 参数以启用审阅落盘。' });

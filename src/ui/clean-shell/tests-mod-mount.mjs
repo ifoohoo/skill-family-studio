@@ -18,7 +18,11 @@ import {
 } from './shared-dom.mjs';
 import { ensureCleanShellState } from './state-and-tree.mjs';
 import { renderBlindEvalCard } from './dialogue-clarify-eval-cards.mjs';
-import { renderWebUsabilityPanel } from './web-usability-panel.mjs';
+import {
+  ensureWebUsabilityStatusLoaded,
+  renderWebUsabilityPanel,
+} from './web-usability-panel.mjs';
+import { renderThreeTrackVerificationConsole } from './tests-three-track-hub.mjs';
 import {
   deriveTestsStatusModel,
   resolveActiveTestStatusQuery,
@@ -30,6 +34,11 @@ import {
   renderTestsSampleTrialSection,
 } from './tests-mod-cards.mjs';
 import { renderTestsDiagnosticsFold } from './tests-mod-diagnostics.mjs';
+import {
+  renderProfileConfigInvalidCard,
+  renderProfileExitGatesCard,
+  renderRemoteReceiptImportCard,
+} from './profile-verify-facets.mjs';
 
 export function mountCleanTestsModule(host, opts = {}) {
   const {
@@ -53,6 +62,11 @@ export function mountCleanTestsModule(host, opts = {}) {
   const curRepoId = repoId || state.repoId || 'default';
 
   const lp = opts.lifecycleProgress || state?.snap?.lifecycleProgress || state?.lifecycleProgress || null;
+  const profileContext = snap?.profileContext || null;
+  const exitGatePolicy = lp?.exitGatePolicy || profileContext?.exitGatePolicy || 'skill-family-three-truth';
+  const isProfileMode = Boolean(profileContext && exitGatePolicy !== 'skill-family-three-truth');
+  const verifyFacets = new Set(Array.isArray(profileContext?.verifyFacets) ? profileContext.verifyFacets : []);
+  const profileExitGates = lp?.profileExitGates || null;
   const {
     selectedTrack: statusQueryTrack,
     querySliceId: statusQuerySliceId,
@@ -99,6 +113,7 @@ export function mountCleanTestsModule(host, opts = {}) {
   const {
     normalizedSuite,
     testFiles,
+    isPythonOnlySuite,
     gateMeta,
     isFullSuiteValidPass,
     hasHistoricalSftPassOnly,
@@ -146,12 +161,45 @@ export function mountCleanTestsModule(host, opts = {}) {
     root.setAttribute('data-testid', 'clean-panel-tests');
 
     const isInitialStatusSyncing = Boolean(!statusPayload && tsState.loadingByKey[statusKey]);
+    const hasPythonTests = testFiles.some(f => f?.runtimeKind === 'python' || String(f?.path || f || '').endsWith('.py'))
+      || (Array.isArray(statusPayload?.discoveredRuntimeKinds) && statusPayload.discoveredRuntimeKinds.includes('python'));
+
+    if (isProfileMode && exitGatePolicy === 'profile-config-invalid') {
+      root.append(renderCanonicalPageSummaryStrip(doc, {
+        pageId: 'tests',
+        statusTone: 'rose',
+        exitAssertionsPassed: false,
+        conclusionText: '项目画像配置校验未通过，请先修复 artifact-graph.config.yaml 中的 profilePacks 配置后再核收。',
+        metaBadges: [],
+        secondaryActions: [],
+      }));
+      const primaryCanvas = mk('div', null, 'st-wb-section-stack st-page-primary-canvas');
+      primaryCanvas.append(renderProfileConfigInvalidCard({
+        mk,
+        badge,
+        testBtn,
+        profileContext,
+        onOpenExecutionDrawer,
+      }));
+      root.append(primaryCanvas);
+      host.append(root);
+      return;
+    }
+
     const effectiveGateMeta = isInitialStatusSyncing
       ? { label: '正在同步本机测试状态…', tone: 'zinc' }
-      : gateMeta;
+      : (isProfileMode && exitGatePolicy === 'unconfigured'
+        ? { label: '待初始化项目配置', tone: 'zinc' }
+        : (isProfileMode && profileExitGates
+          ? (profileExitGates.allBlockingPassed
+            ? { label: profileExitGates.hasIndirectEvidence ? '画像门禁已达标（含远端间接证据）' : '画像阻断门禁已达标', tone: 'emerald' }
+            : { label: '画像门禁待补齐', tone: 'amber' })
+          : gateMeta));
     const effectiveConclusionText = isInitialStatusSyncing
       ? `${effectiveGateMeta.label} | ${testFiles.length > 0 ? `已发现 ${testFiles.length} 个验证脚本，正在核对运行收据` : '正在拉取本机测试台账与运行收据'}。`
-      : `${gateMeta.label} | ${testsMetricsSentence}`;
+      : (isProfileMode && exitGatePolicy === 'unconfigured'
+        ? `${effectiveGateMeta.label} | ${testFiles.length > 0 ? `已扫描到 ${testFiles.length} 个测试脚本；初始化项目配置后即可按领域画像开展门禁核收。` : '请先前往 ① 构想与对话完成项目画像初始化。'}`
+        : `${effectiveGateMeta.label} | ${testsMetricsSentence}`);
 
     const summaryStrip = renderCanonicalPageSummaryStrip(doc, {
       pageId: 'tests',
@@ -166,14 +214,135 @@ export function mountCleanTestsModule(host, opts = {}) {
     }
     root.append(summaryStrip);
 
-    renderExecToolbarAndConsole(root, {
-      isSmokeAvailable,
-      elapsedSecNow,
-      isRunningFull,
-      isRunningSmoke,
-    });
+    const showTestSuiteFacet = !isProfileMode || exitGatePolicy === 'unconfigured' || verifyFacets.has('test-suite');
+    const showE2eSpecsFacet = !isProfileMode || verifyFacets.has('e2e-specs');
+    const showBlindEvalFacet = !isProfileMode;
+    const showWebUsabilityFacet = !isProfileMode || verifyFacets.has('web-usability');
+    const isColleagueViewer = Boolean(
+      state.navState?.entryRole === 'colleague'
+      || state.navState?.previewRole === 'colleague'
+      || state.navState?.consumerLockMode === 'locked_consumer',
+    );
+    const threeTrackSummary = statusPayload?.threeTrackSummary || null;
+    const isThreeTrackEligible = Boolean(
+      !isColleagueViewer
+      && !isProfileMode
+      && exitGatePolicy === 'skill-family-three-truth'
+      && (threeTrackSummary
+        ? threeTrackSummary.eligible === true
+        : snap?.testSuite?.threeTrackEligible === true),
+    );
+    let wuPanelHostedInThreeTrack = false;
+    let wuStatusForThreeTrack = null;
+    let wuPanelElForThreeTrack = null;
+    if (isThreeTrackEligible && showWebUsabilityFacet) {
+      wuStatusForThreeTrack = ensureWebUsabilityStatusLoaded(state, curRepoId, 'build_test_and_verify', apiJson, remountTestsIfActive);
+      wuPanelElForThreeTrack = renderWebUsabilityPanel(doc, {
+        stageId: 'build_test_and_verify',
+        curRepoId,
+        writable,
+        state,
+        apiJson,
+        apiPost,
+        onToast,
+        onRemount: remountTestsIfActive,
+        onRefreshLifecycle: opts.onRefreshRepo,
+      });
+      wuPanelHostedInThreeTrack = Boolean(wuPanelElForThreeTrack);
+    }
 
-    if (tsState.sampleTrialOpen) {
+    const isRemoteOnlySuite = Boolean(isPythonOnlySuite && statusPayload?.hasLocalRunnableTests !== true);
+    if (showTestSuiteFacet) {
+      renderExecToolbarAndConsole(root, {
+        isSmokeAvailable,
+        isRemoteOnlySuite,
+        elapsedSecNow,
+        isRunningFull,
+        isRunningSmoke,
+        renderCustomToolbar: isThreeTrackEligible
+          ? actionButtonEls => renderThreeTrackVerificationConsole({
+            mk,
+            badge,
+            testBtn,
+            tsState,
+            curRepoId,
+            writable,
+            testFiles,
+            isHydrating: isInitialStatusSyncing,
+            isFullSuiteValidPass,
+            threeTrackSummary,
+            actionButtonEls,
+            wuStatus: wuStatusForThreeTrack,
+            wuPanelEl: wuPanelElForThreeTrack,
+            apiPost,
+            onToast,
+            onRefreshRepo,
+            onOpenAnchorSession: opts.onOpenAnchorSession,
+            fetchTestsStatus,
+            remountTestsIfActive,
+          })
+          : null,
+      });
+    }
+
+    const hasReceiptDriftNotice = Boolean(
+      writable
+      && snap?.configStatus !== 'unconfigured'
+      && typeof opts.apiPost === 'function'
+      && (
+        statusPayload?.receiptDigestDrift
+        || effectiveRunItems.some(r => String(r?.reason || r?.status || '').includes('mismatch') || String(r?.reason || '').includes('漂移'))
+        || (statusPayload?.sftRunsPresent && statusPayload?.dirtySinceLastPass)
+      ),
+    );
+    if (hasReceiptDriftNotice || tsState.receiptSyncFeedback) {
+      const syncBar = mk('div', null, `st-notice-banner ${tsState.receiptSyncFeedback?.tone === 'emerald' ? 'is-info' : 'is-warn'}`);
+      syncBar.setAttribute('data-testid', 'tests-receipt-sync-banner');
+      syncBar.append(
+        mk(
+          'span',
+          tsState.receiptSyncFeedback?.text || '检测到磁盘测试或版面巡检收据与受管测试运行台账摘要存在漂移；可受控核验通过态与源码指纹后自动同步摘要。',
+        ),
+      );
+      if (hasReceiptDriftNotice) {
+        const syncBtn = testBtn(
+          tsState.receiptSyncBusy ? '正在核验同步…' : '核验并同步收据摘要',
+          'tests-sync-receipt-digest-btn',
+          'st-btn st-btn-xs st-btn-amber',
+          async () => {
+            if (tsState.receiptSyncBusy) return;
+            tsState.receiptSyncBusy = true;
+            tsState.receiptSyncFeedback = null;
+            remountTestsIfActive();
+            try {
+              const out = await opts.apiPost('/api/studio/tests/sync-receipt-digest', { repo: curRepoId });
+              tsState.receiptSyncFeedback = {
+                tone: 'emerald',
+                text: out?.updatedCount > 0
+                  ? `已核验通过并同步 ${out.updatedCount} 处收据摘要${out.lockRefreshed ? '（已自动刷新追溯锁）' : ''}。`
+                  : '磁盘收据摘要已与受管测试运行台账保持一致，无需更新。',
+              };
+              onToast?.(tsState.receiptSyncFeedback.text, { tone: 'emerald' });
+              await opts.onRefreshRepo?.();
+            } catch (err) {
+              tsState.receiptSyncFeedback = {
+                tone: 'warn',
+                text: err?.message || '收据核验未通过，禁止同步摘要（请先重跑测试或视觉签收）。',
+              };
+              onToast?.(tsState.receiptSyncFeedback.text, { tone: 'warn' });
+            } finally {
+              tsState.receiptSyncBusy = false;
+              remountTestsIfActive();
+            }
+          },
+          tsState.receiptSyncBusy,
+        );
+        syncBar.append(syncBtn);
+      }
+      root.append(syncBar);
+    }
+
+    if (showBlindEvalFacet && tsState.sampleTrialOpen) {
       root.append(renderTestsSampleTrialSection({
         doc,
         mk,
@@ -189,7 +358,19 @@ export function mountCleanTestsModule(host, opts = {}) {
 
     const primaryCanvas = mk('div', null, 'st-wb-section-stack st-page-primary-canvas');
 
-    if (testFiles.length > 0 || effectiveRunItems.length > 0) {
+    if (isProfileMode && exitGatePolicy === 'profile-exit-gates') {
+      primaryCanvas.append(renderProfileExitGatesCard({
+        mk,
+        badge,
+        testBtn,
+        profileContext,
+        profileExitGates,
+        onOpenExecutionDrawer,
+        onOpenTab: opts.onOpenTab,
+      }));
+    }
+
+    if (showTestSuiteFacet && (testFiles.length > 0 || effectiveRunItems.length > 0)) {
       primaryCanvas.append(renderTestsPrimacyScriptsCard({
         doc,
         mk,
@@ -208,88 +389,115 @@ export function mountCleanTestsModule(host, opts = {}) {
       }));
     }
 
-    const { e2eCard, specLinksRow } = renderTestsE2eSpecsCard({
-      mk,
-      badge,
-      testBtn,
-      state,
-      tsState,
-      statusPayload,
-      normalizedSuite,
-      isFullSuiteValidPass,
-      hasHistoricalSftPassOnly,
-      writable,
-      onOpenArtifactDoc,
-      startTestRun,
-      opts,
-    });
-    primaryCanvas.append(e2eCard);
-
-    const buildBlindEvalCardEl = () => renderBlindEvalCard(doc, {
-      state,
-      dlg: cleanState.dialogue,
-      opts,
-      curRepoId,
-      writable,
-      apiJson,
-      apiPost,
-      onToast,
-      onRerender: repaintBlindEvalInPlace,
-    });
-    let blindCardRef = null;
-    function repaintBlindEvalInPlace() {
-      if (!blindCardRef || (!blindCardRef.isConnected && !primaryCanvas.contains?.(blindCardRef))) {
-        remountTestsIfActive();
-        return;
-      }
-      const nextBlind = buildBlindEvalCardEl();
-      preserveScrollAndFocus(nextBlind, () => {
-        if (typeof blindCardRef.replaceWith === 'function') {
-          blindCardRef.replaceWith(nextBlind);
-        } else if (blindCardRef.parentNode?.replaceChild) {
-          blindCardRef.parentNode.replaceChild(nextBlind, blindCardRef);
-        }
-      }, { doc });
-      opts.onAfterModuleRender?.();
-      blindCardRef = nextBlind;
+    if (showTestSuiteFacet && (hasPythonTests || statusPayload?.remoteReceipt)) {
+      primaryCanvas.append(renderRemoteReceiptImportCard({
+        mk,
+        badge,
+        testBtn,
+        tsState,
+        statusPayload,
+        curRepoId,
+        writable,
+        apiPost,
+        onToast,
+        onRefreshRepo,
+        fetchTestsStatus,
+        remountTestsIfActive,
+      }));
     }
-    blindCardRef = buildBlindEvalCardEl();
-    primaryCanvas.append(blindCardRef);
 
-    const wuTestsPanel = renderWebUsabilityPanel(doc, {
-      stageId: 'build_test_and_verify',
-      curRepoId,
-      writable,
-      state,
-      apiJson,
-      apiPost,
-      onToast,
-      onRemount: remountTestsIfActive,
-      onRefreshLifecycle: opts.onRefreshRepo,
-    });
-    if (wuTestsPanel) {
-      primaryCanvas.append(wuTestsPanel);
+    let specLinksRow = null;
+    if (showE2eSpecsFacet) {
+      const e2eRes = renderTestsE2eSpecsCard({
+        mk,
+        badge,
+        testBtn,
+        state,
+        tsState,
+        statusPayload,
+        normalizedSuite,
+        isFullSuiteValidPass,
+        hasHistoricalSftPassOnly,
+        writable,
+        onOpenArtifactDoc,
+        startTestRun,
+        opts,
+      });
+      specLinksRow = e2eRes.specLinksRow;
+      primaryCanvas.append(e2eRes.e2eCard);
+    }
+
+    if (showBlindEvalFacet) {
+      const buildBlindEvalCardEl = () => renderBlindEvalCard(doc, {
+        state,
+        dlg: cleanState.dialogue,
+        opts,
+        curRepoId,
+        writable,
+        apiJson,
+        apiPost,
+        onToast,
+        onRerender: repaintBlindEvalInPlace,
+      });
+      let blindCardRef = null;
+      function repaintBlindEvalInPlace() {
+        if (!blindCardRef || (!blindCardRef.isConnected && !primaryCanvas.contains?.(blindCardRef))) {
+          remountTestsIfActive();
+          return;
+        }
+        const nextBlind = buildBlindEvalCardEl();
+        preserveScrollAndFocus(nextBlind, () => {
+          if (typeof blindCardRef.replaceWith === 'function') {
+            blindCardRef.replaceWith(nextBlind);
+          } else if (blindCardRef.parentNode?.replaceChild) {
+            blindCardRef.parentNode.replaceChild(nextBlind, blindCardRef);
+          }
+        }, { doc });
+        opts.onAfterModuleRender?.();
+        blindCardRef = nextBlind;
+      }
+      blindCardRef = buildBlindEvalCardEl();
+      primaryCanvas.append(blindCardRef);
+    }
+
+    if (showWebUsabilityFacet && !wuPanelHostedInThreeTrack) {
+      const wuTestsPanel = renderWebUsabilityPanel(doc, {
+        stageId: 'build_test_and_verify',
+        curRepoId,
+        writable,
+        state,
+        apiJson,
+        apiPost,
+        onToast,
+        onRemount: remountTestsIfActive,
+        onRefreshLifecycle: opts.onRefreshRepo,
+      });
+      if (wuTestsPanel) {
+        primaryCanvas.append(wuTestsPanel);
+      }
     }
     root.append(primaryCanvas);
 
-    root.append(renderTestsDiagnosticsFold({
-      doc,
-      mk,
-      badge,
-      testBtn,
-      state,
-      tsState,
-      statusPayload,
-      normalizedSuite,
-      testFiles,
-      effectiveRunItems,
-      specLinksRow,
-      writable,
-      startTestRun,
-      onOpenExecutionDrawer,
-      onLoadStb,
-      remountTestsIfActive,
-    }));
+    if (showTestSuiteFacet) {
+      root.append(renderTestsDiagnosticsFold({
+        doc,
+        mk,
+        badge,
+        testBtn,
+        state,
+        tsState,
+        statusPayload,
+        normalizedSuite,
+        testFiles,
+        effectiveRunItems,
+        specLinksRow,
+        writable,
+        startTestRun,
+        onOpenExecutionDrawer,
+        onLoadStb,
+        remountTestsIfActive,
+      }));
+    }
 
     host.append(root);
   }, { doc });

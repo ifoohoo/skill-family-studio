@@ -454,6 +454,44 @@ async function main(argv = process.argv.slice(2)) {
     const effectiveServeScanRoots = opts.scanRoots !== undefined
       ? opts.scanRoots
       : (opts.explicitRoot && !hasEnvScanRoots && !hasWorkspaceCfg ? 'none' : undefined);
+    const cliEntryAbs = fileURLToPath(import.meta.url);
+    const onRequestRestart = Number.isInteger(opts.port) && opts.port > 0
+      ? async ({ port: boundPort, root: boundRoot, writable: boundWritable }) => {
+        const nextArgs = [
+          cliEntryAbs,
+          'serve',
+          '--root', boundRoot || opts.root,
+          '--port', String(boundPort || opts.port),
+          boundWritable ? '--writable' : '--readonly',
+        ];
+        if (effectiveServeScanRoots !== undefined) nextArgs.push('--scan-roots', String(effectiveServeScanRoots));
+        if (opts.reviewsPath) nextArgs.push('--reviews-file', String(opts.reviewsPath));
+        if (opts.homeDir) nextArgs.push('--home-dir', String(opts.homeDir));
+        if (opts.runtimeBaseDir) nextArgs.push('--runtime-dir', String(opts.runtimeBaseDir));
+        if (opts.hostHomeDir) nextArgs.push('--host-home-dir', String(opts.hostHomeDir));
+        for (const ar of opts.allowedRoots || []) nextArgs.push('--allowed-root', String(ar));
+        let stdio = 'ignore';
+        let logHandle = null;
+        try {
+          const layout = await resolveStudioRuntimeLayout({
+            workspaceRoot: boundRoot || opts.root,
+            homeDir: opts.homeDir,
+            runtimeBaseDir: opts.runtimeBaseDir,
+          });
+          await ensureStudioRuntimeDirs(layout);
+          logHandle = await open(join(layout.logsDir, 'studio.log'), 'a');
+          stdio = ['ignore', logHandle.fd, logHandle.fd];
+        } catch {}
+        const child = spawn(process.execPath, nextArgs, {
+          detached: true,
+          stdio,
+          env: buildStudioChildEnv(process.env),
+        });
+        child.unref();
+        await logHandle?.close().catch(() => {});
+        process.exit(0);
+      }
+      : null;
     const srv = await createStudioServer({
       root: opts.root,
       port: opts.port,
@@ -470,6 +508,7 @@ async function main(argv = process.argv.slice(2)) {
       scanRoots: effectiveServeScanRoots,
       defaultTab: opts.tab,
       defaultRepo: opts.repo,
+      onRequestRestart,
     });
     process.stdout.write(`${JSON.stringify({ ok: true, mode: 'serve', port: srv.port, pid: process.pid, url: srv.url, writable: srv.writable })}\n`);
     const shutdown = () => srv.close().then(() => process.exit(0));

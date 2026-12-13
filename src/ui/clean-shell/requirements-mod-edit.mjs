@@ -211,7 +211,7 @@ export function renderDownstreamArtifactEditorCard(doc, ctx) {
   const { mk, badge, testBtn } = createDom(doc);
   const existingByType = payload?.artifactMeta?.existingArtifactsByType || {};
 
-  const SKIP_EDIT_TYPES = new Set(['requirement', 'implementation', 'test', 'code']);
+  const SKIP_EDIT_TYPES = new Set(['implementation', 'test', 'code']);
   const orderedTypeList = (payload?.artifactMeta?.creatableTypes || [])
     .map(c => c.type)
     .filter(t => !SKIP_EDIT_TYPES.has(t));
@@ -239,7 +239,7 @@ export function renderDownstreamArtifactEditorCard(doc, ctx) {
   card.append(hdr);
 
   if (allNodes.length === 0) {
-    card.append(mk('div', '当前仓库尚无已登记的非需求受管制品，请先点击「＋ 新建下游制品」创建。', 'st-muted-xs'));
+    card.append(mk('div', '当前仓库尚无已登记的受管 Markdown 制品，请先新增需求或点击「＋ 新建下游制品」创建。', 'st-muted-xs'));
     card.append(testBtn('收起', 'artifact-edit-close-btn', 'st-btn st-btn-xs', () => {
       rq.artifactEditOpen = false;
       remountRequirementsIfActive();
@@ -379,11 +379,23 @@ export function renderDownstreamArtifactEditorCard(doc, ctx) {
   const sumInp = mk('input', null, 'st-input');
   sumInp.type = 'text';
   sumInp.value = form.summary;
-  sumInp.placeholder = '可选：更新 frontmatter summary（若存在）';
+  sumInp.placeholder = '可选：更新一句话摘要';
   sumInp.setAttribute('data-testid', 'artifact-edit-summary-input');
   sumInp.addEventListener('input', () => { form.summary = sumInp.value; });
-  card.append(makeField(mk, '摘要（summary）', sumInp));
+  card.append(makeField(mk, '一句话摘要（可选）', sumInp));
 
+  const REL_FIELD_LABELS = {
+    related_requirements: '关联需求',
+    related_features: '关联功能特性',
+    related_decisions: '关联架构决策',
+    related_specs: '关联实施规格',
+    related_scenarios: '关联验收场景',
+    related_designs: '关联设计文档',
+    related_stories: '关联用户故事',
+    related_user_stories: '关联用户故事',
+    related_domain_models: '关联领域模型',
+    related_contracts: '关联契约文档',
+  };
   const relFields = Array.isArray(loaded.relationFields) ? loaded.relationFields : [];
   if (relFields.length > 0) {
     const relGrid = mk('div', null, 'grid-2');
@@ -394,7 +406,7 @@ export function renderDownstreamArtifactEditorCard(doc, ctx) {
       inp.placeholder = '多个编号以逗号分隔';
       inp.setAttribute('data-testid', `artifact-edit-rel-${rf}`);
       inp.addEventListener('input', () => { form.relations[rf] = inp.value; });
-      relGrid.append(makeField(mk, `关联字段 (${rf})`, inp));
+      relGrid.append(makeField(mk, REL_FIELD_LABELS[rf] || `关联条目`, inp));
     }
     card.append(relGrid);
   }
@@ -412,7 +424,7 @@ export function renderDownstreamArtifactEditorCard(doc, ctx) {
 
   const saveRow = mk('div', null, 'st-graph-controls');
   saveRow.append(
-    testBtn(form.busy ? '正在保存...' : '保存制品修订（写盘并刷新版本锁）', 'artifact-edit-save-btn', 'st-btn st-btn-emerald st-btn-xs', async () => {
+    testBtn(form.busy ? '正在保存...' : '保存制品修订（写盘并刷新追溯锁）', 'artifact-edit-save-btn', 'st-btn st-btn-emerald st-btn-xs', async () => {
       if (form.busy || typeof apiPost !== 'function') return;
       form.busy = true;
       rq.artifactEditSaveMsg = null;
@@ -433,9 +445,10 @@ export function renderDownstreamArtifactEditorCard(doc, ctx) {
           onToast?.(rq.artifactEditSaveMsg, { tone: 'warn' });
         } else {
           rq.loadedArtifactEdit = null;
+          const revInfo = res?.updatedLinksCount > 0 ? `，已同步双向更新 ${res.updatedLinksCount} 份关联制品` : '';
           const warnInfo = res?.validation?.errorCount > 0 || res?.validation?.warningCount > 0
-            ? `（图谱检查：${res.validation.errorCount} 错误 / ${res.validation.warningCount} 警告）`
-            : '（图谱校验通过并已刷新版本锁）';
+            ? `（图谱检查：${res.validation.errorCount} 错误 / ${res.validation.warningCount} 警告${revInfo}）`
+            : `（图谱校验通过并已刷新版本锁${revInfo}）`;
           rq.artifactEditSaveMsg = `已保存 ${res?.updated?.id || loaded.id}${warnInfo}`;
           await refreshLedgerAfterArtifactWrite(ctx);
           onToast?.(rq.artifactEditSaveMsg, { tone: res?.validation?.errorCount > 0 ? 'warn' : 'emerald' });

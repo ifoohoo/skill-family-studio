@@ -18,19 +18,35 @@ export const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 export const IN_REPO_TARGET_TYPES = new Set([
   'user_story',
   'feature',
+  'decision',
   'spec',
   'scenario',
   'design',
+  'domain_model',
+  'api_contract',
+  'ui_contract',
+  'cli_contract',
+  'data_contract',
   'e2e_test',
+  'agent_skill',
+  'skill_test_plan',
 ]);
 
 export const TARGET_TYPE_LABELS_ZH = Object.freeze({
   user_story: '用户故事',
   feature: '产品特性',
+  decision: '架构决策',
   spec: '实施规格',
   scenario: '场景剧本',
   design: '架构设计',
+  domain_model: '领域模型',
+  api_contract: '接口契约',
+  ui_contract: '界面契约',
+  cli_contract: 'CLI 契约',
+  data_contract: '数据契约',
   e2e_test: '端到端验证',
+  agent_skill: '智能体技能',
+  skill_test_plan: '技能测试方案',
   requirement: '业务需求',
 });
 

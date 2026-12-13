@@ -17,6 +17,22 @@ import {
 import { readFileContained, writeFileAtomic } from 'skill-family-harness-node';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import {
+  FULL_DEFAULT_STATUSES,
+  SUPPLEMENTAL_TYPE_DEFS,
+  annotateProfileCompositionForStack,
+  buildRelationFieldsForTypes,
+  buildToggleableTypeOptions,
+  detectRepoTechSignals,
+  mergeAllowedEdgesForTypes,
+  resolvePathsForType,
+} from './profiles-stack.mjs';
+import {
+  buildProfilePackRegistryWithCustom,
+  deriveRelationFieldsForCustomComposed,
+  discoverRepoCustomProfilePacks,
+  mergeProfilePacksConfigNode,
+} from './profiles-custom.mjs';
+import {
   assertNoSymlinkAncestors,
   isContainedNonSymlinkFile,
   prepareWorkbenchDraftSandbox,
@@ -32,43 +48,43 @@ const PROFILE_QA_QUESTIONS = Object.freeze([
     options: [
       {
         id: 'software-web',
-        title: '通用业务研发 / 数据分析与 Web 工程',
-        summary: '无需 SKILL.md 技能包，面向业务系统、数据分析看板与前后端服务的标准需求—设计—测试闭环。',
+        title: '通用 Web 工程',
+        summary: '面向 Web 应用、数据分析与前后端服务的标准需求、架构决策、实施规格与测试闭环。',
         specs: ['software-engineering:web'],
         answers: { hasWebUi: true, hasApi: true },
       },
       {
         id: 'software-cli',
-        title: '命令行脚本 / 数据处理与后端库工程',
+        title: '命令行与工具库工程',
         summary: '无浏览器界面，聚焦脚本工具、数据处理管线、接口契约与自动化单元测试闭环。',
         specs: ['software-engineering:cli'],
         answers: { hasCli: true },
       },
       {
         id: 'skill-l1',
-        title: '轻量单技能包（L1 快速闭环）',
-        summary: '适合 1–2 个 SKILL.md 技能快速成稿、GWT 场景与基础测试闭环。',
+        title: '轻量单技能工程',
+        summary: '适合 1 至 2 个轻技能快速成稿、验收场景与基础测试闭环。',
         specs: ['skill-family:L1'],
         answers: { hasSkill: true, complexity: 'lightweight' },
       },
       {
         id: 'skill-l2',
-        title: '完整技能族工程（L2 含领域模型与审签）',
-        summary: '包含需求、用户故事、领域模型、特性、设计规格与全量独立审签门禁。',
+        title: '完整技能族工程',
+        summary: '包含需求、用户故事、领域模型、功能特性、设计规格与独立审签门禁。',
         specs: ['skill-family:L2'],
         answers: { hasSkill: true, isMultiHostSkillFamily: true, complexity: 'standard' },
       },
       {
         id: 'hybrid-skill-web',
-        title: '技能族 + Web 控制台混合工程',
-        summary: '既有 SKILL.md 多宿主技能，又带浏览器前端与 HTTP 接口（自动分离技能测试与浏览器端到端测试）。',
+        title: '技能族 + Web 混合工程',
+        summary: '同时包含多宿主技能与浏览器前端/接口服务（自动分离技能测试与端到端浏览器测试）。',
         specs: ['skill-family:L2', 'software-engineering:web'],
         answers: { hasSkill: true, hasWebUi: true, hasApi: true, isMultiHostSkillFamily: true },
       },
       {
         id: 'portfolio-gov',
-        title: '多仓统筹与生态治理工程',
-        summary: '用于统筹多个上下游仓库的需求分配、三环矩阵与跨仓发布门禁。',
+        title: '多仓组合治理',
+        summary: '用于统筹多个上下游仓库的需求分配、依赖对齐与跨仓发布门禁。',
         specs: ['portfolio-governance:standard'],
         answers: { isMultiRepoPortfolio: true },
       },
@@ -77,7 +93,7 @@ const PROFILE_QA_QUESTIONS = Object.freeze([
   Object.freeze({
     id: 'extra_surfaces',
     prompt: '问题 2：是否需要叠加额外的运行端或治理能力？',
-    hint: '可按需多选叠加，系统会自动合并 4D 产物清单并检测技能冲突。',
+    hint: '可按需多选叠加，系统会自动合并目录规范、验收清单并检测技能冲突。',
     options: [
       { id: 'none', title: '仅按问题 1 所选默认配置即可', addSpecs: [] },
       { id: 'add-web', title: '补充 Web 浏览器界面与 Playwright E2E 门禁', addSpecs: ['software-engineering:web'] },
@@ -121,10 +137,18 @@ export async function getWorkbenchProfilesPayload(repoReal = null) {
   let projectCheck = null;
   let hasProjectYaml = false;
   let existingProjectYaml = null;
+  let stackSignals = null;
+  let customDiscovery = { candidates: [], declaredCustomPaths: [], declaredCustomDirs: [], declaredSpecs: [] };
   if (repoReal) {
+    stackSignals = await detectRepoTechSignals(repoReal).catch(() => null);
+    customDiscovery = await discoverRepoCustomProfilePacks(repoReal).catch(() => customDiscovery);
     try {
       const rawReport = await checkProjectProfilePacks(repoReal);
-      projectCheck = sanitizeProfileCheckReport(rawReport, repoReal);
+      const sanitized = sanitizeProfileCheckReport(rawReport, repoReal);
+      if (sanitized?.composed) {
+        sanitized.composed = annotateProfileCompositionForStack(sanitized.composed, stackSignals);
+      }
+      projectCheck = sanitized;
     } catch (err) {
       projectCheck = sanitizeProfileCheckReport({
         configExists: false,
@@ -149,8 +173,12 @@ export async function getWorkbenchProfilesPayload(repoReal = null) {
     questions: PROFILE_QA_QUESTIONS,
     packs,
     projectCheck,
+    stackSignals,
     hasProjectYaml,
     existingProjectProfile: existingProjectYaml,
+    customPackCandidates: customDiscovery.candidates,
+    declaredCustomPaths: customDiscovery.declaredCustomPaths,
+    declaredCustomDirs: customDiscovery.declaredCustomDirs,
   };
 }
 
@@ -250,7 +278,18 @@ function buildProjectProfileYamlText({
   return `# 领域画像声明：${specs.join(' + ')}\n${stringifyYaml(doc)}`;
 }
 
-export function composeWorkbenchProfiles({ specs = [], answers = null, projectId = 'my-project', projectName = '我的研发项目' } = {}) {
+export function composeWorkbenchProfiles({
+  specs = [],
+  answers = null,
+  projectId = 'my-project',
+  projectName = '我的研发项目',
+  signals = null,
+  enabledTypes = null,
+  disabledTypes = null,
+  registry = null,
+  customPaths = [],
+  customPackErrors = [],
+} = {}) {
   let effectiveSpecs = Array.isArray(specs) ? specs.map(s => String(s || '').trim()).filter(Boolean) : [];
   let matches = [];
   if (effectiveSpecs.length === 0 && answers && typeof answers === 'object') {
@@ -263,7 +302,11 @@ export function composeWorkbenchProfiles({ specs = [], answers = null, projectId
     effectiveSpecs = ['skill-family:L2'];
   }
   const uniqueSpecs = [...new Set(effectiveSpecs)];
-  const composed = composeProfilePacks(uniqueSpecs);
+  const rawComposed = registry
+    ? composeProfilePacks(uniqueSpecs, registry)
+    : composeProfilePacks(uniqueSpecs);
+  const composed = annotateProfileCompositionForStack(rawComposed, signals);
+  const toggleableTypes = buildToggleableTypeOptions({ specs: uniqueSpecs, composed, signals });
 
   const dimensionLabels = {
     value: { id: 'value', title: '价值维 (Value)', subtitle: '为什么做 — 解决谁的痛点' },
@@ -283,73 +326,167 @@ export function composeWorkbenchProfiles({ specs = [], answers = null, projectId
   }));
 
   const yamlPreview = buildProjectProfileYamlText({ specs: uniqueSpecs, projectId, projectName });
+  const seededPreview = buildMinimalGraphConfigFromComposed(uniqueSpecs, composed, {
+    signals,
+    enabledTypes,
+    disabledTypes,
+    customPaths,
+  });
   return {
     ok: true,
     specs: uniqueSpecs,
+    customPaths: Array.isArray(customPaths) ? [...customPaths] : [],
+    customPackErrors: Array.isArray(customPackErrors) ? [...customPackErrors] : [],
     matches,
     composed,
+    stackSignals: composed.stackSignals || null,
+    toggleableTypes,
     fourDimensions,
     projectProfileYamlPreview: yamlPreview,
-    graphConfigSnippet: stringifyYaml({ profilePacks: uniqueSpecs }),
+    graphConfigSnippet: stringifyYaml(seededPreview),
   };
+}
+
+export async function composeWorkbenchProfilesWithCustom({
+  repoReal = null,
+  customPaths = null,
+  ...rest
+} = {}) {
+  const cleanPaths = Array.isArray(customPaths)
+    ? [...new Set(customPaths.map(s => String(s || '').trim()).filter(Boolean))]
+    : [];
+  if (cleanPaths.length === 0) {
+    return composeWorkbenchProfiles({ ...rest, customPaths: [], customPackErrors: [] });
+  }
+  const { registry, loadedPacks, errors, validCustomPaths } = await buildProfilePackRegistryWithCustom(repoReal, cleanPaths);
+  const nextSpecs = Array.isArray(rest.specs) ? [...rest.specs] : [];
+  if (nextSpecs.length === 0 && loadedPacks.length > 0) {
+    for (const lp of loadedPacks) {
+      nextSpecs.push(`${lp.id}:${lp.defaultTier || 'standard'}`);
+    }
+  }
+  if (errors.length > 0 && loadedPacks.length === 0 && nextSpecs.length === 0) {
+    return {
+      ok: false,
+      error: errors[0].message,
+      customPaths: cleanPaths,
+      customPackErrors: errors,
+    };
+  }
+  try {
+    return composeWorkbenchProfiles({
+      ...rest,
+      specs: nextSpecs,
+      registry,
+      customPaths: validCustomPaths,
+      customPackErrors: errors,
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      error: err?.message || '自定义画像包组合失败',
+      customPaths: cleanPaths,
+      customPackErrors: errors.length > 0 ? errors : [{ code: 'COMPOSE_ERROR', path: cleanPaths[0] || '', message: err?.message || '组合失败' }],
+    };
+  }
 }
 
 const DEFAULT_PROFILE_ID_PATTERNS = Object.freeze({
   requirement: '^REQ-[A-Za-z0-9_-]*\\d+$',
   user_story: '^US-[A-Za-z0-9_-]*\\d+$',
+  decision: '^D-[A-Za-z0-9_-]*\\d+$',
   feature: '^(?:FEAT|STU|F)[A-Za-z0-9_-]*\\d+$',
   scenario: '^S-\\d+[a-z]?$',
   design: '^[A-Za-z0-9._-]+$',
-  spec: '^[A-Za-z0-9._-]+$',
+  spec: '^SPEC-[A-Za-z0-9_-]+$',
   domain_model: '^[A-Za-z0-9._-]+$',
   api_contract: '^[A-Za-z0-9._-]+$',
   ui_contract: '^[A-Za-z0-9._-]+$',
+  cli_contract: '^[A-Za-z0-9._-]+$',
+  data_contract: '^[A-Za-z0-9._-]+$',
   e2e_test: '^[A-Za-z0-9._-]+:TC-\\d+[a-z]?$',
   skill_test_plan: '^[A-Za-z0-9._-]+$',
   agent_skill: '^[A-Za-z0-9._-]+$',
-  implementation: '^.+\\.(mjs|ts|js|py|md)$',
-  test: '^.+\\.(mjs|ts|js|py|md)$',
+  implementation: '^.+\\.(mjs|cjs|ts|js|py|md|html)$',
+  test: '^.+\\.(mjs|cjs|ts|js|py|md)$',
 });
 
-function buildMinimalGraphConfigFromComposed(specs, composed) {
+function buildTypeConfigEntry(typeKey, packNode, signals) {
+  const sup = SUPPLEMENTAL_TYPE_DEFS[typeKey] || null;
+  const dim = String(packNode?.dimension || sup?.dimension || '');
+  const layer = sup?.layer || (dim === 'epistemology'
+    ? 'verification'
+    : (dim === 'value' ? 'requirement' : (dim === 'ontology' ? 'design' : 'implementation')));
+  const entry = {
+    paths: resolvePathsForType(typeKey, packNode, signals),
+    displayName: packNode?.displayName || sup?.displayName || typeKey,
+    layer,
+  };
+  if (sup?.role) entry.role = sup.role;
+  if (sup?.target) entry.target = true;
+  if (Array.isArray(sup?.aliases) && sup.aliases.length > 0) entry.aliases = [...sup.aliases];
+  return entry;
+}
+
+function buildMinimalGraphConfigFromComposed(specs, composed, { signals = null, enabledTypes = null, disabledTypes = null, customPaths = [] } = {}) {
+  const packNodeMap = new Map((composed?.artifactNodes || []).filter(n => n?.type).map(n => [n.type, n]));
+  const hasExplicitEnabled = Array.isArray(enabledTypes) && enabledTypes.length > 0;
+  const disabledSet = new Set(Array.isArray(disabledTypes) ? disabledTypes.map(s => String(s || '').trim()).filter(Boolean) : []);
+  const hasSeOnly = specs.some(s => String(s).startsWith('software-engineering:')) && !specs.some(s => String(s).startsWith('skill-family:'));
+
+  const targetEnabled = new Set(hasExplicitEnabled
+    ? enabledTypes.map(s => String(s || '').trim()).filter(Boolean)
+    : [...packNodeMap.keys()]);
+  if (!hasExplicitEnabled && hasSeOnly) {
+    targetEnabled.add('decision');
+    targetEnabled.add('spec');
+  }
+  for (const d of disabledSet) targetEnabled.delete(d);
+
   const types = {};
-  for (const node of composed?.artifactNodes || []) {
-    if (!node?.type) continue;
-    const dim = String(node.dimension || '');
-    const layer = dim === 'epistemology'
-      ? 'verification'
-      : (dim === 'value' ? 'requirement' : (dim === 'ontology' ? 'design' : 'implementation'));
-    types[node.type] = {
-      paths: Array.isArray(node.defaultPaths) && node.defaultPaths.length > 0
-        ? node.defaultPaths
-        : [`artifacts/${node.type}/**/*.md`],
-      displayName: node.displayName || node.type,
-      layer,
+  for (const typeKey of targetEnabled) {
+    types[typeKey] = buildTypeConfigEntry(typeKey, packNodeMap.get(typeKey) || null, signals);
+  }
+  for (const disKey of disabledSet) {
+    const sup = SUPPLEMENTAL_TYPE_DEFS[disKey] || null;
+    const packNode = packNodeMap.get(disKey) || null;
+    types[disKey] = {
+      paths: [],
+      displayName: packNode?.displayName || sup?.displayName || disKey,
+      layer: sup?.layer || 'design',
     };
   }
+
+  const enabledKeys = [...targetEnabled];
   const idPatterns = {};
-  for (const typeKey of Object.keys(types)) {
+  for (const typeKey of enabledKeys) {
     idPatterns[typeKey] = DEFAULT_PROFILE_ID_PATTERNS[typeKey] || '^[A-Za-z0-9._:-]+$';
   }
-  const allowedEdges = (composed?.allowedEdges || [])
-    .filter(e => e && typeof e.from === 'string' && typeof e.to === 'string' && typeof e.kind === 'string')
-    .map(e => ({ from: e.from, to: e.to, kind: e.kind }));
+  const baseRelFields = buildRelationFieldsForTypes(enabledKeys);
+  const relationFields = deriveRelationFieldsForCustomComposed(composed, baseRelFields);
+  const allowedEdges = mergeAllowedEdgesForTypes(composed?.allowedEdges || [], targetEnabled);
+  const cleanCustomPaths = Array.isArray(customPaths) ? [...new Set(customPaths.map(s => String(s || '').trim()).filter(Boolean))] : [];
+
   return {
-    profilePacks: specs,
+    profilePacks: cleanCustomPaths.length > 0 ? { customPaths: cleanCustomPaths, packs: specs } : specs,
     types,
     idPatterns,
+    relationFields,
     allowedEdges,
-    statuses: ['planned', 'active', 'accepted', 'approved', 'verified', 'done', 'deprecated'],
+    statuses: [...FULL_DEFAULT_STATUSES],
   };
 }
 
 export async function applyWorkbenchProfile({
   repoReal,
   specs = [],
+  customPaths = null,
   projectId = null,
   projectName = null,
   syncGraphConfig = true,
   draftFilesOverlayDir = null,
+  enabledTypes = null,
+  disabledTypes = null,
 } = {}) {
   if (!repoReal) {
     throw Object.assign(new Error('缺少目标项目根目录，无法写入项目画像。'), { statusCode: 400 });
@@ -361,7 +498,21 @@ export async function applyWorkbenchProfile({
   if (uniqueSpecs.length === 0) {
     throw Object.assign(new Error('请至少选择一个画像包规格（如 skill-family:L2）。'), { statusCode: 400 });
   }
-  const composed = composeProfilePacks(uniqueSpecs);
+  const signals = await detectRepoTechSignals(repoReal).catch(() => null);
+  const existingDiscovery = await discoverRepoCustomProfilePacks(repoReal).catch(() => ({ declaredCustomPaths: [] }));
+  const effectiveCustomPathsForReg = Array.isArray(customPaths)
+    ? [...new Set(customPaths.map(s => String(s || '').trim()).filter(Boolean))]
+    : existingDiscovery.declaredCustomPaths;
+  let activeRegistry = null;
+  if (effectiveCustomPathsForReg.length > 0) {
+    const built = await buildProfilePackRegistryWithCustom(repoReal, effectiveCustomPathsForReg);
+    if (built.errors.length > 0) {
+      throw Object.assign(new Error(built.errors[0].message), { statusCode: 400, code: built.errors[0].code });
+    }
+    activeRegistry = built.registry;
+  }
+  const rawComposed = activeRegistry ? composeProfilePacks(uniqueSpecs, activeRegistry) : composeProfilePacks(uniqueSpecs);
+  const composed = annotateProfileCompositionForStack(rawComposed, signals);
   const effectiveId = normalizeWorkflowProfileProjectId(projectId || basename(repoReal), 'studio-project');
   const effectiveName = String(projectName || projectId || basename(repoReal) || effectiveId).trim() || effectiveId;
 
@@ -445,12 +596,79 @@ export async function applyWorkbenchProfile({
       const rawCfg = await readFileContained(cfgReadRoot, 'artifact-graph.config.yaml', { encoding: 'utf8' });
       const parsedCfg = parseYaml(rawCfg) || {};
       if (parsedCfg && typeof parsedCfg === 'object' && !Array.isArray(parsedCfg)) {
-        parsedCfg.profilePacks = uniqueSpecs;
-        await writeFileAtomic(writeTargetRoot, 'artifact-graph.config.yaml', stringifyYaml(parsedCfg));
-        updatedFiles.push('artifact-graph.config.yaml');
+        const beforeJson = JSON.stringify(parsedCfg);
+        parsedCfg.profilePacks = mergeProfilePacksConfigNode(parsedCfg.profilePacks, {
+          specs: uniqueSpecs,
+          customPaths,
+        });
+        const packNodeMap = new Map((composed?.artifactNodes || []).filter(n => n?.type).map(n => [n.type, n]));
+        const disabledSet = new Set((Array.isArray(disabledTypes) ? disabledTypes : []).map(s => String(s || '').trim()).filter(Boolean));
+        const hasTypeOverrides = (Array.isArray(enabledTypes) && enabledTypes.length > 0)
+          || disabledSet.size > 0;
+        if (hasTypeOverrides) {
+          parsedCfg.types = isPlainObjectNoProto(parsedCfg.types) ? parsedCfg.types : {};
+          for (const tk of (Array.isArray(enabledTypes) ? enabledTypes : [])) {
+            const key = String(tk || '').trim();
+            if (!key) continue;
+            const cur = parsedCfg.types[key];
+            if (!isPlainObjectNoProto(cur) || (Array.isArray(cur.paths) && cur.paths.length === 0)) {
+              parsedCfg.types[key] = buildTypeConfigEntry(key, packNodeMap.get(key) || null, signals);
+            }
+          }
+          for (const key of disabledSet) {
+            const cur = isPlainObjectNoProto(parsedCfg.types[key]) ? parsedCfg.types[key] : {};
+            const sup = SUPPLEMENTAL_TYPE_DEFS[key] || null;
+            parsedCfg.types[key] = { ...cur, paths: [], ...(cur.displayName ? {} : { displayName: sup?.displayName || key }) };
+          }
+        }
+        if (isPlainObjectNoProto(parsedCfg.types) && signals) {
+          for (const stackType of ['test', 'implementation']) {
+            if (disabledSet.has(stackType)) continue;
+            const cur = parsedCfg.types[stackType];
+            if (isPlainObjectNoProto(cur) && Array.isArray(cur.paths) && cur.paths.length > 0) {
+              const detected = resolvePathsForType(stackType, packNodeMap.get(stackType) || null, signals);
+              cur.paths = [...new Set([...cur.paths, ...detected])];
+            }
+          }
+        }
+        if (isPlainObjectNoProto(parsedCfg.types)) {
+          parsedCfg.relationFields = isPlainObjectNoProto(parsedCfg.relationFields) ? parsedCfg.relationFields : {};
+          for (const [tk, tv] of Object.entries(parsedCfg.types)) {
+            if (!isPlainObjectNoProto(tv)) continue;
+            const sup = SUPPLEMENTAL_TYPE_DEFS[tk];
+            if (sup?.aliases && (!Array.isArray(tv.aliases) || tv.aliases.length === 0)) {
+              tv.aliases = [...sup.aliases];
+            }
+            if (!parsedCfg.relationFields[tk]) {
+              const built = buildRelationFieldsForTypes([tk])[tk];
+              if (built) parsedCfg.relationFields[tk] = built;
+            }
+          }
+          // E5：存量仓若同时启用了 e2e_test 与 spec，自动补齐 related_specs 与 e2e_test -> spec 允许边
+          const e2eActive = Array.isArray(parsedCfg.types.e2e_test?.paths) && parsedCfg.types.e2e_test.paths.length > 0;
+          const specActive = Array.isArray(parsedCfg.types.spec?.paths) && parsedCfg.types.spec.paths.length > 0;
+          if (e2eActive && specActive) {
+            if (Array.isArray(parsedCfg.relationFields.e2e_test) && !parsedCfg.relationFields.e2e_test.includes('related_specs')) {
+              parsedCfg.relationFields.e2e_test = [...parsedCfg.relationFields.e2e_test, 'related_specs'];
+            }
+            if (Array.isArray(parsedCfg.allowedEdges)) {
+              const hasEdge = parsedCfg.allowedEdges.some(e => e?.from === 'e2e_test' && e?.to === 'spec');
+              if (!hasEdge) parsedCfg.allowedEdges = [...parsedCfg.allowedEdges, { from: 'e2e_test', to: 'spec', kind: 'verifies' }];
+            }
+          }
+        }
+        if (JSON.stringify(parsedCfg) !== beforeJson) {
+          await writeFileAtomic(writeTargetRoot, 'artifact-graph.config.yaml', stringifyYaml(parsedCfg));
+          updatedFiles.push('artifact-graph.config.yaml');
+        }
       }
     } else {
-      const seededCfg = buildMinimalGraphConfigFromComposed(uniqueSpecs, composed);
+      const seededCfg = buildMinimalGraphConfigFromComposed(uniqueSpecs, composed, {
+        signals,
+        enabledTypes,
+        disabledTypes,
+        customPaths: effectiveCustomPathsForReg,
+      });
       await writeFileAtomic(writeTargetRoot, 'artifact-graph.config.yaml', stringifyYaml(seededCfg));
       updatedFiles.push('artifact-graph.config.yaml');
     }
@@ -469,12 +687,17 @@ export async function applyWorkbenchProfile({
   } else {
     checkReport = await checkProjectProfilePacks(repoReal);
   }
+  const sanitizedCheck = sanitizeProfileCheckReport(checkReport, repoReal, extraRedactPaths);
+  if (sanitizedCheck?.composed) {
+    sanitizedCheck.composed = annotateProfileCompositionForStack(sanitizedCheck.composed, signals);
+  }
   return {
     ok: true,
     specs: uniqueSpecs,
     updatedFiles,
     writtenToDraftOverlay: Boolean(overlayReal),
     projectProfileYaml: yamlText,
-    projectCheck: sanitizeProfileCheckReport(checkReport, repoReal, extraRedactPaths),
+    stackSignals: composed.stackSignals || null,
+    projectCheck: sanitizedCheck,
   };
 }

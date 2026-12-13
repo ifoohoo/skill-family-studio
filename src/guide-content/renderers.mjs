@@ -16,6 +16,16 @@ export function renderUserGuideMarkdown() {
     '## 这款工具解决什么问题',
     '',
     ...m.whyItExists.flatMap(p => [p, '']),
+    ...(Array.isArray(m.quickGlossary) && m.quickGlossary.length > 0
+      ? [
+          '## 常见状态与徽章速查表',
+          '',
+          '| 状态或术语 | 含义 | 建议操作 |',
+          '| --- | --- | --- |',
+          ...m.quickGlossary.map(g => `| **${g.term}** | ${g.meaning} | ${g.action} |`),
+          '',
+        ]
+      : []),
   ];
 
   const [prepChapter, ...stepChapters] = m.mainlineChapters;

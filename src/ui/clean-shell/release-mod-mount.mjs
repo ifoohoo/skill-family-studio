@@ -29,6 +29,8 @@ import {
   renderReleaseDiagnosticsFold,
   renderReleaseGateCard,
 } from './release-mod-diagnostics.mjs';
+import { renderProfileConfigInvalidCard } from './profile-verify-facets.mjs';
+import { renderProfileDeliveryChecklistCard } from './profile-deliver-facets.mjs';
 
 export function mountCleanReleaseModule(host, opts = {}) {
   const {
@@ -74,7 +76,11 @@ export function mountCleanReleaseModule(host, opts = {}) {
     }
   };
 
-  if (!isReadOnlyConsumer && !relState.preflightLoaded && typeof apiJson === 'function') {
+  const profileContext = snap?.profileContext || null;
+  const exitGatePolicy = lp?.exitGatePolicy || profileContext?.exitGatePolicy || 'skill-family-three-truth';
+  const isProfileMode = Boolean(profileContext && exitGatePolicy !== 'skill-family-three-truth');
+
+  if (!isReadOnlyConsumer && !isProfileMode && !relState.preflightLoaded && typeof apiJson === 'function') {
     relState.preflightLoaded = true;
     void apiJson('/api/studio/release/preflight')
       .then(res => { relState.preflight = res; })
@@ -162,7 +168,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
       ? '前往 ④ 运行脚本测试'
       : '前往 ④ 测试与盲测';
     const refreshReleaseAction = {
-      label: '刷新发布状态',
+      label: isProfileMode ? '刷新门禁状态' : '刷新发布状态',
       testId: 'page-primary-release-refresh-btn',
       onClick: async () => {
         testsState.needsStatusRefresh = true;
@@ -171,6 +177,81 @@ export function mountCleanReleaseModule(host, opts = {}) {
         remountReleaseIfActive();
       },
     };
+
+    if (isProfileMode) {
+      if (exitGatePolicy === 'unconfigured') {
+        wrap.append(renderCanonicalPageSummaryStrip(doc, {
+          pageId: 'release',
+          statusTone: 'zinc',
+          exitAssertionsPassed: false,
+          conclusionText: `「${curRepoName}」尚未初始化项目配置，请先前往 ① 构想与对话完成建链。`,
+          secondaryActions: isReadOnlyConsumer
+            ? []
+            : [{ label: '前往 ① 建链', testId: 'release-unconf-go-dialogue-btn', onClick: () => onOpenTab?.('dialogue') }],
+        }));
+        const primaryCanvas = mk('div', null, 'st-wb-section-stack st-page-primary-canvas');
+        const emptyCard = mk('section', null, 'st-card st-wb-panel-card');
+        emptyCard.setAttribute('data-testid', 'release-unconfigured-card');
+        emptyCard.append(
+          mk('strong', '待建链后激活交付检查单'),
+          mk('p', '完成项目画像初始化与制品图谱建链后，本页将自动呈现该领域画像对应的交付就绪检查单。', 'st-muted-xs'),
+        );
+        primaryCanvas.append(emptyCard);
+        wrap.append(primaryCanvas);
+        host.append(wrap);
+        return;
+      }
+      if (exitGatePolicy === 'profile-config-invalid') {
+        wrap.append(renderCanonicalPageSummaryStrip(doc, {
+          pageId: 'release',
+          statusTone: 'rose',
+          exitAssertionsPassed: false,
+          conclusionText: `「${curRepoName}」的画像配置校验未通过，请先修复 artifact-graph.config.yaml 中的 profilePacks 配置。`,
+          secondaryActions: isReadOnlyConsumer ? [] : [refreshReleaseAction],
+        }));
+        const primaryCanvas = mk('div', null, 'st-wb-section-stack st-page-primary-canvas');
+        primaryCanvas.append(renderProfileConfigInvalidCard({
+          mk,
+          badge,
+          testBtn,
+          profileContext,
+          onOpenExecutionDrawer: isReadOnlyConsumer ? null : opts.onOpenExecutionDrawer,
+        }));
+        wrap.append(primaryCanvas);
+        host.append(wrap);
+        return;
+      }
+
+      const profileExitGates = lp?.profileExitGates || null;
+      const allOk = Boolean(profileExitGates?.allBlockingPassed);
+      const hasIndirect = Boolean(profileExitGates?.hasIndirectEvidence);
+      wrap.append(renderCanonicalPageSummaryStrip(doc, {
+        pageId: 'release',
+        statusTone: allOk ? 'indigo' : 'amber',
+        exitAssertionsPassed: false,
+        conclusionText: isReadOnlyConsumer
+          ? `只读查阅视角：「${curRepoName}」${allOk ? '全部阻断门禁已达标，当前处于可交付就绪态。' : '尚有阻断门禁待作者补齐。'}`
+          : (allOk
+            ? `「${curRepoName}」全部阻断门禁已达标${hasIndirect ? '（含远端间接证据）' : ''}，可按本项目既定流程执行交付。`
+            : `「${curRepoName}」尚有阻断门禁待补齐，补齐下方核验项后即可进入交付。`),
+        secondaryActions: isReadOnlyConsumer ? [] : [refreshReleaseAction],
+      }));
+      const primaryCanvas = mk('div', null, 'st-wb-section-stack st-page-primary-canvas');
+      primaryCanvas.append(renderProfileDeliveryChecklistCard({
+        mk,
+        badge,
+        testBtn,
+        curRepoName,
+        profileContext,
+        profileExitGates,
+        isReadOnlyConsumer,
+        onOpenTab,
+        onOpenExecutionDrawer: isReadOnlyConsumer ? null : opts.onOpenExecutionDrawer,
+      }));
+      wrap.append(primaryCanvas);
+      host.append(wrap);
+      return;
+    }
     if (isReadOnlyConsumer) {
       wrap.append(renderCanonicalPageSummaryStrip(doc, {
         pageId: 'release',

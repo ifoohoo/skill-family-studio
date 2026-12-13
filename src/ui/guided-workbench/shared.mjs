@@ -8,6 +8,10 @@
  * 单窗引导向导共享常量、人类可读文本清洗器与 DOM 辅助函数。
  */
 
+import {
+  humanizeCanonicalProfileSpec,
+  humanizeCanonicalProfileSpecList,
+} from '../../human-semantic-summary.mjs';
 import { createStatusBadgeNode } from '../tri-shell-state.mjs';
 
 export function createDomHelpers(doc) {
@@ -62,18 +66,47 @@ export function formatRepoMdOptions(snap) {
 }
 
 export function humanizeProfileSpec(spec) {
-  const map = {
-    'software-engineering:web': '通用 Web 与数据工程',
-    'software-engineering:cli': '命令行与脚本库',
-    'skill-family:L1': '轻量单技能包',
-    'skill-family:L2': '完整技能族工程',
-    'portfolio-governance:standard': '多仓统筹与生态治理',
-  };
-  return map[String(spec || '').trim()] || String(spec || '').trim();
+  return humanizeCanonicalProfileSpec(spec);
 }
 
 export function humanizeProfileSpecList(specs) {
-  return (Array.isArray(specs) ? specs : []).map(humanizeProfileSpec).filter(Boolean).join(' + ');
+  return humanizeCanonicalProfileSpecList(specs);
+}
+
+const BUILTIN_PACK_PREFIXES = ['skill-family:', 'software-engineering:', 'portfolio-governance:'];
+
+export function isBuiltInProfileSpec(spec) {
+  const s = String(spec || '').trim();
+  return BUILTIN_PACK_PREFIXES.some(prefix => s.startsWith(prefix));
+}
+
+/**
+ * D1 唯一默认画像推导函数：保留既有自定义包规格，防止重开抽屉时将纯自定义仓静默重置为 hybrid-skill-web。
+ */
+export function resolveDefaultProfileSelection({
+  declaredSpecs = [],
+  declaredCustomPaths = [],
+  isUnconfigured = false,
+} = {}) {
+  const specs = Array.isArray(declaredSpecs) ? declaredSpecs.map(s => String(s || '').trim()).filter(Boolean) : [];
+  const customPaths = Array.isArray(declaredCustomPaths) ? declaredCustomPaths.map(s => String(s || '').trim()).filter(Boolean) : [];
+  const customSpecs = specs.filter(s => !isBuiltInProfileSpec(s));
+  const builtinSpecs = specs.filter(s => isBuiltInProfileSpec(s));
+
+  let kind = isUnconfigured ? 'software-web' : 'hybrid-skill-web';
+  if (builtinSpecs.length === 0 && (customSpecs.length > 0 || customPaths.length > 0)) {
+    kind = 'custom-only';
+  } else if (builtinSpecs.length > 0) {
+    const hasSkill = builtinSpecs.some(s => s.startsWith('skill-family:'));
+    const hasWeb = builtinSpecs.includes('software-engineering:web');
+    if (hasSkill && hasWeb) kind = 'hybrid-skill-web';
+    else if (builtinSpecs.includes('skill-family:L1')) kind = 'skill-l1';
+    else if (hasSkill) kind = 'skill-l2';
+    else if (hasWeb) kind = 'software-web';
+    else if (builtinSpecs.includes('software-engineering:cli')) kind = 'software-cli';
+    else if (builtinSpecs.some(s => s.startsWith('portfolio-governance'))) kind = 'portfolio-gov';
+  }
+  return { kind, customSpecs, customPaths };
 }
 
 export function stripFrontmatterForPreview(rawText) {

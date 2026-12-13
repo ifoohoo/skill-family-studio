@@ -293,7 +293,7 @@ export const FIRST_RUN_ONBOARDING_STEPS = Object.freeze([
     layoutSummary: '工作台固定分四块：左栏管项目与执行引擎（可收成窄轨），顶栏按 ① 到 ⑤ 推进，中央是当前阶段工作区，最右栏是常驻待办体检单（窄屏时收成右侧图标）。',
     actionTip: '先确认左侧项目与左下角「执行引擎」已连上本机智能体，随时可点「新建项目」或「导入既有目录」切换工作区。',
     missingEnvActionTip: '当前尚未检测到可用本机智能体引擎，请点下方「一键安装缺失组件」预览官方白名单与目标目录，确认后自动安装；暂不安装也可先浏览本地文档。',
-    optionalExtActionTip: '本机智能体已连通，可直接发起对话或点右上角「从文档提取需求」只读预演；顶部提示条中还有推荐扩展，需要时再点「查看可选扩展 ▾」按需安装，不装也不影响使用。',
+    optionalExtActionTip: '本机智能体已连通，可直接发起对话；已配置项目可点顶栏画像徽章切换项目类型，未配置目录可点下方快捷工具初始化配置或反推补全；推荐扩展可点「查看可选扩展」按需安装。',
     primarySelector: '[data-testid="env-pill-btn"]',
     highlightSelectors: Object.freeze([
       '[data-testid="env-pill-btn"]',

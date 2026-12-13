@@ -21,6 +21,20 @@ export const CLARIFY_DIMENSIONS_META = Object.freeze([
   Object.freeze({ id: 'C4', legacyId: 'D4', title: '操作步骤与红线', legacyTitle: '做法与错例验收', description: '关键处理步骤、例外处置与错例拦截验收' }),
 ]);
 
+export const CLARIFY_DIMENSIONS_META_ENGINEERING = Object.freeze([
+  Object.freeze({ id: 'C1', legacyId: 'D1', title: '项目目标与核心场景', legacyTitle: '是什么 / 做什么', description: '要解决的工程问题、核心入口与输入输出' }),
+  Object.freeze({ id: 'C2', legacyId: 'D2', title: '架构约束与数据事实', legacyTitle: '依据来源', description: '既有代码边界、接口契约与技术约束依据' }),
+  Object.freeze({ id: 'C3', legacyId: 'D3', title: '交付范围与非目标', legacyTitle: '价值效用', description: '本轮功能范围、受益角色与明确不做边界' }),
+  Object.freeze({ id: 'C4', legacyId: 'D4', title: '验收标准与质量门禁', legacyTitle: '做法与错例验收', description: '端到端验收条件、异常边界与自动化校验' }),
+]);
+
+export function getClarifyDimensionsMetaForProfile(profileContext = null) {
+  if (profileContext && profileContext.hasSkillFamilyPack === false) {
+    return CLARIFY_DIMENSIONS_META_ENGINEERING;
+  }
+  return CLARIFY_DIMENSIONS_META;
+}
+
 const CLARIFY_DIM_TO_CANONICAL = Object.freeze({
   C1: 'C1', D1: 'C1', c1: 'C1', d1: 'C1',
   C2: 'C2', D2: 'C2', c2: 'C2', d2: 'C2',

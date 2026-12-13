@@ -24,20 +24,48 @@ import {
   SKIP_FINGERPRINT_DIRS,
   TEST_FILE_EXT_RE,
 } from './shared.mjs';
+import {
+  readEvaluatedRemoteTestReceipt,
+  REMOTE_RECOMMENDED_COMMAND,
+} from './remote-receipts.mjs';
 
-export async function discoverRepoTestFiles(repoReal) {
-  const roots = ['test'];
-  try {
-    const pkgsDir = join(repoReal, 'packages');
-    const pkgs = await readdir(pkgsDir, { withFileTypes: true }).catch(() => []);
-    for (const p of pkgs.sort((a, b) => a.name.localeCompare(b.name))) {
-      if (p.isDirectory() && !p.name.startsWith('.')) {
-        roots.push(`packages/${p.name}/test`);
+const EXTRA_SKIP_TEST_DIRS = new Set(['.venv', 'venv', '__pycache__', '.pytest_cache', 'dist', 'build', 'node_modules']);
+
+function isPythonTestFileName(name) {
+  const n = String(name || '');
+  if (!n || n === '__init__.py' || n === 'conftest.py') return false;
+  return /^test_.+\.py$/i.test(n) || /_test\.py$/i.test(n);
+}
+
+function deriveSuiteGroup(relPath) {
+  const segs = String(relPath || '').split('/').filter(Boolean);
+  if (segs.length >= 2 && ['scenes', 'packages', 'apps'].includes(segs[0])) {
+    return `${segs[0]}/${segs[1]}`;
+  }
+  return segs[0] || 'tests';
+}
+
+/**
+ * 统一递归扫描仓库测试脚本（Node + Python），排除符号链接与缓存目录，返回含 runtimeKind 与 suiteGroup 的明细数组。
+ */
+export async function discoverRepoTestFilesDetailed(repoReal) {
+  const baseReal = await realpath(resolve(String(repoReal))).catch(() => resolve(String(repoReal)));
+  const roots = ['test', 'tests', '__tests__'];
+  for (const container of ['packages', 'scenes', 'apps']) {
+    try {
+      const containerDir = join(baseReal, container);
+      const subs = await readdir(containerDir, { withFileTypes: true }).catch(() => []);
+      for (const s of subs.sort((a, b) => a.name.localeCompare(b.name))) {
+        if (s.isDirectory() && !s.name.startsWith('.') && !EXTRA_SKIP_TEST_DIRS.has(s.name)) {
+          roots.push(`${container}/${s.name}/test`);
+          roots.push(`${container}/${s.name}/tests`);
+          if (container === 'packages') roots.push(`${container}/${s.name}/__tests__`);
+        }
       }
-    }
-  } catch {}
+    } catch {}
+  }
 
-  const discovered = new Set();
+  const discovered = new Map();
   const walk = async absDir => {
     let entries;
     try {
@@ -47,7 +75,7 @@ export async function discoverRepoTestFiles(repoReal) {
     }
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const ent of entries) {
-      if (ent.name.startsWith('.') || SKIP_FINGERPRINT_DIRS.has(ent.name)) continue;
+      if (ent.name.startsWith('.') || SKIP_FINGERPRINT_DIRS.has(ent.name) || EXTRA_SKIP_TEST_DIRS.has(ent.name)) continue;
       if (ent.isSymbolicLink()) continue;
       const full = join(absDir, ent.name);
       let st;
@@ -59,27 +87,46 @@ export async function discoverRepoTestFiles(repoReal) {
       if (st.isSymbolicLink()) continue;
       if (st.isDirectory()) {
         await walk(full);
-      } else if (st.isFile() && DISCOVERABLE_TEST_EXT_RE.test(ent.name)) {
-        const rel = relative(repoReal, full).split('\\').join('/');
-        discovered.add(rel);
+      } else if (st.isFile()) {
+        let runtimeKind = null;
+        if (DISCOVERABLE_TEST_EXT_RE.test(ent.name)) runtimeKind = 'node';
+        else if (isPythonTestFileName(ent.name)) runtimeKind = 'python';
+        if (!runtimeKind) continue;
+        const rel = relative(baseReal, full).split('\\').join('/');
+        if (!discovered.has(rel)) {
+          discovered.set(rel, {
+            path: rel,
+            name: ent.name,
+            runtimeKind,
+            suiteGroup: deriveSuiteGroup(rel),
+          });
+        }
       }
     }
   };
 
   for (const relRoot of roots) {
-    const absRoot = join(repoReal, relRoot);
+    const absRoot = join(baseReal, relRoot);
     try {
       const st = await lstat(absRoot);
       if (!st.isSymbolicLink() && st.isDirectory()) {
         const realSub = await realpath(absRoot);
-        if (isInsideBase(repoReal, realSub)) {
+        if (isInsideBase(baseReal, realSub)) {
           await walk(realSub);
         }
       }
     } catch {}
   }
 
-  return [...discovered].sort((a, b) => a.localeCompare(b));
+  return [...discovered.values()].sort((a, b) => a.path.localeCompare(b.path));
+}
+
+export async function discoverRepoTestFiles(repoReal, { runtimeKind = 'node' } = {}) {
+  const detailed = await discoverRepoTestFilesDetailed(repoReal);
+  const filtered = runtimeKind === 'all'
+    ? detailed
+    : detailed.filter(item => item.runtimeKind === runtimeKind);
+  return filtered.map(item => item.path);
 }
 
 export async function validateSingleTestFile(repoReal, rawTestFile) {
@@ -205,7 +252,19 @@ export async function getRepoLiveTestStatus(repoRec, runtimeDir, options = {}) {
       draftFilesOverlayDir: effectiveOverlayDir,
     });
 
-  const stored = await readRepoTestRunState(repoReal, runtimeDir, { track, sliceId });
+  const [stored, discoveredTestFilesDetailed] = await Promise.all([
+    readRepoTestRunState(repoReal, runtimeDir, { track, sliceId }),
+    discoverRepoTestFilesDetailed(repoReal).catch(() => []),
+  ]);
+  const discoveredRuntimeKinds = [...new Set(discoveredTestFilesDetailed.map(d => d.runtimeKind))];
+  const discoveredPythonFiles = discoveredTestFilesDetailed
+    .filter(d => d.runtimeKind === 'python')
+    .map(d => d.path);
+  const remoteReceipt = await readEvaluatedRemoteTestReceipt({
+    repoReal,
+    runtimeDir,
+    discoveredPythonFiles,
+  }).catch(() => null);
 
   if (!stored) {
     return {
@@ -223,6 +282,10 @@ export async function getRepoLiveTestStatus(repoRec, runtimeDir, options = {}) {
       latestReceipt: null,
       lastPassedReceipt: null,
       scriptStatuses: {},
+      discoveredTestFilesDetailed,
+      discoveredRuntimeKinds,
+      remoteReceipt,
+      remoteRecommendedCommand: REMOTE_RECOMMENDED_COMMAND,
     };
   }
 
@@ -271,5 +334,9 @@ export async function getRepoLiveTestStatus(repoRec, runtimeDir, options = {}) {
     latestReceipt,
     lastPassedReceipt,
     scriptStatuses,
+    discoveredTestFilesDetailed,
+    discoveredRuntimeKinds,
+    remoteReceipt,
+    remoteRecommendedCommand: REMOTE_RECOMMENDED_COMMAND,
   };
 }

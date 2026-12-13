@@ -126,7 +126,7 @@ export function buildReaderTopBars({
       rightBtns.append(goReviewAnnotateBtn);
       if (state.writable && !item.isMachineContract && typeof item.path === 'string' && item.path.endsWith('.md')) {
         const isReqItem = String(item.uid || '').startsWith('requirement:') || item.type === 'requirement';
-        const editDirectBtn = el('button', isReqItem ? '在 ② 拆解/编辑 ›' : '在 ② 编辑制品 ›', 'st-btn st-btn-xs');
+        const editDirectBtn = el('button', isReqItem ? '去需求清单拆解 ›' : '去需求清单编辑制品 ›', 'st-btn st-btn-xs');
         editDirectBtn.type = 'button';
         editDirectBtn.setAttribute('data-testid', 'graph-node-edit-artifact-btn');
         editDirectBtn.addEventListener('click', () => {
@@ -138,6 +138,36 @@ export function buildReaderTopBars({
         });
         rightBtns.append(editDirectBtn);
       }
+    }
+  }
+  if (!options.inModal && !options.inGraphInspector && state.writable && !item.isMachineContract) {
+    const itemType = String(item.type || '').toLowerCase();
+    if (['spec', 'requirement', 'decision', 'design'].includes(itemType) && typeof appActions.openAnchorCollaborationSession === 'function') {
+      const devBtn = el('button', '发起开发会话 ›', 'st-btn st-btn-xs');
+      devBtn.type = 'button';
+      devBtn.setAttribute('data-testid', 'reader-launch-dev-session-btn');
+      devBtn.setAttribute('data-dispatch', 'exec');
+      devBtn.title = '打开锚定当前规格/需求的实时开发协作会话，预填结构化简报供确认后执行';
+      devBtn.addEventListener('click', () => {
+        const code = item.code || item.uid || '';
+        const relPath = item.path || '';
+        const summaryTxt = item.summary ? `\n核心摘要：${item.summary}` : '';
+        void appActions.openAnchorCollaborationSession({
+          anchor: {
+            kind: itemType === 'requirement' ? 'requirement' : 'artifact',
+            uid: item.uid || code,
+            code,
+            path: relPath,
+            title: itemHumanTitle,
+          },
+          dispatchTier: 'exec',
+          role: 'build',
+          title: `开发执行：${itemHumanTitle}`,
+          prompt: `请基于已定稿的「${itemHumanTitle}」（${code}${relPath ? `，文件：${relPath}` : ''}）推进代码实现与聚焦测试验证。${summaryTxt}\n请先核对关联需求与验收条件，给出最小变更范围后再受控落盘并跑通聚焦测试。`,
+          autoSend: false,
+        });
+      });
+      rightBtns.append(devBtn);
     }
   }
   if (!options.inModal && !options.inGraphInspector && Array.isArray(state.snap?.reviewItems)) {

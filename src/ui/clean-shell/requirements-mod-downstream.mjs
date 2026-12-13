@@ -10,7 +10,7 @@ import { normalizeRequirementsPayload } from './requirements-mod-shared.mjs';
 
 const DECOMPOSE_TYPES = Object.freeze([
   ['user_story', '用户故事'],
-  ['feature', '产品特性'],
+  ['feature', '功能特性'],
   ['scenario', '验收场景'],
   ['decision', '架构决策'],
 ]);
@@ -51,21 +51,32 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
     content: '',
     acceptanceCriteria: '',
     parentReqId: '',
+    parentReqIds: [],
     featureId: '',
+    decisionId: '',
+    decisionIds: [],
     scenarioId: '',
     designId: '',
     autoLinkDesign: true,
   });
+  if (!Array.isArray(form.parentReqIds)) {
+    form.parentReqIds = form.parentReqId ? [form.parentReqId] : [];
+  }
+  if (!Array.isArray(form.decisionIds)) {
+    form.decisionIds = form.decisionId ? [form.decisionId] : [];
+  }
 
   if (creatable.length > 0 && !creatable.some(c => c.type === form.type)) {
     form.type = creatable[0].type;
   }
   const typeMeta = creatable.find(c => c.type === form.type) || creatable[0] || null;
-  const statuses = Array.isArray(typeMeta?.statuses) && typeMeta.statuses.length > 0
-    ? typeMeta.statuses
-    : ['active', 'planned', 'accepted', 'verified', 'done'];
+  const statuses = form.type === 'e2e_test'
+    ? ['planned', 'active', 'done', 'deprecated']
+    : (Array.isArray(typeMeta?.statuses) && typeMeta.statuses.length > 0
+      ? typeMeta.statuses
+      : ['active', 'planned', 'accepted', 'verified', 'done']);
   if (!statuses.includes(form.status)) {
-    form.status = statuses.includes('active') ? 'active' : statuses[0];
+    form.status = form.type === 'e2e_test' ? 'planned' : (statuses.includes('active') ? 'active' : statuses[0]);
   }
   const designItems = existingByType.design || [];
   if (!form.designId && designItems.length > 0 && form.autoLinkDesign !== false) {
@@ -78,7 +89,7 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
   const head = mk('div', null, 'st-focus-card-head');
   head.append(
     mk('h3', '新建下游制品与建立追溯关系', 'st-wb-h3'),
-    badge(writable ? '写盘时自动补齐双向引用并刷新图谱' : '只读模式（仅生成草案预览）', writable ? 'indigo' : 'amber'),
+    badge(writable ? '保存后自动补齐关联并刷新图谱' : '只读模式（仅生成草案预览）', writable ? 'indigo' : 'amber'),
   );
   card.append(head);
 
@@ -122,7 +133,7 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
   titleBox.append(mk('span', '制品业务标题 *', 'st-field-label'));
   const titleInp = mk('input', null, 'st-input');
   titleInp.value = form.title || '';
-  titleInp.placeholder = '例如：演示视频配音一键导出能力';
+  titleInp.placeholder = '例如：支持导出结构化校验报告';
   titleInp.setAttribute('data-testid', 'downstream-title-input');
   titleInp.addEventListener('input', () => { form.title = titleInp.value; rq.downstreamPreview = null; });
   titleBox.append(titleInp);
@@ -131,14 +142,14 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
   idBox.append(mk('span', '自定义编号（留空自动顺延）', 'st-field-label'));
   const idInp = mk('input', null, 'st-input');
   idInp.value = form.customId || '';
-  idInp.placeholder = typeMeta?.nextAutoId ? `留空自动分配（下一可用：${typeMeta.nextAutoId}）` : '留空由系统自动生成';
+  idInp.placeholder = typeMeta?.nextAutoId ? `留空顺延（如 ${typeMeta.nextAutoId}）` : '留空由系统自动生成';
   idInp.setAttribute('data-testid', 'downstream-id-input');
   idInp.addEventListener('input', () => { form.customId = idInp.value; rq.downstreamPreview = null; });
   idBox.append(idInp);
   row2.append(titleBox, idBox);
 
   const rowLinks = mk('div', null, 'grid-2');
-  const mkRefSelect = (labelTxt, testId, list, currentVal, onChange, emptyTxt = '（不关联或由系统按同批匹配）') => {
+  const mkRefSelect = (labelTxt, testId, list, currentVal, onChange, emptyTxt = '（暂不关联）') => {
     const box = mk('label', null, 'st-field');
     box.append(mk('span', labelTxt, 'st-field-label'));
     const sel = mk('select', null, 'st-select');
@@ -161,29 +172,124 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
     return box;
   };
 
-  rowLinks.append(
-    mkRefSelect('关联上游需求', 'downstream-link-req-select', items, form.parentReqId, v => {
-      form.parentReqId = v;
-      rq.downstreamPreview = null;
-    }),
-    mkRefSelect('关联产品特性', 'downstream-link-feature-select', existingByType.feature || [], form.featureId, v => {
-      form.featureId = v;
-      rq.downstreamPreview = null;
-    }),
-  );
+  const mkMultiRefPicker = (labelTxt, testId, list, selectedArr, onChange) => {
+    const box = mk('div', null, 'st-field');
+    const selectedSet = new Set(Array.isArray(selectedArr) ? selectedArr.filter(Boolean) : []);
+    const countSpan = mk('span', selectedSet.size > 0 ? `已选 ${selectedSet.size} 项` : '未选择（可多选）', 'st-muted-xs st-tabular');
+    const lblRow = mk('div', null, 'st-focus-card-head');
+    lblRow.append(mk('span', labelTxt, 'st-field-label'), countSpan);
+    const picker = mk('div', null, 'st-multi-ref-picker');
+    picker.setAttribute('data-testid', testId);
+    picker.setAttribute('role', 'group');
+    picker.setAttribute('aria-label', labelTxt);
+    if (!list || list.length === 0) {
+      picker.append(mk('span', '当前暂无可选关联条目', 'st-muted-xs'));
+    } else {
+      for (const it of list) {
+        const id = it.id || it.code || '';
+        if (!id) continue;
+        const human = humanizeDocumentBaseTitle(it.path || it.sourcePath || '', it.title || '') || it.title || id;
+        const lbl = mk('label', null, 'st-checkbox-pill');
+        lbl.title = `${human} (${id})`;
+        const cb = mk('input');
+        cb.type = 'checkbox';
+        cb.value = id;
+        cb.checked = selectedSet.has(id);
+        cb.dataset.refId = id;
+        cb.setAttribute('data-testid', `${testId}-opt-${id}`);
+        cb.addEventListener('change', () => {
+          if (cb.checked) selectedSet.add(id);
+          else selectedSet.delete(id);
+          const next = [...selectedSet];
+          countSpan.textContent = next.length > 0 ? `已选 ${next.length} 项` : '未选择（可多选）';
+          onChange(next);
+        });
+        lbl.append(cb, mk('span', `${id}：${human}`));
+        picker.append(lbl);
+      }
+    }
+    box.append(lblRow, picker);
+    return box;
+  };
 
-  const rowLinks2 = mk('div', null, 'grid-2');
-  rowLinks2.append(
-    mkRefSelect('关联验收场景', 'downstream-link-scenario-select', existingByType.scenario || [], form.scenarioId, v => {
-      form.scenarioId = v;
-      rq.downstreamPreview = null;
-    }),
-    mkRefSelect('关联设计文档', 'downstream-link-design-select', designItems, form.designId, v => {
-      form.designId = v;
-      form.autoLinkDesign = Boolean(v);
+  const emptyRelNames = [];
+  const populatedRelBoxes = [];
+  populatedRelBoxes.push(
+    mkMultiRefPicker('关联上游需求（可多选）', 'downstream-link-req-select', items, form.parentReqIds, nextIds => {
+      form.parentReqIds = nextIds;
+      form.parentReqId = nextIds[0] || '';
       rq.downstreamPreview = null;
     }),
   );
+  const optionalLinkDefs = [
+    {
+      label: '架构决策',
+      items: existingByType.decision || [],
+      render: () => mkMultiRefPicker('关联架构决策（可多选）', 'downstream-link-decision-select', existingByType.decision || [], form.decisionIds, nextIds => {
+        form.decisionIds = nextIds;
+        form.decisionId = nextIds[0] || '';
+        rq.downstreamPreview = null;
+      }),
+    },
+    {
+      label: '功能特性',
+      items: existingByType.feature || [],
+      render: () => mkRefSelect('关联功能特性', 'downstream-link-feature-select', existingByType.feature || [], form.featureId, v => {
+        form.featureId = v;
+        rq.downstreamPreview = null;
+      }),
+    },
+    {
+      label: '验收场景',
+      items: existingByType.scenario || [],
+      render: () => mkRefSelect('关联验收场景', 'downstream-link-scenario-select', existingByType.scenario || [], form.scenarioId, v => {
+        form.scenarioId = v;
+        rq.downstreamPreview = null;
+      }),
+    },
+    {
+      label: '设计文档',
+      items: designItems,
+      render: () => mkRefSelect('关联设计文档', 'downstream-link-design-select', designItems, form.designId, v => {
+        form.designId = v;
+        form.autoLinkDesign = Boolean(v);
+        rq.downstreamPreview = null;
+      }),
+    },
+    {
+      label: '实施规格',
+      items: existingByType.spec || [],
+      render: () => mkMultiRefPicker('关联实施规格（可多选）', 'downstream-link-spec-select', existingByType.spec || [], form.specIds, nextIds => {
+        form.specIds = nextIds;
+        rq.downstreamPreview = null;
+      }),
+    },
+  ];
+  for (const def of optionalLinkDefs) {
+    if (def.items.length > 0) populatedRelBoxes.push(def.render());
+    else emptyRelNames.push(def.label);
+  }
+  const relGrid = mk('div', null, populatedRelBoxes.length > 1 ? 'grid-2' : 'st-focus-stack');
+  for (const b of populatedRelBoxes) relGrid.append(b);
+  const emptyRelSummary = emptyRelNames.length > 0
+    ? mk(
+        'div',
+        emptyRelNames.length >= 2
+          ? `其余类型（${emptyRelNames.join('、')}）暂无现成条目，后续可随时补链。`
+          : `当前仓库暂无可关联的${emptyRelNames[0]}，后续可随时补链。`,
+        'st-muted-xs st-empty-rel-summary',
+      )
+    : null;
+  if (emptyRelSummary) emptyRelSummary.setAttribute('data-testid', 'downstream-empty-relations-summary');
+
+  const summaryBox = mk('label', null, 'st-field');
+  summaryBox.append(mk('span', '一句话摘要（可选）', 'st-field-label'));
+  const summaryInp = mk('input', null, 'st-input');
+  summaryInp.value = form.summary || '';
+  summaryInp.placeholder = '简要概括本制品目标与适用边界，便于检索与审阅';
+  summaryInp.setAttribute('data-testid', 'downstream-summary-input');
+  summaryInp.addEventListener('input', () => { form.summary = summaryInp.value; rq.downstreamPreview = null; });
+  summaryBox.append(summaryInp);
 
   const contentBox = mk('label', null, 'st-field');
   contentBox.append(mk('span', '核心能力 / 正文描述与验收条件', 'st-field-label'));
@@ -195,7 +301,7 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
   contentTa.addEventListener('input', () => { form.content = contentTa.value; });
   contentBox.append(contentTa);
 
-  card.append(row1, row2, rowLinks, rowLinks2, contentBox);
+  card.append(row1, row2, summaryBox, relGrid, ...(emptyRelSummary ? [emptyRelSummary] : []), contentBox);
 
   if (typeMeta?.idPattern || typeMeta?.nextAutoId) {
     const ruleDet = mk('details', null, 'st-page-diagnostics-fold');
@@ -207,20 +313,34 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
     card.append(ruleDet);
   }
 
-  const buildArtifactPayload = () => ({
-    type: form.type,
-    customId: form.customId?.trim() || undefined,
-    title: form.title?.trim(),
-    status: form.status || 'active',
-    content: form.content?.trim() || undefined,
-    autoLinkDesign: Boolean(form.designId || form.autoLinkDesign),
-    links: {
-      ...(form.parentReqId ? { requirements: [form.parentReqId] } : {}),
-      ...(form.featureId ? { features: [form.featureId] } : {}),
-      ...(form.scenarioId ? { scenarios: [form.scenarioId] } : {}),
-      ...(form.designId ? { designDocs: [form.designId] } : {}),
-    },
-  });
+  const buildArtifactPayload = () => {
+    const reqIds = [...new Set([
+      ...(Array.isArray(form.parentReqIds) ? form.parentReqIds : []),
+      ...(form.parentReqId ? [form.parentReqId] : []),
+    ].filter(Boolean))];
+    const decIds = [...new Set([
+      ...(Array.isArray(form.decisionIds) ? form.decisionIds : []),
+      ...(form.decisionId ? [form.decisionId] : []),
+    ].filter(Boolean))];
+    const specIds = [...new Set((Array.isArray(form.specIds) ? form.specIds : []).filter(Boolean))];
+    return {
+      type: form.type,
+      customId: form.customId?.trim() || undefined,
+      title: form.title?.trim(),
+      status: form.status || 'active',
+      summary: form.summary?.trim() || undefined,
+      content: form.content?.trim() || undefined,
+      autoLinkDesign: Boolean(form.designId || form.autoLinkDesign),
+      links: {
+        ...(reqIds.length > 0 ? { requirements: reqIds } : {}),
+        ...(form.featureId ? { features: [form.featureId] } : {}),
+        ...(decIds.length > 0 ? { decisions: decIds } : {}),
+        ...(form.scenarioId ? { scenarios: [form.scenarioId] } : {}),
+        ...(form.designId ? { designDocs: [form.designId] } : {}),
+        ...(specIds.length > 0 ? { specs: specIds } : {}),
+      },
+    };
+  };
 
   if (rq.downstreamPreview?.files?.length > 0) {
     const pvDet = mk('details', null, 'st-page-diagnostics-fold');
@@ -231,6 +351,11 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
     const pvBody = mk('div', null, 'st-page-diagnostics-body');
     for (const f of rq.downstreamPreview.files) {
       pvBody.append(mk('div', `${f.action === 'create' ? '[新建]' : '[补齐反向边]'} ${f.id} -> ${f.path}`, 'st-muted-xs st-tabular'));
+    }
+    const pvIssues = Array.isArray(rq.downstreamPreview.validationIssues) ? rq.downstreamPreview.validationIssues : [];
+    for (const iss of pvIssues.slice(0, 6)) {
+      const msg = typeof iss === 'string' ? iss : (iss?.message || iss?.code || JSON.stringify(iss));
+      pvBody.append(mk('div', `[图谱提醒] ${msg}`, 'st-muted-xs'));
     }
     pvDet.append(pvBody);
     card.append(pvDet);
@@ -271,7 +396,7 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
       rq.downstreamBusy,
     ),
     testBtn(
-      rq.downstreamBusy ? '创建中…' : '确认创建并补齐双向边',
+      rq.downstreamBusy ? '创建中…' : '确认创建并建立关联',
       'downstream-submit-btn',
       'st-btn st-btn-emerald',
       async () => {
@@ -293,14 +418,28 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
             rq.downstreamPreview = res.preview || null;
             onToast?.('当前为只读模式，已生成下游制品预览', { tone: 'amber' });
           } else {
-            const newId = res?.created?.[0]?.id || '';
+            const newItem = res?.created?.[0] || null;
+            const newId = newItem?.id || '';
+            const targetReviewUid = newItem?.reviewUid || newItem?.uid || '';
             form.title = '';
             form.customId = '';
             form.content = '';
+            form.parentReqId = '';
+            form.parentReqIds = [];
+            form.decisionId = '';
+            form.decisionIds = [];
             rq.downstreamPreview = null;
             rq.downstreamCreateOpen = false;
             await refreshLedgerAfterArtifactWrite(ctx);
-            onToast?.(`已创建下游制品${newId ? ` ${newId}` : ''} 并自动补齐双向关联`, { tone: 'emerald' });
+            onToast?.(
+              `已创建下游制品${newId ? ` ${newId}` : ''} 并自动补齐追溯关联`,
+              {
+                tone: 'emerald',
+                ...(targetReviewUid && typeof ctx.onOpenReviewArtifact === 'function'
+                  ? { actionLabel: '前往逐篇审阅 ›', onAction: () => ctx.onOpenReviewArtifact(targetReviewUid) }
+                  : {}),
+              },
+            );
           }
         } catch (err) {
           rq.downstreamError = err?.message || '创建下游制品失败';

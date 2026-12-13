@@ -9,7 +9,11 @@
  */
 
 import { createStatusBadgeNode, stripUiEmoji } from '../tri-shell-state.mjs';
-import { createDomHelpers, humanizeProfileSpecList } from './shared.mjs';
+import {
+  createDomHelpers,
+  humanizeProfileSpecList,
+  resolveDefaultProfileSelection,
+} from './shared.mjs';
 
 export function renderProfilesQaView(doc, state, opts) {
   const { mk, badge } = createDomHelpers(doc);
@@ -18,9 +22,24 @@ export function renderProfilesQaView(doc, state, opts) {
   const pData = state.wbProfilesData;
   const wrap = mk('div', null, 'st-wb-section-stack');
 
+  if (state._profilesLoadError && !pData) {
+    const errCard = mk('div', null, 'st-card st-wb-panel-card');
+    const alertBox = mk('div', state._profilesLoadError, 'st-wb-inline-error');
+    alertBox.setAttribute('role', 'alert');
+    alertBox.tabIndex = -1;
+    alertBox.setAttribute('data-testid', 'wb-profile-error-summary');
+    const retryBtn = mk('button', '重新读取项目画像', 'st-btn st-btn-xs');
+    retryBtn.type = 'button';
+    retryBtn.setAttribute('data-testid', 'wb-profile-reload-btn');
+    retryBtn.addEventListener('click', () => opts.onReloadProfiles?.());
+    errCard.append(alertBox, retryBtn);
+    wrap.append(errCard);
+    return wrap;
+  }
+
   if (!pData) {
     const loading = mk('div', null, 'st-card st-wb-panel-card');
-    loading.append(mk('p', '正在读取 artifact-graph@1.3.0 内置项目画像包与当前仓库状态…', 'st-muted-xs'));
+    loading.append(mk('p', '正在读取内置项目画像包与当前仓库状态…', 'st-muted-xs'));
     wrap.append(loading);
     return wrap;
   }
@@ -29,8 +48,15 @@ export function renderProfilesQaView(doc, state, opts) {
   const q1 = questions[0] || { prompt: '问题 1：你在做什么项目？', options: [] };
   const q2 = questions[1] || { prompt: '问题 2：是否需要叠加额外的运行端或治理能力？', options: [] };
 
-  if (!state.wbProfileKind) {
-    state.wbProfileKind = opts?.snap?.configStatus === 'unconfigured' ? 'software-web' : 'hybrid-skill-web';
+  if (!state.wbProfileKind || !Array.isArray(state.wbProfileCustomPaths)) {
+    const sel = resolveDefaultProfileSelection({
+      declaredSpecs: pData.projectCheck?.declaredSpecs || opts?.snap?.profileContext?.declaredSpecs || [],
+      declaredCustomPaths: pData.declaredCustomPaths || [],
+      isUnconfigured: opts?.snap?.configStatus === 'unconfigured',
+    });
+    if (!state.wbProfileKind) state.wbProfileKind = sel.kind;
+    if (!Array.isArray(state.wbProfileCustomPaths)) state.wbProfileCustomPaths = sel.customPaths;
+    if (!Array.isArray(state.wbProfileCustomSpecs)) state.wbProfileCustomSpecs = sel.customSpecs;
   }
   if (!Array.isArray(state.wbProfileExtras)) state.wbProfileExtras = [];
 
@@ -46,10 +72,96 @@ export function renderProfilesQaView(doc, state, opts) {
     cfgBadge.title = (pData.projectCheck.declaredSpecs || []).join(' + ');
   }
   qHead.append(
-    mk('h3', '两步选定项目形态与阶段范围', 'st-wb-h3'),
+    mk('h3', pData.projectCheck?.configured ? '调整项目画像、启用类型与自定义领域包' : '两步选定项目形态与阶段范围', 'st-wb-h3'),
     cfgBadge,
   );
-  qCard.append(qHead, mk('p', '回答下方 2 个问题，系统将自动组合生成匹配当前项目的目录规范、阶段清单与验收门禁。', 'st-muted-xs'));
+  qCard.append(qHead, mk('p', '回答下方 2 个问题（或直接挂载仓库内自定义领域画像包），系统将自动组合生成匹配当前项目的目录规范、阶段清单与验收门禁。', 'st-muted-xs'));
+
+  const sig = pData.stackSignals || opts?.snap?.profileContext?.stackSignals || null;
+  const customCandidates = Array.isArray(pData.customPackCandidates) ? pData.customPackCandidates : [];
+  const activeCustomPaths = Array.isArray(state.wbProfileCustomPaths) ? state.wbProfileCustomPaths : [];
+  const activeCustomSpecs = Array.isArray(state.wbProfileCustomSpecs) ? state.wbProfileCustomSpecs : [];
+  if (sig) {
+    const facts = [];
+    if (Array.isArray(sig.languages) && sig.languages.length > 0) facts.push(`语言栈：${sig.languages.join(' + ')}`);
+    if (sig.hasPython) facts.push(`Python 测试 ${Number(sig.pythonTestCount || 0)} 个`);
+    if (sig.hasWebUi) facts.push('含 Web 前端界面');
+    if (customCandidates.length > 0) facts.push(`发现仓内自定义画像包 ${customCandidates.length} 个`);
+    if (sig.hasJavaOrGlaf4) facts.push('检测到 Java 工程');
+    if (facts.length > 0) {
+      const factBar = mk('div', `自动探测到的仓库事实：${facts.join(' | ')}`, 'st-notice-banner is-info');
+      factBar.setAttribute('data-testid', 'wb-profile-detected-facts');
+      qCard.append(factBar);
+    }
+  }
+
+  // 自定义领域画像包（profilePacks.customPaths）挂载区（发现候选包或已挂载时置顶紧随探测条，确保 1440×900 首屏可见）
+  const customFold = mk('details', null, 'st-wb-subcard');
+  customFold.setAttribute('data-testid', 'wb-custom-profile-packs');
+  customFold.open = activeCustomPaths.length > 0 || customCandidates.length > 0;
+  customFold.append(mk(
+    'summary',
+    `接入自定义领域画像包（已挂载 ${activeCustomPaths.length} 个${customCandidates.length > 0 ? ` / 仓内发现 ${customCandidates.length} 个` : ''}）`,
+  ));
+  customFold.append(mk('div', '支持挂载仓库内符合规范的自定义领域 JSON 配置文件（如课程研发、文档工程等），应用后自动写入项目配置。', 'st-muted-xs'));
+  if (customCandidates.length > 0) {
+    const candRow = mk('div', null, 'st-wb-chip-row');
+    for (const cand of customCandidates) {
+      const isMounted = activeCustomPaths.includes(cand.path);
+      const defaultSpec = cand.id ? `${cand.id}:${cand.defaultTier || 'standard'}` : '';
+      const lbl = mk('label', null, 'st-wb-check-label');
+      const cb = mk('input');
+      cb.type = 'checkbox';
+      cb.checked = isMounted;
+      cb.disabled = !writable || !cand.valid;
+      cb.setAttribute('data-testid', `wb-custom-pack-toggle-${cand.id || cand.path}`);
+      cb.addEventListener('change', () => {
+        const nextPaths = new Set(activeCustomPaths);
+        const nextSpecs = new Set(activeCustomSpecs);
+        if (cb.checked) {
+          nextPaths.add(cand.path);
+          if (defaultSpec) nextSpecs.add(defaultSpec);
+        } else {
+          nextPaths.delete(cand.path);
+          for (const t of cand.tiers || []) nextSpecs.delete(t.spec);
+          if (defaultSpec) nextSpecs.delete(defaultSpec);
+        }
+        state.wbProfileCustomPaths = [...nextPaths];
+        state.wbProfileCustomSpecs = [...nextSpecs];
+        if (state.wbProfileKind === 'custom-only' && state.wbProfileCustomSpecs.length === 0) {
+          state.wbProfileKind = 'software-web';
+        }
+        opts.onComposeProfile?.();
+      });
+      lbl.append(cb, mk('span', cand.valid ? `${cand.title} (${cand.path})` : `${cand.path} [校验失败]`));
+      candRow.append(lbl);
+    }
+    customFold.append(candRow);
+  }
+  const addCustomRow = mk('div', null, 'st-graph-controls');
+  const customPathInp = mk('input', null, 'st-input');
+  customPathInp.style.maxWidth = '320px';
+  customPathInp.placeholder = '输入仓库内相对路径，如 packs/course-dev.json';
+  customPathInp.value = state.wbProfileCustomPathInput || '';
+  customPathInp.disabled = !writable;
+  customPathInp.setAttribute('data-testid', 'wb-custom-pack-path-input');
+  customPathInp.addEventListener('input', () => { state.wbProfileCustomPathInput = customPathInp.value; });
+  const addCustomBtn = mk('button', '校验并挂载预览', 'st-btn st-btn-xs');
+  addCustomBtn.type = 'button';
+  addCustomBtn.disabled = !writable;
+  addCustomBtn.setAttribute('data-testid', 'wb-custom-pack-add-btn');
+  addCustomBtn.addEventListener('click', () => {
+    const val = String(state.wbProfileCustomPathInput || '').trim();
+    if (!val) return;
+    state.wbProfileCustomPaths = [...new Set([...(state.wbProfileCustomPaths || []), val])];
+    state.wbProfileCustomPathInput = '';
+    opts.onComposeProfile?.();
+  });
+  addCustomRow.append(customPathInp, addCustomBtn);
+  customFold.append(addCustomRow);
+  if (customCandidates.length > 0 || activeCustomPaths.length > 0) {
+    qCard.append(customFold);
+  }
 
   qCard.append(mk('h4', q1.prompt, 'st-wb-h4'));
   const optGrid = mk('div', null, 'st-wb-qa-grid');
@@ -59,16 +171,20 @@ export function renderProfilesQaView(doc, state, opts) {
     btn.type = 'button';
     btn.dataset.profileKind = opt.id;
     const specRaw = (opt.specs || []).join(' + ');
-    const specTag = badge(humanizeProfileSpecList(opt.specs), selected ? 'indigo' : 'zinc');
-    specTag.dataset.spec = specRaw;
-    specTag.title = specRaw;
+    const specHuman = humanizeProfileSpecList(opt.specs);
     btn.append(
       mk('div', opt.title, 'st-wb-qa-title'),
       mk('div', opt.summary, 'st-muted-xs'),
-      specTag,
     );
+    if (specHuman && specHuman !== opt.title) {
+      const specTag = badge(specHuman, selected ? 'indigo' : 'zinc');
+      specTag.dataset.spec = specRaw;
+      specTag.title = specRaw;
+      btn.append(specTag);
+    }
     btn.addEventListener('click', () => {
       state.wbProfileKind = opt.id;
+      state.wbProfileTypeOverrides = {};
       opts.onComposeProfile?.();
     });
     optGrid.append(btn);
@@ -98,19 +214,32 @@ export function renderProfilesQaView(doc, state, opts) {
     extraRow.append(b);
   }
   qCard.append(extraRow);
+  if (customCandidates.length === 0 && activeCustomPaths.length === 0) {
+    qCard.append(customFold);
+  }
   wrap.append(qCard);
 
   const comp = state.wbProfileComposed;
-  if (comp?.error) {
-    wrap.append(mk('div', comp.error, 'st-wb-inline-error'));
-  } else if (comp?.composed) {
+  const customPackErrors = Array.isArray(comp?.customPackErrors) ? comp.customPackErrors : [];
+  if (comp?.error || customPackErrors.length > 0) {
+    const errSummary = mk('div', null, 'st-wb-inline-error');
+    errSummary.setAttribute('role', 'alert');
+    errSummary.tabIndex = -1;
+    errSummary.setAttribute('data-testid', 'wb-profile-error-summary');
+    const msgs = customPackErrors.length > 0
+      ? customPackErrors.map(e => `[${e.code || 'ERROR'}] ${e.path ? `${e.path}: ` : ''}${e.message}`)
+      : [comp.error];
+    errSummary.textContent = msgs.join(' | ');
+    wrap.append(errSummary);
+  }
+  if (comp?.composed) {
     const cCard = mk('div', null, 'st-card st-wb-panel-card');
     const cHead = mk('div', null, 'st-wb-card-head');
     const cTitle = mk('h3', `组合结果：${humanizeProfileSpecList(comp.specs)}`, 'st-wb-h3');
     cTitle.title = (comp.specs || []).join(' + ');
     cHead.append(
       cTitle,
-      createStatusBadgeNode(doc, comp.composed.completeness?.complete ? '4D 维度完备' : '维度存在缺口', comp.composed.completeness?.complete ? 'emerald' : 'amber', { withDot: true }),
+      createStatusBadgeNode(doc, comp.composed.completeness?.complete ? '维度配置完备' : '维度存在缺口', comp.composed.completeness?.complete ? 'emerald' : 'amber', { withDot: true }),
     );
     cCard.append(cHead);
 
@@ -121,7 +250,9 @@ export function renderProfilesQaView(doc, state, opts) {
       dc.append(mk('div', dim.title, 'st-wb-dim-title'), mk('div', dim.subtitle, 'st-muted-xs'));
       const list = mk('ul', null, 'st-wb-mini-list');
       for (const n of dim.nodes || []) {
-        list.append(mk('li', `${n.required ? '[必需] ' : ''}${n.displayName} (${n.type})`));
+        const li = mk('li', `${n.required ? '[必需] ' : ''}${n.displayName}`);
+        li.title = n.type || '';
+        list.append(li);
       }
       if ((dim.nodes || []).length === 0) list.append(mk('li', '本维度暂无额外节点'));
       dc.append(list);
@@ -129,11 +260,14 @@ export function renderProfilesQaView(doc, state, opts) {
     }
     cCard.append(dimGrid);
 
-    // 绑定技能边界：明确隔离 skill-family-test 与 e2e-test
+    // 绑定技能边界：去重后默认折起（Tier 3 技能绑定明细，避免 28 枚胶囊墙挤走底部确认栏）
     const bindings = comp.composed.skillBindings || {};
-    const bindCard = mk('div', null, 'st-wb-subcard');
-    bindCard.append(mk('h4', '自动绑定的技能分工边界（测试分层清晰隔离）', 'st-wb-h4'));
+    const bindFold = mk('details', null, 'st-wb-yaml-fold');
+    bindFold.setAttribute('data-testid', 'wb-profile-bindings-fold');
     const bindRow = mk('div', null, 'st-wb-chip-row');
+    let omittedJavaCount = 0;
+    let totalChipCount = 0;
+    const seenBindKeys = new Set();
     for (const [surfaceKey, surfaceLabel] of [
       ['generate', '成稿'],
       ['deterministicCheck', '静态校验'],
@@ -143,11 +277,84 @@ export function renderProfilesQaView(doc, state, opts) {
     ]) {
       const items = bindings[surfaceKey] || [];
       for (const item of items) {
-        const tone = item.skillFamily === 'e2e-test' ? 'purple' : (item.skillFamily === 'skill-family-test' ? 'emerald' : 'indigo');
-        bindRow.append(badge(`${surfaceLabel}: ${item.skillFamily}${item.purpose ? ` (${item.purpose})` : ''}`, tone));
+        const isNotApplicable = item.stackApplicable === false;
+        const dedupKey = `${surfaceKey}|${item.skillFamily}|${isNotApplicable ? 'na' : (item.purpose || '')}`;
+        if (seenBindKeys.has(dedupKey)) continue;
+        seenBindKeys.add(dedupKey);
+        totalChipCount += 1;
+        if (isNotApplicable) omittedJavaCount += 1;
+        const tone = isNotApplicable
+          ? 'zinc'
+          : (item.skillFamily === 'e2e-test' ? 'purple' : (item.skillFamily === 'skill-family-test' ? 'emerald' : 'indigo'));
+        const chip = badge(
+          `${surfaceLabel}: ${item.skillFamily}${isNotApplicable ? '（非本仓技术栈，不强制）' : (item.purpose ? ` (${item.purpose})` : '')}`,
+          tone,
+        );
+        if (item.applicableNote) chip.title = item.applicableNote;
+        bindRow.append(chip);
       }
     }
-    bindCard.append(bindRow);
+    bindFold.append(
+      mk('summary', `查看自动绑定的技能分工边界（${totalChipCount} 项，展开）`),
+      bindRow,
+    );
+    if (omittedJavaCount > 0) {
+      const stackHint = mk('div', '提示：当前目录未检测到 Java/Maven/GLAF4 证据，glaf4-dev 仅保留上游包声明说明，不作为本仓必填项。', 'st-muted-xs');
+      stackHint.setAttribute('data-testid', 'wb-profile-stack-hint');
+      bindFold.append(stackHint);
+    }
+
+    const toggleableTypes = Array.isArray(comp.toggleableTypes) ? comp.toggleableTypes : [];
+    const existingSpecsKey = Array.isArray(pData.projectCheck?.declaredSpecs)
+      ? [...pData.projectCheck.declaredSpecs].sort().join('|')
+      : '';
+    const compSpecsKey = Array.isArray(comp.specs) ? [...comp.specs].sort().join('|') : '';
+    const useExistingEnabledTypes = Boolean(
+      pData.projectCheck?.configured
+      && existingSpecsKey
+      && existingSpecsKey === compSpecsKey
+      && Array.isArray(opts?.snap?.profileContext?.enabledTypes),
+    );
+    const existingEnabledSet = useExistingEnabledTypes
+      ? new Set(opts.snap.profileContext.enabledTypes)
+      : null;
+    const isToggleTypeChecked = item => {
+      const overrides = state.wbProfileTypeOverrides && typeof state.wbProfileTypeOverrides === 'object'
+        ? state.wbProfileTypeOverrides
+        : {};
+      if (Object.hasOwn(overrides, item.type)) return Boolean(overrides[item.type]);
+      if (existingEnabledSet) return existingEnabledSet.has(item.type);
+      return Boolean(item.defaultEnabled);
+    };
+    if (toggleableTypes.length > 0) {
+      state.wbProfileTypeOverrides ??= {};
+      const typeCard = mk('div', null, 'st-wb-subcard');
+      typeCard.setAttribute('data-testid', 'wb-profile-type-matrix');
+      typeCard.append(
+        mk('h4', '本仓启用的制品类型（取消勾选将停用对应目录扫描）', 'st-wb-h4'),
+      );
+      const typeGrid = mk('div', null, 'st-wb-chip-row');
+      for (const item of toggleableTypes) {
+        const checked = isToggleTypeChecked(item);
+        const lbl = mk('label', null, 'st-wb-check-label');
+        const cb = mk('input');
+        cb.type = 'checkbox';
+        cb.checked = checked;
+        cb.disabled = !writable;
+        cb.dataset.profileType = item.type;
+        cb.setAttribute('data-testid', `wb-profile-type-toggle-${item.type}`);
+        cb.addEventListener('change', () => {
+          state.wbProfileTypeOverrides = { ...(state.wbProfileTypeOverrides || {}), [item.type]: cb.checked };
+          opts.onComposeProfile?.();
+        });
+        const typeTxt = mk('span', item.displayName);
+        typeTxt.title = item.type || '';
+        lbl.append(cb, typeTxt);
+        typeGrid.append(lbl);
+      }
+      typeCard.append(typeGrid);
+      cCard.append(typeCard);
+    }
 
     const routing = comp.composed.surfaceTestRouting || {};
     const routingKeys = Object.keys(routing);
@@ -157,13 +364,18 @@ export function renderProfilesQaView(doc, state, opts) {
         const names = [...new Set((routing[rk] || []).map(x => x.skillFamily).filter(Boolean))].join('、');
         rtList.append(mk('div', `• 运行面 [${rk}] → 由 ${names || '默认校验'} 负责`, 'st-muted-xs'));
       }
-      bindCard.append(rtList);
+      bindFold.append(rtList);
     }
-    cCard.append(bindCard);
+    cCard.append(bindFold);
 
-    // YAML 预演与 HITL 落盘
-    cCard.append(mk('h4', '将生成/更新的 artifact-profiles/project.yaml 预览', 'st-wb-h4'));
-    cCard.append(mk('pre', comp.projectProfileYamlPreview || '', 'st-wb-pre'));
+    // YAML 预演默认收折（Tier 3 配置契约，L1 释放首屏空间让确认写入栏直达视口）
+    const yamlFold = mk('details', null, 'st-wb-yaml-fold');
+    yamlFold.setAttribute('data-testid', 'wb-profile-yaml-fold');
+    yamlFold.append(
+      mk('summary', '查看将写入的项目画像配置预览（展开）'),
+      mk('pre', comp.projectProfileYamlPreview || '', 'st-wb-pre'),
+    );
+    cCard.append(yamlFold);
 
     const applyBar = mk('div', null, 'st-wb-hitl-bar');
     const chkWrap = mk('label', null, 'st-wb-check-label');
@@ -176,7 +388,9 @@ export function renderProfilesQaView(doc, state, opts) {
       state.wbProfileHitl = chk.checked;
       onStateChange();
     });
-    chkWrap.append(chk, mk('span', '确认写入 artifact-profiles/project.yaml 并同步 artifact-graph.config.yaml 中的 profilePacks'));
+    const hitlTxt = mk('span', '确认更新本项目画像配置并同步项目图谱规则');
+    hitlTxt.title = '写入 artifact-profiles/project.yaml 并同步 artifact-graph.config.yaml 中的 profilePacks';
+    chkWrap.append(chk, hitlTxt);
 
     const applyBtn = mk('button', state.wbProfileApplying ? '应用中…' : '应用项目画像', 'st-btn st-btn-emerald');
     applyBtn.type = 'button';
@@ -187,16 +401,32 @@ export function renderProfilesQaView(doc, state, opts) {
       onStateChange();
       try {
         const csrf = await apiJson('/api/studio/driver/csrf', { headers: { 'X-Studio-Request': '1' } });
+        const enabledTypes = [];
+        const disabledTypes = [];
+        for (const item of toggleableTypes) {
+          const isOn = isToggleTypeChecked(item);
+          if (isOn) enabledTypes.push(item.type);
+          else disabledTypes.push(item.type);
+        }
+        const customPathsToApply = Array.isArray(state.wbProfileCustomPaths)
+          ? [...new Set(state.wbProfileCustomPaths.map(s => String(s || '').trim()).filter(Boolean))]
+          : [];
         const applied = await apiJson('/api/studio/workbench/profiles/apply', {
           method: 'POST',
           body: JSON.stringify({
             repo: repoId,
             specs: comp.specs,
+            ...(customPathsToApply.length > 0 || (pData.declaredCustomPaths || []).length > 0
+              ? { customPaths: customPathsToApply }
+              : {}),
+            ...(enabledTypes.length > 0 ? { enabledTypes } : {}),
+            ...(disabledTypes.length > 0 ? { disabledTypes } : {}),
             csrfToken: csrf.token,
             hitlConfirmed: true,
           }),
         });
-        onToast?.(`已应用项目画像并更新 ${(applied.updatedFiles || []).join('、')}`, { tone: 'emerald' });
+        opts.onProfileApplied?.();
+        onToast?.(`已应用项目画像并切换至真实仓受控写入模式，已更新 ${(applied.updatedFiles || []).join('、')}`, { tone: 'emerald' });
         await onRefreshRepo?.();
       } catch (err) {
         onToast?.(err?.message || '应用画像失败', { tone: 'warn' });
@@ -206,8 +436,7 @@ export function renderProfilesQaView(doc, state, opts) {
       }
     });
     applyBar.append(chkWrap, applyBtn);
-    cCard.append(applyBar);
-    wrap.append(cCard);
+    wrap.append(cCard, applyBar);
   }
 
   return wrap;

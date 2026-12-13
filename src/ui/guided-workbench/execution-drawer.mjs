@@ -16,7 +16,7 @@ import { createDomHelpers } from './shared.mjs';
 
 const DRAWER_ACTION_META = [
   { id: 'artifact_validate', label: '图谱与链接校验 (artifact-graph validate)', idePrompt: '请在当前仓库根目录运行 `npx artifact-graph validate --root .`，逐条修复图谱结构或注解问题。' },
-  { id: 'version_lock_refresh', label: '刷新追溯版本锁 (version-lock refresh)', idePrompt: '请在当前仓库根目录运行 `npx artifact-graph version-lock refresh --changed-only --worktree --root . && npx artifact-graph version-lock audit --root . --strict-missing-lock`。' },
+  { id: 'version_lock_refresh', label: '刷新追溯版本锁 (version-lock refresh)', idePrompt: '请在当前仓库根目录运行 `npx artifact-graph version-lock refresh --all --root . && npx artifact-graph version-lock audit --root . --strict-missing-lock`。' },
   { id: 'semantic_triage', label: '语义变更分流体检 (semantic triage)', idePrompt: '请在当前仓库运行 `npx artifact-graph triage --root .`，对纯润色改动自动刷锁，对实质语义改动同步下游规格与测试。' },
   { id: 'sft_validate_plan', label: '测试方案与收据核验 (sft-test-plan / sft-runs)', idePrompt: '请调用 `skill-family-test` 核验当前仓库的 `artifacts/tests/sft-test-plan.json` 与 `sft-runs.json` 证据摘要。' },
   { id: 'sop_reverse_preview', label: 'SOP 草稿逆推预演 (sop-reverse)', idePrompt: '请调用 `user-story` 的 `sop-reverse.mjs` 将当前对话或草稿逆推为规范化的需求、用户故事与 GWT 场景剧本。' },

@@ -7,7 +7,8 @@ import { probeHostsIsolated } from '../setup-advisor.mjs';
 import { readStudioReviewStore, writeStudioReviewStore } from '../review-state.mjs';
 import { getStudioNowIso } from '../runtime-store.mjs';
 import { previewStudioTemplateScaffold } from '../template-wizard.mjs';
-import { composeWorkbenchProfiles, runSopReverseEngineering } from '../guided-workbench.mjs';
+import { detectRepoTechSignals } from '../guided-workbench/profiles-stack.mjs';
+import { composeWorkbenchProfilesWithCustom, runSopReverseEngineering } from '../guided-workbench.mjs';
 import { maskDeepStringsWithSecrets, sendJson } from './http-security.mjs';
 import { handlePostArtifactLifecycleRoutes } from './routes-post-artifacts.mjs';
 
@@ -229,11 +230,28 @@ if (pathname === '/api/studio/wizard/preview') {
 
 if (pathname === '/api/studio/workbench/profiles/compose') {
   await (async () => {
-          const composed = composeWorkbenchProfiles({
+          let signals = null;
+          let composeRepoReal = ctx.activeRootReal || null;
+          if (mut.body.repo || mut.body.repoId) {
+            const catalog = await ctx.getCatalog(false);
+            const target = ctx.resolveWorkbenchRepo(catalog, mut.body.repo || mut.body.repoId);
+            if (!target.notFoundId && (target.repoReal || ctx.activeRootReal)) {
+              composeRepoReal = target.repoReal || ctx.activeRootReal;
+              signals = await detectRepoTechSignals(composeRepoReal).catch(() => null);
+            }
+          } else if (ctx.activeRootReal) {
+            signals = await detectRepoTechSignals(ctx.activeRootReal).catch(() => null);
+          }
+          const composed = await composeWorkbenchProfilesWithCustom({
+            repoReal: composeRepoReal,
             specs: mut.body.specs,
+            customPaths: Array.isArray(mut.body.customPaths) ? mut.body.customPaths : null,
             answers: mut.body.answers,
             projectId: mut.body.projectId,
             projectName: mut.body.projectName,
+            signals,
+            enabledTypes: Array.isArray(mut.body.enabledTypes) ? mut.body.enabledTypes : null,
+            disabledTypes: Array.isArray(mut.body.disabledTypes) ? mut.body.disabledTypes : null,
           });
           sendJson(res, 200, composed);
           return;

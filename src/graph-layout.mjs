@@ -9,23 +9,160 @@ export const DEFAULT_LAYERS = Object.freeze([
   { id: 'verification', order: 5, label: '测试与验证' },
 ]);
 
+const CANONICAL_LAYER_ORDER = Object.freeze({
+  requirements: 0,
+  requirement: 0,
+  prd: 0,
+  product: 1,
+  domain: 2,
+  decision: 2,
+  architecture: 3,
+  design: 3,
+  scenarios: 4,
+  scenario: 4,
+  verification: 5,
+  implementation: 5,
+});
+
+const CANONICAL_TYPE_RANK = Object.freeze({
+  prd: 0,
+  requirement: 1,
+  spec: 2,
+  user_story: 10,
+  story: 10,
+  feature: 11,
+  domain_model: 20,
+  decision: 21,
+  design: 30,
+  api_contract: 31,
+  ui_contract: 32,
+  scenario: 40,
+  implementation: 50,
+  test: 51,
+  e2e_test: 52,
+});
+
+export function getCanonicalNodeHierarchyKey(node, layerOrderMap = null) {
+  const layerKey = String(node?.layer || '').toLowerCase();
+  const layerOrder = layerOrderMap && layerOrderMap.has(node?.layer)
+    ? layerOrderMap.get(node.layer)
+    : (CANONICAL_LAYER_ORDER[layerKey] ?? 3);
+  const typeRank = CANONICAL_TYPE_RANK[String(node?.type || '').toLowerCase()] ?? (layerOrder * 10 + 5);
+  return { layerOrder, typeRank };
+}
+
+/**
+ * 唯一规范有向边归并纯函数：
+ * 1. 先按物理泳道 layerOrder 由上层指向下层（严禁下层倒指上层）；
+ * 2. 同泳道内按与物理泳道严格自洽的 CANONICAL_TYPE_RANK 定向；
+ * 3. 同泳道同类型双向互引时确定性合并并标注 bidirectional: true。
+ */
+export function normalizeCanonicalDirectedEdges(nodes = [], rawEdges = [], layers = DEFAULT_LAYERS) {
+  const nodeList = Array.isArray(nodes) ? nodes : [];
+  const edgeList = Array.isArray(rawEdges) ? rawEdges : [];
+  const layerOrderMap = new Map((Array.isArray(layers) && layers.length ? layers : DEFAULT_LAYERS).map(l => [l.id, l.order]));
+  const nodeByUid = new Map(nodeList.map(nd => [nd.uid, nd]));
+  const mergedByPair = new Map();
+  let validRawCount = 0;
+
+  for (const e of edgeList) {
+    if (!e || !e.from || !e.to || e.from === e.to) continue;
+    const nFrom = nodeByUid.get(e.from);
+    const nTo = nodeByUid.get(e.to);
+    if (!nFrom || !nTo) continue;
+    validRawCount += 1;
+
+    const kFrom = getCanonicalNodeHierarchyKey(nFrom, layerOrderMap);
+    const kTo = getCanonicalNodeHierarchyKey(nTo, layerOrderMap);
+    let fromUid = e.from;
+    let toUid = e.to;
+    if (kFrom.layerOrder !== kTo.layerOrder) {
+      if (kFrom.layerOrder > kTo.layerOrder) { fromUid = e.to; toUid = e.from; }
+    } else if (kFrom.typeRank !== kTo.typeRank) {
+      if (kFrom.typeRank > kTo.typeRank) { fromUid = e.to; toUid = e.from; }
+    } else {
+      const revKey = `${e.to}→${e.from}`;
+      if (mergedByPair.has(revKey)) {
+        const existing = mergedByPair.get(revKey);
+        existing.bidirectional = true;
+        existing.rawCount += 1;
+        continue;
+      }
+    }
+
+    const pairKey = `${fromUid}→${toUid}`;
+    if (mergedByPair.has(pairKey)) {
+      const existing = mergedByPair.get(pairKey);
+      if (existing.rawDirections && !existing.rawDirections.has(`${e.from}→${e.to}`)) {
+        existing.bidirectional = true;
+      }
+      existing.rawDirections.add(`${e.from}→${e.to}`);
+      existing.rawCount += 1;
+    } else {
+      mergedByPair.set(pairKey, {
+        ...e,
+        from: fromUid,
+        to: toUid,
+        bidirectional: false,
+        rawCount: 1,
+        rawDirections: new Set([`${e.from}→${e.to}`]),
+      });
+    }
+  }
+
+  const canonicalEdges = [...mergedByPair.values()].map(item => {
+    const { rawDirections: _unused, ...clean } = item;
+    return clean;
+  });
+
+  const upDownByUid = new Map();
+  const ensureBucket = uid => {
+    if (!upDownByUid.has(uid)) upDownByUid.set(uid, { up: [], down: [], bidirectionalCount: 0 });
+    return upDownByUid.get(uid);
+  };
+  for (const ce of canonicalEdges) {
+    const srcB = ensureBucket(ce.from);
+    const dstB = ensureBucket(ce.to);
+    srcB.down.push(ce.to);
+    dstB.up.push(ce.from);
+    if (ce.bidirectional) {
+      srcB.bidirectionalCount += 1;
+      dstB.bidirectionalCount += 1;
+    }
+  }
+
+  return {
+    canonicalEdges,
+    rawEdgeCount: validRawCount,
+    upDownByUid,
+  };
+}
+
 export function computeEdgePath(src, dst) {
   if (!src || !dst) return '';
   const sameRow = Math.abs(src.y - dst.y) < 12;
   if (sameRow) {
+    const colDist = Math.abs((src.colIndex ?? 0) - (dst.colIndex ?? 0));
+    if (colDist <= 1 && Math.abs(src.x - dst.x) > 10) {
+      const leftToRight = src.x < dst.x;
+      const x1 = leftToRight ? src.x + src.w : src.x;
+      const x2 = leftToRight ? dst.x : dst.x + dst.w;
+      const y = Math.round(src.y + src.h / 2);
+      return `M ${x1} ${y} L ${x2} ${y}`;
+    }
     const x1 = src.x + src.w / 2;
-    const y1 = src.y;
+    const y1 = src.y + src.h;
     const x2 = dst.x + dst.w / 2;
-    const y2 = dst.y;
-    const arc = Math.min(64, Math.max(26, Math.abs(x2 - x1) * 0.16));
-    return `M ${x1} ${y1} C ${x1} ${y1 - arc}, ${x2} ${y2 - arc}, ${x2} ${y2}`;
+    const y2 = dst.y + dst.h;
+    const arc = Math.min(12, Math.max(8, Math.abs(x2 - x1) * 0.03));
+    return `M ${x1} ${y1} C ${x1} ${y1 + arc}, ${x2} ${y2 + arc}, ${x2} ${y2}`;
   }
   const downward = dst.y >= src.y;
   const x1 = src.x + src.w / 2;
   const y1 = downward ? src.y + src.h : src.y;
   const x2 = dst.x + dst.w / 2;
   const y2 = downward ? dst.y : dst.y + dst.h;
-  const dy = Math.max(28, Math.abs(y2 - y1) * 0.45);
+  const dy = Math.max(24, Math.abs(y2 - y1) * 0.42);
   return `M ${x1} ${y1} C ${x1} ${y1 + (downward ? dy : -dy)}, ${x2} ${y2 + (downward ? -dy : dy)}, ${x2} ${y2}`;
 }
 
@@ -94,7 +231,7 @@ export function computeAdaptiveGraphLayout(
   const minCardW = isUltrawide ? 260 : 240;
   const maxCardW = isUltrawide ? 460 : (is2K ? 420 : 380);
   const cardH = 68;
-  const gapX = is2K ? 18 : (isCompactContainer ? 10 : 16);
+  const gapX = is2K ? 26 : (isCompactContainer ? 18 : 24);
   const gapY = 14;
 
   const innerAvailW = Math.max(isCompactContainer ? 200 : minCardW, safeContainerW - padX * 2 - bandPadX * 2);
@@ -155,17 +292,38 @@ export function computeAdaptiveGraphLayout(
       }
     }
 
+    const canonicalForLayer = normalizeCanonicalDirectedEdges(baseNodes, allEdges, layerDefs);
+    const sameRowJumpRows = new Set();
+    const rowByUid = new Map();
+    sorted.forEach((nd, idx) => {
+      rowByUid.set(nd.uid, { row: Math.floor(idx / cols), col: idx % cols });
+    });
+    for (const ce of canonicalForLayer.canonicalEdges) {
+      const a = rowByUid.get(ce.from);
+      const b = rowByUid.get(ce.to);
+      if (a && b && a.row === b.row && Math.abs(a.col - b.col) > 1) {
+        sameRowJumpRows.add(a.row);
+      }
+    }
+    const rowOffsets = [];
+    let accRowY = 0;
+    for (let r = 0; r < rows; r += 1) {
+      rowOffsets.push(accRowY);
+      const extraChannel = sameRowJumpRows.has(r) ? 16 : 0;
+      accRowY += cardH + (r < rows - 1 ? gapY + extraChannel : extraChannel);
+    }
+
     sorted.forEach((nd, idx) => {
       const rowIndex = Math.floor(idx / cols);
       const colIndex = idx % cols;
       const x = startX + colIndex * stepX;
-      const y = cursorY + bandHeadH + rowIndex * (cardH + gapY);
+      const y = cursorY + bandHeadH + rowOffsets[rowIndex];
       const item = { ...nd, x, y, w: cardW, h: cardH, rowIndex, colIndex };
       positionedNodes.push(item);
       posByUid.set(nd.uid, item);
     });
 
-    const bandH = bandHeadH + rows * cardH + Math.max(0, rows - 1) * gapY + bandPadBottom;
+    const bandH = bandHeadH + accRowY + bandPadBottom;
     const bandW = (wrapGrid ? safeContainerW : Math.max(safeContainerW, naturalMaxW)) - padX * 2;
     bands.push({
       id: layer.id,
@@ -202,7 +360,8 @@ export function computeAdaptiveGraphLayout(
     renderWidth = safeContainerW;
   }
 
-  const edges = allEdges
+  const { canonicalEdges, rawEdgeCount, upDownByUid } = normalizeCanonicalDirectedEdges(positionedNodes, allEdges, layerDefs);
+  const edges = canonicalEdges
     .map(e => {
       const src = posByUid.get(e.from);
       const dst = posByUid.get(e.to);
@@ -228,6 +387,8 @@ export function computeAdaptiveGraphLayout(
     columns: bands,
     nodes: positionedNodes,
     edges,
+    rawEdgeCount,
+    upDownByUid,
   };
 }
 

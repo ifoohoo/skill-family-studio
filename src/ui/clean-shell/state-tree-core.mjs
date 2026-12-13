@@ -265,6 +265,20 @@ export const CLARIFY_DIM_META = Object.freeze([
   { id: 'C4', legacyId: 'D4', title: '操作步骤与红线', desc: '关键处理步骤、例外处置与错例拦截验收' },
 ]);
 
+export const CLARIFY_DIM_META_ENGINEERING = Object.freeze([
+  { id: 'C1', legacyId: 'D1', title: '项目目标与核心场景', desc: '要解决的工程问题、核心入口与输入输出' },
+  { id: 'C2', legacyId: 'D2', title: '架构约束与数据事实', desc: '既有代码边界、接口契约与技术约束依据' },
+  { id: 'C3', legacyId: 'D3', title: '交付范围与非目标', desc: '本轮功能范围、受益角色与明确不做边界' },
+  { id: 'C4', legacyId: 'D4', title: '验收标准与质量门禁', desc: '端到端验收条件、异常边界与自动化校验' },
+]);
+
+export function getClarifyDimMetaForProfile(profileContext = null) {
+  if (profileContext && profileContext.hasSkillFamilyPack === false) {
+    return CLARIFY_DIM_META_ENGINEERING;
+  }
+  return CLARIFY_DIM_META;
+}
+
 export function readClarifyDimensionEntry(dimsObj, meta) {
   if (!dimsObj || typeof dimsObj !== 'object') return null;
   return dimsObj[meta.id] || dimsObj[meta.legacyId] || null;

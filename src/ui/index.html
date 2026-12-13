@@ -94,7 +94,7 @@
             </div>
           </div>
           <span id="st-role-pair" class="st-badge-pair" hidden>
-            <span id="st-repo-role-badge" class="st-badge st-badge-zinc">技能项目</span>
+            <span id="st-repo-role-badge" class="st-badge st-badge-zinc">项目工程</span>
             <span id="st-role-info-slot"></span>
           </span>
           <span id="st-lock-pair" class="st-badge-pair">
@@ -123,6 +123,7 @@
         </nav>
 
         <div class="st-topbar-right">
+          <button type="button" id="topbarRuntimeRestartBtn" class="st-btn st-btn-xs st-btn-amber st-runtime-restart-btn" data-testid="topbar-runtime-restart-btn" hidden>有新版 | 重启</button>
           <button type="button" id="topbarBgTestBadge" class="st-btn st-btn-xs st-bg-test-badge" data-testid="topbar-bg-test-badge" hidden></button>
           <button type="button" id="onboardingReopenPill" class="st-btn st-btn-xs st-onboarding-reopen-pill" data-testid="onboarding-reopen-pill" title="展开当前阶段新手引导" hidden>新手引导</button>
           <div class="st-security-badge-wrap">
@@ -161,7 +162,7 @@
         </button>
         <button type="button" role="tab" class="st-clean-tab" data-clean-tab="release" data-stage-id="release" data-stage-state="pending" data-stage-num="5" data-testid="module-tab-release" aria-selected="false">
           <span class="st-stage-glyph" aria-hidden="true">5</span>
-          <span>试用与发布</span>
+          <span id="stage5TabLabel">试用与发布</span>
         </button>
         <button type="button" role="tab" class="st-clean-tab" id="cleanTabLifecycleBtn" data-clean-tab="lifecycle" data-testid="module-tab-lifecycle" aria-selected="false" hidden>全生态横展矩阵</button>
         <span class="st-tabbar-spacer" aria-hidden="true"></span>

@@ -130,6 +130,10 @@ export function renderDialogueComposerAndClarify(doc, {
       text: '',
       userPrompt: safePrompt,
       dispatchTier: sendExtra.dispatchTier || 'think',
+      ...(Array.isArray(sendExtra.backfillModuleIds) && sendExtra.backfillModuleIds.length > 0
+        ? { backfillModuleIds: [...sendExtra.backfillModuleIds] }
+        : {}),
+      ...(sendExtra.suppressFallbackDraft ? { suppressFallbackDraft: true } : {}),
       isStreaming: true,
       hostId: sendExtra.hostId || activeHostId || 'auto',
     };
@@ -157,6 +161,10 @@ export function renderDialogueComposerAndClarify(doc, {
             sessionId: dlg.activeSessionId || dlg.activeSessionByRepo[curRepoId] || undefined,
             hostId: sendExtra.hostId || envData?.preferredHostId || 'auto',
             dispatchTier: sendExtra.dispatchTier || 'think',
+            ...(sendExtra.toolProfile ? { toolProfile: sendExtra.toolProfile } : {}),
+            ...(Array.isArray(sendExtra.backfillModuleIds) && sendExtra.backfillModuleIds.length > 0
+              ? { backfillModuleIds: sendExtra.backfillModuleIds }
+              : {}),
             role: sendExtra.role || activeMeta.role || undefined,
             anchor: sendExtra.anchor || activeMeta.anchor || undefined,
             title: resolvedTitle,

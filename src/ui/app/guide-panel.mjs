@@ -23,6 +23,7 @@ import {
   buildReviewStatusFlowSvg,
   buildTriLayerLockSvg,
 } from '../diagram-svg.mjs';
+import { renderGuideQuickGlossaryCard, resolveGuideReturnTitle } from './guide-status-glossary.mjs';
 import {
   CLEAN_TAB_LABELS,
   appActions,
@@ -244,19 +245,12 @@ export function renderGuidePanel() {
   const g = state.guide;
   if (!g) return;
 
-  const LEGACY_TAB_LABELS = {
-    workbench: '引导向导',
-    lifecycle: '全周期协同',
-    review: '审阅与对齐',
-    graph: '制品图谱',
-    runtime: '运行监控',
-    guide: '手册',
-  };
+  const LEGACY_TAB_LABELS = { workbench: '引导向导', lifecycle: '全周期协同', review: '审阅与对齐', graph: '制品图谱', runtime: '运行监控', guide: '手册' };
   const inClean = appActions.isCleanShellActive();
   const prevTab = inClean
     ? (state.lastNonGuideCleanTab && state.lastNonGuideCleanTab !== 'guide' ? state.lastNonGuideCleanTab : 'dialogue')
     : (state.lastNonGuideLegacyTab && state.lastNonGuideLegacyTab !== 'guide' ? state.lastNonGuideLegacyTab : 'graph');
-  const prevTabTitle = inClean ? (CLEAN_TAB_LABELS[prevTab] || '工作台') : (LEGACY_TAB_LABELS[prevTab] || '工作台');
+  const prevTabTitle = resolveGuideReturnTitle(state, inClean, prevTab, CLEAN_TAB_LABELS, LEGACY_TAB_LABELS);
   const onExitGuide = () => {
     if (inClean) appActions.switchCleanTab(prevTab);
     else appActions.switchTab(prevTab);
@@ -380,6 +374,8 @@ export function renderGuidePanel() {
   guideShell.append(guideTocAside, guideMain);
   host.append(guideShell);
   const sectionHost = guideMain;
+  const quickGlossaryCard = renderGuideQuickGlossaryCard(el, g.quickGlossary);
+  if (quickGlossaryCard) sectionHost.append(quickGlossaryCard);
 
   // 二、图解操作步骤快览
   const visualSec = el('section', null, 'st-card st-guide-section');

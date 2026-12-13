@@ -247,6 +247,7 @@ export function createLifecycleGateHelpers(
       realPath: resolvedRepoReal,
       hasArtifactGraph: existsSync(join(resolvedRepoReal, 'artifact-graph.config.yaml')),
       hasVersionLock: Boolean(lockObj?.present ?? existsSync(join(resolvedRepoReal, 'artifacts', 'traceability-version-lock.json'))),
+      versionLockStatus: lockObj?.status || (lockObj?.present ? 'fresh' : 'missing'),
       lockDrift,
       lockIssuesCount,
       isolatedNodesCount,
@@ -305,6 +306,17 @@ export function createLifecycleGateHelpers(
         }))
       : null;
 
+    const profileContext = resolvedEntry?.publicSnapshot?.profileContext || null;
+    const discoveredFiles = Array.isArray(testStatus?.discoveredTestFilesDetailed)
+      ? testStatus.discoveredTestFilesDetailed
+      : (Array.isArray(resolvedEntry?.publicSnapshot?.testSuite?.testFiles)
+        ? resolvedEntry.publicSnapshot.testSuite.testFiles
+        : []);
+    const discoveredRuntimeKinds = Array.isArray(testStatus?.discoveredRuntimeKinds)
+      ? testStatus.discoveredRuntimeKinds
+      : Array.from(new Set(discoveredFiles.map(f => f?.runtimeKind || (String(f?.path || f || '').endsWith('.py') ? 'python' : 'node')).filter(Boolean)));
+    const remoteReceipt = testStatus?.remoteReceipt || null;
+
     const lifecycleProgress = deriveLifecycleAndSubpathTree({
       repoInfo,
       activeModule,
@@ -325,6 +337,9 @@ export function createLifecycleGateHelpers(
       pendingConfirmItems: pendingConfirmRes?.pendingItems || [],
       runtimeLlm: effectiveRuntimeLlm,
       webUsabilityGate,
+      profileContext,
+      discoveredRuntimeKinds,
+      remoteReceipt,
     });
 
     return {

@@ -30,6 +30,7 @@ import {
 } from './state-and-dom.mjs';
 import {
   apiJson,
+  apiJsonWithSilentCsrf,
   showStudioToast,
 } from './api-and-feedback.mjs';
 
@@ -118,6 +119,8 @@ export function setupStudioLiveSync() {
           appActions.updateTopbarSummary();
         },
         'catalog-change': async () => {
+          state.docCache?.clear?.();
+          state.wbRemediation = null;
           if (appActions.isCleanShellActive()) {
             appActions.scheduleCleanSseRefresh({ refresh: true, includeOrch: true, includeEnv: true, updateSidebar: true });
             return;
@@ -157,4 +160,131 @@ export function setupStudioLiveSync() {
       onExhausted: () => { state.rtSseStatus = 'disconnected'; },
     });
   } catch {}
+
+  setupRuntimeFreshnessMonitor();
+}
+
+function setupRuntimeFreshnessMonitor() {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return;
+  const restartBtn = document.getElementById('topbarRuntimeRestartBtn');
+  if (!restartBtn) return;
+
+  const updateRestartBtnLabel = info => {
+    const narrow = window.innerWidth < 1440;
+    restartBtn.textContent = narrow ? '加载新版' : '有新版 | 重启';
+    const changedCnt = Number(info?.changedCount || 0);
+    restartBtn.title = `检测到工作台源码已更新（${changedCnt} 个文件变化），点击安全释放端口并平滑重启加载最新版`;
+  };
+
+  let latestFreshness = null;
+  let restarting = false;
+
+  const checkHealthFreshness = async () => {
+    if (restarting || document.hidden) return;
+    const h = await apiJson('/api/health').catch(() => null);
+    const rf = h?.runtimeFreshness || null;
+    latestFreshness = rf;
+    const isColleague = appActions.isCleanReadOnlyConsumer?.();
+    const show = Boolean(rf?.stale && rf?.canRestart && !isColleague);
+    restartBtn.hidden = !show;
+    if (show) updateRestartBtnLabel(rf);
+  };
+
+  if (!restartBtn.dataset.boundFreshness) {
+    restartBtn.dataset.boundFreshness = '1';
+    window.addEventListener('resize', () => {
+      if (!restartBtn.hidden && latestFreshness) updateRestartBtnLabel(latestFreshness);
+    });
+    const showRecoveryNotice = (portVal, rootVal) => {
+      const existing = document.getElementById('st-restart-recovery-banner');
+      if (existing) existing.remove();
+      const banner = document.createElement('div');
+      banner.id = 'st-restart-recovery-banner';
+      banner.className = 'st-notice-banner is-warn';
+      banner.setAttribute('data-testid', 'runtime-restart-timeout-banner');
+      const cmd = `skill-family-studio serve --root "${rootVal || '.'}" --port ${portVal || location.port || 57630}`;
+      const txt = document.createElement('span');
+      txt.textContent = `重启等待超时（15 秒未连上新实例）。可点击重新检测，或手动在终端运行：${cmd}`;
+      const retryBtn = document.createElement('button');
+      retryBtn.type = 'button';
+      retryBtn.className = 'st-btn st-btn-xs';
+      retryBtn.textContent = '重新检测连接';
+      retryBtn.addEventListener('click', async () => {
+        const h = await apiJson('/api/health').catch(() => null);
+        if (h?.ok) {
+          location.reload();
+        } else {
+          showStudioToast('仍未检测到服务响应，请执行恢复命令后再试', { tone: 'warn' });
+        }
+      });
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'st-btn st-btn-xs';
+      copyBtn.textContent = '复制重启命令';
+      copyBtn.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard?.writeText(cmd);
+          showStudioToast('已复制手动重启命令', { tone: 'emerald' });
+        } catch {}
+      });
+      banner.append(txt, retryBtn, copyBtn);
+      document.getElementById('cleanShellHost')?.prepend(banner);
+    };
+
+    const pollUntilRestarted = async (prevPid, prevDigest, portVal, rootVal) => {
+      const deadline = Date.now() + 15000;
+      while (Date.now() < deadline) {
+        await new Promise(r => setTimeout(r, 500));
+        const h = await apiJson('/api/health').catch(() => null);
+        if (h?.ok && ((prevPid && h.pid && h.pid !== prevPid) || (prevDigest && h.runtimeFreshness?.bootDigest && h.runtimeFreshness.bootDigest !== prevDigest))) {
+          showStudioToast('已平滑切换至最新工作台版本，正在刷新页面…', { tone: 'emerald' });
+          setTimeout(() => location.reload(), 200);
+          return;
+        }
+      }
+      restarting = false;
+      restartBtn.disabled = false;
+      if (latestFreshness) updateRestartBtnLabel(latestFreshness);
+      showRecoveryNotice(portVal, rootVal);
+    };
+
+    restartBtn.addEventListener('click', async () => {
+      if (restarting) return;
+      const ok = typeof window.confirm === 'function'
+        ? window.confirm('确认平滑重启当前工作台以加载最新代码？重启期间会短暂重连约 2 至 5 秒。')
+        : true;
+      if (!ok) return;
+      restarting = true;
+      restartBtn.disabled = true;
+      restartBtn.textContent = '正在重启…';
+      try {
+        const res = await apiJsonWithSilentCsrf('/api/studio/runtime/restart', { confirm: true });
+        showStudioToast('工作台正在平滑重启，请稍候自动重连…', { tone: 'indigo', durationMs: 6000 });
+        await pollUntilRestarted(res?.previousPid, res?.bootDigest, res?.port, state.activeRoot || '.');
+      } catch (err) {
+        if (err?.code === 'ACTIVE_WORK_IN_PROGRESS' && typeof window.confirm === 'function') {
+          const forceOk = window.confirm(`${err.message}\n\n是否强制中断在途任务并立即重启？`);
+          if (forceOk) {
+            try {
+              const res2 = await apiJsonWithSilentCsrf('/api/studio/runtime/restart', { confirm: true, force: true });
+              showStudioToast('已确认强制平滑重启，正在重连…', { tone: 'indigo', durationMs: 6000 });
+              await pollUntilRestarted(res2?.previousPid, res2?.bootDigest, res2?.port, state.activeRoot || '.');
+              return;
+            } catch (err2) {
+              showStudioToast(err2?.message || '重启工作台失败', { tone: 'warn' });
+            }
+          }
+        } else {
+          showStudioToast(err?.message || '重启工作台失败', { tone: 'warn' });
+        }
+        restarting = false;
+        restartBtn.disabled = false;
+        if (latestFreshness) updateRestartBtnLabel(latestFreshness);
+      }
+    });
+  }
+
+  void checkHealthFreshness();
+  if (state._runtimeFreshnessTimer) clearInterval(state._runtimeFreshnessTimer);
+  state._runtimeFreshnessTimer = setInterval(() => { void checkHealthFreshness(); }, 30000);
 }

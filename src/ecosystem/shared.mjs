@@ -280,6 +280,7 @@ export function isRealTestFilePath(relPath) {
   if (!clean) return false;
   if (/(?:^|\/)(?:src|bin|skills|dist)\//i.test(clean)) return false;
   if (/\.md$/i.test(clean)) return false;
+  if (/(?:^|\/)(?:__init__|conftest)\.py$/i.test(clean)) return false;
   return /\.(?:test|spec)\.(?:[cm]?[jt]sx?|py)$/i.test(clean)
     || /_(?:test|spec)\.(?:py|go|[cm]?[jt]s)$/i.test(clean)
     || /(?:^|\/)test_[^/]+\.py$/i.test(clean)

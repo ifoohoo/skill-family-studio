@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 // 右侧进展导航栏生命周期进度树构建、五阶段归并与环境告警计算
 
+import { deriveVersionLockRailNodeState } from '../../human-semantic-summary/version-lock-rail.mjs';
 import { ensureCleanShellState } from '../clean-shell-modules-ui.mjs';
 import {
   CLARIFY_DIM_FALLBACK,
@@ -83,6 +84,13 @@ export function buildFallbackSubpathTrees() {
   const envReadinessLabel = hasAvailHost
     ? (hasMissingOptionalExt ? '执行引擎已连通（有扩展待装）' : '执行引擎与凭据连通')
     : '执行引擎待安装连通';
+  const isNonSkillProfile = state.snap?.profileContext?.hasSkillFamilyPack === false;
+  const engDimLabels = {
+    C1: '项目目标与核心场景',
+    C2: '架构约束与数据事实',
+    C3: '交付范围与非目标',
+    C4: '验收标准与质量门禁',
+  };
   const dimNodes = CLARIFY_DIM_FALLBACK.map(meta => {
     const raw = draft?.dimensions?.[meta.id] || null;
     const status = raw?.status || 'pending';
@@ -99,7 +107,7 @@ export function buildFallbackSubpathTrees() {
       : [];
     return {
       id: meta.id,
-      label: raw?.label || meta.label,
+      label: (isNonSkillProfile ? engDimLabels[meta.id] : null) || raw?.label || meta.label,
       status,
       symbol: railStatusSymbol(status),
       confirmed: status === 'completed',
@@ -162,7 +170,7 @@ export function buildFallbackSubpathTrees() {
     || Object.values(s?.cells || {}).some(c => c?.state === 'needs_sync')
   )));
   const hasSlicesIncomplete = Boolean(slicesList && slicesList.length > 0 && slicesList.some(s => s?.overallState !== 'verified'));
-  const reqSliceStatus = (hasSlicesSyncNeeded || lockDrifted)
+  const reqSliceStatus = hasSlicesSyncNeeded
     ? 'rework'
     : (slicesList && slicesList.length > 0
       ? (hasSlicesIncomplete ? 'pending' : 'completed')
@@ -177,21 +185,29 @@ export function buildFallbackSubpathTrees() {
   const reqReviewStatus = zeroReviewed
     ? 'pending'
     : (rp.changes > 0 ? 'rework' : (rp.total > 0 && rp.approved >= rp.total ? 'completed' : 'pending'));
-  const graphLockStatus = vLock?.present
-    ? ((lockDrifted || dirty) ? 'rework' : 'completed')
-    : (lockDrifted ? 'rework' : 'pending');
-  const testsRunStatus = (dirty || lastRunFailed)
+  const graphLockNode = deriveVersionLockRailNodeState({
+    isConfigured: Boolean(state.snap && state.snap.configStatus !== 'unconfigured'),
+    lockPresent: Boolean(vLock?.present),
+    lockStatus: vLock?.status ?? null,
+    lockDrifted,
+    issueCount: Number(vLock?.issueCount || 0),
+  });
+  const graphLockStatus = graphLockNode.status;
+  const visualStale = Boolean(ts?.threeTrackSummary?.eligible && ts?.threeTrackSummary?.track1?.visualStale);
+  const testsRunStatus = (dirty || lastRunFailed || (hasLocalPass && visualStale))
     ? 'rework'
     : (hasLocalPass ? 'completed' : 'pending');
   const testsRunLabel = dirty
     ? '代码变更后待重跑全量实测'
     : (lastRunFailed
       ? '最近一次实测存在失败项'
-      : (hasLocalPass
-        ? '全套脚本实测通过'
-        : (singlePassedOnly
-          ? '单脚本抽测已过（待跑全量）'
-          : (sftHasPassingReceipt ? '待本机复验解锁（历史收据有效）' : '待运行全套实测验证'))));
+      : (hasLocalPass && visualStale
+        ? '单测已过，版面巡检待重跑'
+        : (hasLocalPass
+          ? '全套脚本实测通过'
+          : (singlePassedOnly
+            ? '单脚本抽测已过（待跑全量）'
+            : (sftHasPassingReceipt ? '待本机复验解锁（历史收据有效）' : '待运行全套实测验证')))));
   const testsDirtyZeroLabel = dirty
     ? '存在代码变动待重跑验证'
     : (hasLocalPass
@@ -220,7 +236,7 @@ export function buildFallbackSubpathTrees() {
         {
           id: 'req_slice_split',
           label: slicesList && slicesList.length > 0
-            ? `功能模块进度 ${slicesList.filter(s => s?.overallState === 'verified').length}/${slicesList.length}`
+            ? `需求交付进度 ${slicesList.filter(s => s?.overallState === 'verified').length}/${slicesList.length}`
             : '功能模块拆分就绪',
           status: reqSliceStatus,
           symbol: railStatusSymbol(reqSliceStatus),
@@ -244,7 +260,7 @@ export function buildFallbackSubpathTrees() {
           reason: hasTopologyGap ? '存在孤立节点，请前往阶段②「需求清单」或「拆分进度」补齐关联' : null,
         },
         { id: 'graph_archify', label: hasArchifyDiagrams ? '业务架构视图已核对' : '业务架构视图未生成（可选）', status: hasArchifyDiagrams ? 'completed' : 'pending', symbol: railStatusSymbol(hasArchifyDiagrams ? 'completed' : 'pending') },
-        { id: 'graph_version_lock', label: lockDrifted ? `版本锁待刷新 (${Number(vLock?.issueCount || 1)})` : '跨仓版本锁已对齐', status: graphLockStatus, symbol: railStatusSymbol(graphLockStatus), reason: lockDrifted ? '版本锁漂移，待刷新' : null },
+        { id: 'graph_version_lock', label: graphLockNode.label, status: graphLockStatus, symbol: railStatusSymbol(graphLockStatus), reason: graphLockNode.reason },
       ],
     },
     tests: {
@@ -352,14 +368,25 @@ export function getEffectiveLifecycleProgress() {
       guide: fallbackTrees.guide,
     };
     const fbEnvNode = fallbackTrees.dialogue?.nodes?.find(n => n.id === 'env_readiness');
-    if (fbEnvNode && mergedTrees.dialogue?.nodes) {
+    const isNonSkillProfileMerged = state.snap?.profileContext?.hasSkillFamilyPack === false;
+    const engDimMapMerged = {
+      C1: '项目目标与核心场景',
+      C2: '架构约束与数据事实',
+      C3: '交付范围与非目标',
+      C4: '验收标准与质量门禁',
+    };
+    if (mergedTrees.dialogue?.nodes) {
       mergedTrees.dialogue = {
         ...mergedTrees.dialogue,
-        nodes: mergedTrees.dialogue.nodes.map(n => (
-          n?.id === 'env_readiness'
-            ? { ...n, label: fbEnvNode.label, status: fbEnvNode.status, symbol: fbEnvNode.symbol }
-            : n
-        )),
+        nodes: mergedTrees.dialogue.nodes.map(n => {
+          if (fbEnvNode && n?.id === 'env_readiness') {
+            return { ...n, label: fbEnvNode.label, status: fbEnvNode.status, symbol: fbEnvNode.symbol };
+          }
+          if (isNonSkillProfileMerged && n?.id && engDimMapMerged[n.id]) {
+            return { ...n, label: engDimMapMerged[n.id] };
+          }
+          return n;
+        }),
       };
     }
     const slicesListLive = Array.isArray(state.wbSlicesBoard?.slices) ? state.wbSlicesBoard.slices : null;

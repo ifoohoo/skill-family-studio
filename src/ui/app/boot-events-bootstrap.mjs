@@ -282,6 +282,10 @@ export async function boot() {
 
   const bootSyncClean = appActions.isCleanShellActive() && !appActions.isCleanReadOnlyConsumer();
   if (initialRepo) {
+    if (!isDemoMode && !['studio', 'code_review', 'itsm', 'itsm_revision', 'travel'].includes(baseNav.activeScenario)) {
+      baseNav.activeScenario = 'real_project';
+      baseNav.activeScreen = 'overview';
+    }
     const initTasks = [appActions.selectRepo(initialRepo, { skipRender: true })];
     if (appActions.isCleanShellActive() || baseNav.activeScenario === 'real_project' || baseNav.isEmbed) {
       initTasks.push(appActions.fetchRealOrchestration(initialRepo, { force: true }).catch(() => null));

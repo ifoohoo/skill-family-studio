@@ -14,6 +14,7 @@ import { assertSafePathWithinBase, computePathDigest } from '../runtime-store.mj
 import { maskSensitiveLiterals } from '../sheet-guard.mjs';
 import { loadSchemaSafe, scanRepoGraphSafe } from './downstream-preview.mjs';
 import { pickStatusesForType } from './downstream-render.mjs';
+import { buildSymmetricReversePatches } from './symmetric-links.mjs';
 import { getOrCreateRepoBucket, readRequirementsLedger, writeRequirementsLedger } from './ledger.mjs';
 import {
   buildRequirementSummary,
@@ -268,8 +269,10 @@ export async function updateRequirementRecord({
 
   const mdLoc = await resolveMdSourceLocation(targetItem.sourcePath, repoReal, overlayReal);
   let handoffMarkdown = '';
+  let reqReversePatches = [];
   if (mdLoc) {
     const origRaw = await readFileContained(mdLoc.sourceRoot, mdLoc.relPath, { encoding: 'utf8' });
+    const { frontmatter: origFm } = parseFrontmatterSafe(origRaw.replace(/\r\n/g, '\n'));
     handoffMarkdown = maskReqText(updateRequirementMarkdownContent(origRaw, {
       reqId,
       title: nextTitle,
@@ -284,6 +287,30 @@ export async function updateRequirementRecord({
       relations: payload.relations,
       allowedRelationFields: allowedRelFields,
     }));
+    if (schema && payload.relations && typeof payload.relations === 'object' && !Array.isArray(payload.relations)) {
+      try {
+        const { graph, contents } = await scanRepoGraphSafe(repoReal, schema, overlayReal);
+        const prevRels = {};
+        for (const rf of allowedRelFields) {
+          prevRels[rf] = normalizeStringList(origFm[rf]);
+        }
+        const nextRels = {};
+        for (const [k, rawVals] of Object.entries(payload.relations)) {
+          if (allowedRelFields.length > 0 && !allowedRelFields.includes(k)) continue;
+          if (/[\u4e00-\u9fff]/.test(k)) continue;
+          nextRels[k] = normalizeStringList(rawVals);
+        }
+        reqReversePatches = buildSymmetricReversePatches({
+          current: { uid: `requirement:${reqId}`, id: reqId, type: 'requirement', path: mdLoc.relPath },
+          prevRelations: prevRels,
+          nextRelations: nextRels,
+          schema,
+          graph,
+          contents,
+          maskText: maskReqText,
+        });
+      } catch {}
+    }
   }
 
   if (!writable) {
@@ -292,6 +319,7 @@ export async function updateRequirementRecord({
       code: 'READONLY_HANDOFF_REQUIRED',
       message: '当前控制台处于只读模式，未修改任何文件；已生成需求修订转交文稿。',
       handoffMarkdown,
+      updatedLinksCount: reqReversePatches.length,
     };
   }
 
@@ -302,6 +330,11 @@ export async function updateRequirementRecord({
     await assertSafePathWithinBase(writeTargetRoot, join(writeTargetRoot, mdLoc.relPath));
     await mkdir(dirname(join(writeTargetRoot, mdLoc.relPath)), { recursive: true });
     await writeFileAtomic(writeTargetRoot, mdLoc.relPath, handoffMarkdown);
+    for (const patch of reqReversePatches) {
+      await assertSafePathWithinBase(writeTargetRoot, join(writeTargetRoot, patch.path));
+      await mkdir(dirname(join(writeTargetRoot, patch.path)), { recursive: true });
+      await writeFileAtomic(writeTargetRoot, patch.path, patch.markdown);
+    }
     newSourceDigest = `sha256:${createHash('sha256').update(handoffMarkdown, 'utf8').digest('hex')}`;
     appliedToRepo = true;
     if (!overlayReal) {
@@ -577,10 +610,12 @@ export async function updateRepoArtifactRecord({
   let bodyWithBase = `${fmHead}${nextBody.replace(/\s+$/, '')}\n`;
   const allowedRelSet = new Set(current.relationFields || []);
   const setBodyRelations = {};
+  const normalizedPayloadRelations = {};
   if (payload.relations && typeof payload.relations === 'object' && !Array.isArray(payload.relations)) {
     for (const [k, rawVals] of Object.entries(payload.relations)) {
       if (allowedRelSet.size > 0 && !allowedRelSet.has(k) && !Object.hasOwn(current.frontmatter || {}, k)) continue;
       const vals = normalizeStringList(rawVals);
+      normalizedPayloadRelations[k] = vals;
       if (/[\u4e00-\u9fff]/.test(k)) {
         setBodyRelations[k] = vals;
       } else {
@@ -604,13 +639,28 @@ export async function updateRepoArtifactRecord({
 
   const nextMd = maskText(updateMarkdownFrontmatterFields(bodyWithBase, { setFields }));
 
-  // 内存预检：确认更新后的 YAML 可解析且不会触发自身阻断错误
+  // 对称补齐/移除对端 Markdown 制品的反向关联边，并在内存中运行全量图谱预检
+  let reversePatches = [];
   let validationSummary = { ok: true, warningCount: 0, errorCount: 0 };
   try {
-    const { contents } = await scanRepoGraphSafe(repoReal, schema, overlayReal);
+    const { graph, contents } = await scanRepoGraphSafe(repoReal, schema, overlayReal);
+    if (Object.keys(normalizedPayloadRelations).length > 0) {
+      reversePatches = buildSymmetricReversePatches({
+        current,
+        prevRelations: current.relations || {},
+        nextRelations: normalizedPayloadRelations,
+        schema,
+        graph,
+        contents,
+        maskText,
+      });
+    }
     contents.set(current.path, nextMd);
-    const graph = await scanArtifacts(repoReal, schema, { contents });
-    const valRes = await validateGraph(graph, schema);
+    for (const patch of reversePatches) {
+      contents.set(patch.path, patch.markdown);
+    }
+    const nextGraph = await scanArtifacts(repoReal, schema, { contents });
+    const valRes = await validateGraph(nextGraph, schema);
     const errors = (valRes?.issues || []).filter(i => i?.severity === 'error');
     const warnings = (valRes?.issues || []).filter(i => i?.severity === 'warning');
     validationSummary = {
@@ -627,6 +677,8 @@ export async function updateRepoArtifactRecord({
       code: 'READONLY_HANDOFF_REQUIRED',
       message: '当前控制台处于只读模式，未写入任何文件；已生成制品修订转交文稿。',
       handoffMarkdown: nextMd,
+      updatedLinksCount: reversePatches.length,
+      patchedPaths: reversePatches.map(p => p.path),
       validation: validationSummary,
     };
   }
@@ -635,6 +687,11 @@ export async function updateRepoArtifactRecord({
   await assertSafePathWithinBase(writeTargetRoot, join(writeTargetRoot, current.path));
   await mkdir(dirname(join(writeTargetRoot, current.path)), { recursive: true });
   await writeFileAtomic(writeTargetRoot, current.path, nextMd);
+  for (const patch of reversePatches) {
+    await assertSafePathWithinBase(writeTargetRoot, join(writeTargetRoot, patch.path));
+    await mkdir(dirname(join(writeTargetRoot, patch.path)), { recursive: true });
+    await writeFileAtomic(writeTargetRoot, patch.path, patch.markdown);
+  }
   if (!overlayReal) {
     await refreshRepoVersionLockIfPresent(writeTargetRoot);
   }
@@ -642,6 +699,8 @@ export async function updateRepoArtifactRecord({
   return {
     ok: true,
     writtenToDraftOverlay: Boolean(overlayReal),
+    updatedLinksCount: reversePatches.length,
+    patchedPaths: reversePatches.map(p => p.path),
     updated: {
       id: current.id,
       uid: current.uid,

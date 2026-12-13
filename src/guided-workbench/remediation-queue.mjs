@@ -19,6 +19,7 @@ import {
 } from 'artifact-graph';
 import { sanitizePublicText } from '../markdown-render.mjs';
 import { probeBootstrapRolloutMatrix } from '../rollout-matrix-inspector.mjs';
+import { resolveVersionLockRefreshArgs } from './shared.mjs';
 
 /**
  * 入口 ③：存量仓库体检与有序整改队列（rollout-matrix + artifact-graph validate + version-lock audit）。
@@ -102,6 +103,7 @@ export async function buildOrderedRemediationQueue({
   if (!profileCell || profileCell.status !== 'verified' || !profileCheck.configured || blockingLockIssues.length > 0) {
     const missingLock = !profileCell?.metrics?.lockPresent || blockingLockIssues.length > 0;
     const missingProfile = !profileCell?.metrics?.hasProjectProfile || !profileCheck.configured;
+    const lockRefreshCmd = `artifact-graph ${(await resolveVersionLockRefreshArgs(repoReal, { lockPath: VERSION_LOCK_PATH, rootFlagValue: '.' })).join(' ')}`;
     pushStep({
       id: 'remediate-profile-and-lock',
       title: missingProfile && missingLock
@@ -113,7 +115,7 @@ export async function buildOrderedRemediationQueue({
       why: '声明项目画像包能锁定 4D 制品清单与技能路由边界；版本锁确保代码/测试变更后能被机器确定性核验。',
       howAiHelps: missingProfile
         ? '切到「入口 ② 问答式画像选型」回答 2 个大白话问题即可生成并应用画像；随后一键在执行抽屉刷新版本锁。'
-        : '点击按钮在当前窗口执行 `artifact-graph version-lock refresh --root . --worktree` 自动重算 SHA-256 摘要锁。',
+        : `点击按钮在当前窗口执行 \`${lockRefreshCmd}\` 自动重算 SHA-256 摘要锁。`,
       lightsUpColumn: '2. 图谱与画像',
       lightsUpLabel: '🟢 图谱净 — 已接画像',
       actionId: missingLock ? 'version_lock_refresh' : 'artifact_validate',
@@ -123,7 +125,7 @@ export async function buildOrderedRemediationQueue({
         ...(profileCell?.metrics?.hasProjectProfile ? ['artifact-profiles/project.yaml'] : []),
         ...blockingLockIssues.slice(0, 3).map(i => sanitizePublicText(i.path || i.edge || VERSION_LOCK_PATH)),
       ],
-      idePrompt: `请为 ${publicName} 配置匹配的 \`artifact-profiles/project.yaml\` 与 \`profilePacks\`，再运行 \`npx artifact-graph version-lock refresh --root . --worktree\` 并通过 \`version-lock audit --strict-missing-lock\`。`,
+      idePrompt: `请为 ${publicName} 配置匹配的 \`artifact-profiles/project.yaml\` 与 \`profilePacks\`，再运行 \`npx ${lockRefreshCmd}\` 并通过 \`version-lock audit --strict-missing-lock\`。`,
     });
   }
 

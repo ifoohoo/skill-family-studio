@@ -35,6 +35,9 @@ import {
 } from './shared.mjs';
 import { buildRepoTestSuite } from './test-suite.mjs';
 import { loadRepoSchemaSafe } from './workspace-config.mjs';
+import { inspectRepoProfileContext } from '../facets/profile-facets.mjs';
+import { isThreeTrackEligible } from '../test-suite-runner/three-track-probe.mjs';
+import { supplementGraphFrontmatterEdges } from '../requirements-manager/symmetric-links.mjs';
 
 async function inspectUnconfiguredRepoOverview(realPath) {
   const sheets = [];
@@ -95,7 +98,7 @@ async function inspectUnconfiguredRepoOverview(realPath) {
 
 export async function inspectProjectRepo(record, emptyScanDir, { runtimeDir = null } = {}) {
   if (!(await exists(join(record.realPath, 'artifact-graph.config.yaml')))) {
-    const [colResult, unconfiguredOverview, testSuite] = await Promise.all([
+    const [colResult, unconfiguredOverview, testSuite, profileContext] = await Promise.all([
       loadRepoCollections(record.realPath).catch(() => ({
         archifyDiagrams: [],
         allowedArchifyFiles: new Set(),
@@ -104,6 +107,7 @@ export async function inspectProjectRepo(record, emptyScanDir, { runtimeDir = nu
       })),
       inspectUnconfiguredRepoOverview(record.realPath),
       buildRepoTestSuite(record.realPath, [], [], { runtimeDir }),
+      inspectRepoProfileContext({ repoReal: record.realPath, configStatus: 'unconfigured', schema: null }).catch(() => null),
     ]);
     const { _extraReadablePaths = [], ...publicTestSuite } = testSuite;
     const unconfCompanionPaths = new Set(colResult.companionPaths ?? []);
@@ -138,7 +142,8 @@ export async function inspectProjectRepo(record, emptyScanDir, { runtimeDir = nu
         reviewItems: [],
         archifyDiagrams: colResult.archifyDiagrams,
         unconfiguredOverview,
-        testSuite: publicTestSuite,
+        testSuite: { ...publicTestSuite, threeTrackEligible: false },
+        profileContext,
       },
       contents: new Map(),
       inlineDocs: new Map(),
@@ -189,20 +194,28 @@ export async function inspectProjectRepo(record, emptyScanDir, { runtimeDir = nu
   }
 
   const graph = await scanArtifacts(emptyScanDir, schema, { contents });
-  const validationIssues = [
+  const supplementedEdges = supplementGraphFrontmatterEdges(graph, schema, contents);
+  const allGraphEdges = [...(graph.edges || []), ...supplementedEdges];
+  const inDeg = new Map(), outDeg = new Map();
+  const connectedUids = new Set();
+  for (const e of allGraphEdges) {
+    outDeg.set(e.from, (outDeg.get(e.from) ?? 0) + 1);
+    inDeg.set(e.to, (inDeg.get(e.to) ?? 0) + 1);
+    connectedUids.add(e.from);
+    connectedUids.add(e.to);
+  }
+  const rawValidationIssues = [
     ...(validateGraph(graph, schema) || []),
     ...(validateScenarioPrdLinks(graph, schema) || []),
   ];
+  const validationIssues = rawValidationIssues.filter(
+    i => !(i?.code === 'CUSTOM_ARTIFACT_ISOLATED' && i.node && connectedUids.has(String(i.node))),
+  );
   const isolatedUidSet = new Set(
     validationIssues
       .filter(i => i?.code === 'CUSTOM_ARTIFACT_ISOLATED' && i.node)
       .map(i => String(i.node)),
   );
-  const inDeg = new Map(), outDeg = new Map();
-  for (const e of graph.edges) {
-    outDeg.set(e.from, (outDeg.get(e.from) ?? 0) + 1);
-    inDeg.set(e.to, (inDeg.get(e.to) ?? 0) + 1);
-  }
   const graphNodes = graph.nodes.map(nd => {
     const tc = schema.types?.[nd.type] ?? {};
     const ld = classifyLayer(nd.type, tc.layer);
@@ -322,7 +335,7 @@ export async function inspectProjectRepo(record, emptyScanDir, { runtimeDir = nu
   }
 
   const relSem = schema.relationSemantics ?? {};
-  const edges = graph.edges.map(e => ({
+  const edges = allGraphEdges.map(e => ({
     from: e.from,
     to: e.to,
     kind: e.kind,
@@ -334,7 +347,7 @@ export async function inspectProjectRepo(record, emptyScanDir, { runtimeDir = nu
   const colResult = await loadRepoCollections(record.realPath);
 
   const lockExists = await exists(join(record.realPath, VERSION_LOCK_PATH));
-  let versionLock = { present: lockExists, status: 'missing', badgeTone: 'zinc', badgeLabel: '未建版本锁', issueCount: 0, codeLocksCount: 0 };
+  let versionLock = { present: lockExists, status: 'missing', badgeTone: 'zinc', badgeLabel: '未建追溯锁', issueCount: 0, codeLocksCount: 0 };
   if (lockExists) {
     try {
       const audit = await auditVersionLock(record.realPath, VERSION_LOCK_PATH, graph, schema);
@@ -346,13 +359,13 @@ export async function inspectProjectRepo(record, emptyScanDir, { runtimeDir = nu
         present: true,
         status: ok ? 'fresh' : 'stale',
         badgeTone: ok ? 'emerald' : (blockingCount > 0 ? 'rose' : 'amber'),
-        badgeLabel: ok ? (totalAll > 0 ? `版本已对齐 (${freshAll}/${totalAll})` : '版本锁就绪 (0 条边)') : `锁漂移 (${audit.issues.length})`,
+        badgeLabel: ok ? (totalAll > 0 ? `追溯锁已对齐 (${freshAll}/${totalAll})` : '追溯锁已就绪') : `追溯锁待同步 (${audit.issues.length})`,
         issueCount: (audit.issues ?? []).length,
         codeLocksCount: audit.totalLocks ?? 0,
         relationLocksCount: audit.totalArtifactRelationLocks ?? 0,
       };
     } catch {
-      versionLock = { present: true, status: 'diagnostic', badgeTone: 'amber', badgeLabel: '版本锁待核实', issueCount: 0, codeLocksCount: 0 };
+      versionLock = { present: true, status: 'diagnostic', badgeTone: 'amber', badgeLabel: '追溯锁待核实', issueCount: 0, codeLocksCount: 0 };
     }
   }
 
@@ -586,6 +599,12 @@ export async function inspectProjectRepo(record, emptyScanDir, { runtimeDir = nu
     .slice(0, 60);
   const graphErrorCount = normalizedValidationIssues.filter(i => i.severity === 'error').length;
   const graphWarningCount = normalizedValidationIssues.filter(i => i.severity !== 'error').length;
+  const profileContext = await inspectRepoProfileContext({
+    repoReal: record.realPath,
+    configStatus,
+    schema,
+  }).catch(() => null);
+  const threeTrackEligible = await isThreeTrackEligible(record.realPath, profileContext).catch(() => false);
 
   return {
     publicSnapshot: {
@@ -623,7 +642,8 @@ export async function inspectProjectRepo(record, emptyScanDir, { runtimeDir = nu
       reviewItems: publicItems,
       independentReviewSummary,
       archifyDiagrams: colResult.archifyDiagrams,
-      testSuite: publicTestSuite,
+      testSuite: { ...publicTestSuite, threeTrackEligible: Boolean(threeTrackEligible) },
+      profileContext,
     },
     contents,
     inlineDocs,

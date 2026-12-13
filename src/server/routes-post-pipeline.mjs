@@ -16,6 +16,10 @@ import {
   writeClarifyState,
 } from '../runtime-store.mjs';
 import { inspectPublicChatSensitivity } from '../sheet-guard.mjs';
+import {
+  discoverRepoTestFilesDetailed,
+  saveRemoteTestReceipt,
+} from '../test-suite-runner.mjs';
 import { maskDeepStringsWithSecrets, resolveEffectiveEndpointTier, sendJson } from './http-security.mjs';
 
 export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname, reqMethod) {
@@ -59,6 +63,39 @@ export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname
         },
       });
       sendJson(res, 200, runOut);
+      return;
+    })();
+    return true;
+  }
+
+  if (pathname === '/api/studio/tests/import-receipt') {
+    await (async () => {
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (!mut.requireV1Csrf()) return;
+      if (await mut.rejectIfConsumerLocked('导入远端测试收据')) return;
+      const { record } = await mut.resolveExplicitRepoRecord();
+      if (!record) return;
+      const detailed = await discoverRepoTestFilesDetailed(record.realPath).catch(() => []);
+      const discoveredPythonFiles = detailed.filter(d => d.runtimeKind === 'python').map(d => d.path);
+      const remoteReceipt = await ctx.enqueueWrite(async () => saveRemoteTestReceipt({
+        repoReal: record.realPath,
+        runtimeDir: ctx.activeLayout.runtimeDir,
+        format: mut.body.format || 'junit_xml',
+        content: mut.body.content || '',
+        originHost: mut.body.originHost || '',
+        commitSha: mut.body.commitSha || '',
+        command: mut.body.command || '',
+        discoveredPythonFiles,
+      }));
+      ctx.repoCache.delete(record.id);
+      ctx.lifecycleCache.clear();
+      ctx.broadcast('runtime-change', {
+        action: 'remote-test-receipt-imported',
+        repoId: record.id,
+        verifiedIndirect: Boolean(remoteReceipt?.verifiedIndirect),
+        at: new Date().toISOString(),
+      });
+      sendJson(res, 200, { ok: true, remoteReceipt, ...mut.issueNextCsrfFields() });
       return;
     })();
     return true;

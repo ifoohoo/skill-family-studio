@@ -13,6 +13,7 @@ import {
   writeUiState,
 } from '../runtime-store.mjs';
 import { inspectPublicChatSensitivity } from '../sheet-guard.mjs';
+import { sanitizeBackfillModuleIds } from '../guided-workbench.mjs';
 import { maskDeepStringsWithSecrets, resolveEffectiveEndpointTier, sendJson } from './http-security.mjs';
 
 export async function handlePostSessionsUiStateRoutes(ctx, mut, req, res, url, pathname, reqMethod) {
@@ -335,6 +336,10 @@ if (pathname === '/api/studio/explore/send' || pathname === '/api/studio/session
                   strict: true,
                 }))
             : [];
+          const backfillModuleIds = sanitizeBackfillModuleIds(mut.body.backfillModuleIds);
+          const isBackfillReadonlyTurn = backfillModuleIds.length > 0;
+          const enforcedDispatchTier = isBackfillReadonlyTurn ? 'think' : (mut.body.dispatchTier || null);
+          const enforcedToolProfile = isBackfillReadonlyTurn ? 'readonly' : (mut.body.toolProfile || null);
           const sent = await ctx.sessionRegistry.sendTurn({
             workspaceRoot: target.storageRoot,
             homeDir: ctx.effectiveHomeDir || ctx.homeDir,
@@ -351,8 +356,8 @@ if (pathname === '/api/studio/explore/send' || pathname === '/api/studio/session
             mentions: Array.isArray(mut.body.mentions) ? mut.body.mentions : [],
             attachmentRefs: Array.isArray(mut.body.attachmentRefs) ? mut.body.attachmentRefs : [],
             permissionMode: mut.body.permissionMode || 'sandbox_auto',
-            dispatchTier: mut.body.dispatchTier || null,
-            toolProfile: mut.body.toolProfile || null,
+            dispatchTier: enforcedDispatchTier,
+            toolProfile: enforcedToolProfile,
             parentTxnId: mut.body.parentTxnId || null,
             reviewTargets: Array.isArray(mut.body.reviewTargets) ? mut.body.reviewTargets : [],
             sliceId: mut.body.clarifySliceId || 'default',

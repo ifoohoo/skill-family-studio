@@ -9,6 +9,7 @@
 // @scenario S-027
 // @design design-studio-ui-architecture
 
+import { normalizeCanonicalDirectedEdges } from '../../graph-layout.mjs';
 import { describeDocumentIdentity, humanizeDocumentBaseTitle } from '../../human-semantic-summary.mjs';
 import { preserveScrollAndFocus } from '../dom-preserve.mjs';
 import {
@@ -105,8 +106,15 @@ export function mountCleanGraphModule(host, opts = {}) {
                 syncGraphConfig: true,
                 hitlConfirmed: true,
               });
+              if (cleanState?.requirements?.dataByRepo) delete cleanState.requirements.dataByRepo[curRepoId];
+              if (cleanState?.tests) cleanState.tests.needsStatusRefresh = true;
+              if (state) {
+                state.wbProfilesData = null;
+                state.wbProfileComposed = null;
+                state.wbRemediation = null;
+              }
               onToast?.(
-                `已自动创建默认追溯配置${applied?.updatedFiles?.length ? `（${applied.updatedFiles.join('、')}）` : ''}`,
+                `已完成建链并切换至受控写入模式${applied?.updatedFiles?.length ? `（${applied.updatedFiles.join('、')}）` : ''}`,
                 { tone: 'emerald' },
               );
               await onRefreshRepo?.();
@@ -217,8 +225,8 @@ export function mountCleanGraphModule(host, opts = {}) {
     const lockIssues = Number(vLock?.issueCount || 0);
     const lockStale = Boolean(vLock && (vLock.status === 'stale' || lockIssues > 0));
     const lockLabel = vLock?.present
-      ? (lockStale ? `版本锁有 ${lockIssues} 项待同步` : '版本锁已对齐')
-      : '尚未生成版本锁';
+      ? (lockStale ? `追溯锁有 ${lockIssues} 项待同步` : '追溯锁已对齐')
+      : '尚未生成追溯锁';
 
     if (activeSnap && Array.isArray(activeSnap.nodes) && nodeCount === 0 && archifyCount === 0) {
       wrap.append(renderCanonicalPageSummaryStrip(doc, {
@@ -272,6 +280,18 @@ export function mountCleanGraphModule(host, opts = {}) {
         `节点 0 | 关系边 ${edgeCount} | Archify 架构图 0 张 | 版本锁状态：${lockLabel}`,
         'st-muted-xs st-tabular',
       ));
+      if (typeof opts.onOpenExecutionDrawer === 'function') {
+        const gEmptyActs = mk('div', null, 'st-graph-controls');
+        gEmptyActs.append(
+          testBtn('校验图谱与链接', 'clean-graph-validate-btn', 'st-btn st-btn-xs', () => {
+            opts.onOpenExecutionDrawer({ actionId: 'artifact_validate' });
+          }),
+          testBtn('刷新追溯版本锁', 'clean-graph-refresh-lock-btn', 'st-btn st-btn-xs', () => {
+            opts.onOpenExecutionDrawer({ actionId: 'version_lock_refresh' });
+          }, !writable),
+        );
+        gEmptyBody.append(gEmptyActs);
+      }
       gEmptyFold.append(gEmptyBody);
       wrap.append(gEmptyFold);
 
@@ -286,14 +306,21 @@ export function mountCleanGraphModule(host, opts = {}) {
     const graphErrorCount = Number(activeSnap?.graphValidation?.errorCount || 0);
     const hasTopologyGap = isolatedCount > 0 || graphErrorCount > 0;
 
+    const canonicalGraphInfo = normalizeCanonicalDirectedEdges(
+      activeSnap?.nodes || [],
+      activeSnap?.edges || [],
+      activeSnap?.layers,
+    );
+    const canonicalEdgeCount = canonicalGraphInfo.canonicalEdges.length;
+
     // Tier 1: 已建链图谱内联副标题与标签栏操作（全页唯一实心主按钮）
     wrap.append(renderCanonicalPageSummaryStrip(doc, {
       pageId: 'graph',
       statusTone: (lockStale || hasTopologyGap) ? 'amber' : (nodeCount > 0 ? 'emerald' : 'zinc'),
       exitAssertionsPassed: !lockStale && !hasTopologyGap && nodeCount > 0 && areModuleExitAssertionsAllPassed(state, activeSnap, opts, 'graph', true),
       conclusionText: hasTopologyGap
-        ? `「${curRepoName}」依赖图谱共包含 ${nodeCount} 个制品节点与 ${edgeCount} 条追溯边，发现 ${isolatedCount} 个无上下游连线的孤立节点（${lockLabel}）；请先拆解并补齐追溯边。`
-        : `「${curRepoName}」依赖图谱共包含 ${nodeCount} 个制品节点与 ${edgeCount} 条追溯边（${lockLabel}）；点击任意节点可对照右侧正文审阅。`,
+        ? `「${curRepoName}」依赖图谱共包含 ${nodeCount} 个制品节点与 ${canonicalEdgeCount} 条上下游关联，发现 ${isolatedCount} 个无上下游连线的孤立节点（${lockLabel}）；请先拆解并补齐追溯边。`
+        : `「${curRepoName}」依赖图谱共包含 ${nodeCount} 个制品节点与 ${canonicalEdgeCount} 条上下游关联（${lockLabel}）；点击任意节点可对照右侧正文审阅。`,
       secondaryActions: typeof onStartGuidedReview === 'function'
         ? [{ label: '刷新图谱分析', testId: 'clean-graph-refresh-btn', onClick: () => { void onRefreshRepo?.(); } }]
         : [],
@@ -336,7 +363,7 @@ export function mountCleanGraphModule(host, opts = {}) {
       }
       const firstReqIso = isolatedNodesList.find(n => n.type === 'requirement') || isolatedNodesList[0] || null;
       const gotoBtn = testBtn(
-        '前往 ② 拆解补链 ›',
+        '去需求清单拆解补链 ›',
         'graph-isolated-goto-decompose-btn',
         'st-btn st-btn-amber st-btn-xs',
         () => {
@@ -366,6 +393,18 @@ export function mountCleanGraphModule(host, opts = {}) {
       `节点 ${nodeCount} | 关系边 ${edgeCount} | 孤立节点 ${isolatedCount} | Archify 架构图 ${archifyCount} 张 | 版本锁状态：${lockLabel}`,
       'st-muted-xs st-tabular',
     ));
+    if (typeof opts.onOpenExecutionDrawer === 'function') {
+      const gFoldActs = mk('div', null, 'st-graph-controls');
+      gFoldActs.append(
+        testBtn('校验图谱与链接', 'clean-graph-validate-btn', 'st-btn st-btn-xs', () => {
+          opts.onOpenExecutionDrawer({ actionId: 'artifact_validate' });
+        }),
+        testBtn('刷新追溯版本锁', 'clean-graph-refresh-lock-btn', 'st-btn st-btn-xs', () => {
+          opts.onOpenExecutionDrawer({ actionId: 'version_lock_refresh' });
+        }, !writable),
+      );
+      gFoldBody.append(gFoldActs);
+    }
     gFold.append(gFoldBody);
     wrap.append(gFold);
 

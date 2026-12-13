@@ -111,7 +111,7 @@ export const state = {
   lcRolloutSelected: null,
   wbEntry: 'sop-reverse',
   wbProfilesData: null,
-  wbProfileKind: 'hybrid-skill-web',
+  wbProfileKind: null,
   wbProfileExtras: [],
   wbProfileComposed: null,
   wbProfileHitl: false,

@@ -63,6 +63,7 @@ export function mountOverviewContentOnly() {
     doc: document,
     state,
     navState: state.navState,
+    isDemoMode,
     repo: curRepo,
     snap: state.snap,
     alignment: state.alignment,
@@ -292,12 +293,28 @@ export function renderTriView() {
   } else {
     mountOverviewContentOnly();
     if (nav.developerDetailsExpanded) {
+      const devPanelTabs = new Set(['workbench', 'lifecycle', 'review', 'graph', 'runtime']);
+      if (!devPanelTabs.has(state.tab)) {
+        const cleanToDevMap = {
+          dialogue: 'workbench',
+          requirements: 'review',
+          graph: 'graph',
+          tests: 'runtime',
+          orchestration: 'runtime',
+          lifecycle: 'lifecycle',
+        };
+        state.tab = cleanToDevMap[state.lastNonGuideCleanTab] || 'graph';
+      }
       document.querySelectorAll('.st-tab-btn').forEach(b => {
         const active = b.dataset.tab === state.tab;
         b.classList.toggle('is-active', active);
         b.setAttribute('aria-selected', String(active));
       });
       document.querySelectorAll('.st-dev-panels-host [data-panel]').forEach(p => {
+        if (p.dataset.panel === 'guide') {
+          p.hidden = true;
+          return;
+        }
         p.hidden = p.dataset.panel !== state.tab;
       });
       appActions.renderActiveTab();
@@ -353,6 +370,13 @@ export function applyShellMode(nextShellMode) {
     if (state.navState) {
       state.navState.triView = 'overview';
       state.navState.developerDetailsExpanded = true;
+      if (!isDemoMode && state.repoId) {
+        state.navState.activeScenario = 'real_project';
+        state.navState.activeScreen = 'overview';
+        if (!state.realOrchestration) {
+          void appActions.fetchRealOrchestration?.(state.repoId).catch(() => null);
+        }
+      }
     }
     state.uiMode = 'architect';
     renderTriView();

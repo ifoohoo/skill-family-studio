@@ -24,6 +24,7 @@ import { listUiPacks } from '../ui-packs-manager.mjs';
 import {
   buildOrderedRemediationQueue,
   getWorkbenchProfilesPayload,
+  scanRepoCodeBackfill,
 } from '../guided-workbench.mjs';
 import {
   maskDeepStringsWithSecrets,
@@ -263,6 +264,35 @@ export async function handleReadWorkbenchCoreRoutes(ctx, req, res, url, pathname
       const payload = await buildOrderedRemediationQueue({
         repoReal: target.repoReal,
         repoRecord: target.record,
+      });
+      sendJson(res, 200, payload);
+      return;
+    })();
+    return true;
+  }
+
+  if (pathname === '/api/studio/workbench/code-backfill') {
+    await (async () => {
+      if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+      const force = url.searchParams.get('refresh') === '1';
+      const catalog = await ctx.getCatalog(force);
+      const target = ctx.resolveWorkbenchRepo(catalog, url.searchParams.get('repo') || url.searchParams.get('repoId'));
+      if (target.notFoundId) {
+        sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundId}` });
+        return;
+      }
+      const repoEntry = target.record ? await ctx.getRepoEntry(target.record, false).catch(() => null) : null;
+      const publicSnap = repoEntry?.publicSnapshot || null;
+      const storageRoot = ctx.resolveStorageRootForRecord(target.record, Boolean(url.searchParams.get('repo') || url.searchParams.get('repoId')));
+      const payload = await scanRepoCodeBackfill({
+        repoReal: target.repoReal || ctx.activeRootReal,
+        repoId: target.record?.id || 'default',
+        workspaceRoot: storageRoot || ctx.activeRootReal,
+        homeDir: ctx.effectiveHomeDir,
+        runtimeBaseDir: ctx.runtimeBaseDir,
+        graphNodes: publicSnap?.nodes || [],
+        graphEdges: publicSnap?.edges || [],
+        force,
       });
       sendJson(res, 200, payload);
       return;

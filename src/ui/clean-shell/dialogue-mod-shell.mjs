@@ -242,8 +242,12 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
       && !doc.getElementById('workspaceCopyBanner').hidden,
     );
     if (isUnconfigured) {
+      const stackSig = snap?.profileContext?.stackSignals || null;
+      const hasCodeForBackfill = Boolean(stackSig?.hasPython || stackSig?.hasJsTs || stackSig?.hasJavaOrGlaf4 || stackSig?.hasWebUi);
+      const hasSopDocs = treeEntries.some(e => e?.category === 'docs' && !/^readme\.md$|^agents\.md$|^claude\.md$/i.test(String(e.name || '')));
+      const preferCodeBackfill = hasCodeForBackfill && !hasSopDocs;
       const initActionObj = {
-        label: '从文档提取需求',
+        label: preferCodeBackfill ? '从存量代码反推补全' : '从文档提取需求',
         testId: 'page-primary-init-trace-btn',
         accentClass: writable ? 'st-btn-install-cta' : '',
         disabled: !writable,
@@ -251,8 +255,9 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
         onClick: () => {
           if (!writable) return;
           opts.onUserBusinessAction?.();
-          dlg.activeToolDrawer = 'sop-reverse';
+          dlg.activeToolDrawer = preferCodeBackfill ? 'code-backfill' : 'sop-reverse';
           dlg.previewCollapsed = true;
+          if (preferCodeBackfill) void loadWorkbenchToolData('code-backfill');
           rerenderDialogue();
         },
       };
@@ -263,9 +268,11 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
           exitAssertionsPassed: false,
           conclusionText: !writable
             ? '当前处于只读浏览模式，可查看当前本地目录文件与结构，暂不可发起对话或写入草稿。'
-            : (copyBannerVisible
-              ? '原始文件夹保持只读零改动；可直接描述业务目标，或点右上角「从文档提取需求」试跑只读预演。'
-              : '当前为本地业务目录（原文件保持只读零改动），可直接描述业务目标，或点右上角「从文档提取需求」试跑只读预演。'),
+            : (preferCodeBackfill
+              ? '已识别为存量业务代码目录（原目录保持只读）：可先点「从存量代码反推补全」查看模块覆盖，或初始化项目画像建链。'
+              : (copyBannerVisible
+                ? '原始文件夹保持只读零改动；可直接描述业务目标，或点右上角「从文档提取需求」试跑只读预演。'
+                : '当前为本地业务目录（原文件保持只读零改动），可直接描述业务目标，或点右上角「从文档提取需求」试跑只读预演。')),
           metaBadges: [],
           ...(hasOneClickInstallPrimary ? { secondaryActions: [initActionObj], primaryAction: null } : { primaryAction: initActionObj }),
         }));
@@ -437,6 +444,7 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
         onToast,
         onCopyText,
         onRefreshRepo,
+        onOpenTab: opts.onOpenTab,
         onOpenExecutionDrawer,
         rerenderDialogue,
       }));
@@ -621,6 +629,22 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
     if (dlg._forceScrollBottomOnce || dlg.streamingActive) {
       dlg._forceScrollBottomOnce = false;
       scrollDialogueStreamToBottom(host, streamEl, dlg, true);
+    }
+
+    if (dlg.pendingBackfillDispatch && !dlg.streamingActive) {
+      const bfPending = dlg.pendingBackfillDispatch;
+      dlg.pendingBackfillDispatch = null;
+      if (bfPending.prompt) {
+        queueMicrotask(() => {
+          void triggerSend(bfPending.prompt, {
+            dispatchTier: 'think',
+            toolProfile: 'readonly',
+            backfillModuleIds: bfPending.moduleIds || [],
+            suppressFallbackDraft: true,
+            title: bfPending.title || '存量代码只读反推补全',
+          });
+        });
+      }
     }
 
     if (dlg.pendingAnchorDispatch && dlg.pendingAnchorDispatch.repoId === curRepoId) {

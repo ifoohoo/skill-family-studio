@@ -197,7 +197,7 @@ export function renderReviewPanel() {
   const searchInp = el('input', null, 'st-input');
   searchInp.id = 'st-review-search';
   searchInp.type = 'search';
-  searchInp.placeholder = '搜索标题或摘要…';
+  searchInp.placeholder = '搜索编号、标题或摘要…';
   searchInp.value = state.reviewQuery;
   sidebar.append(searchInp);
 
@@ -250,7 +250,7 @@ export function renderReviewPanel() {
     return allItems.filter(item => {
       const eff = getEffectiveStatus(item.target || item.uid);
       if (state.reviewStatusFilter !== 'all' && eff !== state.reviewStatusFilter) return false;
-      if (q && !`${item.code} ${item.title} ${item.summary || ''} ${item.typeLabel}`.toLowerCase().includes(q)) return false;
+      if (q && !`${item.id || ''} ${item.code || ''} ${item.uid || ''} ${item.path || ''} ${item.title || ''} ${item.summary || ''} ${item.typeLabel || ''}`.toLowerCase().includes(q)) return false;
       return true;
     });
   };

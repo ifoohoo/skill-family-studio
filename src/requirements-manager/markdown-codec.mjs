@@ -305,6 +305,8 @@ export function updateMarkdownFrontmatterFields(rawMd, {
   setFields = {},
   ensureListItems = {},
   ensureBodyRelations = {},
+  removeListItems = {},
+  removeBodyRelations = {},
 } = {}) {
   const normalized = String(rawMd ?? '').replace(/\r\n/g, '\n');
   const { frontmatterRaw, body, hasFrontmatter } = stripYamlFrontmatter(normalized);
@@ -326,6 +328,21 @@ export function updateMarkdownFrontmatterFields(rawMd, {
     }
   }
 
+  for (const [key, rawRemove] of Object.entries(removeListItems || {})) {
+    if (!key || !Array.isArray(rawRemove) || rawRemove.length === 0) continue;
+    const removeSet = new Set(rawRemove.map(x => String(x ?? '').trim()).filter(Boolean));
+    if (removeSet.size === 0) continue;
+    const prevVal = fmParsed[key];
+    const prevList = Array.isArray(prevVal)
+      ? prevVal.map(x => String(x ?? '').trim()).filter(Boolean)
+      : (typeof prevVal === 'string' && prevVal.trim() ? [prevVal.trim()] : null);
+    if (!prevList) continue;
+    const filtered = prevList.filter(item => !removeSet.has(item));
+    if (filtered.length > 0) fmParsed[key] = filtered;
+    else if (key === 'depends_on') fmParsed[key] = [];
+    else delete fmParsed[key];
+  }
+
   for (const [key, rawItems] of Object.entries(ensureListItems || {})) {
     if (!key || !Array.isArray(rawItems) || rawItems.length === 0) continue;
     const prevVal = fmParsed[key];
@@ -342,6 +359,26 @@ export function updateMarkdownFrontmatterFields(rawMd, {
   const fmYaml = stringifyYaml(fmParsed, { lineWidth: 0 }).trim();
   const nextFmBlock = fmYaml ? `---\n${fmYaml}\n---\n` : '';
   let nextBody = body;
+
+  for (const [fieldLabel, rawRemove] of Object.entries(removeBodyRelations || {})) {
+    if (!fieldLabel || !Array.isArray(rawRemove) || rawRemove.length === 0) continue;
+    const removeSet = new Set(rawRemove.map(x => String(x ?? '').trim()).filter(Boolean));
+    if (removeSet.size === 0) continue;
+    const labelRx = new RegExp(`(^\\*\\*${escapeRegExpLiteral(fieldLabel)}\\*\\*\\s*[：:]\\s*)([^\\n]*)$`, 'm');
+    const matched = labelRx.exec(nextBody);
+    if (matched) {
+      const curTokens = matched[2]
+        .split(/[,，、\s]+/)
+        .map(s => s.trim())
+        .filter(s => s && !removeSet.has(s));
+      if (curTokens.length > 0) {
+        nextBody = nextBody.replace(labelRx, `$1${curTokens.join(', ')}`);
+      } else {
+        const lineRx = new RegExp(`^\\*\\*${escapeRegExpLiteral(fieldLabel)}\\*\\*\\s*[：:][^\\n]*\\n?`, 'm');
+        nextBody = nextBody.replace(lineRx, '');
+      }
+    }
+  }
 
   for (const [fieldLabel, rawItems] of Object.entries(ensureBodyRelations || {})) {
     if (!fieldLabel || !Array.isArray(rawItems) || rawItems.length === 0) continue;

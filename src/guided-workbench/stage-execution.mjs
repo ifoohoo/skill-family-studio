@@ -28,6 +28,7 @@ import {
   prepareWorkbenchDraftSandbox,
   redactAbsoluteRepoPaths,
   resolveStreamingProcessRunner,
+  resolveVersionLockRefreshArgs,
   resolveWorkbenchOverlayDir,
 } from './shared.mjs';
 import { runSopReverseEngineering } from './sop-reverse.mjs';
@@ -108,12 +109,12 @@ async function resolveBundledArtifactGraphCliPath() {
   return null;
 }
 
-function buildIdePromptForAction(actionId, repoName) {
+function buildIdePromptForAction(actionId, repoName, { versionLockRefreshCmd = 'artifact-graph version-lock refresh --all --root .' } = {}) {
   switch (actionId) {
     case 'artifact_validate':
       return `请在仓库 ${repoName} 根目录运行 \`npx artifact-graph validate --root .\`，逐条修复图谱结构、孤儿节点或注解问题，并确认全部校验通过。`;
     case 'version_lock_refresh':
-      return `请在仓库 ${repoName} 根目录运行 \`npx artifact-graph version-lock refresh --root . --worktree && npx artifact-graph version-lock audit --root . --strict-missing-lock\`。`;
+      return `请在仓库 ${repoName} 根目录运行 \`npx ${versionLockRefreshCmd} && npx artifact-graph version-lock audit --root . --strict-missing-lock\`。`;
     case 'semantic_triage':
       return `请在仓库 ${repoName} 运行 \`npx artifact-graph triage --root .\`，对纯润色改动自动刷锁，对实质语义改动逐项同步下游规格与测试。`;
     case 'sft_validate_plan':
@@ -162,8 +163,11 @@ export async function startStageExecutionJob({
     if (oldestKey) executionJobs.delete(oldestKey);
   }
 
+  const versionLockRefreshCmd = actionId === 'version_lock_refresh'
+    ? `artifact-graph ${(await resolveVersionLockRefreshArgs(repoReal, { lockPath: VERSION_LOCK_PATH, rootFlagValue: '.' })).join(' ')}`
+    : undefined;
   const jobId = `job-${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
-  const idePrompt = buildIdePromptForAction(actionId, basename(repoReal));
+  const idePrompt = buildIdePromptForAction(actionId, basename(repoReal), { versionLockRefreshCmd });
   const job = {
     jobId,
     actionId,
@@ -225,23 +229,42 @@ export async function startStageExecutionJob({
           throw new Error('未能定位 artifact-graph CLI 可执行入口。');
         }
         const runCliInsideExecRoot = async () => {
-          const hasLock = await isContainedNonSymlinkFile(execRoot, VERSION_LOCK_PATH);
           const args = actionId === 'artifact_validate'
             ? [cliPath, 'validate', '--root', execRoot]
-            : (hasLock
-              ? [cliPath, 'version-lock', 'refresh', '--changed-only', '--worktree', '--root', execRoot]
-              : [cliPath, 'version-lock', 'refresh', '--all', '--root', execRoot]);
-          emitLines('stdout', `$ artifact-graph ${args[1]} --root .\n`);
+            : [cliPath, ...(await resolveVersionLockRefreshArgs(execRoot, { lockPath: VERSION_LOCK_PATH, rootFlagValue: execRoot }))];
           const runProc = await resolveStreamingProcessRunner();
-          const proc = await runProc({
-            command: process.execPath,
-            args,
-            cwd: execRoot,
-            env: buildStudioChildEnv({ PATH: process.env.PATH || '', HOME: process.env.HOME || '' }),
-            timeoutMs: 60000,
-            onStdoutChunk: txt => emitLines('stdout', txt),
-            onStderrChunk: txt => emitLines('stderr', txt),
-          });
+          const invokeCli = async cliArgs => {
+            let captured = '';
+            emitLines('stdout', `$ artifact-graph ${cliArgs.slice(1, -2).join(' ')} --root .\n`);
+            const proc = await runProc({
+              command: process.execPath,
+              args: cliArgs,
+              cwd: execRoot,
+              env: buildStudioChildEnv({ PATH: process.env.PATH || '', HOME: process.env.HOME || '' }),
+              timeoutMs: 60000,
+              onStdoutChunk: txt => {
+                if (captured.length < 16384) captured += txt;
+                emitLines('stdout', txt);
+              },
+              onStderrChunk: txt => {
+                if (captured.length < 16384) captured += txt;
+                emitLines('stderr', txt);
+              },
+            });
+            return { proc, captured };
+          };
+
+          let { proc, captured } = await invokeCli(args);
+          if (
+            actionId === 'version_lock_refresh'
+            && proc.exitCode !== 0
+            && args.includes('--changed-only')
+            && /requires --all|artifact-graph\.config\.yaml|not a git repository|unknown revision/i.test(captured)
+          ) {
+            emitLines('stdout', '检测到配置文件存在未提交变更或增量刷新条件受限，自动切换 --all 全量刷新追溯版本锁…\n');
+            const fallbackArgs = [cliPath, 'version-lock', 'refresh', '--all', '--root', execRoot];
+            ({ proc } = await invokeCli(fallbackArgs));
+          }
           if (actionId === 'version_lock_refresh' && proc.exitCode === 0 && overlayReal) {
             if (await isContainedNonSymlinkFile(execRoot, VERSION_LOCK_PATH)) {
               const lockText = await readFileContained(execRoot, VERSION_LOCK_PATH, { encoding: 'utf8' });

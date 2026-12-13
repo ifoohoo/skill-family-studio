@@ -24,7 +24,7 @@ import {
   formatHumanDurationMs,
   summarizeShortCriterionTitle,
 } from './state-and-tree.mjs';
-import { humanizeTestScriptTitle } from './tests-mod-status.mjs';
+import { formatDisambiguatedTestScriptDisplay } from './tests-mod-status.mjs';
 
 export function renderTestsDiagnosticsFold({
   doc,
@@ -61,7 +61,16 @@ export function renderTestsDiagnosticsFold({
     }),
   );
   diagBody.append(lockVerifyBar);
-  if ((specLinksRow.children?.length ?? specLinksRow.childNodes?.length ?? 0) > 0) {
+  if (statusPayload?.threeTrackSummary?.eligible) {
+    const tt = statusPayload.threeTrackSummary;
+    const uiHashShort = tt.currentUiSourceDigest ? tt.currentUiSourceDigest.slice(0, 12) : '无';
+    const shotHashShort = tt.currentSignoffScreenshotsDigest ? tt.currentSignoffScreenshotsDigest.slice(0, 12) : '无';
+    const ttDiag = mk('div', null, 'st-muted-xs');
+    ttDiag.setAttribute('data-testid', 'tests-three-track-diagnostics');
+    ttDiag.textContent = `三轨底层定位：版面巡检收据 .runs/release-testing/visual-signoff-receipt.json | 复核结论仓外存储 runtimeDir/three-track | UI 源码指纹 ${uiHashShort} | 实拍截图指纹 ${shotHashShort}`;
+    diagBody.append(ttDiag);
+  }
+  if ((specLinksRow?.children?.length ?? specLinksRow?.childNodes?.length ?? 0) > 0) {
     const specLinksBar = mk('div', null, 'st-focus-card-head');
     specLinksBar.append(mk('span', '验证规格原文文档', 'st-muted-xs'), specLinksRow);
     diagBody.append(specLinksBar);
@@ -77,37 +86,50 @@ export function renderTestsDiagnosticsFold({
     fList.setAttribute('data-preserve-scroll', 'clean-test-scripts-scroll');
     testFiles.forEach((tf, idx) => {
       const filePath = tf.path || tf.name || '';
+      const isPythonFile = tf.runtimeKind === 'python' || /\.py$/i.test(filePath);
       const tfIdentity = describeDocumentIdentity(filePath, tf.displayTitle || tf.title || '');
       const baseName = filePath.split('/').pop() || tf.name || filePath;
-      const cnTitle = humanizeTestScriptTitle(filePath, tfIdentity.title && tfIdentity.title !== baseName ? tfIdentity.title : '');
-      const tfLabel = cnTitle === baseName ? baseName : `${cnTitle}（${baseName}）`;
+      const disp = formatDisambiguatedTestScriptDisplay(tf, testFiles, tfIdentity.title && tfIdentity.title !== baseName ? tfIdentity.title : '');
+      const tfLabel = disp.showBaseNameMeta ? `${disp.primaryTitle}（${baseName}）` : disp.primaryTitle;
       const row = mk('div', null, 'list-row');
       row.dataset.filePath = filePath;
-      row.title = formatEntityHoverTooltip({ title: cnTitle, path: filePath });
+      row.title = formatEntityHoverTooltip({ title: disp.primaryTitle, path: filePath });
       const left = mk('div', null, 'st-focus-title-row');
       left.append(
         mk('strong', tfLabel, 'st-primary-title'),
-        mk('span', tf.moduleArea || tfIdentity.moduleArea || '自动化验证脚本', 'st-muted-xs'),
+        ...(isPythonFile ? [badge('Python', 'zinc')] : []),
+        mk('span', disp.secondaryMeta || tf.suiteGroup || tf.moduleArea || tfIdentity.moduleArea || '自动化验证脚本', 'st-muted-xs'),
       );
       const right = mk('div', null, 'st-focus-title-row st-case-row-right');
-      const isThisRunning = tsState.runStatus === 'running' && tsState.runningMode === 'single' && tsState.runningTestFile === filePath;
-      const singleRes = tsState.singleRunResults[filePath] || statusPayload?.scriptStatuses?.[filePath] || null;
-      if (isThisRunning) {
-        right.append(badge('运行中…', 'indigo', { withDot: true }));
-      } else if (singleRes) {
-        right.append(badge(
-          singleRes.status === 'passed' ? `通过（${formatHumanDurationMs(singleRes.durationMs)}）` : `失败（${singleRes.exitCode}）`,
-          singleRes.status === 'passed' ? 'emerald' : 'rose',
-          { withDot: true },
-        ));
-      }
       const vc = Number(tf.verifiersCount) || 0;
-      right.append(
-        badge(`验证锁 ${vc} 条`, vc > 0 ? 'emerald' : 'zinc'),
-        testBtn('单脚本试跑', `tests-run-single-btn-${idx}`, 'st-btn st-btn-xs', () => {
-          void startTestRun({ mode: 'single', testFile: filePath });
-        }, tsState.runStatus === 'running' || !filePath || !writable),
-      );
+      if (isPythonFile) {
+        const rr = statusPayload?.remoteReceipt || null;
+        right.append(
+          badge(rr?.verifiedIndirect ? '远端实测通过' : '待远端执行', rr?.verifiedIndirect ? 'indigo' : 'zinc'),
+          badge(`验证锁 ${vc} 条`, vc > 0 ? 'emerald' : 'zinc'),
+        );
+        const pyBtn = testBtn('仅远端执行', `tests-run-single-btn-${idx}`, 'st-btn st-btn-xs', () => {}, true);
+        pyBtn.title = 'Python 测试需在远端工作站或隔离环境执行并导入收据，本机 Studio 已禁用直接拉起';
+        right.append(pyBtn);
+      } else {
+        const isThisRunning = tsState.runStatus === 'running' && tsState.runningMode === 'single' && tsState.runningTestFile === filePath;
+        const singleRes = tsState.singleRunResults[filePath] || statusPayload?.scriptStatuses?.[filePath] || null;
+        if (isThisRunning) {
+          right.append(badge('运行中…', 'indigo', { withDot: true }));
+        } else if (singleRes) {
+          right.append(badge(
+            singleRes.status === 'passed' ? `通过（${formatHumanDurationMs(singleRes.durationMs)}）` : `失败（${singleRes.exitCode}）`,
+            singleRes.status === 'passed' ? 'emerald' : 'rose',
+            { withDot: true },
+          ));
+        }
+        right.append(
+          badge(`验证锁 ${vc} 条`, vc > 0 ? 'emerald' : 'zinc'),
+          testBtn('单脚本试跑', `tests-run-single-btn-${idx}`, 'st-btn st-btn-xs', () => {
+            void startTestRun({ mode: 'single', testFile: filePath });
+          }, tsState.runStatus === 'running' || !filePath || !writable),
+        );
+      }
       row.append(left, right);
       fList.append(row);
     });

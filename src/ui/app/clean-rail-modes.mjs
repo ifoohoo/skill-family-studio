@@ -49,14 +49,18 @@ export function renderDrawerGuideRail(rail, activeDrawer) {
         [false, '3. 修订完成后刷新队列确认清零'],
       ],
     }),
-    profiles: () => ({
-      title: '项目类型与配置指引',
-      steps: [
-        [false, '1. 选择最贴近当前仓库的项目类型画像'],
-        [false, '2. 预览将生成的配置并核对范围'],
-        [false, '3. 确认后执行写入或返回对话'],
-      ],
-    }),
+    profiles: () => {
+      const hasSel = Boolean(state.wbProfileKind || state.wbSelectedProfileId);
+      const hasPv = Boolean(state.wbProfilePreview || state.wbProfileComposition);
+      return {
+        title: '项目类型与配置指引',
+        steps: [
+          [hasSel, hasSel ? '1. 已选定项目类型画像' : '1. 选择最贴近当前仓库的项目类型画像'],
+          [hasPv, hasPv ? '2. 已生成配置预览，请核对范围' : '2. 预览将生成的配置并核对范围'],
+          [false, '3. 确认后执行写入或返回对话'],
+        ],
+      };
+    },
     'sheet-guard': () => ({
       title: '高风险操作暂挂指引',
       steps: [
@@ -75,7 +79,7 @@ export function renderDrawerGuideRail(rail, activeDrawer) {
   const drawerGuide = (DRAWER_GUIDE_META[activeDrawer] || (() => ({
     title: '当前操作指引',
     steps: [
-      [false, '1. 在左侧工具面板完成当前核对'],
+      [false, '1. 在中央工具面板完成当前核对'],
       [false, '2. 完成后点击「← 返回对话」继续协作'],
     ],
   })))();

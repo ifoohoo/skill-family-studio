@@ -83,7 +83,11 @@ export function normalizeRealTestSuite(snap) {
   const nodePathByUid = new Map(nodes.filter(n => n?.uid && n?.path).map(n => [n.uid, n.path]));
   const verifiesByTarget = new Map();
   const featuresCoveringScenario = new Map();
-  const isFallbackTestPath = p => /(?:^|\/)(?:test|tests)\/.+\.(?:test|spec)\.(?:mjs|cjs|js|ts)$|(?:^|\/)test\/.+_test\.py$|\.(?:test|spec)\.(?:mjs|cjs|js|ts)$/i.test(String(p || ''));
+  const isFallbackTestPath = p => {
+    const clean = String(p || '').replace(/\\/g, '/');
+    if (/(?:^|\/)(?:__init__|conftest)\.py$/i.test(clean)) return false;
+    return /(?:^|\/)(?:test|tests|__tests__)\/.+\.(?:test|spec)\.(?:mjs|cjs|js|ts)$|(?:^|\/)(?:test|tests)\/.+_test\.py$|(?:^|\/)test_[^/]+\.py$|\.(?:test|spec)\.(?:mjs|cjs|js|ts)$/i.test(clean);
+  };
   for (const e of edges) {
     if (!e) continue;
     if (e.kind === 'verifies' && e.to) {

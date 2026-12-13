@@ -157,19 +157,21 @@ export function renderPlanRestrictedRecoveryCard(doc, {
   );
   retryBtn.setAttribute('data-dispatch', 'exec');
 
-  const draftFallbackBtn = testBtn(
-    '生成结构化多制品草案',
-    'dialogue-plan-draft-fallback-btn',
-    'st-btn st-btn-xs',
-    () => {
-      turn.artifactDraft = buildFallbackDraftFromPrompt(prevPrompt || turn.text);
-      turn._draftSelected = turn.artifactDraft.artifacts.map(() => true);
-      turn._recoveryDismissed = true;
-      rerenderDialogue();
-    },
-  );
+  const draftFallbackBtn = !turn.suppressFallbackDraft
+    ? testBtn(
+        '生成结构化多制品草案',
+        'dialogue-plan-draft-fallback-btn',
+        'st-btn st-btn-xs',
+        () => {
+          turn.artifactDraft = buildFallbackDraftFromPrompt(prevPrompt || turn.text);
+          turn._draftSelected = turn.artifactDraft.artifacts.map(() => true);
+          turn._recoveryDismissed = true;
+          rerenderDialogue();
+        },
+      )
+    : null;
 
-  actRow.append(retryBtn, draftFallbackBtn);
+  actRow.append(retryBtn, ...(draftFallbackBtn ? [draftFallbackBtn] : []));
   card.append(msgSpan, actRow);
   return card;
 }
@@ -208,6 +210,19 @@ export function renderDialogueArtifactDraftCard(doc, {
     card.append(mk('div', draft.summary, 'st-muted-xs'));
   }
 
+  // E4：动态派生草案卡类型下拉列表，优先复用仓库配置 creatableTypes
+  const dynamicCreatables = state?.wbCodeBackfill?.creatableTypes
+    || opts?.snap?.artifactMeta?.creatableTypes
+    || [];
+  const mergedTypeMap = new Map(TYPE_OPTIONS);
+  for (const ct of Array.isArray(dynamicCreatables) ? dynamicCreatables : []) {
+    if (ct?.type) mergedTypeMap.set(ct.type, ct.displayName || ct.type);
+  }
+  for (const art of draft.artifacts) {
+    if (art?.type && !mergedTypeMap.has(art.type)) mergedTypeMap.set(art.type, art.type);
+  }
+  const effectiveTypeOptions = [...mergedTypeMap.entries()];
+
   const listWrap = mk('div', null, 'st-focus-stack');
   draft.artifacts.forEach((art, aIdx) => {
     const row = mk('div', null, 'st-draft-item-row');
@@ -224,7 +239,7 @@ export function renderDialogueArtifactDraftCard(doc, {
     const typeSel = mk('select', null, 'st-select st-draft-type-select');
     typeSel.disabled = Boolean(turn._draftAppliedResult || turn._draftApplying);
     typeSel.setAttribute('data-testid', `dialogue-draft-type-${aIdx}`);
-    for (const [tVal, tLbl] of TYPE_OPTIONS) {
+    for (const [tVal, tLbl] of effectiveTypeOptions) {
       const opt = mk('option', tLbl);
       opt.value = tVal;
       if (art.type === tVal) opt.selected = true;
@@ -325,6 +340,9 @@ export function renderDialogueArtifactDraftCard(doc, {
           const res = await apiPost('/api/studio/artifacts/apply-draft', {
             repo: curRepoId,
             draft: { artifacts: chosen },
+            ...(Array.isArray(turn.backfillModuleIds) && turn.backfillModuleIds.length > 0
+              ? { backfillModuleIds: turn.backfillModuleIds }
+              : {}),
           });
           if (res?.code === 'READONLY_HANDOFF_REQUIRED') {
             turn._draftError = res.message || '只读模式下无法落盘';
@@ -333,6 +351,7 @@ export function renderDialogueArtifactDraftCard(doc, {
             turn._draftAppliedResult = res;
             if (state) {
               delete ensureCleanShellState(state).requirements.dataByRepo[curRepoId];
+              state.wbCodeBackfill = null;
             }
             onToast?.(`已确认写入 ${(res.created || []).length} 份制品并自动补齐双向关联`, { tone: 'emerald' });
             await opts.onRefreshRepo?.();

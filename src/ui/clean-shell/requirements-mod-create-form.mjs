@@ -16,13 +16,17 @@ import {
   humanizeDocumentBaseTitle,
 } from '../../human-semantic-summary.mjs';
 import { createDom } from './shared-dom.mjs';
+import { normalizeRequirementsPayload } from './requirements-mod-shared.mjs';
+import { setActiveStage2Drawer } from './requirements-mod-drawer-host.mjs';
 
 export function renderRequirementsCreateForm(doc, {
   rq,
   payload = null,
   curRepoId,
+  snap = null,
   writable,
   isUnconfRepo,
+  apiJson = null,
   apiPost,
   onToast,
   onCopyText,
@@ -217,14 +221,58 @@ export function renderRequirementsCreateForm(doc, {
             onToast?.('当前需求台账只读，已生成标准化转交单', { tone: 'amber' });
           } else {
             const createdId = res?.created?.id || res?.id || res?.requirement?.id || null;
+            const createdItem = res?.created || res?.requirement || (createdId ? {
+              id: createdId,
+              title: rq.draftForm.title.trim(),
+              quote: rq.draftForm.quote.trim(),
+              status: rq.draftForm.status || 'active',
+            } : null);
+            const wantContinueDownstream = Boolean(
+              rq.createThenOpenDownstream
+              && createdId
+              && !isUnconfRepo
+              && writable
+              && creatableDownstreamTypes.length > 0,
+            );
             rq.createFormOpen = false;
             rq.highlightedReqId = createdId;
             rq.draftForm = { title: '', quote: '', context: '', outcome: '', pendingQuestions: '', category: 'business', status: '', customId: '' };
             rq.dedupResult = null;
-            delete rq.dataByRepo[curRepoId];
-            triggerLoadRequirements(true);
-            await onRefreshRepo?.();
-            onToast?.(`已保存新需求${createdId ? ` ${createdId}` : ''}`, { tone: 'emerald' });
+            if (wantContinueDownstream) {
+              // 乐观合并新需求并 await 水合最新清单，确保下游抽屉打开时新 REQ-xxx 立即可见且已勾选
+              const prevData = rq.dataByRepo[curRepoId];
+              if (prevData && createdItem && Array.isArray(prevData.requirements)) {
+                prevData.requirements = [createdItem, ...prevData.requirements.filter(it => (it.id || it.reqId) !== createdId)];
+              }
+              if (typeof apiJson === 'function') {
+                const fresh = await apiJson(`/api/studio/requirements?repo=${encodeURIComponent(curRepoId)}`).catch(() => null);
+                if (fresh) rq.dataByRepo[curRepoId] = normalizeRequirementsPayload(fresh, snap);
+              } else {
+                delete rq.dataByRepo[curRepoId];
+                triggerLoadRequirements(true);
+              }
+              await onRefreshRepo?.();
+              const preferredType = ['spec', 'user_story', 'feature', 'decision']
+                .find(t => creatableDownstreamTypes.includes(t)) || creatableDownstreamTypes[0];
+              rq.downstreamForm = {
+                ...(rq.downstreamForm || {}),
+                type: preferredType,
+                parentReqId: createdId,
+                parentReqIds: [createdId],
+                title: '',
+                summary: '',
+                content: '',
+              };
+              rq.downstreamPreview = null;
+              rq.downstreamError = null;
+              setActiveStage2Drawer(rq, 'create', 'stage2-open-downstream-btn');
+              onToast?.(`已保存新需求 ${createdId}，已为您打开下游制品抽屉并自动关联`, { tone: 'emerald' });
+            } else {
+              delete rq.dataByRepo[curRepoId];
+              triggerLoadRequirements(true);
+              await onRefreshRepo?.();
+              onToast?.(`已保存新需求${createdId ? ` ${createdId}` : ''}`, { tone: 'emerald' });
+            }
           }
         } catch (err) {
           if (err?.code === 'READONLY_HANDOFF_REQUIRED' || err?.payload?.handoffMarkdown) {
@@ -241,6 +289,23 @@ export function renderRequirementsCreateForm(doc, {
       rq.createSaving,
     ),
   );
+  const creatableDownstreamTypes = Array.isArray(payload?.artifactMeta?.creatableTypes)
+    ? payload.artifactMeta.creatableTypes
+      .map(t => (typeof t === 'string' ? t : t?.type))
+      .filter(t => t && t !== 'requirement')
+    : (Array.isArray(snap?.profileContext?.enabledTypes)
+      ? snap.profileContext.enabledTypes.filter(t => !['requirement', 'implementation', 'test', 'agent_skill'].includes(t))
+      : []);
+  if (!isUnconfRepo && writable && creatableDownstreamTypes.length > 0) {
+    const contLbl = mk('label', null, 'st-wb-check-label');
+    const contCb = mk('input');
+    contCb.type = 'checkbox';
+    contCb.checked = Boolean(rq.createThenOpenDownstream);
+    contCb.setAttribute('data-testid', 'req-create-then-downstream-checkbox');
+    contCb.addEventListener('change', () => { rq.createThenOpenDownstream = contCb.checked; });
+    contLbl.append(contCb, mk('span', '保存后立即拆解下游制品'));
+    actBar.append(contLbl);
+  }
   formCard.append(actBar);
 
   if (rq.createError) formCard.append(mk('div', rq.createError, 'st-wb-inline-error'));

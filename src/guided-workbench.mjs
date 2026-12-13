@@ -23,6 +23,7 @@ export {
 export {
   applyWorkbenchProfile,
   composeWorkbenchProfiles,
+  composeWorkbenchProfilesWithCustom,
   getWorkbenchProfilesPayload,
 } from './guided-workbench/profiles.mjs';
 
@@ -33,6 +34,14 @@ export {
 export {
   buildSlicesBoardPayload,
 } from './guided-workbench/slices-board.mjs';
+
+export {
+  invalidateCodeBackfillCache,
+  readBackfillLedger,
+  recordBackfillLedgerCoverage,
+  sanitizeBackfillModuleIds,
+  scanRepoCodeBackfill,
+} from './guided-workbench/code-backfill.mjs';
 
 export {
   startStageExecutionJob,

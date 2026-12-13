@@ -16,7 +16,15 @@ import {
   updateRequirementRecord,
   updateRequirementStatus,
 } from '../requirements-manager.mjs';
-import { buildStudioChildEnv, parseArtifactDraftBlock } from '../runtime-store.mjs';
+import {
+  buildStudioChildEnv,
+  parseArtifactDraftBlock,
+} from '../runtime-store.mjs';
+import {
+  invalidateCodeBackfillCache,
+  recordBackfillLedgerCoverage,
+  sanitizeBackfillModuleIds,
+} from '../guided-workbench.mjs';
 import {
   buildManagedSessionMetadata,
   loadExecutionDriver,
@@ -219,6 +227,7 @@ export async function handlePostArtifactLifecycleRoutes(ctx, mut, req, res, url,
             ? mut.body.draft
             : { artifacts: Array.isArray(mut.body.artifacts) ? mut.body.artifacts : [] });
 
+      const backfillModuleIds = sanitizeBackfillModuleIds(mut.body.backfillModuleIds);
       const appliedOut = await ctx.enqueueWrite(async () => {
         const out = await applyMultiArtifactDraft({
           repoRecord: record,
@@ -232,9 +241,20 @@ export async function handlePostArtifactLifecycleRoutes(ctx, mut, req, res, url,
         if (out?.writtenToDraftOverlay && draftCtx.track === 'draft' && draftCtx.sliceId) {
           await ctx.syncIterationDraftMetadataAfterWrite({ storageRoot, sliceId: draftCtx.sliceId });
         }
+        if (out?.ok && backfillModuleIds.length > 0 && Array.isArray(out.created) && out.created.length > 0) {
+          await recordBackfillLedgerCoverage({
+            workspaceRoot: storageRoot || ctx.activeRootReal,
+            repoId: record.id || 'default',
+            moduleIds: backfillModuleIds,
+            artifactIds: out.created.map(c => c.id).filter(Boolean),
+            homeDir: ctx.effectiveHomeDir,
+            runtimeBaseDir: ctx.runtimeBaseDir,
+          }).catch(() => null);
+        }
         return out;
       });
       if (appliedOut?.ok) {
+        invalidateCodeBackfillCache(record.realPath || null);
         invalidateAndBroadcastRepo(ctx, record, 'artifact-draft-applied', {
           createdIds: (appliedOut.created || []).map(c => c.id),
         });

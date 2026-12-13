@@ -31,7 +31,7 @@ import {
   extractErrorCodeAndStatus,
   formatHumanDurationMs,
 } from './state-and-tree.mjs';
-import { humanizeTestScriptTitle } from './tests-mod-status.mjs';
+import { formatDisambiguatedTestScriptDisplay, humanizeTestScriptTitle } from './tests-mod-status.mjs';
 
 export function renderTestsSampleTrialSection({
   doc,
@@ -114,7 +114,9 @@ export function renderTestsPrimacyScriptsCard({
     badge(
       normalizedSuite.summary.executedTotal > 0
         ? `历史通过 ${normalizedSuite.summary.passedCount}/${normalizedSuite.summary.executedTotal}${normalizedSuite.summary.skippedCount > 0 ? ` | 跳过 ${normalizedSuite.summary.skippedCount}` : ''}`
-        : `${testFiles.length} 个脚本就绪`,
+        : (testFiles.every(f => f?.runtimeKind === 'python' || /\.py$/i.test(String(f?.path || f || '')))
+          ? `已纳管 ${testFiles.length} 个远端脚本`
+          : `${testFiles.length} 个脚本就绪`),
       normalizedSuite.summary.failedCount > 0 ? 'rose' : (normalizedSuite.summary.skippedCount > 0 ? 'amber' : 'indigo'),
       { withDot: true },
     ),
@@ -149,38 +151,52 @@ export function renderTestsPrimacyScriptsCard({
     const quickList = mk('div', null, 'real-repo-case-list st-primacy-scripts-list');
     testFiles.slice(0, 4).forEach((tf, idx) => {
       const filePath = tf.path || tf.name || '';
+      const isPythonFile = tf.runtimeKind === 'python' || /\.py$/i.test(filePath);
       const tfIdentity = describeDocumentIdentity(filePath, tf.displayTitle || tf.title || '');
-      const cnTitle = humanizeTestScriptTitle(filePath, tfIdentity.title !== tf.name ? tfIdentity.title : '');
       const baseName = filePath.split('/').pop() || filePath;
+      const disp = formatDisambiguatedTestScriptDisplay(tf, testFiles, tfIdentity.title !== tf.name ? tfIdentity.title : '');
       const row = mk('div', null, 'list-row');
-      row.title = formatEntityHoverTooltip({ title: cnTitle, path: filePath });
+      row.title = formatEntityHoverTooltip({ title: disp.primaryTitle, path: filePath });
       const left = mk('div', null, 'st-focus-title-row');
       left.append(
-        mk('strong', cnTitle, 'st-primary-title'),
-        ...(cnTitle !== baseName ? [mk('span', baseName, 'st-muted-xs')] : []),
+        mk('strong', disp.primaryTitle, 'st-primary-title'),
+        ...(isPythonFile ? [badge('Python', 'zinc')] : []),
+        ...(disp.showBaseNameMeta ? [mk('span', baseName, 'st-muted-xs')] : []),
       );
       const right = mk('div', null, 'st-focus-title-row st-case-row-right');
       const singleRes = tsState.singleRunResults[filePath] || statusPayload?.scriptStatuses?.[filePath] || null;
-      if (tsState.runStatus === 'running' && tsState.runningMode === 'single' && tsState.runningTestFile === filePath) {
-        right.append(badge('运行中…', 'indigo', { withDot: true }));
-      } else if (singleRes) {
-        right.append(badge(
-          singleRes.status === 'passed' ? `通过（${formatHumanDurationMs(singleRes.durationMs)}）` : `失败（${singleRes.exitCode}）`,
-          singleRes.status === 'passed' ? 'emerald' : 'rose',
-          { withDot: true },
-        ));
-      } else if (isFullSuiteValidPass) {
-        right.append(badge('全量已过', 'emerald', { withDot: true }));
-      } else if (hasHistoricalSftPassOnly) {
-        right.append(badge('历史已过（待本机复验）', 'zinc'));
+      if (isPythonFile) {
+        const rr = statusPayload?.remoteReceipt || null;
+        if (rr?.verifiedIndirect) {
+          right.append(badge('远端实测通过（间接证据）', 'indigo', { withDot: true }));
+        } else {
+          right.append(badge('待远端执行', 'zinc'));
+        }
+        const pyBtn = testBtn('仅远端执行', `tests-primacy-run-single-btn-${idx}`, 'st-btn st-btn-xs', () => {}, true);
+        pyBtn.title = 'Python 测试需在远端工作站或隔离环境执行并导入收据，本机 Studio 已禁用直接拉起';
+        right.append(pyBtn);
       } else {
-        right.append(badge('待本机运行', 'zinc'));
+        if (tsState.runStatus === 'running' && tsState.runningMode === 'single' && tsState.runningTestFile === filePath) {
+          right.append(badge('运行中…', 'indigo', { withDot: true }));
+        } else if (singleRes) {
+          right.append(badge(
+            singleRes.status === 'passed' ? `通过（${formatHumanDurationMs(singleRes.durationMs)}）` : `失败（${singleRes.exitCode}）`,
+            singleRes.status === 'passed' ? 'emerald' : 'rose',
+            { withDot: true },
+          ));
+        } else if (isFullSuiteValidPass) {
+          right.append(badge('全量已过', 'emerald', { withDot: true }));
+        } else if (hasHistoricalSftPassOnly) {
+          right.append(badge('历史已过（待本机复验）', 'zinc'));
+        } else {
+          right.append(badge('待本机运行', 'zinc'));
+        }
+        right.append(
+          testBtn('单脚本试跑', `tests-primacy-run-single-btn-${idx}`, 'st-btn st-btn-xs', () => {
+            void startTestRun({ mode: 'single', testFile: filePath });
+          }, tsState.runStatus === 'running' || !filePath || !writable),
+        );
       }
-      right.append(
-        testBtn('单脚本试跑', `tests-primacy-run-single-btn-${idx}`, 'st-btn st-btn-xs', () => {
-          void startTestRun({ mode: 'single', testFile: filePath });
-        }, tsState.runStatus === 'running' || !filePath || !writable),
-      );
       row.append(left, right);
       quickList.append(row);
     });

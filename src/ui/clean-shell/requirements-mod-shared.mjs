@@ -25,7 +25,7 @@ export const DISPOSITION_META = Object.freeze({
 export const SATISFACTION_META = Object.freeze({
   verified_satisfied: { label: '已验证满足', tone: 'emerald' },
   traceability_locked: { label: '已锁代码追溯（待跑测试）', tone: 'indigo' },
-  design_linked: { label: '已拆解故事与设计', tone: 'indigo' },
+  design_linked: { label: '已关联下游设计', tone: 'indigo' },
   implemented_unverified: { label: '已实现待验', tone: 'indigo' },
   partial: { label: '部分承接', tone: 'amber' },
   not_applicable: { label: '按处置不计满足', tone: 'zinc' },

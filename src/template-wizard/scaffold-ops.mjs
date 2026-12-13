@@ -85,7 +85,7 @@ export async function previewStudioTemplateScaffold({
       profileId,
       licensingProfile,
       licensingVariant,
-      rootBasename: String(projectId).trim(),
+      rootBasename: location.workspaceDirName,
     });
     skeleton = await describeSkeletonFiles({
       ...normalized,
@@ -135,10 +135,18 @@ export async function previewStudioTemplateScaffold({
     files: combinedFiles.map(f => ({ path: f.path, fileClass: f.fileClass, sha256: f.sha256 })),
   });
 
+  const repositoryConventions = {
+    workspaceDirName: location.workspaceDirName,
+    privateWorkspaceRepo: `<owner>/${location.workspaceDirName}`,
+    publicMirrorRepo: `<owner>/${normalized.projectId}`,
+  };
+
   return {
     ok: true,
     foundationVersion: KIT_VERSION,
     project: normalized,
+    workspaceDirName: location.workspaceDirName,
+    repositoryConventions,
     template: {
       id: template.id,
       title: template.title,
@@ -148,6 +156,7 @@ export async function previewStudioTemplateScaffold({
     seedArtifactGraph: seedArtifactGraph !== false,
     target: {
       displayPath: location.portableDisplayPath,
+      workspaceDirName: location.workspaceDirName,
       state: location.targetState,
       existingEntryCount: location.existingEntryCount,
       ready: location.targetReady,
@@ -261,6 +270,8 @@ export async function executeStudioTemplateScaffold({
     ok: true,
     foundationVersion: KIT_VERSION,
     project: preview.project,
+    workspaceDirName: location.workspaceDirName,
+    repositoryConventions: preview.repositoryConventions,
     templateId: template.id,
     seedArtifactGraph: seedArtifactGraph !== false,
     blueprintDigestSha256,

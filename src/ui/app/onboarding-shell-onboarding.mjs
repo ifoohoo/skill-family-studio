@@ -294,13 +294,17 @@ export function syncFirstRunOnboardingBar() {
   const reopenPill = document.getElementById('onboardingReopenPill');
   if (!bar) return;
   const baseEligible = shouldShowFirstRunOnboarding();
-  const visible = baseEligible && !state.onboardingAutoCollapsed;
+  const isDialogueToolOpen = Boolean(
+    state.cleanTab === 'dialogue'
+    && ensureCleanShellState(state).dialogue?.activeToolDrawer,
+  );
+  const visible = baseEligible && !state.onboardingAutoCollapsed && !isDialogueToolOpen;
   if (reopenPill) {
     const showReopen = Boolean(
       isCleanShellActive()
       && !isCleanReadOnlyConsumer()
       && state.writable !== false
-      && ((baseEligible && state.onboardingAutoCollapsed) || (isMatureTakeoverRepo() && !visible)),
+      && ((baseEligible && (state.onboardingAutoCollapsed || isDialogueToolOpen)) || (isMatureTakeoverRepo() && !visible)),
     );
     reopenPill.hidden = !showReopen;
     if (!reopenPill.dataset.bound) {

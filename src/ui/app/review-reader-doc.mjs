@@ -102,6 +102,7 @@ export async function mountDocumentReader(container, item, options = {}) {
     anns,
     anchorId,
     isColleagueViewer,
+    hostContext: options.inGraphInspector ? 'graph' : (options.inModal ? 'modal' : 'review'),
     getBodyDiv: () => bodyDivRef,
   });
   const { dockCol, statusSignoffBtns, handleStatusCommit } = dockApi;

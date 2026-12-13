@@ -5,13 +5,14 @@
 // @scenario S-027
 // 引导式工作台底层共享常量、路径安全守卫、草稿沙箱与受控进程执行器。
 
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { copyFile, lstat, mkdir, mkdtemp, readdir, realpath, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import { resolveContained } from 'skill-family-harness-node';
 import { sanitizePublicText } from '../markdown-render.mjs';
 import { buildStudioChildEnv } from '../runtime-store.mjs';
@@ -247,6 +248,50 @@ export async function isContainedNonSymlinkFile(repoReal, relPath) {
   } catch {
     return false;
   }
+}
+
+export async function hasNonSymlinkGitRoot(repoReal) {
+  if (!repoReal) return false;
+  try {
+    const st = await lstat(join(repoReal, '.git'));
+    return !st.isSymbolicLink() && (st.isDirectory() || st.isFile());
+  } catch {
+    return false;
+  }
+}
+
+const execFileAsync = promisify(execFile);
+
+export async function hasDirtyArtifactGraphConfigInGit(repoReal) {
+  if (!repoReal) return false;
+  try {
+    const { stdout } = await execFileAsync(
+      'git',
+      ['status', '--porcelain', '--', 'artifact-graph.config.yaml'],
+      {
+        cwd: repoReal,
+        env: buildStudioChildEnv({ PATH: process.env.PATH || '', HOME: process.env.HOME || '' }),
+        timeout: 3000,
+        maxBuffer: 64 * 1024,
+      },
+    );
+    return String(stdout || '').trim().length > 0;
+  } catch {
+    return false;
+  }
+}
+
+export async function resolveVersionLockRefreshArgs(
+  repoReal,
+  { lockPath = 'artifacts/traceability-version-lock.json', rootFlagValue = '.' } = {},
+) {
+  const [hasLock, hasGit] = await Promise.all([
+    isContainedNonSymlinkFile(repoReal, lockPath),
+    hasNonSymlinkGitRoot(repoReal),
+  ]);
+  const dirtyConfig = hasLock && hasGit ? await hasDirtyArtifactGraphConfigInGit(repoReal) : false;
+  const modeFlags = hasLock && hasGit && !dirtyConfig ? ['--changed-only', '--worktree'] : ['--all'];
+  return ['version-lock', 'refresh', ...modeFlags, '--root', rootFlagValue];
 }
 
 export async function assertNoSymlinkAncestors(repoReal, relPath) {

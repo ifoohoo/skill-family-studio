@@ -15,6 +15,7 @@ import { inspectClientChatSensitivity } from './sensitivity-guard.mjs';
 import {
   CLARIFY_DIM_META,
   extractNumbersAndComparators,
+  getClarifyDimMetaForProfile,
   readClarifyDimensionEntry,
 } from './state-and-tree.mjs';
 
@@ -127,9 +128,10 @@ export function renderClarifyHealthBar(doc, {
   head.append(hLeft, hRight);
   barWrap.append(head);
 
+  const activeDimMeta = getClarifyDimMetaForProfile(opts?.snap?.profileContext || null);
   // 紧凑只读四维体检胶囊网格（严禁手填表单输入框）
   const pillsRow = mk('div', null, 'st-clarify-pills-grid');
-  for (const meta of CLARIFY_DIM_META) {
+  for (const meta of activeDimMeta) {
     const srvDim = readClarifyDimensionEntry(rawDims, meta) || {};
     const lpNode = (!inferredBaselineConfirmed && lpDimReady) ? (lpDimMap.get(meta.id) || lpDimMap.get(meta.legacyId)) : null;
     const rawSt = inferredBaselineConfirmed

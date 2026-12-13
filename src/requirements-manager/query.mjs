@@ -309,14 +309,15 @@ export async function listInteractiveRequirements({
   for (const it of items) {
     it.displayTitle = humanizeDocumentBaseTitle(it.sourcePath || '', it.title || '') || it.title || it.id;
     const snapHit = snapNodeByCode.get(it.uid || '') || snapNodeByCode.get(it.id || '') || null;
+    const hasLinkedTarget = (it.inRepoTargets?.length || 0) > 0 || (it.allocations?.length || 0) > 0;
     if (snapHit) {
       it.inDegree = Number(snapHit.inDegree || 0);
       it.outDegree = Number(snapHit.outDegree || 0);
-      it.isIsolated = Boolean(snapHit.isIsolated ?? (it.inDegree === 0 && it.outDegree === 0));
+      it.isIsolated = !hasLinkedTarget && Boolean(snapHit.isIsolated ?? (it.inDegree === 0 && it.outDegree === 0));
     } else {
       it.inDegree = 0;
       it.outDegree = 0;
-      it.isIsolated = hasGraphConfig && (it.inRepoTargets?.length || 0) === 0 && (it.allocations?.length || 0) === 0;
+      it.isIsolated = hasGraphConfig && !hasLinkedTarget;
     }
     if (!Array.isArray(it.resolvedTargets) || it.resolvedTargets.length === 0) {
       if (Array.isArray(it.allocations) && it.allocations.length > 0) {

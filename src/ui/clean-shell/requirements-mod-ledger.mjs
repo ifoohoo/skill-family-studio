@@ -36,6 +36,12 @@ import {
   renderDownstreamArtifactEditorCard,
   renderRequirementInlineEditForm,
 } from './requirements-mod-edit.mjs';
+import {
+  mountStage2DualModeDrawer,
+  renderRequirementQuoteCell,
+  resolveActiveStage2Drawer,
+  setActiveStage2Drawer,
+} from './requirements-mod-drawer-host.mjs';
 
 export function renderRequirementsLedgerSection(doc, {
   state,
@@ -93,26 +99,27 @@ export function renderRequirementsLedgerSection(doc, {
   leftTools.append(statusSeg);
   toolbar.append(leftTools);
 
+  const activeDrawerKind = !isUnconfRepo ? resolveActiveStage2Drawer(rq) : null;
   if (!isUnconfRepo && payload?.artifactMeta?.configured !== false) {
     const rightTools = mk('div', null, 'st-graph-controls');
     rightTools.append(
       testBtn(
-        rq.downstreamCreateOpen ? '收起下游新建' : '＋ 新建下游制品',
+        activeDrawerKind === 'create' ? '收起下游新建' : '＋ 新建下游制品',
         'stage2-open-downstream-btn',
-        `st-btn st-btn-xs${rq.downstreamCreateOpen ? ' is-active' : ''}`,
+        `st-btn st-btn-xs${activeDrawerKind === 'create' ? ' is-active' : ''}`,
         () => {
-          rq.downstreamCreateOpen = !rq.downstreamCreateOpen;
+          setActiveStage2Drawer(rq, activeDrawerKind === 'create' ? null : 'create', 'stage2-open-downstream-btn');
           rq.downstreamError = null;
           remountRequirementsIfActive();
         },
         !writable,
       ),
       testBtn(
-        rq.artifactEditOpen ? '收起制品编辑' : '编辑已有制品',
+        activeDrawerKind === 'edit' ? '收起制品编辑' : '编辑已有制品',
         'stage2-open-artifact-edit-btn',
-        `st-btn st-btn-xs${rq.artifactEditOpen ? ' is-active' : ''}`,
+        `st-btn st-btn-xs${activeDrawerKind === 'edit' ? ' is-active' : ''}`,
         () => {
-          rq.artifactEditOpen = !rq.artifactEditOpen;
+          setActiveStage2Drawer(rq, activeDrawerKind === 'edit' ? null : 'edit', 'stage2-open-artifact-edit-btn');
           rq.artifactEditSaveMsg = null;
           remountRequirementsIfActive();
         },
@@ -135,6 +142,15 @@ export function renderRequirementsLedgerSection(doc, {
     onRefreshRepo,
     triggerLoadRequirements,
     remountRequirementsIfActive,
+    onOpenReviewArtifact: targetUid => {
+      if (!targetUid) return;
+      state._reviewUserSelected = true;
+      state.selectedUid = targetUid;
+      state.activeDocumentId = targetUid;
+      state.selectedAnchor = null;
+      rq.subView = 'review';
+      remountRequirementsIfActive();
+    },
   };
 
   if (rq.createFormOpen) {
@@ -142,8 +158,10 @@ export function renderRequirementsLedgerSection(doc, {
       rq,
       payload,
       curRepoId,
+      snap,
       writable,
       isUnconfRepo,
+      apiJson,
       apiPost,
       onToast,
       onCopyText,
@@ -151,13 +169,6 @@ export function renderRequirementsLedgerSection(doc, {
       triggerLoadRequirements,
       remountRequirementsIfActive,
     }));
-  }
-
-  if (rq.downstreamCreateOpen && !isUnconfRepo) {
-    primaryCanvas.append(renderStage2DownstreamCreateCard(doc, downstreamCtx));
-  }
-  if (rq.artifactEditOpen && !isUnconfRepo) {
-    primaryCanvas.append(renderDownstreamArtifactEditorCard(doc, downstreamCtx));
   }
 
   // 4-Column Ledger Table with IN-PLACE tbody refresh (never blurs #req-filter-input!)
@@ -272,6 +283,12 @@ export function renderRequirementsLedgerSection(doc, {
 
       const tdTitle = mk('td');
       const tTop = mk('div', null, 'st-graph-controls');
+      if (reqId) {
+        const idBadge = badge(reqId, 'zinc', 'st-tabular st-req-id-badge');
+        idBadge.dataset.reqIdBadge = reqId;
+        idBadge.setAttribute('data-testid', `req-id-badge-${reqId}`);
+        tTop.append(idBadge);
+      }
       const titleBtn = mk('button', reqHumanTitle, 'st-row-title-btn st-primary-title');
       titleBtn.type = 'button';
       titleBtn.setAttribute('data-testid', `req-row-open-detail-${reqId}`);
@@ -301,25 +318,15 @@ export function renderRequirementsLedgerSection(doc, {
         tTop.append(isoBadge);
       }
       tdTitle.append(tTop);
-      if (req.quote) {
-        const quoteExpanded = rq.expandedQuotes.has(reqId);
-        const quoteWrap = mk('div', null, 'st-req-quote-wrap');
-        quoteWrap.append(mk('div', req.quote, `st-muted-xs st-req-quote-clamp${quoteExpanded ? ' is-expanded' : ''}`));
-        if (req.quote.length > 80) {
-          const toggleBtn = mk('button', quoteExpanded ? '收起' : '展开全文', 'st-btn st-btn-xs');
-          toggleBtn.type = 'button';
-          toggleBtn.style.marginTop = '3px';
-          toggleBtn.setAttribute('data-testid', `req-quote-toggle-${reqId}`);
-          toggleBtn.addEventListener('click', ev => {
-            ev.stopPropagation?.();
-            if (rq.expandedQuotes.has(reqId)) rq.expandedQuotes.delete(reqId);
-            else rq.expandedQuotes.add(reqId);
-            renderReqRowsInPlace();
-          });
-          quoteWrap.append(toggleBtn);
-        }
-        tdTitle.append(quoteWrap);
-      }
+      tdTitle.append(renderRequirementQuoteCell(doc, {
+        req,
+        reqId,
+        rq,
+        writable,
+        isUnconfRepo,
+        renderReqRowsInPlace,
+        remountRequirementsIfActive,
+      }));
 
       const tdAlloc = mk('td');
       const allocRow = mk('div', null, 'real-repo-chip-row');
@@ -368,7 +375,20 @@ export function renderRequirementsLedgerSection(doc, {
       const tdSat = mk('td');
       const satKey = req.computedSatisfaction || req.satisfaction || req.derivedStatus || 'uncovered';
       const satMeta = SATISFACTION_META[satKey] || { label: req.satisfactionBadge || '待拆解', tone: 'zinc' };
-      tdSat.append(badge(req.satisfactionBadge || satMeta.label, satMeta.tone, { withDot: true }));
+      const satLabel = req.satisfactionBadge || satMeta.label;
+      tdSat.append(badge(satLabel, satMeta.tone, { withDot: true }));
+
+      // L2: 宽屏分栏对照模式（.is-compact-compare）下在左表第 1 列保留紧凑关联与缺口速览（零 U+00B7）
+      const compactMeta = mk('div', null, 'st-req-compact-link-meta');
+      compactMeta.setAttribute('data-testid', `req-compact-link-meta-${reqId}`);
+      const hasDownstream = resolvedTargetsList.length > 0;
+      const isUncovered = satKey === 'uncovered' || satMeta.tone === 'zinc' || satMeta.tone === 'amber';
+      compactMeta.append(
+        mk('span', hasDownstream ? `已关联 ${resolvedTargetsList.length} 项下游` : '下游设计 0 项（待补下游设计）', hasDownstream ? '' : 'st-req-compact-gap'),
+        mk('span', ' / '),
+        mk('span', isUncovered ? `${satLabel}（待补验证）` : `验证进度：${satLabel}`, isUncovered ? 'st-req-compact-gap' : ''),
+      );
+      tdTitle.append(compactMeta);
 
       const tdDisp = mk('td');
       const dispKey = req.disposition || 'retained';
@@ -545,7 +565,19 @@ export function renderRequirementsLedgerSection(doc, {
               remountRequirementsIfActive();
             },
           );
-          detActs.append(discussBtn, reviseBtn, inlineEditBtn);
+          const launchDevBtn = testBtn('发起开发会话 ›', 'req-detail-launch-dev-btn', 'st-btn st-btn-xs', () => {
+            opts.onOpenAnchorSession?.({
+              anchor: reqAnchor,
+              dispatchTier: 'exec',
+              role: 'build',
+              title: `开发执行：${reqHumanTitle}`,
+              prompt: `请基于需求「${reqHumanTitle}」（${reqId}${reqSourcePath ? `，文件：${reqSourcePath}` : ''}）及关联规格/设计推进代码实现与聚焦测试验证。先核对边界与最小改动面，再受控落盘并跑通聚焦测试。`,
+              autoSend: false,
+            });
+          }, !writable);
+          launchDevBtn.setAttribute('data-dispatch', 'exec');
+
+          detActs.append(discussBtn, reviseBtn, launchDevBtn, inlineEditBtn);
           detBox.append(detActs);
           if (isReqEditOpen) {
             detBox.append(renderRequirementInlineEditForm(doc, req, downstreamCtx));
@@ -717,7 +749,32 @@ export function renderRequirementsLedgerSection(doc, {
   tbl.append(thead, tbody);
   tblWrap.append(tbl);
   tblCard.append(toolbar, tblWrap);
-  primaryCanvas.append(tblCard);
+  let drawerCard = null;
+  if (!isUnconfRepo && !rq.activeStage2Drawer && rq.downstreamCreateOpen && rq.artifactEditOpen) {
+    const dualWrap = mk('div', null, 'st-focus-stack');
+    dualWrap.append(
+      renderStage2DownstreamCreateCard(doc, downstreamCtx),
+      renderDownstreamArtifactEditorCard(doc, downstreamCtx),
+    );
+    drawerCard = dualWrap;
+  } else if (activeDrawerKind === 'create') {
+    drawerCard = renderStage2DownstreamCreateCard(doc, downstreamCtx);
+  } else if (activeDrawerKind === 'edit') {
+    drawerCard = renderDownstreamArtifactEditorCard(doc, downstreamCtx);
+  }
+  mountStage2DualModeDrawer(doc, {
+    primaryCanvas,
+    tblCard,
+    drawerCard,
+    drawerKind: activeDrawerKind,
+    titleText: activeDrawerKind === 'edit' ? '编辑已有制品' : '新建下游制品与建立关联',
+    items,
+    rq,
+    onClose: () => {
+      setActiveStage2Drawer(rq, null);
+      remountRequirementsIfActive();
+    },
+  });
   wrap.append(primaryCanvas);
 
   // Tier 3: 默认折叠台账统计与源目录详情

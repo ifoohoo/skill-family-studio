@@ -11,6 +11,7 @@ export function describeBlindEvalMissingReason(selectedRuntimeLlm) {
 
 export function applyOptimisticRuntimeLlmToLifecycleProgress(lp, nextRuntimeLlm, { rawBlindEvalPassed = null } = {}) {
   if (!lp || typeof lp !== 'object') return lp;
+  if (lp.exitGatePolicy && lp.exitGatePolicy !== 'skill-family-three-truth') return lp;
   const normalized = nextRuntimeLlm === 'required' ? 'required' : 'none';
   const prevGate = lp.threeTruthGate && typeof lp.threeTruthGate === 'object'
     ? lp.threeTruthGate

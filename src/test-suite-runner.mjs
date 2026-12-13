@@ -10,5 +10,22 @@ export {
   computeRepoCompositeFingerprintDetails,
   computeSourceFingerprint,
 } from './test-suite-runner/fingerprint.mjs';
-export { getRepoLiveTestStatus } from './test-suite-runner/discovery-and-status.mjs';
+export {
+  discoverRepoTestFiles,
+  discoverRepoTestFilesDetailed,
+  getRepoLiveTestStatus,
+} from './test-suite-runner/discovery-and-status.mjs';
+export {
+  REMOTE_RECOMMENDED_COMMAND,
+  parseRemoteReceiptPayload,
+  readEvaluatedRemoteTestReceipt,
+  saveRemoteTestReceipt,
+} from './test-suite-runner/remote-receipts.mjs';
 export { StudioTestSuiteRunner } from './test-suite-runner/runner-class.mjs';
+export {
+  computeUiSourceContentDigest,
+  isThreeTrackEligible,
+  probeThreeTrackSummary,
+  recordThreeTrackReview,
+  resolveThreeTrackReviewsPath,
+} from './test-suite-runner/three-track-probe.mjs';

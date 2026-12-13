@@ -4,9 +4,45 @@
 // @design design-studio-ui-architecture
 // 制品图谱节点孤立判定与 SVG 双行截断排版纯辅助函数
 
+import { normalizeCanonicalDirectedEdges } from '../../graph-layout.mjs';
+
 const GRAPH_NO_START_PUNCT = new Set(['、', '，', '。', '：', '；', '！', '？', '）', '】', '」', '』', '》', ']', ')', ',', '.', ':', ';']);
 const GRAPH_NO_END_PUNCT = new Set(['（', '【', '「', '『', '《', '(', '[']);
 const ISOLATION_TRACKED_TYPES = new Set(['requirement', 'user_story', 'feature', 'scenario', 'decision']);
+
+export function computeGraphNodeRelationSummary(snap, curNode) {
+  if (!snap || !curNode?.uid) return { upEdges: [], downEdges: [], bidirectionalCount: 0 };
+  const { upDownByUid } = normalizeCanonicalDirectedEdges(snap.nodes || [], snap.edges || [], snap.layers);
+  const bucket = upDownByUid.get(curNode.uid);
+  return {
+    upEdges: bucket?.up || [],
+    downEdges: bucket?.down || [],
+    bidirectionalCount: bucket?.bidirectionalCount || 0,
+  };
+}
+
+export function createGraphArrowDefs(svgEl) {
+  const defs = svgEl('defs', {});
+  const specs = [
+    ['st-arrow-default', 'st-edge-arrow-default', 7, 7, 7],
+    ['st-arrow-hi', 'st-edge-arrow-hi', 8, 8, 8],
+  ];
+  for (const [id, cls, w, h, refX] of specs) {
+    const marker = svgEl('marker', {
+      id,
+      viewBox: '0 0 10 10',
+      refX,
+      refY: 5,
+      markerWidth: w,
+      markerHeight: h,
+      orient: 'auto-start-reverse',
+      markerUnits: 'userSpaceOnUse',
+    });
+    marker.append(svgEl('path', { d: 'M 1 1.5 L 9 5 L 1 8.5 z', class: cls }));
+    defs.append(marker);
+  }
+  return defs;
+}
 
 function isGraphAsciiTokenChar(ch) {
   return Boolean(ch && /[A-Za-z0-9._]/.test(ch));

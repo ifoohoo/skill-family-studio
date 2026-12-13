@@ -316,9 +316,17 @@ export function navigateToSubpathTarget(moduleId, nodeId) {
       return;
     }
     if (nodeId === 'graph_version_lock') {
+      const diagFold = document.querySelector('[data-testid="graph-diagnostics-fold"]');
+      if (diagFold) diagFold.open = true;
+      const lockBtn = document.querySelector('[data-testid="clean-graph-refresh-lock-btn"]');
+      const valBtn = document.querySelector('[data-testid="clean-graph-validate-btn"]');
       const insp = document.querySelector('#st-panel-graph .st-graph-inspector') || document.querySelector('#st-panel-graph');
       const lockPair = document.querySelector('#st-lock-pair, #st-repo-lock-badge');
-      spotlightElement(lockPair || insp, { extraTargets: insp && lockPair ? [insp] : [], noScroll: true });
+      spotlightElement(lockBtn || diagFold || lockPair || insp, {
+        focusTarget: lockBtn || valBtn || undefined,
+        extraTargets: [valBtn, lockPair].filter(Boolean),
+        noScroll: true,
+      });
       return;
     }
   }

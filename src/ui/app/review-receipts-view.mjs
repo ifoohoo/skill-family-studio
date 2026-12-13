@@ -166,6 +166,31 @@ export function renderIndependentReviewSummaryBanner(
   const alignNote = ` | 哈希对齐 ${matched} 项${drifted > 0 ? `，漂移 ${drifted} 项` : ''}${unmatchedCount > 0 ? `，另有 ${unmatchedCount} 篇尚无对应收据` : ''}`;
   metaLine.textContent = `收据文件：${receiptNames || 'artifacts/reviews/*.review.json'}${decisionNote}${alignNote}。注：AI 审阅收据不替代人工确认。`;
 
+  if (compact) {
+    const fold = doc.createElement('details');
+    fold.className = 'st-ind-review-details';
+    fold.setAttribute('data-testid', 'sidebar-review-receipts-fold');
+    const foldSum = doc.createElement('summary');
+    foldSum.textContent = `查看 ${totalReceipts} 份独立审阅收据明细（哈希对齐 ${matched}${drifted > 0 ? ` / 漂移 ${drifted}` : ''}）`;
+    const foldBody = doc.createElement('div');
+    foldBody.className = 'st-ind-review-details-body';
+    foldBody.append(metaLine);
+    if (latestRec?.decision) {
+      const plainLatestReviewer = formatPlainReviewer(latestRec.reviewer);
+      const rawLine = doc.createElement('div');
+      rawLine.className = 'st-muted-xs';
+      rawLine.textContent = [
+        `原始裁决：${latestRec.decision}`,
+        plainLatestReviewer ? `审阅主体：${plainLatestReviewer}` : '',
+        latestRec.fileName ? `最新收据：${latestRec.fileName}` : '',
+      ].filter(Boolean).join(' | ');
+      foldBody.append(rawLine);
+    }
+    fold.append(foldSum, foldBody);
+    box.append(top, fold);
+    return box;
+  }
+
   box.append(top, metaLine);
   if (latestRec?.decision) {
     const det = doc.createElement('details');

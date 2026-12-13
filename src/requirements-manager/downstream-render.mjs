@@ -11,14 +11,18 @@ import { renderRequirementMarkdown, updateMarkdownFrontmatterFields } from './ma
 export const CREATABLE_TYPE_ORDER = Object.freeze([
   'user_story',
   'feature',
-  'scenario',
   'decision',
+  'spec',
+  'scenario',
   'design',
+  'domain_model',
+  'api_contract',
+  'ui_contract',
   'cli_contract',
   'data_contract',
+  'e2e_test',
   'agent_skill',
   'skill_test_plan',
-  'spec',
   'requirement',
 ]);
 
@@ -29,8 +33,12 @@ export const DEFAULT_DIRS_BY_TYPE = Object.freeze({
   scenario: 'artifacts/scenarios',
   decision: 'artifacts/decisions',
   design: 'artifacts/design',
+  domain_model: 'artifacts/domain',
+  api_contract: 'artifacts/contracts/api',
+  ui_contract: 'artifacts/contracts/ui',
   cli_contract: 'artifacts/contracts/cli',
   data_contract: 'artifacts/contracts/data',
+  e2e_test: 'artifacts/e2e',
   agent_skill: 'artifacts/skills',
   skill_test_plan: 'artifacts/tests/plans',
   spec: 'artifacts/specs',
@@ -43,8 +51,12 @@ export const FIELD_CANDIDATES_BY_TARGET_TYPE = Object.freeze({
   scenario: ['related_scenarios', 'scenarios', '覆盖场景'],
   decision: ['related_decisions', 'decisions', '关联决策'],
   design: ['related_design_docs', 'design_docs', 'designDocs'],
+  domain_model: ['related_domain_models', 'domain_models', '关联实体'],
+  api_contract: ['related_api_contracts', 'api_contracts', 'contracts'],
+  ui_contract: ['related_ui_contracts', 'ui_contracts', 'contracts'],
   cli_contract: ['related_cli_contracts', 'cli_contracts', 'contracts'],
   data_contract: ['related_data_contracts', 'data_contracts', 'contracts'],
+  e2e_test: ['related_e2e_tests', 'e2e_tests'],
   agent_skill: ['related_skills', 'skills', 'agent_skills'],
   skill_test_plan: ['related_tests', 'related_test_plans', 'test_plans'],
   spec: ['carried_into', 'related_specs', 'specs'],
@@ -77,7 +89,14 @@ export function allocateNextArtifactIdForType(type, existingIds = [], idPattern 
   if (type === 'requirement') {
     return allocateNextRequirementId(existingIds, idPattern, 'REQ-');
   }
-  const existingSet = new Set(existingIds.map(x => String(x || '').trim()).filter(Boolean));
+  const normalizedExisting = existingIds
+    .map(x => {
+      const s = String(x || '').trim();
+      if (type === 'e2e_test' && s.includes(':')) return s.split(':')[0].trim();
+      return s;
+    })
+    .filter(Boolean);
+  const existingSet = new Set(normalizedExisting);
   const hyphenGroups = new Map();
   const solidGroups = new Map();
 
@@ -143,6 +162,10 @@ export function allocateNextArtifactIdForType(type, existingIds = [], idPattern 
     else if (type === 'decision') prefix = 'D-';
     else if (type === 'feature') { prefix = 'FEAT'; width = 2; }
     else if (type === 'cli_contract') prefix = 'CLI-';
+    else if (type === 'api_contract') prefix = 'API-';
+    else if (type === 'ui_contract') prefix = 'UI-';
+    else if (type === 'domain_model') prefix = 'DM-';
+    else if (type === 'e2e_test') { prefix = 'E2E-'; width = 3; }
     else if (type === 'data_contract') prefix = 'DATA-';
     else if (type === 'agent_skill') prefix = 'SKILL-';
     else if (type === 'skill_test_plan') prefix = 'TESTPLAN-';
@@ -171,12 +194,15 @@ export function allocateNextArtifactIdForType(type, existingIds = [], idPattern 
 
 export function buildArtifactRelPath(type, id, title, dirBase) {
   const baseDir = String(dirBase || DEFAULT_DIRS_BY_TYPE[type] || `artifacts/${type}`).replace(/\/+$/, '');
-  if (type === 'requirement' || type === 'user_story' || type === 'design' || type === 'spec') {
+  if (type === 'requirement' || type === 'user_story' || type === 'design' || type === 'spec' || type === 'e2e_test') {
     return `${baseDir}/${id}.md`;
   }
+  const hasCjk = /[\u4e00-\u9fff]/.test(String(title || ''));
   const asciiSlug = cleanSlugToken(title, '');
   const idLow = cleanSlugToken(id, 'artifact');
-  const suffix = asciiSlug && asciiSlug !== idLow ? `${id}-${asciiSlug}` : id;
+  // IDEA-0042 / A6：避免中英混排标题被剥离中文后只剩破碎的短英文残片，仅在纯 ASCII 语义完整时追加英文 slug
+  const useAsciiSlug = !hasCjk && asciiSlug && asciiSlug !== idLow;
+  const suffix = useAsciiSlug ? `${id}-${asciiSlug}` : id;
   return `${baseDir}/${suffix}.md`;
 }
 
@@ -225,7 +251,7 @@ export function splitRelationFieldsStorage(fieldValues) {
   return { fmList, bodyList };
 }
 
-export function validateSafeCustomArtifactId(rawId, idPattern, existingSet) {
+export function validateSafeCustomArtifactId(rawId, idPattern, existingSet, { type = null } = {}) {
   const id = cleanString(rawId, 120);
   if (!id) return null;
   if (!/^[A-Za-z0-9._-]+$/.test(id) || id.includes('..')) {
@@ -236,7 +262,8 @@ export function validateSafeCustomArtifactId(rawId, idPattern, existingSet) {
   }
   if (typeof idPattern === 'string' && idPattern.trim()) {
     let ok = true;
-    try { ok = new RegExp(idPattern.trim()).test(id); } catch {}
+    const probeVal = type === 'e2e_test' && idPattern.includes(':TC-') ? `${id}:TC-001` : id;
+    try { ok = new RegExp(idPattern.trim()).test(probeVal); } catch {}
     if (!ok) {
       throw makeHttpError(400, `编号 "${id}" 不符合仓库规则（期望正则：${idPattern}）。`, 'INVALID_ARTIFACT_ID');
     }
@@ -280,9 +307,82 @@ export function renderDownstreamArtifactMarkdown({
     }));
   }
 
+  const acBullets = (Array.isArray(acceptanceCriteria) && acceptanceCriteria.length > 0
+    ? acceptanceCriteria
+    : [`围绕「${title}」完成正常路径与边界异常校验，并可通过自动化验证。`]
+  ).map((x, idx) => `${idx + 1}. ${cleanString(x, 400)}`);
+
+  if (type === 'e2e_test') {
+    const e2eValidStatuses = new Set(['planned', 'active', 'done', 'deprecated']);
+    const e2eStatus = e2eValidStatuses.has(status) ? status : 'planned';
+    const relScenarios = Array.isArray(fmList.related_scenarios) ? fmList.related_scenarios : [];
+    const relFeatures = Array.isArray(fmList.related_features) ? fmList.related_features : [];
+    const relDecisions = Array.isArray(fmList.related_decisions) ? fmList.related_decisions : [];
+    const relDesigns = Array.isArray(fmList.related_design_docs) ? fmList.related_design_docs : [];
+    const relSpecs = Array.isArray(fmList.related_specs) ? fmList.related_specs : [];
+    const scopeText = [...relFeatures, ...relSpecs, ...relScenarios, ...parentReqIds].join(', ') || id;
+    const acCoverage = relFeatures.length > 0
+      ? Object.fromEntries(relFeatures.map(f => [f, ['AC-1']]))
+      : { [scopeText]: ['AC-1'] };
+    const e2eFm = {
+      id: `${id}:FILE`,
+      test_batch: id,
+      title,
+      status: e2eStatus,
+      ...(summary ? { summary } : {}),
+      scope: scopeText,
+      ac_coverage: acCoverage,
+      ...(relSpecs.length > 0 ? { related_specs: relSpecs } : {}),
+      ...(relScenarios.length > 0 ? { related_scenarios: relScenarios } : {}),
+      ...(relDecisions.length > 0 ? { related_decisions: relDecisions } : {}),
+      ...(relDesigns.length > 0 ? { related_design_docs: relDesigns } : {}),
+    };
+    const e2eYaml = stringifyYaml(e2eFm, { lineWidth: 0 }).trim();
+    const e2eBody = [
+      `# ${id}：${title}`,
+      '',
+      '<!-- marker: scope -->',
+      '## 一、测试范围',
+      '',
+      summary || content || `围绕「${title}」定义端到端核心旅程验证范围。`,
+      '',
+      '<!-- marker: system-boundary -->',
+      '## 二、系统边界',
+      '',
+      '- 被测对象：真实界面交互与前后端接口契约（不绕过权限或外部依赖边界）。',
+      '',
+      '<!-- marker: coverage -->',
+      '## 三、覆盖映射',
+      '',
+      `- 覆盖范围：${scopeText}`,
+      '',
+      '<!-- marker: environment-data -->',
+      '## 四、环境与数据准备',
+      '',
+      '- 使用独立临时工作目录或隔离测试夹具，严禁污染真实用户工作树。',
+      '',
+      '<!-- marker: test-cases -->',
+      '## TC-001: 主路径端到端验证',
+      '',
+      `- **优先级**：P0`,
+      `- **覆盖功能**：${relFeatures.join(', ') || scopeText}`,
+      `- **覆盖场景**：${relScenarios.join(', ') || '待绑定验收场景'}`,
+      `- **前置条件**：被测服务与隔离测试数据已就绪。`,
+      `- **测试步骤**：1. ${content || `打开目标页面并执行「${title}」核心主路径。`} 2. 核对页面状态与接口返回值。`,
+      `- **预期结果**：${acBullets[0]?.replace(/^\d+\.\s*/, '') || '主路径成功完成，无控制台报错与状态漂移。'}`,
+      `- **后置清理**：清理本次测试产生的临时夹具与会话状态。`,
+      '',
+      '<!-- marker: evidence-contract -->',
+      '## 五、证据核收契约',
+      '',
+      '- 执行完成后留存绑定当前提交摘要与真实执行日志的测试收据。',
+    ];
+    return maskText(`---\n${e2eYaml}\n---\n\n${e2eBody.join('\n')}\n`);
+  }
+
   const fmObj = { id, title, status, ...fmList };
   if (type === 'feature' && !Object.hasOwn(fmObj, 'depends_on')) fmObj.depends_on = [];
-  if (summary && ['spec', 'cli_contract', 'data_contract', 'agent_skill', 'skill_test_plan', 'decision', 'design'].includes(type)) {
+  if (summary) {
     fmObj.summary = summary;
   }
   if (type === 'spec') {
@@ -290,11 +390,6 @@ export function renderDownstreamArtifactMarkdown({
     fmObj.date = new Date().toISOString().slice(0, 10);
   }
   const fmYaml = stringifyYaml(fmObj, { lineWidth: 0 }).trim();
-
-  const acBullets = (Array.isArray(acceptanceCriteria) && acceptanceCriteria.length > 0
-    ? acceptanceCriteria
-    : [`围绕「${title}」完成正常路径与边界异常校验，并可通过自动化验证。`]
-  ).map((x, idx) => `${idx + 1}. ${cleanString(x, 400)}`);
 
   let bodyLines = [];
   if (type === 'user_story') {
@@ -320,7 +415,10 @@ export function renderDownstreamArtifactMarkdown({
       content || `1. 落地「${title}」核心业务逻辑与边界校验。\n2. 补齐对应验收场景与设计对齐约束，保障可追溯闭环。`,
     ];
   } else if (type === 'scenario') {
-    const bodyRelLines = Object.entries(bodyList).map(([label, items]) => `**${label}**：${items.join(', ')}`);
+    const cleanContent = String(content || '').trim();
+    const bodyRelLines = Object.entries(bodyList)
+      .filter(([label]) => !cleanContent.includes(`**${label}**`))
+      .map(([label, items]) => `**${label}**：${items.join(', ')}`);
     bodyLines = [
       `## ${id}：${title}`,
       '',

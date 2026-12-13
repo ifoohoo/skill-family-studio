@@ -91,7 +91,10 @@ export async function silentRefreshRepoAndState({
   const mutSeqAtStart = Number(state._envMutationSeq) || 0;
   const needEnv = Boolean(includeEnv || pendingSilentIncludeEnv);
   if (needEnv) pendingSilentIncludeEnv = true;
-  if (refresh) state.wbRemediation = null;
+  if (refresh) {
+    state.wbRemediation = null;
+    state.docCache?.clear?.();
+  }
   const activeModule = state.cleanTab || 'dialogue';
   const repoQuery = reqRepoId ? `&repo=${encodeURIComponent(reqRepoId)}` : '';
   const stateUrl = `/api/studio/state?module=${encodeURIComponent(activeModule)}${repoQuery}${refresh ? '&refresh=1' : ''}`;

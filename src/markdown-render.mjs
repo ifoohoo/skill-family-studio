@@ -580,16 +580,24 @@ export function renderMarkdownToHtml(markdown, { idPrefix = 'sec', stripNavLine 
     && (heroMeta.frontmatter.summary || heroMeta.frontmatter.description || heroMeta.frontmatter.purpose),
   );
   let displayHeroSummary = heroMeta?.summary || '';
+  const stripHtmlTags = html => String(html || '').replace(/<[^>]+>/g, ' ');
+  const firstBodyBlocksPlain = cleanInlinePlain(stripHtmlTags(blocks.slice(0, 4).join(' ')));
   if (displayHeroSummary && leadingBlockquotePlain && isDuplicateLeadSummary(leadingBlockquotePlain, displayHeroSummary)) {
     displayHeroSummary = '';
-  } else if (displayHeroSummary && !hasExplicitFmSummaryFinal) {
+  } else if (displayHeroSummary && !hasExplicitFmSummaryFinal && blocks.length > 1) {
     const cleanHeroSum = cleanInlinePlain(displayHeroSummary).replace(/…$/, '').replace(/[，、；：,\s]+$/, '');
-    const leadingBodyPlain = cleanInlinePlain(blocks.slice(0, 6).join(' '));
+    const normHero = normalizeLeadCompareText(cleanHeroSum);
+    const normBody = normalizeLeadCompareText(firstBodyBlocksPlain);
+    const exactOrLeadingDup = Boolean(
+      normHero.length >= 6
+      && normBody.length >= 6
+      && (normBody === normHero || normBody.startsWith(normHero) || normHero.startsWith(normBody) || isDuplicateLeadSummary(firstBodyBlocksPlain, cleanHeroSum)),
+    );
     const duplicatesStoryCard = cleanHeroSum.length >= 20 && (
       storyCardPlainTexts.some(st => st === cleanHeroSum || st.startsWith(cleanHeroSum) || cleanHeroSum.startsWith(st))
-      || (leadingBodyPlain.length >= 20 && (leadingBodyPlain.includes(cleanHeroSum.slice(0, Math.min(36, cleanHeroSum.length))) || cleanHeroSum.includes(leadingBodyPlain.slice(0, Math.min(36, leadingBodyPlain.length)))))
+      || (firstBodyBlocksPlain.length >= 20 && (firstBodyBlocksPlain.includes(cleanHeroSum.slice(0, Math.min(36, cleanHeroSum.length))) || cleanHeroSum.includes(firstBodyBlocksPlain.slice(0, Math.min(36, firstBodyBlocksPlain.length)))))
     );
-    if (duplicatesStoryCard) {
+    if (exactOrLeadingDup || duplicatesStoryCard) {
       displayHeroSummary = '';
     }
   }

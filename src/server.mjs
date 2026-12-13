@@ -97,6 +97,7 @@ import {
 import { createServerContextHelpers } from './server/context-helpers.mjs';
 import { createStudioRealtimeController } from './server/server-watchers.mjs';
 import { createStudioRequestHandler } from './server/server-dispatch.mjs';
+import { createRuntimeFreshnessTracker } from './server/runtime-freshness.mjs';
 
 export {
   injectArchifyBridgeHtml,
@@ -127,6 +128,7 @@ export async function createStudioServer({
   mockRunner = null,
   pipelineOverrides = null,
   webUsabilityOptions = null,
+  onRequestRestart = null,
   env = process.env,
 } = {}) {
   const resolvedWebUsabilityOpts = {
@@ -461,6 +463,20 @@ export async function createStudioServer({
     effectiveHomeDir, effectiveHostHomeDir, normalizedDefaultTab, enqueueWrite,
     startupRecoveredJobs, zombieLockRecovered, handleL2TransactionCommitted, handleL3TurnFinalized,
     webappSupervisors, sessionRegistry, testRunner, setupInstaller,
+    writeLeaseManager: defaultWriteLeaseManager,
+    onRequestRestart,
+    runtimeFreshness: createRuntimeFreshnessTracker({
+      canRestart: Boolean(Number.isInteger(port) && port > 0 && typeof onRequestRestart === 'function'),
+    }),
+    inspectActiveWork: () => {
+      const reasons = [];
+      if (defaultWriteLeaseManager?.hasActiveLease?.() || defaultWriteLeaseManager?.activeLeases?.size > 0) reasons.push('写入事务进行中');
+      if (sessionRegistry?.hasRunningTurn?.() || (Array.isArray(sessionRegistry?.listSessions?.()) && sessionRegistry.listSessions().some(s => s?.running || s?.status === 'running'))) reasons.push('智能体会话运行中');
+      if (testRunner?.hasRunningJob?.() || (testRunner?.jobs && [...testRunner.jobs.values()].some(j => j?.status === 'running'))) reasons.push('自动化测试运行中');
+      if (setupInstaller?.hasRunningJob?.() || (setupInstaller?.jobs && [...setupInstaller.jobs.values()].some(j => j?.status === 'running'))) reasons.push('组件安装任务运行中');
+      return { busy: reasons.length > 0, reasons };
+    },
+    closeServer: null,
     repoCache, lifecycleCache,
     getExtraSecrets, getCliHostsCached, getFastEnvReadiness, getCatalog,
     getLifecyclePayload, getRepoEntry, getLegacyFallback,
@@ -569,6 +585,25 @@ export async function createStudioServer({
 
   getCatalog(false).then(cat => realtime.refreshRuntimeWatchers(cat)).catch(() => {});
 
+  const closeServer = async () => {
+    realtime.closeRealtime();
+    try { testRunner.closeAll(); } catch {}
+    try { setupInstaller.closeAll(); } catch {}
+    await Promise.resolve(sessionRegistry.closeAll()).catch(() => {});
+    for (const sup of webappSupervisors.values()) {
+      await Promise.resolve(sup.stop?.()).catch(() => {});
+    }
+    webappSupervisors.clear();
+    if (activeDaemonLock?.release) {
+      const lockToRelease = activeDaemonLock;
+      activeDaemonLock = null;
+      await Promise.resolve(lockToRelease.release()).catch(() => {});
+    }
+    server.closeAllConnections?.();
+    await new Promise(res => server.close(() => res()));
+  };
+  ctx.closeServer = closeServer;
+
   return {
     server,
     port: boundPort,
@@ -577,22 +612,6 @@ export async function createStudioServer({
     url: serverUrl,
     zombieLockRecovered,
     recoveredJobsCount: startupRecoveredJobs.recoveredCount,
-    close: async () => {
-      realtime.closeRealtime();
-      try { testRunner.closeAll(); } catch {}
-      try { setupInstaller.closeAll(); } catch {}
-      await Promise.resolve(sessionRegistry.closeAll()).catch(() => {});
-      for (const sup of webappSupervisors.values()) {
-        await Promise.resolve(sup.stop?.()).catch(() => {});
-      }
-      webappSupervisors.clear();
-      if (activeDaemonLock?.release) {
-        const lockToRelease = activeDaemonLock;
-        activeDaemonLock = null;
-        await Promise.resolve(lockToRelease.release()).catch(() => {});
-      }
-      server.closeAllConnections?.();
-      await new Promise(res => server.close(() => res()));
-    },
+    close: closeServer,
   };
 }

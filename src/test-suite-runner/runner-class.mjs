@@ -15,7 +15,12 @@ import {
   normalizeSliceId,
   resolveStudioRuntimeLayout,
 } from '../runtime-store.mjs';
-import { discoverRepoTestFiles, validateSingleTestFile } from './discovery-and-status.mjs';
+import {
+  discoverRepoTestFiles,
+  discoverRepoTestFilesDetailed,
+  validateSingleTestFile,
+} from './discovery-and-status.mjs';
+import { REMOTE_RECOMMENDED_COMMAND } from './remote-receipts.mjs';
 import {
   computeRepoCompositeFingerprint,
   computeSourceFingerprint,
@@ -230,7 +235,16 @@ export class StudioTestSuiteRunner {
             throw makeHttpError(500, '未找到可用的 pnpm 或 npm 命令执行 package.json 测试脚本。', 'PACKAGE_MANAGER_UNAVAILABLE');
           }
         } else {
-          const discovered = await discoverRepoTestFiles(execRoot);
+          const detailed = await discoverRepoTestFilesDetailed(execRoot);
+          const discovered = detailed.filter(d => d.runtimeKind === 'node').map(d => d.path);
+          const pythonFiles = detailed.filter(d => d.runtimeKind === 'python');
+          if (discovered.length === 0 && pythonFiles.length > 0) {
+            throw makeHttpError(
+              409,
+              `检测到 ${pythonFiles.length} 个 Python 测试脚本（仅支持远端工作站或隔离环境执行），本机 Studio 已拦截自动运行；请在远端执行「${REMOTE_RECOMMENDED_COMMAND}」后导入测试收据。`,
+              'REMOTE_EXECUTION_ONLY',
+            );
+          }
           if (discovered.length === 0) {
             throw makeHttpError(400, '未在当前仓库发现可执行的 *.test.mjs 测试脚本。', 'NO_TESTS_FOUND');
           }

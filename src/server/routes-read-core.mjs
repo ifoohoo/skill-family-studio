@@ -16,7 +16,7 @@ import {
   readRepoPreviewFile,
 } from '../ecosystem.mjs';
 import { listInteractiveRequirements } from '../requirements-manager.mjs';
-import { getRepoLiveTestStatus } from '../test-suite-runner.mjs';
+import { getRepoLiveTestStatus, probeThreeTrackSummary } from '../test-suite-runner.mjs';
 import { STUDIO_FIVE_BEAT_MANUAL_STEPS, STUDIO_GUIDE_MODEL } from '../guide-content.mjs';
 import {
   buildStudioReviewSummary,
@@ -43,22 +43,21 @@ import {
 
 export async function handleReadCoreRoutes(ctx, req, res, url, pathname, reqMethod) {
 if (pathname === '/api/health') {
-  await (async () => {
-        if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
-        sendJson(res, 200, {
-          ok: true,
-          service: 'skill-family-studio',
-          code: ctx.zombieLockRecovered ? 'ZOMBIE_LOCK_RECOVERED' : 'DAEMON_OK',
-          pid: process.pid,
-          rootDigest: ctx.activeRootDigest,
-          foundationVersion: FOUNDATION_PACKAGE_VERSION,
-          writable: ctx.activeWritable,
-          zombieLockRecovered: ctx.zombieLockRecovered,
-          recoveredJobsCount: ctx.startupRecoveredJobs.recoveredCount,
-          at: getStudioNowIso(),
-        });
-        return;
-  })();
+  if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return true; }
+  const runtimeFreshness = ctx.runtimeFreshness ? await ctx.runtimeFreshness.inspectFreshness().catch(() => null) : null;
+  sendJson(res, 200, {
+    ok: true,
+    service: 'skill-family-studio',
+    code: ctx.zombieLockRecovered ? 'ZOMBIE_LOCK_RECOVERED' : 'DAEMON_OK',
+    pid: process.pid,
+    rootDigest: ctx.activeRootDigest,
+    foundationVersion: FOUNDATION_PACKAGE_VERSION,
+    writable: ctx.activeWritable,
+    zombieLockRecovered: ctx.zombieLockRecovered,
+    recoveredJobsCount: ctx.startupRecoveredJobs.recoveredCount,
+    ...(runtimeFreshness ? { runtimeFreshness } : {}),
+    at: getStudioNowIso(),
+  });
   return true;
 }
 
@@ -512,16 +511,12 @@ if (pathname === '/api/studio/tests/status') {
           const pkgJsonPath = join(record.realPath, 'package.json');
           if (existsSync(pkgJsonPath)) {
             const pkgParsed = JSON.parse(await readFile(pkgJsonPath, 'utf8'));
-            hasSmokeScript = Boolean(pkgParsed?.scripts && typeof pkgParsed.scripts['test:smoke'] === 'string' && pkgParsed.scripts['test:smoke'].trim());
+            hasSmokeScript = Boolean(pkgParsed?.scripts?.['test:smoke'] && String(pkgParsed.scripts['test:smoke']).trim());
           }
         } catch {}
+        const threeTrackSummary = await probeThreeTrackSummary({ repoReal: record.realPath, runtimeDir: ctx.activeLayout.runtimeDir, profileContext: entry.publicSnapshot.profileContext, liveStatus }).catch(() => ({ eligible: false }));
         sendJson(res, 200, {
-          ok: true,
-          repoId: record.id,
-          repoName: record.name,
-          track: draftCtx.track,
-          sliceId: draftCtx.sliceId,
-          hasSmokeScript,
+          ok: true, repoId: record.id, repoName: record.name, track: draftCtx.track, sliceId: draftCtx.sliceId, hasSmokeScript,
           hasValidPassReceipt: liveStatus.hasValidPassReceipt,
           currentFingerprint: liveStatus.currentFingerprint,
           currentCompositeFingerprint: liveStatus.currentCompositeFingerprint,
@@ -529,8 +524,13 @@ if (pathname === '/api/studio/tests/status') {
           latestReceipt: liveStatus.latestReceipt,
           lastPassedReceipt: liveStatus.lastPassedReceipt,
           scriptStatuses: liveStatus.scriptStatuses,
+          discoveredTestFilesDetailed: liveStatus.discoveredTestFilesDetailed,
+          discoveredRuntimeKinds: liveStatus.discoveredRuntimeKinds,
+          remoteReceipt: liveStatus.remoteReceipt,
+          remoteRecommendedCommand: liveStatus.remoteRecommendedCommand,
           activeJobs: ctx.testRunner.listActiveJobs(record.id),
           testSuite: entry.publicSnapshot.testSuite,
+          threeTrackSummary,
         });
         return;
   })();

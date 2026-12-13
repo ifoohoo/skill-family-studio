@@ -16,6 +16,7 @@
 import { describeDocumentIdentity, formatEntityHoverTooltip } from '../../human-semantic-summary.mjs';
 import { createResilientEventSource } from '../tri-shell-state.mjs';
 import { formatHumanDurationMs } from './state-and-tree.mjs';
+import { renderRemoteOnlyExecToolbar } from './profile-verify-facets.mjs';
 import { humanizeTestScriptTitle } from './tests-mod-status.mjs';
 import { parseTestRunOutput } from './tests-tap-parser.mjs';
 
@@ -560,7 +561,26 @@ export function createTestsRunnerController({
     }
   };
 
-  const renderExecToolbarAndConsole = (root, { isSmokeAvailable, elapsedSecNow, isRunningFull, isRunningSmoke }) => {
+  const renderExecToolbarAndConsole = (root, { isSmokeAvailable, isRemoteOnlySuite = false, elapsedSecNow, isRunningFull, isRunningSmoke, renderCustomToolbar = null }) => {
+    if (isRemoteOnlySuite) {
+      const { execBar, roleGuide } = renderRemoteOnlyExecToolbar({
+        mk,
+        testBtn,
+        testFilesCount: testFiles.length,
+        isRunning: tsState.runStatus === 'running',
+        writable,
+        onJumpToRemoteImport: () => {
+          tsState.remoteImportOpen = true;
+          tsState.remoteImportError = null;
+          remountTestsIfActive();
+          const targetEl = doc?.querySelector?.('[data-testid="tests-remote-receipt-card"]');
+          if (targetEl && typeof targetEl.scrollIntoView === 'function') {
+            targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
+        },
+      });
+      root.append(execBar, roleGuide);
+    } else {
     const smokeActionSpec = {
       label: isRunningSmoke ? `冒烟测试运行中 (${elapsedSecNow}s)…` : '运行冒烟集',
       testId: 'tests-run-smoke-btn',
@@ -627,32 +647,40 @@ export function createTestsRunnerController({
       });
     }
 
-    const execBar = mk('div', null, 'st-card st-tests-exec-toolbar');
-    execBar.setAttribute('data-testid', 'tests-action-toolbar');
-    const execBarLeft = mk('div', null, 'st-focus-title-row');
-    execBarLeft.append(
-      mk('strong', '本机实测执行台'),
-      mk('span', testFiles.length > 0 ? `全量覆盖 ${testFiles.length} 个脚本（运行期间可随时中止）` : '暂未扫描到可执行测试脚本', 'st-muted-xs'),
-    );
-    const execBarBtns = mk('div', null, 'st-graph-controls');
     const buildExecActionBtn = spec => {
       const cls = spec.accentClass ? `st-btn st-btn-xs ${spec.accentClass}` : (spec.className || 'st-btn st-btn-xs');
       const b = testBtn(spec.label, spec.testId || null, cls, spec.onClick, Boolean(spec.disabled));
       if (spec.title) b.title = spec.title;
       return b;
     };
-    for (const secAct of testsSecondary) execBarBtns.append(buildExecActionBtn(secAct));
-    execBarBtns.append(buildExecActionBtn(isSmokeAvailable ? smokeActionSpec : fullActionSpec));
-    execBar.append(execBarLeft, execBarBtns);
-    const roleGuide = mk(
-      'div',
-      isSmokeAvailable
-        ? '分工说明：「运行冒烟集」适合改动后快速复核；「运行全量测试」跑完所有脚本以解锁发布；「最小样例试跑」先看最小真实样本产出；下方列表可单脚本试跑。'
-        : '分工说明：「运行全量测试」会跑完所有脚本以解锁发布（本项目无独立冒烟集）；「最小样例试跑」先看真实输入产出预览；下方列表支持单脚本抽测。',
-      'st-tests-role-guide',
-    );
-    roleGuide.setAttribute('data-testid', 'tests-action-role-guide');
-    root.append(execBar, roleGuide);
+    const actionButtonEls = [
+      ...testsSecondary.map(buildExecActionBtn),
+      buildExecActionBtn(isSmokeAvailable ? smokeActionSpec : fullActionSpec),
+    ];
+    if (typeof renderCustomToolbar === 'function') {
+      root.append(renderCustomToolbar(actionButtonEls));
+    } else {
+      const execBar = mk('div', null, 'st-card st-tests-exec-toolbar');
+      execBar.setAttribute('data-testid', 'tests-action-toolbar');
+      const execBarLeft = mk('div', null, 'st-focus-title-row');
+      execBarLeft.append(
+        mk('strong', '本机实测执行台'),
+        mk('span', testFiles.length > 0 ? `全量覆盖 ${testFiles.length} 个脚本（运行期间可随时中止）` : '暂未扫描到可执行测试脚本', 'st-muted-xs'),
+      );
+      const execBarBtns = mk('div', null, 'st-graph-controls');
+      for (const btnEl of actionButtonEls) execBarBtns.append(btnEl);
+      execBar.append(execBarLeft, execBarBtns);
+      const roleGuide = mk(
+        'div',
+        isSmokeAvailable
+          ? '分工说明：「运行冒烟集」适合改动后快速复核；「运行全量测试」跑完所有脚本以解锁发布；「最小样例试跑」先看最小真实样本产出；下方列表可单脚本试跑。'
+          : '分工说明：「运行全量测试」会跑完所有脚本以解锁发布（本项目无独立冒烟集）；「最小样例试跑」先看真实输入产出预览；下方列表支持单脚本抽测。',
+        'st-tests-role-guide',
+      );
+      roleGuide.setAttribute('data-testid', 'tests-action-role-guide');
+      root.append(execBar, roleGuide);
+    }
+    }
 
     const showConsole = tsState.runStatus !== 'idle' || tsState.consoleLogs.length > 0;
     const consoleCard = mk('section', null, 'st-card st-wb-panel-card st-tests-result-card');

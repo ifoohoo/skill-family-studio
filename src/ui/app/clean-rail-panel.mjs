@@ -292,23 +292,53 @@ export function renderCleanRightProgressRail() {
       }
 
       if (reworkAlerts.length === 0) {
-        const activeTreeNodes = subTree.nodes || [];
-        const activePendingCount = countUnpassedWithChildren(activeTreeNodes) + (hasUnconfiguredInitItem ? 1 : 0);
-        const activeReworkCount = activeTreeNodes.filter(n => n && n.status === 'rework').length;
+        const stageExtraEntries = activeClean === 'graph'
+          ? (lp.subpathTreesByModule?.requirements?.nodes || []).map(n => ({ mod: 'requirements', node: n }))
+          : (activeClean === 'requirements'
+            ? (lp.subpathTreesByModule?.graph?.nodes || []).map(n => ({ mod: 'graph', node: n }))
+            : []);
+        const activeEntries = [
+          ...(subTree.nodes || []).map(n => ({ mod: activeClean, node: n })),
+          ...stageExtraEntries,
+        ];
+        const activePendingCount = countUnpassedWithChildren(subTree.nodes || []) + (hasUnconfiguredInitItem ? 1 : 0);
+        const reworkEntries = activeEntries.filter(e => e?.node && e.node.status === 'rework');
+        const activeReworkCount = reworkEntries.length;
         const pendingMacroStages = (lp.macroStages || []).filter(st => st && st.status === 'pending').length;
-        const quietOk = el('div', null, activeReworkCount > 0 ? 'st-rework-alert-row is-rework' : ((activePendingCount > 0 || pendingMacroStages > 0) ? 'st-rework-quiet-pending' : 'st-rework-quiet-ok'));
         if (activeReworkCount > 0) {
-          quietOk.append(el('span', '◉', 'st-clean-rail-symbol'), el('span', `当前阶段有 ${activeReworkCount} 项告警待修复`));
-        } else if (activeClean === 'release') {
-          quietOk.append(el('span', '✓', 'st-clean-rail-symbol'), el('span', '暂无本地返工单'));
-        } else if (activePendingCount > 0) {
-          quietOk.append(el('span', '○', 'st-clean-rail-symbol'), el('span', '暂无本地返工单'));
-        } else if (pendingMacroStages > 0) {
-          quietOk.append(el('span', '○', 'st-clean-rail-symbol'), el('span', '暂无本地返工单'));
+          const firstEntry = reworkEntries[0];
+          const firstRework = firstEntry.node;
+          const detailTxt = firstRework?.reason || firstRework?.label || '';
+          const alertJumpBtn = el('button', null, 'st-rework-alert-row is-rework');
+          alertJumpBtn.type = 'button';
+          alertJumpBtn.setAttribute('data-testid', 'clean-rail-stage-alert-btn');
+          alertJumpBtn.title = '点击直接前往对应处理位置修复该告警';
+          alertJumpBtn.append(
+            el('span', '◉', 'st-clean-rail-symbol'),
+            el('span', detailTxt ? `当前阶段有 ${activeReworkCount} 项告警：${detailTxt} ›` : `当前阶段有 ${activeReworkCount} 项告警待修复 ›`),
+          );
+          alertJumpBtn.addEventListener('click', () => {
+            const targetMod = firstEntry.mod || activeClean;
+            const nodeId = firstRework?.id || '';
+            if (targetMod && targetMod !== state.cleanTab) {
+              appActions.switchCleanTab(targetMod);
+              requestAnimationFrame(() => navigateToChecklistTarget(targetMod, nodeId));
+            } else {
+              navigateToChecklistTarget(targetMod, nodeId);
+            }
+          });
+          macroList.append(alertJumpBtn);
         } else {
-          quietOk.append(el('span', '✓', 'st-clean-rail-symbol'), el('span', '五阶段达标且无返工'));
+          const quietOk = el('div', null, (activePendingCount > 0 || pendingMacroStages > 0) ? 'st-rework-quiet-pending' : 'st-rework-quiet-ok');
+          if (activeClean === 'release') {
+            quietOk.append(el('span', '✓', 'st-clean-rail-symbol'), el('span', '暂无本地返工单'));
+          } else if (activePendingCount > 0 || pendingMacroStages > 0) {
+            quietOk.append(el('span', '○', 'st-clean-rail-symbol'), el('span', '暂无本地返工单'));
+          } else {
+            quietOk.append(el('span', '✓', 'st-clean-rail-symbol'), el('span', '五阶段达标且无返工'));
+          }
+          macroList.append(quietOk);
         }
-        macroList.append(quietOk);
       } else {
         const srBanner = el('div', reworkAlerts.join('；'), 'st-sr-only st-clean-rail-rework-banner');
         srBanner.setAttribute('data-testid', 'clean-rail-rework-banner');

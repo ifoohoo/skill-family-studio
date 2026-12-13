@@ -10,7 +10,7 @@ import { basename, join } from 'node:path';
 import { readFileContained } from 'skill-family-harness-node';
 import { describeDocumentIdentity, humanizeDocumentBaseTitle, stripLeadingMachineIdPrefix } from '../human-semantic-summary.mjs';
 import { cleanInlinePlain } from '../markdown-render.mjs';
-import { getRepoLiveTestStatus } from '../test-suite-runner.mjs';
+import { discoverRepoTestFilesDetailed, getRepoLiveTestStatus } from '../test-suite-runner.mjs';
 import { isRealTestFilePath } from './shared.mjs';
 
 function parseE2eCasesFromMarkdown(rawText) {
@@ -203,42 +203,33 @@ export async function buildRepoTestSuite(realPath, graphNodesOrLockData = [], op
         title: n.title || basename(n.path),
         displayTitle: fIdentity.title || basename(n.path),
         moduleArea: fIdentity.moduleArea,
+        runtimeKind: /\.py$/i.test(n.path) ? 'python' : 'node',
+        suiteGroup: n.path.split('/')[0] || 'tests',
         verifiersCount: verifiesByPath.get(n.path) || 0,
       });
     }
   }
-  // 补充扫描 test/ 及 packages/*/test/
-  const testDirCandidates = ['test'];
-  try {
-    const pkgsDir = join(realPath, 'packages');
-    const pkEnts = await readdir(pkgsDir, { withFileTypes: true }).catch(() => []);
-    for (const pe of pkEnts) {
-      if (pe.isDirectory() && !pe.name.startsWith('.')) {
-        testDirCandidates.push(`packages/${pe.name}/test`);
-      }
+  // 统一递归扫描 test/、tests/、__tests__/ 及 packages|scenes|apps 子目录下的 Node 与 Python 测试脚本
+  const detailedDiscovered = await discoverRepoTestFilesDetailed(realPath).catch(() => []);
+  for (const item of detailedDiscovered) {
+    if (!isRealTestFilePath(item.path)) continue;
+    if (testFilesMap.has(item.path)) {
+      const prev = testFilesMap.get(item.path);
+      prev.runtimeKind = item.runtimeKind;
+      prev.suiteGroup = item.suiteGroup;
+      continue;
     }
-  } catch {}
-  for (const tRelDir of testDirCandidates) {
-    const tAbsDir = join(realPath, tRelDir);
-    const tEnts = await readdir(tAbsDir, { withFileTypes: true }).catch(() => []);
-    for (const te of tEnts.sort((a, b) => a.name.localeCompare(b.name))) {
-      if (!te.isFile()) continue;
-      const rel = `${tRelDir}/${te.name}`;
-      if (!isRealTestFilePath(rel) || testFilesMap.has(rel)) continue;
-      try {
-        const st = await lstat(join(tAbsDir, te.name));
-        if (st.isSymbolicLink() || !st.isFile()) continue;
-        const fIdentity = describeDocumentIdentity(rel, '');
-        testFilesMap.set(rel, {
-          path: rel,
-          name: te.name,
-          title: te.name,
-          displayTitle: fIdentity.title || te.name,
-          moduleArea: fIdentity.moduleArea,
-          verifiersCount: verifiesByPath.get(rel) || 0,
-        });
-      } catch {}
-    }
+    const fIdentity = describeDocumentIdentity(item.path, '');
+    testFilesMap.set(item.path, {
+      path: item.path,
+      name: item.name,
+      title: item.name,
+      displayTitle: fIdentity.title || item.name,
+      moduleArea: item.suiteGroup || fIdentity.moduleArea,
+      runtimeKind: item.runtimeKind,
+      suiteGroup: item.suiteGroup,
+      verifiersCount: verifiesByPath.get(item.path) || 0,
+    });
   }
   const testFiles = [...testFilesMap.values()].sort((a, b) => a.path.localeCompare(b.path));
 

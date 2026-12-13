@@ -114,7 +114,8 @@ export async function applyMultiArtifactDraft({
 
   let versionLockRefreshed = false;
   if (!overlayReal) {
-    versionLockRefreshed = await refreshRepoVersionLockIfPresent(writeTargetRoot);
+    const createdPaths = preview.files.filter(f => f.action === 'create').map(f => f.path).filter(Boolean);
+    versionLockRefreshed = await refreshRepoVersionLockIfPresent(writeTargetRoot, { writtenRelPaths: createdPaths });
   }
 
   return {

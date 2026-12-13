@@ -8,6 +8,7 @@
  * 单窗引导向导前端薄门面入口，保持全部公开导出 100% 等价。
  */
 
+export { renderCodeBackfillView } from './guided-workbench/code-backfill-view.mjs';
 export { mountExecutionDrawer } from './guided-workbench/execution-drawer.mjs';
 export { renderProfilesQaView, renderRemediationView } from './guided-workbench/profiles-and-remediation.mjs';
 export { renderSlicesBoardView } from './guided-workbench/slices-board.mjs';
