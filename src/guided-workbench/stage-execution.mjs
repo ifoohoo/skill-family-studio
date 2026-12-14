@@ -163,8 +163,9 @@ export async function startStageExecutionJob({
     if (oldestKey) executionJobs.delete(oldestKey);
   }
 
+  const removeOrphans = actionId === 'version_lock_refresh' && params?.removeOrphans === true;
   const versionLockRefreshCmd = actionId === 'version_lock_refresh'
-    ? `artifact-graph ${(await resolveVersionLockRefreshArgs(repoReal, { lockPath: VERSION_LOCK_PATH, rootFlagValue: '.' })).join(' ')}`
+    ? `artifact-graph ${(await resolveVersionLockRefreshArgs(repoReal, { lockPath: VERSION_LOCK_PATH, rootFlagValue: '.', removeOrphans })).join(' ')}`
     : undefined;
   const jobId = `job-${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
   const idePrompt = buildIdePromptForAction(actionId, basename(repoReal), { versionLockRefreshCmd });
@@ -231,7 +232,7 @@ export async function startStageExecutionJob({
         const runCliInsideExecRoot = async () => {
           const args = actionId === 'artifact_validate'
             ? [cliPath, 'validate', '--root', execRoot]
-            : [cliPath, ...(await resolveVersionLockRefreshArgs(execRoot, { lockPath: VERSION_LOCK_PATH, rootFlagValue: execRoot }))];
+            : [cliPath, ...(await resolveVersionLockRefreshArgs(execRoot, { lockPath: VERSION_LOCK_PATH, rootFlagValue: execRoot, removeOrphans }))];
           const runProc = await resolveStreamingProcessRunner();
           const invokeCli = async cliArgs => {
             let captured = '';
@@ -262,7 +263,15 @@ export async function startStageExecutionJob({
             && /requires --all|artifact-graph\.config\.yaml|not a git repository|unknown revision/i.test(captured)
           ) {
             emitLines('stdout', '检测到配置文件存在未提交变更或增量刷新条件受限，自动切换 --all 全量刷新追溯版本锁…\n');
-            const fallbackArgs = [cliPath, 'version-lock', 'refresh', '--all', '--root', execRoot];
+            const fallbackArgs = [
+              cliPath,
+              'version-lock',
+              'refresh',
+              '--all',
+              ...(removeOrphans ? ['--remove-orphans'] : []),
+              '--root',
+              execRoot,
+            ];
             ({ proc } = await invokeCli(fallbackArgs));
           }
           if (actionId === 'version_lock_refresh' && proc.exitCode === 0 && overlayReal) {

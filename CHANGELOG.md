@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.1
+
+- **全链路真实浏览器 E2E 回归体系扩容（新增 60 条 Chromium 端到端场景）**：围绕「从需求提出到交付闭环」新增 `E2E-STUDIO-REQ-TO-DELIVERY`（20 条）与 20 轮全生命周期专题 `E2E-STUDIO-LIFECYCLE-DEEP20`（40 条），覆盖双轨草稿晋升/丢弃、单需求多制品联动拆解、纯文档免测画像、CLI 画像与损坏自定义画像包纠偏、持久小网页导出、本机宿主同步、`.skillpack` 跨版本升级、日常运行台联审涂黑入库、部门流程会议包回传、只读交接单与可写切换、多仓隔离、切片看板语义分流、双标签页 SSE 协作、对话 `@` 引用与 `409` 高敏涂黑拦截、阶段④细粒度执行与中止防假绿、`web-usability.json` P0 体验门禁、悬空断链修复、需求放弃/旧设计废弃、CAS 事务 `409 ROLLBACK_SUPERSEDED` 保护及跨源/CSRF/路径穿越安全防御。
+- **阶段②制品原位编辑与图谱真值修复（杜绝断链假绿与状态丢失）**：修复 `artifact-edit.mjs` 误将 `validateGraph()` 返回数组当作 `{ issues }` 读取导致保存断链误报「图谱校验通过」的真缺陷，补齐 Frontmatter 关系字段悬空引用检出（`findDanglingFrontmatterReferences`）与对称反转边校验；修复 `repo-inspector.mjs` 漏读 `design` 等节点 `nd.attrs?.status` 导致图谱节点状态恒为 `null` 的问题；修复单需求拆解漏列 `related_user_stories`、决策路径误建假目录 `D-/` 以及阶段②「刷新拆分看板」未传 `refresh=1` 命中旧缓存的问题。
+- **交互韧性与并发防吞点击加固**：修复双轨草稿评估/放弃及需求状态切换在提示弹窗前未及时复位忙碌锁导致紧随点击被静默吞掉的问题，修复自发 SSE 刷新与按钮点击竞态、阶段⑤审阅门禁实时同步、损坏自定义画像包卡死无清空恢复入口（新增 `wb-custom-pack-clear-btn`）以及 `e2e_test` 下游新建与原位修订元数据保护。
+
 ## 0.12.0
 
 - **多类型工程画像（方案 D）与显式画像切换（`REQ-STUDIO-027`）**：在「① 构想与对话」及顶栏支持按需切换三类项目画像——技能族工程（`skill-family`）、通用 Web / CLI 软件工程（`software-engineering:web` / `cli`）与项目内自定义画像包（`artifact-profiles/project.yaml`）；针对非技能族项目自动去除无关的专用技能误绑、开放 `decision` / `spec` / `scenario` / `design` / `e2e_test` 全链路起草与按需开关，并将阶段标签、准出门禁与交付面板自动适配为通用软件交付口径。

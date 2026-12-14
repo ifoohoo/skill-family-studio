@@ -122,6 +122,24 @@ export function parseRequirementMarkdown(relPath, rawText) {
     ? frontmatter.merged_into.trim()
     : null;
   const fmReason = cleanString(frontmatter.disposition_note || frontmatter.reason || '', 1000);
+  const fmTargetKeys = [
+    'features', 'related_features',
+    'design_docs', 'related_designs', 'designs',
+    'scenarios', 'related_scenarios',
+    'stories', 'user_stories', 'related_user_stories',
+    'decisions', 'related_decisions',
+    'specs', 'related_specs',
+    'e2e_tests', 'related_e2e_tests',
+  ];
+  const fmTargetSet = new Set();
+  for (const fk of fmTargetKeys) {
+    const rawVal = frontmatter[fk];
+    if (!rawVal) continue;
+    for (const tok of normalizeStringList(rawVal)) {
+      const cleaned = String(tok || '').trim();
+      if (cleaned) fmTargetSet.add(cleaned);
+    }
+  }
 
   return {
     uid: `requirement:${id}`,
@@ -140,9 +158,60 @@ export function parseRequirementMarkdown(relPath, rawText) {
     remainingScope: Array.isArray(frontmatter.remaining_scope)
       ? normalizeStringList(frontmatter.remaining_scope)
       : sec.bodyRemainingScope,
+    frontmatterTargetRefs: [...fmTargetSet],
     sourcePath: relPath,
     date: cleanString(frontmatter.date || '', 30),
   };
+}
+
+const REVERSE_REQ_FM_KEYS = [
+  'requirements',
+  'related_requirements',
+  'requirement',
+  'req',
+  'reqs',
+  '关联需求',
+  '上游需求',
+  '来源需求',
+];
+const BODY_REQ_REF_LINE_RE = /^[-*>]?\s*(?:\*\*)?(?:关联需求|上游需求|来源需求|对应需求|requirements?|related_requirements?)(?:\*\*)?\s*[:：]\s*(.+)$/i;
+
+export function extractReferencedReqIdsFromMarkdown(rawText, knownReqIdMap) {
+  const matched = new Set();
+  if (!rawText || !knownReqIdMap || knownReqIdMap.size === 0) return matched;
+  const { frontmatter, body } = parseFrontmatterSafe(rawText);
+  const addTokens = rawVal => {
+    for (const tok of normalizeStringList(rawVal)) {
+      const cleaned = String(tok || '').replace(/^`+|`+$/g, '').replace(/^requirement:/i, '').trim();
+      const canonical = knownReqIdMap.get(cleaned.toUpperCase());
+      if (canonical) matched.add(canonical);
+    }
+  };
+  for (const fk of REVERSE_REQ_FM_KEYS) {
+    if (frontmatter[fk]) addTokens(frontmatter[fk]);
+  }
+  const lines = String(body || '').replace(/\r\n/g, '\n').split('\n');
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const m = BODY_REQ_REF_LINE_RE.exec(trimmed);
+    if (m) {
+      const chunks = m[1].split(/[、,，;；|\s/()（）【】[\]`]+/).filter(Boolean);
+      for (const ch of chunks) {
+        const cleaned = ch.replace(/^requirement:/i, '').trim();
+        const canonical = knownReqIdMap.get(cleaned.toUpperCase());
+        if (canonical) matched.add(canonical);
+      }
+    }
+    const annRe = /@requirement\s+([A-Za-z0-9._:-]+)/gi;
+    let am;
+    while ((am = annRe.exec(trimmed)) !== null) {
+      const cleaned = String(am[1] || '').replace(/^requirement:/i, '').trim();
+      const canonical = knownReqIdMap.get(cleaned.toUpperCase());
+      if (canonical) matched.add(canonical);
+    }
+  }
+  return matched;
 }
 
 export async function scanRepoRequirementMarkdownFiles(repoReal, draftFilesOverlayDir = null) {

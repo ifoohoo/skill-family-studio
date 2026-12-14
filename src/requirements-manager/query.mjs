@@ -7,6 +7,7 @@
 
 import { realpath } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
+import { readFileContained } from 'skill-family-harness-node';
 import { inspectDownstreamExecutionReceipt, inspectPortfolioAllocations } from '../alignment-inspector.mjs';
 import { humanizeDocumentBaseTitle } from '../human-semantic-summary.mjs';
 import { cleanInlinePlain, sanitizePublicText } from '../markdown-render.mjs';
@@ -26,7 +27,7 @@ import {
   normalizeStringList,
   readRequirementGraphConfig,
 } from './shared.mjs';
-import { scanRepoRequirementMarkdownFiles } from './markdown-codec.mjs';
+import { extractReferencedReqIdsFromMarkdown, scanRepoRequirementMarkdownFiles } from './markdown-codec.mjs';
 import { readRequirementsLedger } from './ledger.mjs';
 import { inspectRepoArtifactMeta } from './downstream-preview.mjs';
 
@@ -71,6 +72,54 @@ function computeInRepoRequirementTargetDetails(snapshot, reqUid) {
 
 function computeInRepoRequirementTargets(snapshot, reqUid) {
   return computeInRepoRequirementTargetDetails(snapshot, reqUid).codes;
+}
+
+async function collectDocumentReferenceTargetsByReqId(repoReal, snapshot, items, snapNodeByCode) {
+  const byReq = new Map();
+  const knownReqIdMap = new Map();
+  for (const it of items) {
+    if (it?.id) knownReqIdMap.set(String(it.id).toUpperCase(), it.id);
+  }
+  if (knownReqIdMap.size === 0) return byReq;
+
+  const pushTarget = (reqId, linked) => {
+    if (!linked || !IN_REPO_TARGET_TYPES.has(linked.type)) return;
+    const code = cleanString(linked.code || linked.id || String(linked.uid || '').split(':')[1] || '', 80);
+    if (!code) return;
+    let map = byReq.get(reqId);
+    if (!map) {
+      map = new Map();
+      byReq.set(reqId, map);
+    }
+    if (map.has(code)) return;
+    map.set(code, {
+      uid: linked.uid || '',
+      code,
+      path: linked.path ? sanitizePublicText(linked.path) : '',
+      title: humanizeDocumentBaseTitle(linked.path || '', linked.title || '') || code,
+      typeLabel: linked.typeLabel || TARGET_TYPE_LABELS_ZH[linked.type] || '关联制品',
+    });
+  };
+
+  for (const it of items) {
+    for (const rawRef of Array.isArray(it.frontmatterTargetRefs) ? it.frontmatterTargetRefs : []) {
+      const hit = snapNodeByCode.get(rawRef) || snapNodeByCode.get(String(rawRef).split(':').pop() || '') || null;
+      if (hit) pushTarget(it.id, hit);
+    }
+  }
+
+  const candidateNodes = (Array.isArray(snapshot?.nodes) ? snapshot.nodes : []).filter(
+    n => n && IN_REPO_TARGET_TYPES.has(n.type) && typeof n.path === 'string' && /\.md$/i.test(n.path),
+  );
+  await Promise.all(candidateNodes.map(async node => {
+    try {
+      const raw = await readFileContained(repoReal, node.path, { maxBytes: 128 * 1024 });
+      const hits = extractReferencedReqIdsFromMarkdown(raw, knownReqIdMap);
+      for (const reqId of hits) pushTarget(reqId, node);
+    } catch {}
+  }));
+
+  return byReq;
 }
 
 function inferIdFromPortfolioItem(portItem) {
@@ -145,6 +194,7 @@ export async function listInteractiveRequirements({
       dispositionNote: md.dispositionNote,
       mergedInto: md.mergedInto,
       remainingScope: md.remainingScope,
+      frontmatterTargetRefs: Array.isArray(md.frontmatterTargetRefs) ? md.frontmatterTargetRefs : [],
       computedSatisfaction: null,
       allocations: [],
       sourcePath: md.sourcePath,
@@ -263,7 +313,15 @@ export async function listInteractiveRequirements({
 
   const items = [...byId.values()].sort((a, b) => a.id.localeCompare(b.id, 'zh-CN', { numeric: true }));
 
-  // 5. 非高阶组合仓时，结合本仓图谱边、版本锁与执行收据派生每条需求的真实承接与满足度
+  const snapNodeByCode = new Map();
+  for (const n of Array.isArray(snapshot?.nodes) ? snapshot.nodes : []) {
+    if (!n) continue;
+    if (n.uid) snapNodeByCode.set(n.uid, n);
+    if (n.code) snapNodeByCode.set(n.code, n);
+    if (n.id) snapNodeByCode.set(n.id, n);
+  }
+
+  // 5. 非高阶组合仓时，结合本仓图谱边、文档显式关联、版本锁与执行收据派生每条需求的真实承接与满足度
   if (!portfolioResult?.present && snapshot) {
     const vLock = snapshot?.versionLock || null;
     const hasVersionLock = Boolean(vLock?.present);
@@ -272,13 +330,44 @@ export async function listInteractiveRequirements({
       && vLock?.status === 'fresh'
       && Number(vLock?.issueCount || 0) === 0,
     );
-    const hasAnyGraphTargets = items.some(it => computeInRepoRequirementTargets(snapshot, it.uid || `requirement:${it.id}`).length > 0);
+    const baseDetailsByReqId = new Map();
+    let needsDocRefFallback = false;
+    for (const it of items) {
+      const detail = computeInRepoRequirementTargetDetails(snapshot, it.uid || `requirement:${it.id}`);
+      baseDetailsByReqId.set(it.id, detail);
+      if (detail.codes.length === 0) needsDocRefFallback = true;
+    }
+    const docRefTargetsByReqId = needsDocRefFallback
+      ? await collectDocumentReferenceTargetsByReqId(repoReal, snapshot, items, snapNodeByCode)
+      : new Map();
+
+    const mergedDetailsByReqId = new Map();
+    for (const it of items) {
+      const base = baseDetailsByReqId.get(it.id) || { codes: [], resolvedTargets: [] };
+      const extraMap = docRefTargetsByReqId.get(it.id);
+      if (!extraMap || extraMap.size === 0) {
+        mergedDetailsByReqId.set(it.id, base);
+        continue;
+      }
+      const combined = new Map();
+      for (const entry of base.resolvedTargets) combined.set(entry.code, entry);
+      for (const [code, entry] of extraMap.entries()) {
+        if (!combined.has(code)) combined.set(code, entry);
+      }
+      const sorted = [...combined.values()].sort((a, b) => a.code.localeCompare(b.code, 'zh-CN', { numeric: true }));
+      mergedDetailsByReqId.set(it.id, {
+        codes: sorted.map(x => x.code),
+        resolvedTargets: sorted,
+      });
+    }
+
+    const hasAnyGraphTargets = items.some(it => (mergedDetailsByReqId.get(it.id)?.codes?.length || 0) > 0);
     const execReceipt = (versionLockFresh && hasAnyGraphTargets)
       ? await inspectDownstreamExecutionReceipt(repoReal).catch(() => ({ passed: false }))
       : { passed: false };
 
     for (const it of items) {
-      const targetDetail = computeInRepoRequirementTargetDetails(snapshot, it.uid || `requirement:${it.id}`);
+      const targetDetail = mergedDetailsByReqId.get(it.id) || { codes: [], resolvedTargets: [] };
       const targets = targetDetail.codes;
       it.inRepoTargets = targets;
       it.resolvedTargets = targetDetail.resolvedTargets;
@@ -296,14 +385,6 @@ export async function listInteractiveRequirements({
         it.computedSatisfaction = 'uncovered';
       }
     }
-  }
-
-  const snapNodeByCode = new Map();
-  for (const n of Array.isArray(snapshot?.nodes) ? snapshot.nodes : []) {
-    if (!n) continue;
-    if (n.uid) snapNodeByCode.set(n.uid, n);
-    if (n.code) snapNodeByCode.set(n.code, n);
-    if (n.id) snapNodeByCode.set(n.id, n);
   }
 
   for (const it of items) {

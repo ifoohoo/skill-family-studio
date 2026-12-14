@@ -108,6 +108,9 @@ export async function selectRepo(repoId, { skipRender = false, refresh = false }
     }
     state.execIdePrompt = '';
     state.execHitl = false;
+    if (state.execStatus !== 'running') {
+      state.execRemoveOrphans = false;
+    }
   }
   syncRepoLifecycleOwnership(repoId);
   updateTopbarSummary();

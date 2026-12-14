@@ -109,8 +109,11 @@ export function setupStudioLiveSync() {
       events: {
         connected: () => { state.rtSseStatus = 'connected'; },
         'review-change': async () => {
+          if (state._lastLocalReviewMutationAt && (Date.now() - state._lastLocalReviewMutationAt) < 2000) {
+            return;
+          }
           if (appActions.isCleanShellActive()) {
-            appActions.scheduleCleanSseRefresh({ refresh: true });
+            appActions.scheduleCleanSseRefresh({ refresh: false });
             return;
           }
           const fresh = await apiJson('/api/studio/state');

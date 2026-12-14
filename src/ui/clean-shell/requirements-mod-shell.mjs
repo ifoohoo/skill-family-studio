@@ -69,7 +69,10 @@ export function renderRequirementsModuleHost(host, opts = {}, { remountRequireme
   }
   if (!state.wbSlicesBoard && !rq._slicesLoading && typeof apiJson === 'function' && snap?.configStatus !== 'unconfigured') {
     rq._slicesLoading = true;
-    void apiJson(`/api/studio/workbench/slices-board?repo=${encodeURIComponent(curRepoId)}`)
+    const forceSlicesRefresh = Boolean(rq._slicesForceRefresh);
+    rq._slicesForceRefresh = false;
+    const slicesQs = `repo=${encodeURIComponent(curRepoId)}${forceSlicesRefresh ? '&refresh=1' : ''}`;
+    void apiJson(`/api/studio/workbench/slices-board?${slicesQs}`)
       .then(res => { state.wbSlicesBoard = res || { slices: [], triage: {} }; })
       .catch(() => { state.wbSlicesBoard = { slices: [], triage: {} }; })
       .finally(() => {

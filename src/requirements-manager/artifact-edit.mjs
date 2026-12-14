@@ -14,7 +14,11 @@ import { assertSafePathWithinBase, computePathDigest } from '../runtime-store.mj
 import { maskSensitiveLiterals } from '../sheet-guard.mjs';
 import { loadSchemaSafe, scanRepoGraphSafe } from './downstream-preview.mjs';
 import { pickStatusesForType } from './downstream-render.mjs';
-import { buildSymmetricReversePatches } from './symmetric-links.mjs';
+import {
+  buildSymmetricReversePatches,
+  findDanglingFrontmatterReferences,
+  supplementGraphFrontmatterEdges,
+} from './symmetric-links.mjs';
 import { getOrCreateRepoBucket, readRequirementsLedger, writeRequirementsLedger } from './ledger.mjs';
 import {
   buildRequirementSummary,
@@ -494,7 +498,14 @@ export async function readRepoArtifactEditable({
   const h1TitleFallback = h1Match ? cleanString(h1Match[1], 300).trim() : '';
   const type = node?.type || cleanString(fm.type, 60) || inferTypeFromConfiguredPath(mdLoc.relPath, schema) || 'feature';
   const tc = schema.types?.[type] || {};
-  const relationFields = Array.isArray(schema.relationFields?.[type]) ? schema.relationFields[type] : [];
+  const rawRelationFields = Array.isArray(schema.relationFields?.[type]) ? schema.relationFields[type] : [];
+  const E2E_NON_FLAT_REL_FIELDS = new Set(['test_batch', 'scope', 'ac_coverage', '覆盖场景', '覆盖功能']);
+  const relationFields = rawRelationFields.filter(f => {
+    if (type === 'e2e_test' && E2E_NON_FLAT_REL_FIELDS.has(f)) return false;
+    const origVal = fm[f];
+    if (origVal && typeof origVal === 'object' && !Array.isArray(origVal)) return false;
+    return true;
+  });
 
   const relations = {};
   for (const f of relationFields) {
@@ -613,7 +624,9 @@ export async function updateRepoArtifactRecord({
   const normalizedPayloadRelations = {};
   if (payload.relations && typeof payload.relations === 'object' && !Array.isArray(payload.relations)) {
     for (const [k, rawVals] of Object.entries(payload.relations)) {
-      if (allowedRelSet.size > 0 && !allowedRelSet.has(k) && !Object.hasOwn(current.frontmatter || {}, k)) continue;
+      const origFmVal = current.frontmatter?.[k];
+      if (origFmVal && typeof origFmVal === 'object' && !Array.isArray(origFmVal)) continue;
+      if (!allowedRelSet.has(k)) continue;
       const vals = normalizeStringList(rawVals);
       normalizedPayloadRelations[k] = vals;
       if (/[\u4e00-\u9fff]/.test(k)) {
@@ -660,9 +673,23 @@ export async function updateRepoArtifactRecord({
       contents.set(patch.path, patch.markdown);
     }
     const nextGraph = await scanArtifacts(repoReal, schema, { contents });
-    const valRes = await validateGraph(nextGraph, schema);
-    const errors = (valRes?.issues || []).filter(i => i?.severity === 'error');
-    const warnings = (valRes?.issues || []).filter(i => i?.severity === 'warning');
+    const suppEdges = supplementGraphFrontmatterEdges(nextGraph, schema, contents);
+    const connectedUids = new Set();
+    for (const e of [...(nextGraph?.edges || []), ...suppEdges]) {
+      if (e?.from) connectedUids.add(String(e.from));
+      if (e?.to) connectedUids.add(String(e.to));
+    }
+    const rawVal = await validateGraph(nextGraph, schema);
+    const rawValIssues = [
+      ...(Array.isArray(nextGraph?.diagnostics) ? nextGraph.diagnostics : []),
+      ...(Array.isArray(rawVal) ? rawVal : (Array.isArray(rawVal?.issues) ? rawVal.issues : [])),
+      ...findDanglingFrontmatterReferences(nextGraph, schema, contents, { onlyPaths: [current.path] }),
+    ];
+    const valIssues = rawValIssues.filter(
+      i => !(i?.code === 'CUSTOM_ARTIFACT_ISOLATED' && i.node && connectedUids.has(String(i.node))),
+    );
+    const errors = valIssues.filter(i => i?.severity === 'error');
+    const warnings = valIssues.filter(i => i?.severity === 'warning');
     validationSummary = {
       ok: errors.length === 0,
       errorCount: errors.length,

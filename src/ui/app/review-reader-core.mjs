@@ -200,13 +200,16 @@ export async function submitDecision(rawTarget, status, note, andAdvance = false
   const scrollSnap = andAdvance ? null : captureReviewScroll();
   const payload = { repo: state.repoId, target: rawTarget, status };
   if (note !== undefined) payload.note = note;
+  state._lastLocalReviewMutationAt = Date.now();
   try {
     const res = await apiJson('/api/studio/decisions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
+    state._lastLocalReviewMutationAt = Date.now();
     state.decisions = res.decisions || {};
+    state._reviewStateHydrated = true;
     state._tabSync?.broadcast({
       type: 'review-mutated',
       repoId: state.repoId || null,
@@ -273,6 +276,7 @@ export async function submitDecision(rawTarget, status, note, andAdvance = false
 }
 
 export async function mutateAnnotation(payload, { silentRender = false } = {}) {
+  state._lastLocalReviewMutationAt = Date.now();
   if (!state.writable) {
     showStudioToast('当前处于只读模式（--readonly），无法增改批注。', { tone: 'warn' });
     return false;
@@ -285,7 +289,10 @@ export async function mutateAnnotation(payload, { silentRender = false } = {}) {
       body: JSON.stringify({ repo: state.repoId, ...payload }),
     });
     state.annotations = res.annotations || [];
-    if (res.decisions) state.decisions = res.decisions;
+    if (res.decisions) {
+      state.decisions = res.decisions;
+      state._reviewStateHydrated = true;
+    }
     state._tabSync?.broadcast({
       type: 'review-mutated',
       repoId: state.repoId || null,

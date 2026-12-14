@@ -195,6 +195,7 @@ export function openExecDrawer({ actionId = 'artifact_validate', idePrompt = '',
   state.execHitl = false;
   if (state.execStatus !== 'running') {
     state.execStatus = 'idle';
+    state.execRemoveOrphans = false;
   }
   renderExecDrawer();
 }

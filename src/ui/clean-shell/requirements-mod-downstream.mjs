@@ -98,11 +98,20 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
   typeBox.append(mk('span', '下游制品类型 *', 'st-field-label'));
   const typeSel = mk('select', null, 'st-select');
   typeSel.setAttribute('data-testid', 'downstream-type-select');
-  for (const c of creatable) {
-    const opt = mk('option', c.displayName || c.type);
-    opt.value = c.type;
-    if (c.type === form.type) opt.selected = true;
-    typeSel.append(opt);
+  if (creatable.length === 0 && rq.loadingByRepo?.[curRepoId]) {
+    const loadingOpt = mk('option', '正在加载可建制品类型...');
+    loadingOpt.value = '';
+    loadingOpt.disabled = true;
+    loadingOpt.selected = true;
+    typeSel.append(loadingOpt);
+    typeSel.disabled = true;
+  } else {
+    for (const c of creatable) {
+      const opt = mk('option', c.displayName || c.type);
+      opt.value = c.type;
+      if (c.type === form.type) opt.selected = true;
+      typeSel.append(opt);
+    }
   }
   typeSel.addEventListener('change', () => {
     form.type = typeSel.value;

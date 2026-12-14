@@ -69,6 +69,7 @@ export async function boot() {
   state.repos = init.ecosystem?.repos || [];
   state._reposLoaded = true;
   state.decisions = init.decisions || {};
+  state._reviewStateHydrated = true;
   state.annotations = init.annotations || [];
   state.guide = init.guide || null;
   state.lifecycleSummary = init.lifecycle || { available: false, ringByRepoName: {} };

@@ -226,3 +226,52 @@ export function supplementGraphFrontmatterEdges(graph, schema, contents = new Ma
   }
   return extraEdges;
 }
+
+/**
+ * 检出受管 Markdown Frontmatter 关系字段中指向不存在节点的悬空引用，供保存预检与断链纠偏使用。
+ */
+export function findDanglingFrontmatterReferences(graph, schema, contents = new Map(), { onlyPaths = null } = {}) {
+  if (!graph || !Array.isArray(graph.nodes) || !schema) return [];
+  const lookups = buildGraphNodeLookups(graph.nodes);
+  const pathFilter = Array.isArray(onlyPaths) && onlyPaths.length > 0 ? new Set(onlyPaths) : null;
+  const issues = [];
+  const seen = new Set();
+
+  for (const nd of graph.nodes) {
+    if (!nd?.path || !/\.md$/i.test(nd.path) || !contents.has(nd.path)) continue;
+    if (pathFilter && !pathFilter.has(nd.path)) continue;
+    const raw = contents.get(nd.path);
+    if (typeof raw !== 'string' || !raw.trim()) continue;
+    const { frontmatter: fm } = parseFrontmatterSafe(raw);
+    if (!fm || typeof fm !== 'object') continue;
+    const configuredFields = Array.isArray(schema.relationFields?.[nd.type])
+      ? schema.relationFields[nd.type]
+      : [];
+    for (const field of configuredFields) {
+      if (/[\u4e00-\u9fff]/.test(field)) continue;
+      const vals = normalizeStringList(fm[field]);
+      if (vals.length === 0) continue;
+      const preferredType = inferTargetTypeFromRelationField(field, schema);
+      if (!preferredType) continue;
+      for (const tok of vals) {
+        const clean = cleanString(tok, 160).trim();
+        if (!clean || clean.startsWith('external:')) continue;
+        const targetNode = resolveTargetGraphNode(clean, preferredType, lookups);
+        if (targetNode) continue;
+        const dedupeKey = `${nd.path}|${field}|${clean}`;
+        if (seen.has(dedupeKey)) continue;
+        seen.add(dedupeKey);
+        issues.push({
+          code: 'DANGLING_REFERENCE',
+          rule: 'DANGLING_REFERENCE',
+          severity: 'error',
+          path: nd.path,
+          line: nd.line || 1,
+          node: nd.uid,
+          message: `Frontmatter 关系字段 ${field} 引用了不存在的目标节点 ${clean}`,
+        });
+      }
+    }
+  }
+  return issues;
+}

@@ -37,7 +37,10 @@ import { buildRepoTestSuite } from './test-suite.mjs';
 import { loadRepoSchemaSafe } from './workspace-config.mjs';
 import { inspectRepoProfileContext } from '../facets/profile-facets.mjs';
 import { isThreeTrackEligible } from '../test-suite-runner/three-track-probe.mjs';
-import { supplementGraphFrontmatterEdges } from '../requirements-manager/symmetric-links.mjs';
+import {
+  findDanglingFrontmatterReferences,
+  supplementGraphFrontmatterEdges,
+} from '../requirements-manager/symmetric-links.mjs';
 
 async function inspectUnconfiguredRepoOverview(realPath) {
   const sheets = [];
@@ -207,6 +210,7 @@ export async function inspectProjectRepo(record, emptyScanDir, { runtimeDir = nu
   const rawValidationIssues = [
     ...(validateGraph(graph, schema) || []),
     ...(validateScenarioPrdLinks(graph, schema) || []),
+    ...findDanglingFrontmatterReferences(graph, schema, contents),
   ];
   const validationIssues = rawValidationIssues.filter(
     i => !(i?.code === 'CUSTOM_ARTIFACT_ISOLATED' && i.node && connectedUids.has(String(i.node))),
@@ -266,7 +270,7 @@ export async function inspectProjectRepo(record, emptyScanDir, { runtimeDir = nu
       summary: brief.summary,
       path: nd.path,
       line: nd.line,
-      status: nd.status ?? null,
+      status: nd.status ?? nd.attrs?.status ?? null,
       isDesignNode: !isCode,
       isMachineContract,
       fileFormat,

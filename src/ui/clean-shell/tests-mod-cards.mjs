@@ -489,9 +489,9 @@ export function renderTestsE2eSpecsCard({
       && (normTitle.toLowerCase().startsWith(String(caseKey).toLowerCase())
         || (c.id && normTitle.toLowerCase().startsWith(String(c.id).trim().toLowerCase()))),
     );
-    // 跳过 Studio 内部合成的 TC-J-*/TC-R-* 消歧代号，保留业务场景编号（如 S-01）前置徽章
-    const isSyntheticInternalPrefix = /^TC-[JRWZC]-\d+/i.test(String(caseKey || ''));
-    if (caseKey && !startsWithCaseKey && !isSyntheticInternalPrefix) {
+    // 仅对业务场景（S-01 等）保留前置编号徽章；E2E 内部用例编号（TC-001 / TC-J-001 等）移入悬停提示与展开详情，避免主视觉裸露（G17）
+    const isInternalTestCaseCode = /^TC-(?:[A-Z]+-)?\d+/i.test(String(caseKey || ''));
+    if (caseKey && !startsWithCaseKey && !isInternalTestCaseCode) {
       const codeBadge = badge(caseKey, 'zinc');
       codeBadge.className = `${codeBadge.className} st-case-code-badge st-tabular`.trim();
       codeBadge.setAttribute('data-testid', `e2e-case-code-badge-${caseKey}`);

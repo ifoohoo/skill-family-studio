@@ -46,7 +46,7 @@ export const DEFAULT_DIRS_BY_TYPE = Object.freeze({
 
 export const FIELD_CANDIDATES_BY_TARGET_TYPE = Object.freeze({
   requirement: ['parent_requirement', 'related_requirements', 'requirements'],
-  user_story: ['related_stories', 'stories'],
+  user_story: ['related_stories', 'related_user_stories', 'stories'],
   feature: ['related_features', '关联功能', '覆盖功能', 'features'],
   scenario: ['related_scenarios', 'scenarios', '覆盖场景'],
   decision: ['related_decisions', 'decisions', '关联决策'],
@@ -76,8 +76,11 @@ export function inferDirFromPaths(type, rawPaths) {
   for (const p of arr) {
     const str = String(p || '').trim();
     if (!/\.md$/i.test(str)) continue;
-    const prefix = str.split('*')[0].replace(/\/+$/, '');
-    if (prefix && !prefix.endsWith('.md')) return prefix;
+    const rawPrefix = str.split('*')[0];
+    const dirPart = rawPrefix.endsWith('/')
+      ? rawPrefix.replace(/\/+$/, '')
+      : (rawPrefix.includes('/') ? rawPrefix.slice(0, rawPrefix.lastIndexOf('/')).replace(/\/+$/, '') : '');
+    if (dirPart && !dirPart.endsWith('.md')) return dirPart;
   }
   return DEFAULT_DIRS_BY_TYPE[type] || `artifacts/${type}`;
 }
@@ -315,15 +318,22 @@ export function renderDownstreamArtifactMarkdown({
   if (type === 'e2e_test') {
     const e2eValidStatuses = new Set(['planned', 'active', 'done', 'deprecated']);
     const e2eStatus = e2eValidStatuses.has(status) ? status : 'planned';
-    const relScenarios = Array.isArray(fmList.related_scenarios) ? fmList.related_scenarios : [];
-    const relFeatures = Array.isArray(fmList.related_features) ? fmList.related_features : [];
+    const relScenarios = [...new Set([
+      ...(Array.isArray(fmList.related_scenarios) ? fmList.related_scenarios : []),
+      ...(Array.isArray(bodyList['覆盖场景']) ? bodyList['覆盖场景'] : []),
+    ])];
+    const relFeatures = [...new Set([
+      ...(Array.isArray(fmList.related_features) ? fmList.related_features : []),
+      ...(Array.isArray(bodyList['覆盖功能']) ? bodyList['覆盖功能'] : []),
+      ...(Array.isArray(bodyList['关联功能']) ? bodyList['关联功能'] : []),
+    ])];
     const relDecisions = Array.isArray(fmList.related_decisions) ? fmList.related_decisions : [];
     const relDesigns = Array.isArray(fmList.related_design_docs) ? fmList.related_design_docs : [];
     const relSpecs = Array.isArray(fmList.related_specs) ? fmList.related_specs : [];
     const scopeText = [...relFeatures, ...relSpecs, ...relScenarios, ...parentReqIds].join(', ') || id;
     const acCoverage = relFeatures.length > 0
-      ? Object.fromEntries(relFeatures.map(f => [f, ['AC-1']]))
-      : { [scopeText]: ['AC-1'] };
+      ? Object.fromEntries(relFeatures.map(f => [f, ['AC1']]))
+      : null;
     const e2eFm = {
       id: `${id}:FILE`,
       test_batch: id,
@@ -331,13 +341,18 @@ export function renderDownstreamArtifactMarkdown({
       status: e2eStatus,
       ...(summary ? { summary } : {}),
       scope: scopeText,
-      ac_coverage: acCoverage,
+      ...(relFeatures.length > 0 ? { related_features: relFeatures } : {}),
+      ...(acCoverage ? { ac_coverage: acCoverage } : {}),
       ...(relSpecs.length > 0 ? { related_specs: relSpecs } : {}),
       ...(relScenarios.length > 0 ? { related_scenarios: relScenarios } : {}),
       ...(relDecisions.length > 0 ? { related_decisions: relDecisions } : {}),
       ...(relDesigns.length > 0 ? { related_design_docs: relDesigns } : {}),
     };
     const e2eYaml = stringifyYaml(e2eFm, { lineWidth: 0 }).trim();
+    const tcFeatureCoverage = relFeatures.length > 0
+      ? relFeatures.map(f => `${f}(AC1)`).join(', ')
+      : scopeText;
+    const tcScenarioCoverage = relScenarios.join(', ') || 'S-01';
     const e2eBody = [
       `# ${id}：${title}`,
       '',
@@ -364,13 +379,16 @@ export function renderDownstreamArtifactMarkdown({
       '<!-- marker: test-cases -->',
       '## TC-001: 主路径端到端验证',
       '',
-      `- **优先级**：P0`,
-      `- **覆盖功能**：${relFeatures.join(', ') || scopeText}`,
-      `- **覆盖场景**：${relScenarios.join(', ') || '待绑定验收场景'}`,
-      `- **前置条件**：被测服务与隔离测试数据已就绪。`,
-      `- **测试步骤**：1. ${content || `打开目标页面并执行「${title}」核心主路径。`} 2. 核对页面状态与接口返回值。`,
-      `- **预期结果**：${acBullets[0]?.replace(/^\d+\.\s*/, '') || '主路径成功完成，无控制台报错与状态漂移。'}`,
-      `- **后置清理**：清理本次测试产生的临时夹具与会话状态。`,
+      `**覆盖功能**: ${tcFeatureCoverage}`,
+      `**覆盖场景**: ${tcScenarioCoverage}`,
+      `**优先级**: P0`,
+      `**chain_type**: core_e2e`,
+      `**前置条件**: 被测服务与隔离测试数据已就绪。`,
+      `**测试步骤**:`,
+      `1. ${content || `打开目标页面并执行「${title}」核心主路径。`}`,
+      `2. 核对页面状态与接口返回值。`,
+      `**预期结果**: ${acBullets[0]?.replace(/^\d+\.\s*/, '') || '主路径成功完成，无控制台报错与状态漂移。'}`,
+      `**后置清理**: 清理本次测试产生的临时夹具与会话状态。`,
       '',
       '<!-- marker: evidence-contract -->',
       '## 五、证据核收契约',

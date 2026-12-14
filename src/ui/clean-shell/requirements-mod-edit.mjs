@@ -221,10 +221,20 @@ export function renderDownstreamArtifactEditorCard(doc, ctx) {
   ];
 
   const isEditableMdItem = item => Boolean(item && (item.id || item.uid) && String(item.path || '').endsWith('.md'));
+  const dedupeEditableList = (t, rawList) => {
+    const filtered = (rawList || []).filter(isEditableMdItem);
+    if (t !== 'e2e_test') return filtered;
+    const seenPaths = new Set();
+    return filtered.filter(it => {
+      if (seenPaths.has(it.path)) return false;
+      seenPaths.add(it.path);
+      return true;
+    });
+  };
   const allNodes = [];
   for (const t of allTypes) {
-    for (const item of existingByType[t] || []) {
-      if (isEditableMdItem(item)) allNodes.push(item);
+    for (const item of dedupeEditableList(t, existingByType[t])) {
+      allNodes.push(item);
     }
   }
 
@@ -239,7 +249,10 @@ export function renderDownstreamArtifactEditorCard(doc, ctx) {
   card.append(hdr);
 
   if (allNodes.length === 0) {
-    card.append(mk('div', '当前仓库尚无已登记的受管 Markdown 制品，请先新增需求或点击「＋ 新建下游制品」创建。', 'st-muted-xs'));
+    const emptyMsg = rq.loadingByRepo?.[curRepoId]
+      ? '正在加载已登记的受管 Markdown 制品列表...'
+      : '当前仓库尚无已登记的受管 Markdown 制品，请先新增需求或点击「＋ 新建下游制品」创建。';
+    card.append(mk('div', emptyMsg, 'st-muted-xs'));
     card.append(testBtn('收起', 'artifact-edit-close-btn', 'st-btn st-btn-xs', () => {
       rq.artifactEditOpen = false;
       remountRequirementsIfActive();
@@ -257,14 +270,15 @@ export function renderDownstreamArtifactEditorCard(doc, ctx) {
   const targetSel = mk('select', null, 'st-select');
   targetSel.setAttribute('data-testid', 'artifact-edit-target-select');
   for (const t of allTypes) {
-    const list = (existingByType[t] || []).filter(isEditableMdItem);
+    const list = dedupeEditableList(t, existingByType[t]);
     if (list.length === 0) continue;
     const og = doc.createElement('optgroup');
     const cMeta = (payload?.artifactMeta?.creatableTypes || []).find(c => c.type === t);
     og.label = cMeta?.displayName || t;
     for (const it of list) {
       const val = it.uid || it.id;
-      const opt = mk('option', `${it.id} - ${humanizeDocumentBaseTitle(it.path || '', it.title || '') || it.title || it.id}`);
+      const displayId = t === 'e2e_test' && String(it.id || '').includes(':') ? String(it.id).split(':')[0] : it.id;
+      const opt = mk('option', `${displayId} - ${humanizeDocumentBaseTitle(it.path || '', it.title || '') || it.title || displayId}`);
       opt.value = val;
       if (val === selectedTarget || it.id === selectedTarget || it.path === selectedTarget) {
         opt.selected = true;

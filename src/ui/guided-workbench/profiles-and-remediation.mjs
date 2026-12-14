@@ -229,7 +229,20 @@ export function renderProfilesQaView(doc, state, opts) {
     const msgs = customPackErrors.length > 0
       ? customPackErrors.map(e => `[${e.code || 'ERROR'}] ${e.path ? `${e.path}: ` : ''}${e.message}`)
       : [comp.error];
-    errSummary.textContent = msgs.join(' | ');
+    errSummary.append(mk('span', msgs.join(' | ')));
+    if (activeCustomPaths.length > 0) {
+      const clearCustomBtn = mk('button', '清空异常自定义路径并重试', 'st-btn st-btn-xs');
+      clearCustomBtn.type = 'button';
+      clearCustomBtn.setAttribute('data-testid', 'wb-custom-pack-clear-btn');
+      clearCustomBtn.addEventListener('click', () => {
+        state.wbProfileCustomPaths = [];
+        state.wbProfileCustomSpecs = [];
+        state.wbProfileCustomPathInput = '';
+        if (state.wbProfileKind === 'custom-only') state.wbProfileKind = 'software-web';
+        opts.onComposeProfile?.();
+      });
+      errSummary.append(clearCustomBtn);
+    }
     wrap.append(errSummary);
   }
   if (comp?.composed) {

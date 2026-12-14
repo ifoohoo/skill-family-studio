@@ -516,15 +516,19 @@ export function renderRequirementsLedgerSection(doc, {
                 } else {
                   triggerLoadRequirements(true);
                 }
-                await onRefreshRepo?.();
-                onToast?.(`已将「${reqHumanTitle}」状态更新为 ${formatHumanStatus(targetStatus) || targetStatus}`, { tone: 'emerald' });
-              }
-            } catch (err) {
-              onToast?.(err?.message || '更新生命周期状态失败', { tone: 'warn' });
-            } finally {
+              await onRefreshRepo?.();
+              rq.statusSavingByReqId[reqId] = false;
+              remountRequirementsIfActive();
+              onToast?.(`已将「${reqHumanTitle}」状态更新为 ${formatHumanStatus(targetStatus) || targetStatus}`, { tone: 'emerald' });
+            }
+          } catch (err) {
+            onToast?.(err?.message || '更新生命周期状态失败', { tone: 'warn' });
+          } finally {
+            if (rq.statusSavingByReqId[reqId]) {
               rq.statusSavingByReqId[reqId] = false;
               remountRequirementsIfActive();
             }
+          }
           }, !writable || statusSaving);
           statusRow.append(lcSel, saveStatusBtn);
           detBox.append(statusRow);

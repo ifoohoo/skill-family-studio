@@ -125,6 +125,7 @@ export const state = {
   execColId: null,
   execStatus: 'idle',
   execHitl: false,
+  execRemoveOrphans: false,
   execLogs: [],
   execIdePrompt: '',
   execDeterministic: null,

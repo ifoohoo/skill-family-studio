@@ -33,6 +33,7 @@ import { preserveScrollAndFocus } from '../dom-preserve.mjs';
 import {
   adoptManagedPanel,
   appActions,
+  getEffectiveStatus,
   isDemoMode,
   parkManagedPanelsHome,
   state,
@@ -247,6 +248,7 @@ export function renderCleanShell() {
         apiJson,
         apiPost,
         ...sharedCleanCtx,
+        getEffectiveStatus,
         onBeforeReplace: parkManagedPanelsHome,
         onToast: showStudioToast,
         onCopyText: copyTextToClipboard,
@@ -272,6 +274,7 @@ export function renderCleanShell() {
         apiJson,
         apiPost,
         ...sharedCleanCtx,
+        getEffectiveStatus,
         onBeforeReplace: parkManagedPanelsHome,
         onToast: showStudioToast,
         onCopyText: copyTextToClipboard,
@@ -324,6 +327,7 @@ export function renderCleanShell() {
         apiJson,
         apiPost,
         ...sharedCleanCtx,
+        getEffectiveStatus,
         onBeforeReplace: parkManagedPanelsHome,
         onToast: showStudioToast,
         onRefreshRepo: async () => {
@@ -400,6 +404,7 @@ export function renderCleanShell() {
         apiJson,
         onToast: showStudioToast,
         ...sharedCleanCtx,
+        getEffectiveStatus,
         onBeforeReplace: parkManagedPanelsHome,
         onOpenTab: nextTab => switchCleanTab(nextTab),
         onStateChange: () => {
@@ -437,6 +442,7 @@ export function renderCleanShell() {
         apiJson,
         apiPost,
         ...sharedCleanCtx,
+        getEffectiveStatus,
         onBeforeReplace: parkManagedPanelsHome,
         onToast: showStudioToast,
         onOpenTab: nextTab => switchCleanTab(nextTab),

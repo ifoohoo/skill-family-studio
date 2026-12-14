@@ -23,7 +23,7 @@ export const WORKBENCH_SLICE_COLUMNS = Object.freeze([
   Object.freeze({ id: 'scenario_design', title: '场景与设计', description: 'GWT 验收场景与架构设计规格' }),
   Object.freeze({ id: 'impl_skill', title: '实现与技能', description: '代码实现模块与 SKILL.md 技能指令' }),
   Object.freeze({ id: 'test_receipt', title: '测试与收据', description: '单测/集成测试/Web E2E 与 sft 运行收据' }),
-  Object.freeze({ id: 'review_lock', title: '独立审阅锁', description: '独立审阅 SHA-256 核销与版本锁新鲜度' }),
+  Object.freeze({ id: 'review_lock', title: '独立审阅锁', description: '独立审阅 SHA-256 核销与版本锁同步状态' }),
 ]);
 
 export const WORKBENCH_SLICE_STATES = Object.freeze({
@@ -283,7 +283,11 @@ export async function hasDirtyArtifactGraphConfigInGit(repoReal) {
 
 export async function resolveVersionLockRefreshArgs(
   repoReal,
-  { lockPath = 'artifacts/traceability-version-lock.json', rootFlagValue = '.' } = {},
+  {
+    lockPath = 'artifacts/traceability-version-lock.json',
+    rootFlagValue = '.',
+    removeOrphans = false,
+  } = {},
 ) {
   const [hasLock, hasGit] = await Promise.all([
     isContainedNonSymlinkFile(repoReal, lockPath),
@@ -291,7 +295,8 @@ export async function resolveVersionLockRefreshArgs(
   ]);
   const dirtyConfig = hasLock && hasGit ? await hasDirtyArtifactGraphConfigInGit(repoReal) : false;
   const modeFlags = hasLock && hasGit && !dirtyConfig ? ['--changed-only', '--worktree'] : ['--all'];
-  return ['version-lock', 'refresh', ...modeFlags, '--root', rootFlagValue];
+  const orphanFlags = removeOrphans === true ? ['--remove-orphans'] : [];
+  return ['version-lock', 'refresh', ...modeFlags, ...orphanFlags, '--root', rootFlagValue];
 }
 
 export async function assertNoSymlinkAncestors(repoReal, relPath) {

@@ -131,13 +131,17 @@ export function renderReleaseDualTrackCard({
           relState.selectedTrackByRepo[curRepoId] = 'release';
           testsState.needsStatusRefresh = true;
           await (opts.onRefreshRelease ? opts.onRefreshRelease() : opts.onRefreshEnvAndRail?.());
+          relState.draftBusy = false;
+          remountReleaseIfActive();
           onToast?.('已放弃隔离草稿，回切线上稳定轨', { tone: 'emerald' });
         } catch (err) {
           relState.draftError = err?.message || '放弃草稿失败';
           onToast?.(relState.draftError, { tone: 'warn' });
         } finally {
-          relState.draftBusy = false;
-          remountReleaseIfActive();
+          if (relState.draftBusy) {
+            relState.draftBusy = false;
+            remountReleaseIfActive();
+          }
         }
       },
       relState.draftBusy || !writable,
@@ -158,13 +162,17 @@ export function renderReleaseDualTrackCard({
           });
           relState.draftEvalByRepo[curRepoId] = res;
           await (opts.onRefreshRelease ? opts.onRefreshRelease() : opts.onRefreshEnvAndRail?.());
+          relState.draftBusy = false;
+          remountReleaseIfActive();
           onToast?.(res?.evalPassed ? '草稿服务端验证通过' : '草稿尚未满足服务端验证门禁', { tone: res?.evalPassed ? 'emerald' : 'warn' });
         } catch (err) {
           relState.draftError = err?.message || '运行草稿验证失败';
           onToast?.(relState.draftError, { tone: 'warn' });
         } finally {
-          relState.draftBusy = false;
-          remountReleaseIfActive();
+          if (relState.draftBusy) {
+            relState.draftBusy = false;
+            remountReleaseIfActive();
+          }
         }
       },
       relState.draftBusy || !writable,

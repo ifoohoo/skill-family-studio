@@ -68,7 +68,11 @@ export function renderDialogueStreamSection(doc, {
     const emptyBox = mk('div', null, `st-card clean-dialogue-empty${isReadinessBannerExpandedNow ? ' is-compact-welcome' : ''}`);
     const reviewItemsForLanding = (snap?.reviewItems || []).filter(it => it && !it.isMachineContract);
     const decidedReviewCount = reviewItemsForLanding.filter(it => {
-      const st = opts?.getEffectiveStatus?.(it.target || it.uid) || state?.decisions?.[it.target || it.uid]?.status;
+      const tk = String(it.target || it.uid || '').trim();
+      const qk = curRepoId && tk && !tk.startsWith('repo:') ? `repo:${curRepoId}:${tk}` : tk;
+      const st = opts?.getEffectiveStatus?.(tk, curRepoId)
+        || state?.decisions?.[qk]?.status
+        || state?.decisions?.[tk]?.status;
       return st === 'approved' || st === 'changes_requested' || st === 'deferred';
     }).length;
     if (isUnconfigured) {

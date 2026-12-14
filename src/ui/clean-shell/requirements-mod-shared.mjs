@@ -120,6 +120,7 @@ export function renderRequirementsSummaryStrip(doc, {
         testId: 'req-slices-refresh-primary-btn',
         onClick: () => {
           state.wbSlicesBoard = null;
+          rq._slicesForceRefresh = true;
           remountRequirementsIfActive();
         },
       },

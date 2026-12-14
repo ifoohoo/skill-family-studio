@@ -108,24 +108,38 @@ export function computeReleaseGateContext({
     ttGate?.details?.totalReviewCount
     ?? (Array.isArray(snap?.reviewItems) ? snap.reviewItems.filter(i => !i?.isMachineContract).length : 0),
   );
-  const gateApprovedCount = Math.max(Number(ttGate?.details?.approvedReviewCount || 0), localApprovedCount);
-  const gateUnresolvedAnns = Math.max(Number(ttGate?.details?.unresolvedAnnotationsCount || 0), localUnresolvedAnns);
-  const gateChangesReq = Math.max(Number(ttGate?.details?.changesRequestedCount || 0), localChangesReq);
+  const reviewLiveHydrated = Boolean(state?._reviewStateHydrated);
+  const gateApprovedCount = reviewLiveHydrated
+    ? localApprovedCount
+    : Math.max(Number(ttGate?.details?.approvedReviewCount || 0), localApprovedCount);
+  const gateUnresolvedAnns = reviewLiveHydrated
+    ? localUnresolvedAnns
+    : Math.max(Number(ttGate?.details?.unresolvedAnnotationsCount || 0), localUnresolvedAnns);
+  const gateChangesReq = reviewLiveHydrated
+    ? localChangesReq
+    : Math.max(Number(ttGate?.details?.changesRequestedCount || 0), localChangesReq);
   const gateOpenReturns = Number(ttGate?.details?.openReturnedSampleCount || 0);
   const gatePendingConfirm = Number(ttGate?.pendingConfirmCount ?? ttGate?.details?.pendingConfirmCount ?? 0);
-  const gateHasUnreviewedDocs = Boolean(
-    ttGate?.details?.hasUnreviewedDocs !== undefined
-      ? ttGate.details.hasUnreviewedDocs
-      : (snap?.configStatus !== 'unconfigured'
-        && gateTotalReviewCount > 0
-        && gateApprovedCount === 0
-        && !hasRealRelease),
-  );
-  const gateUnreviewedCount = Number(
-    ttGate?.details?.unreviewedDocsCount ?? Math.max(0, gateTotalReviewCount - gateApprovedCount),
-  );
+  const gateHasUnreviewedDocs = reviewLiveHydrated
+    ? Boolean(
+      snap?.configStatus !== 'unconfigured'
+      && gateTotalReviewCount > 0
+      && gateApprovedCount === 0
+      && !hasRealRelease,
+    )
+    : Boolean(
+      ttGate?.details?.hasUnreviewedDocs !== undefined
+        ? ttGate.details.hasUnreviewedDocs
+        : (snap?.configStatus !== 'unconfigured'
+          && gateTotalReviewCount > 0
+          && gateApprovedCount === 0
+          && !hasRealRelease),
+    );
+  const gateUnreviewedCount = reviewLiveHydrated
+    ? Math.max(0, gateTotalReviewCount - gateApprovedCount)
+    : Number(ttGate?.details?.unreviewedDocsCount ?? Math.max(0, gateTotalReviewCount - gateApprovedCount));
   const gateTruth1Ok = Boolean(
-    (ttGate ? ttGate.truth1ReviewAndReturnsOk !== false : true)
+    (reviewLiveHydrated ? true : (ttGate ? ttGate.truth1ReviewAndReturnsOk !== false : true))
     && gateUnresolvedAnns === 0
     && gateChangesReq === 0
     && gateOpenReturns === 0

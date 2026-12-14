@@ -102,6 +102,7 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
   sel.addEventListener('change', () => {
     state.execActionId = sel.value;
     state.execHitl = false;
+    state.execRemoveOrphans = false;
     state.execIdePrompt = findDrawerIdePrompt(sel.value);
     if (state.execStatus !== 'running') {
       state.execStatus = 'idle';
@@ -113,6 +114,24 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
   });
   actionBox.append(sel);
   aside.append(actionBox);
+
+  if (state.execActionId === 'version_lock_refresh') {
+    const orphanBox = mk('div', null, 'st-wb-field');
+    const orphanLabel = mk('label', null, 'st-wb-check-label');
+    const orphanChk = mk('input');
+    orphanChk.type = 'checkbox';
+    orphanChk.id = 'st-exec-remove-orphans';
+    orphanChk.setAttribute('data-testid', 'exec-remove-orphans-checkbox');
+    orphanChk.checked = Boolean(state.execRemoveOrphans);
+    orphanChk.disabled = !writable || state.execStatus === 'running';
+    orphanChk.addEventListener('change', () => {
+      state.execRemoveOrphans = orphanChk.checked;
+      onStateChange();
+    });
+    orphanLabel.append(orphanChk, mk('span', '同步清理已删除节点或关系的孤立版本锁（--remove-orphans）'));
+    orphanBox.append(orphanLabel);
+    aside.append(orphanBox);
+  }
 
   const hitlBar = mk('div', null, 'st-wb-hitl-bar');
   const chkWrap = mk('label', null, 'st-wb-check-label');
@@ -146,6 +165,9 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
           actionId: state.execActionId,
           csrfToken: csrf.token,
           hitlConfirmed: true,
+          params: state.execActionId === 'version_lock_refresh' && state.execRemoveOrphans
+            ? { removeOrphans: true }
+            : {},
         }),
       });
       state.execJobId = started.jobId;
@@ -229,6 +251,23 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
   );
   dualStrip.append(dc1, dc2);
   aside.append(dualStrip);
+
+  const logsText = state.execLogs.join('');
+  if (
+    state.execStatus === 'failed'
+    && state.execActionId === 'version_lock_refresh'
+    && !state.execRemoveOrphans
+    && /orphan_lock/i.test(logsText)
+  ) {
+    const hintBox = mk(
+      'div',
+      '检测到已删除节点或关系残留的孤立版本锁（orphan_lock）；请勾选上方「同步清理已删除节点或关系的孤立版本锁（--remove-orphans）」后再次执行。',
+      'st-wb-inline-error',
+    );
+    hintBox.setAttribute('role', 'alert');
+    hintBox.setAttribute('data-testid', 'exec-orphan-lock-hint');
+    aside.append(hintBox);
+  }
 
   // 实时日志终端
   const logCard = mk('div', null, 'st-wb-log-wrap');
