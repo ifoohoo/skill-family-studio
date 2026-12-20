@@ -9,7 +9,11 @@
 // @scenario S-027
 // @design design-studio-ui-architecture
 
-export { areModuleExitAssertionsAllPassed, renderCanonicalPageSummaryStrip } from './clean-shell/shared-dom.mjs';
+export {
+  areModuleExitAssertionsAllPassed,
+  renderCanonicalPageSummaryStrip,
+  renderStage2InlineSubTabs,
+} from './clean-shell/shared-dom.mjs';
 export { sanitizeHtmlSrcdocForPreview } from './clean-shell/sensitivity-guard.mjs';
 export { ensureCleanShellState, hydrateSessionTurnsFromPayload } from './clean-shell/state-and-tree.mjs';
 export { ensureWebUsabilityStatusLoaded, renderWebUsabilityPanel } from './clean-shell/web-usability-panel.mjs';

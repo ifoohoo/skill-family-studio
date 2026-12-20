@@ -189,6 +189,7 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
   sampleInp.addEventListener('input', () => { be.sampleInput = sampleInp.value; });
 
   const verdictSel = mk('select', null, 'st-select');
+  verdictSel.setAttribute('aria-label', '盲测样本预期判定');
   verdictSel.style.maxWidth = '148px';
   verdictSel.disabled = !writable || be.busy;
   for (const [vVal, vLbl] of [['block', verdictLabels.block], ['allow', verdictLabels.allow]]) {

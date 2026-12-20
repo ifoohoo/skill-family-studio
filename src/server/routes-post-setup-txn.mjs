@@ -9,19 +9,18 @@
  * 引导安装与智能体修订事务确认/回退 POST 路由处理。
  */
 
-import { discardTransaction } from '../execution-txn-manager.mjs';
+import { readTransactionRecord } from '../execution-txn-manager.mjs';
+import { discardTransactionAndCleanup } from '../execution-txn-manager/txn-cli.mjs';
 import { buildSetupInstallPlan } from '../setup-installer.mjs';
 import { probeHostsIsolated } from '../setup-advisor.mjs';
 import {
   applyDecisionMutation,
   qualifyRepoTargetId,
   readStudioReviewStore,
-  revertReviewRevisionToChangesRequested,
   splitQualifiedTargetId,
   writeStudioReviewStore,
 } from '../review-state.mjs';
 import {
-  clearPendingConfirmForTxn,
   confirmPendingTransaction,
 } from '../runtime-store.mjs';
 import { maskDeepStringsWithSecrets, sendJson } from './http-security.mjs';
@@ -131,6 +130,17 @@ export async function handlePostSetupTxnRoutes(ctx, mut, req, res, url, pathname
         return;
       }
       const storageRoot = target.storageRoot || ctx.activeRootReal;
+      const txnRec = mut.body.txnId
+        ? await readTransactionRecord({
+            rootReal: storageRoot,
+            homeDir: ctx.effectiveHomeDir,
+            runtimeBaseDir: ctx.runtimeBaseDir,
+            txnId: mut.body.txnId,
+          }).catch(() => null)
+        : null;
+      const isIncompleteTxn = Boolean(
+        txnRec && (txnRec.timedOut === true || txnRec.status === 'timed_out' || txnRec.status === 'blocked'),
+      );
       const confirmRes = await confirmPendingTransaction({
         workspaceRoot: storageRoot,
         homeDir: ctx.effectiveHomeDir,
@@ -139,11 +149,14 @@ export async function handlePostSetupTxnRoutes(ctx, mut, req, res, url, pathname
         paths: Array.isArray(mut.body.paths) ? mut.body.paths : null,
       });
       const approvedTargets = [];
-      const wantApproveTargets = Array.isArray(mut.body.approveTargets)
-        ? mut.body.approveTargets.map(String).filter(Boolean)
-        : (mut.body.approveReviews === true && Array.isArray(confirmRes.item?.reviewTargets)
-            ? confirmRes.item.reviewTargets
-            : []);
+      const allowAutoApprove = !isIncompleteTxn;
+      const wantApproveTargets = !allowAutoApprove
+        ? []
+        : (Array.isArray(mut.body.approveTargets)
+            ? mut.body.approveTargets.map(String).filter(Boolean)
+            : (mut.body.approveReviews === true && Array.isArray(confirmRes.item?.reviewTargets)
+                ? confirmRes.item.reviewTargets
+                : []));
       if (wantApproveTargets.length > 0) {
         await ctx.enqueueWrite(async () => {
           const cat = await ctx.getCatalog(false).catch(() => null);
@@ -227,51 +240,23 @@ export async function handlePostSetupTxnRoutes(ctx, mut, req, res, url, pathname
         return;
       }
       const storageRoot = target.storageRoot || ctx.activeRootReal;
-      const discardRes = await discardTransaction({
+      const cat = await ctx.getCatalog(false).catch(() => null);
+      const fb = cat ? ctx.getLegacyFallback(cat) : { legacyFallbackRoot: null, defaultPrimaryRepoId: null };
+      const discardRes = await discardTransactionAndCleanup({
         rootReal: storageRoot,
+        activeRoot: ctx.activeRoot,
+        reviewsPath: ctx.reviewsPath,
         runtimeBaseDir: ctx.runtimeBaseDir,
         homeDir: ctx.effectiveHomeDir,
         txnId: mut.body.txnId,
         paths: Array.isArray(mut.body.paths) ? mut.body.paths : null,
         includeUnattributed: Boolean(mut.body.includeUnattributed),
+        repoId: target.targetRecord?.id || cat?.primaryRepoId || null,
+        legacyFallbackRoot: fb.legacyFallbackRoot,
+        defaultPrimaryRepoId: fb.defaultPrimaryRepoId,
+        enqueueWrite: (fn) => ctx.enqueueWrite(fn),
       });
-      let pendingConfirmCountOut = null;
-      let revertedReviewTargets = [];
       if (discardRes.ok) {
-        const cleared = await clearPendingConfirmForTxn({
-          workspaceRoot: storageRoot,
-          homeDir: ctx.effectiveHomeDir,
-          runtimeBaseDir: ctx.runtimeBaseDir,
-          txnId: mut.body.txnId,
-          paths: Array.isArray(mut.body.paths) ? mut.body.paths : null,
-          reason: 'discarded',
-        }).catch(() => null);
-        if (cleared) pendingConfirmCountOut = cleared.pendingConfirmCount;
-
-        await ctx.enqueueWrite(async () => {
-          const cat = await ctx.getCatalog(false).catch(() => null);
-          const fb = cat ? ctx.getLegacyFallback(cat) : { legacyFallbackRoot: null, defaultPrimaryRepoId: null };
-          const revStore = await readStudioReviewStore(ctx.activeRoot, {
-            reviewsPath: ctx.reviewsPath,
-            homeDir: ctx.effectiveHomeDir,
-            runtimeBaseDir: ctx.runtimeBaseDir,
-            legacyFallbackRoot: fb.legacyFallbackRoot,
-            defaultPrimaryRepoId: fb.defaultPrimaryRepoId,
-          });
-          const reverted = revertReviewRevisionToChangesRequested(revStore, {
-            repoId: target.targetRecord?.id || cat?.primaryRepoId || null,
-            targets: Array.isArray(cleared?.item?.reviewTargets) ? cleared.item.reviewTargets : [],
-            txnId: mut.body.txnId,
-          });
-          if (reverted.revertedTargets.length > 0) {
-            revertedReviewTargets = reverted.revertedTargets;
-            await writeStudioReviewStore(ctx.activeRoot, revStore, {
-              reviewsPath: ctx.reviewsPath,
-              homeDir: ctx.effectiveHomeDir,
-              runtimeBaseDir: ctx.runtimeBaseDir,
-            });
-          }
-        }).catch(() => {});
         ctx.repoCache.clear();
         ctx.lifecycleCache.clear();
         ctx.broadcast('runtime-change', { action: 'txn-discard', txnId: mut.body.txnId || null, at: new Date().toISOString() });
@@ -279,8 +264,6 @@ export async function handlePostSetupTxnRoutes(ctx, mut, req, res, url, pathname
       const statusCode = discardRes.statusCode || (discardRes.ok ? 200 : 409);
       sendJson(res, statusCode, {
         ...discardRes,
-        ...(pendingConfirmCountOut !== null ? { pendingConfirmCount: pendingConfirmCountOut } : {}),
-        ...(revertedReviewTargets.length > 0 ? { revertedReviewTargets } : {}),
         ...(discardRes.ok ? {} : { error: discardRes.message }),
         ...mut.issueNextCsrfFields(),
       });

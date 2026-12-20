@@ -54,6 +54,7 @@ import {
   selectModuleFromTopbar,
 } from './tri-focus-topbar.mjs';
 import { renderFocusView } from './tri-focus-focus.mjs';
+import { syncConsumerZeroDomGuard } from './onboarding-shell-mode.mjs';
 
 export function mountOverviewContentOnly() {
   const mainHost = document.getElementById('overviewMainHost');
@@ -209,6 +210,7 @@ export function renderDailyRunView({ forceShowActive = false } = {}) {
 
 export function renderTriView() {
   if (!state.navState) return;
+  if (typeof document !== 'undefined') syncConsumerZeroDomGuard(document);
   const nav = state.navState;
   const v8 = appActions.ensureV8State();
   const cleanMode = appActions.isCleanShellActive();
@@ -239,6 +241,19 @@ export function renderTriView() {
   const splitEl = document.getElementById('cleanWorkspaceSplit');
   const cleanHost = document.getElementById('cleanShellHost');
   const rightRail = document.getElementById('cleanRightProgressRail');
+  const collabRail = document.getElementById('cleanCollabRail');
+  const mobileDock = document.getElementById('mobileChatDock');
+  const hideCollabSurfaces = () => {
+    if (collabRail) {
+      collabRail.hidden = true;
+      collabRail.replaceChildren();
+    }
+    if (mobileDock) {
+      mobileDock.hidden = true;
+      mobileDock.replaceChildren();
+    }
+    appActions.closeMobileChatDrawer?.();
+  };
 
   if (isEmbed) {
     parkManagedPanelsHome();
@@ -248,6 +263,7 @@ export function renderTriView() {
     if (splitEl) splitEl.hidden = true;
     if (cleanHost) cleanHost.hidden = true;
     if (rightRail) rightRail.hidden = true;
+    hideCollabSurfaces();
     if (remoteHost) {
       remoteHost.classList.remove('hidden');
       remoteHost.hidden = false;
@@ -256,6 +272,7 @@ export function renderTriView() {
     if (dailyEl) dailyEl.hidden = true;
     if (wizEl) wizEl.hidden = true;
     if (ovEl) ovEl.hidden = true;
+    if (typeof document !== 'undefined') syncConsumerZeroDomGuard(document);
     return;
   }
 
@@ -271,6 +288,7 @@ export function renderTriView() {
     appActions.renderProjectContextChrome();
     appActions.renderCleanShell();
     appActions.renderUiPacksDrawer();
+    if (typeof document !== 'undefined') syncConsumerZeroDomGuard(document);
     return;
   }
 
@@ -278,6 +296,7 @@ export function renderTriView() {
   if (splitEl) splitEl.hidden = true;
   if (cleanHost) cleanHost.hidden = true;
   if (rightRail) rightRail.hidden = true;
+  hideCollabSurfaces();
 
   appActions.syncDevDetailsForScenario();
   renderTriShellTopbar();
@@ -321,6 +340,7 @@ export function renderTriView() {
     }
   }
   appActions.renderUiPacksDrawer();
+  if (typeof document !== 'undefined') syncConsumerZeroDomGuard(document);
   void v8;
 }
 
@@ -416,11 +436,12 @@ function applyUiMode(nextMode, { skipRenderTab = false, syncUrl = true } = {}) {
 }
 
 export function toggleUiMode() {
+  if (appActions.isCleanReadOnlyConsumer?.()) return;
   const isEmbed = Boolean(
     state.navState?.isEmbed
     || (typeof location !== 'undefined' && new URLSearchParams(location.search || '').get('embed') === '1'),
   );
-  if (!isDemoMode && !isEmbed && !appActions.isCleanReadOnlyConsumer()) {
+  if (!isDemoMode && !isEmbed) {
     applyShellMode(appActions.isCleanShellActive() ? 'legacy' : 'clean');
     return;
   }

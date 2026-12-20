@@ -73,7 +73,7 @@ export async function mountDocumentReader(container, item, options = {}) {
     title: itemHumanTitle,
   };
 
-  const { actionBar, approveNextBtn } = buildReaderTopBars({
+  const { actionBar, approveNextBtn, returnToAuthorBtn } = buildReaderTopBars({
     container,
     item,
     options,
@@ -107,6 +107,10 @@ export async function mountDocumentReader(container, item, options = {}) {
   });
   const { dockCol, statusSignoffBtns, handleStatusCommit } = dockApi;
   approveNextBtn.addEventListener('click', () => handleStatusCommit('approved', true));
+  returnToAuthorBtn?.addEventListener('click', () => {
+    dockCol.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    void handleStatusCommit('changes_requested', false);
+  });
 
   const jumpDockBar = el('div', null, 'st-jump-dock-bar');
   const jumpDockBtn = el('button', '↓ 跳至批注签收区', 'st-btn');
@@ -145,6 +149,8 @@ export async function mountDocumentReader(container, item, options = {}) {
   }
   actionBar.dataset.activeTitle = itemHumanTitle;
   approveNextBtn.disabled = !state.writable;
+
+  if (returnToAuthorBtn) returnToAuthorBtn.disabled = !state.writable;
   for (const sb of statusSignoffBtns) sb.disabled = !state.writable;
   proseWrap.replaceChildren();
   const hasHero = String(doc.html || '').includes('st-doc-hero');

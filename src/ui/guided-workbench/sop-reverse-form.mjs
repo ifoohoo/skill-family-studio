@@ -19,7 +19,7 @@ export function renderSopReverseFormCard(doc, state, opts, { scannedFiles }) {
   const headLeft = mk('div', null, 'st-sop-head-title-col');
   headLeft.append(
     mk('h3', '从文档提取需求', 'st-wb-h3'),
-    mk('span', '勾选目录文档或粘贴草稿，整理出需求、用户故事与验收场景供核对（不改动原文件）。', 'st-muted-xs'),
+    mk('span', '勾选目录文档或粘贴草稿，整理出需求、用户故事与验收场景供核对（不改动原文件）。这只是只读整理；交付前仍需完成项目初始化、建链与制品图谱确认。', 'st-muted-xs'),
   );
   const headRight = mk('div', null, 'st-graph-controls');
   const modeRow = mk('div', null, 'st-segmented-control st-wb-segmented');

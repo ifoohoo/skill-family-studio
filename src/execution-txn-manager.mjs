@@ -25,5 +25,12 @@ export {
 export {
   discardTransaction,
   executeWriteTransaction,
+  isDocEditAllowedPath,
   listTransactions,
+  readTransactionRecord,
 } from './execution-txn-manager/transaction.mjs';
+export { readTransactionFileDiff } from './execution-txn-manager/txn-diff.mjs';
+export {
+  readFileModelProvenance,
+  recordTxnModelProvenance,
+} from './execution-txn-manager/model-provenance.mjs';

@@ -44,11 +44,13 @@ import {
   copyTextToClipboard,
   showStudioToast,
 } from './api-and-feedback.mjs';
+import { openCrossRoleReworkDialog } from './clean-rail-rework.mjs';
 import {
   hydrateCleanExploreSession,
   isCleanReadOnlyConsumer,
   isCleanShellActive,
   shellBridge,
+  syncConsumerZeroDomGuard,
 } from './onboarding-shell-mode.mjs';
 import {
   shouldShowFirstRunOnboarding,
@@ -143,6 +145,8 @@ export function renderCleanShell() {
   if (!cleanHost) return;
   document.documentElement.dataset.shellMode = 'clean';
   document.documentElement.dataset.demo = isDemoMode ? '1' : '0';
+  document.documentElement.dataset.cleanTab = state.cleanTab || 'dialogue';
+  syncConsumerZeroDomGuard(document);
   syncCleanReviewFocusClass();
 
   parkManagedPanelsHome();
@@ -166,6 +170,7 @@ export function renderCleanShell() {
   const curRepo = state.repos.find(r => r.id === state.repoId) || null;
   const apiPost = (url, bodyObj) => apiJsonWithSilentCsrf(url, bodyObj);
   const activeClean = state.cleanTab || 'dialogue';
+  document.documentElement.dataset.cleanTab = activeClean;
   const doSilentRefresh = opts => {
     const fn = shellBridge.silentRefreshRepoAndState || appActions.silentRefreshRepoAndState;
     return fn ? fn(opts) : Promise.resolve(null);
@@ -182,7 +187,7 @@ export function renderCleanShell() {
     lifecycleProgress: appActions.getEffectiveLifecycleProgress(),
     envState: state.env || state.envState || null,
     onRefreshEnvAndRail,
-    onRefreshRail: () => { appActions.renderCleanRightProgressRail(); },
+    onRefreshRail: () => { appActions.renderCleanCollabRail?.(); },
     onUserBusinessAction: () => {
       if (shouldShowFirstRunOnboarding() && !state.onboardingAutoCollapsed) {
         state.onboardingAutoCollapsed = true;
@@ -234,7 +239,7 @@ export function renderCleanShell() {
   appActions.openRequirementDecompose = openReqDecomposeHandler;
   appActions.openArtifactEditor = openArtifactEditHandler;
 
-  appActions.renderCleanRightProgressRail();
+  appActions.renderCleanCollabRail?.();
 
   try {
     if (activeClean === 'dialogue') {
@@ -288,7 +293,7 @@ export function renderCleanShell() {
         onSubViewChange: () => {
           syncCleanModuleTabs();
           syncCleanReviewFocusClass();
-          appActions.renderCleanRightProgressRail();
+          appActions.renderCleanCollabRail?.();
         },
         onJumpNextPendingReview: () => {
           const { item: nxt, allCompleted } = appActions.findNextPendingHumanItem(state.selectedUid);
@@ -307,7 +312,7 @@ export function renderCleanShell() {
             });
           }
         },
-        onRefreshRail: () => { appActions.renderCleanRightProgressRail(); },
+        onRefreshRail: () => { appActions.renderCleanCollabRail?.(); },
         renderReviewHost: revSlot => {
           adoptManagedPanel('st-panel-review', revSlot);
           appActions.renderReviewPanel();
@@ -361,10 +366,11 @@ export function renderCleanShell() {
         apiJson,
         apiPost,
         ...sharedCleanCtx,
+        onOpenReworkDialog: openCrossRoleReworkDialog,
         onRefreshRailOnly: async () => {
           await doSilentRefresh({ refresh: true, includeEnv: true });
           appActions.renderTopContextBars();
-          if (isCleanShellActive()) appActions.renderCleanRightProgressRail();
+          if (isCleanShellActive()) appActions.renderCleanCollabRail?.();
         },
         onBeforeReplace: parkManagedPanelsHome,
         onToast: showStudioToast,
@@ -409,7 +415,7 @@ export function renderCleanShell() {
         onOpenTab: nextTab => switchCleanTab(nextTab),
         onStateChange: () => {
           appActions.updateTopbarSummary();
-          appActions.renderCleanRightProgressRail();
+          appActions.renderCleanCollabRail?.();
         },
         onBindRealSession: async ({ sessionId, taskId, action }) => {
           await apiPost('/api/studio/tasks/bind-session', {
@@ -478,6 +484,7 @@ export function renderCleanShell() {
     }
   } finally {
     syncFirstRunOnboardingBar();
+    syncConsumerZeroDomGuard(document);
   }
 }
 

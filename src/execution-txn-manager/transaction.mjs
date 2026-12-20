@@ -30,15 +30,39 @@ import {
 } from './write-lease.mjs';
 import { captureUnlimitedTreeSnapshot, diffTreeSnapshots } from './snapshot.mjs';
 import {
+  loadDriverModelInferrers,
+  normalizeProvenanceToken,
+  normalizeValidAuthorModelId,
+  recordTxnModelProvenance,
+} from './model-provenance.mjs';
+import {
   removeTargetPath,
   resolveTxnDirs,
   restoreBytesToTarget,
   syncDraftWorktreeToOverlay,
 } from './draft-worktree.mjs';
 
+const DOC_EDIT_FORBIDDEN_CODE_EXT_RE = /\.(?:m?js|cjs|tsx?|jsx|py|rb|go|rs|java|kt|swift|c|cpp|h|hpp|sh|bash|zsh|ps1|bat)$/i;
+
+/**
+ * 判断相对路径是否属于 doc_edit 档位允许写入的文档/制品/配置白名单（Carbon P0-3）。
+ * 严禁越权写入 src/、bin/、skills/、webapp/、test/、scripts/、package.json 或任意可执行代码扩展名。
+ */
+export function isDocEditAllowedPath(relPath) {
+  const norm = toPosixRelPath(relPath);
+  if (!norm || norm.startsWith('..') || norm.includes('/../')) return false;
+  if (DOC_EDIT_FORBIDDEN_CODE_EXT_RE.test(norm)) return false;
+  if (norm === 'artifact-graph.config.yaml' || norm === 'agent-methods.yaml') return true;
+  if (norm.startsWith('artifact-profiles/')) return true;
+  if (norm.startsWith('artifacts/')) return true;
+  if (norm.startsWith('docs/')) return true;
+  if (!norm.includes('/') && /\.md$/i.test(norm)) return true;
+  return false;
+}
+
 /**
  * 在单仓全写者短租约下执行受控写入事务：
- * - 写前全量快照 + 派生文件/类型 C 原制度文件保护基线
+ * - 写前全量快照 + 派生文件/类型 C 原制度文件/doc_edit 写集保护基线
  * - 中止或错误轮次同样入账 Diff
  * - 落盘前像到 runtime/<rootDigest>/txn/<txnId>/ 以支持崩溃恢复与 CAS 放弃修订
  * - 退出即释放写租约
@@ -55,9 +79,14 @@ export async function executeWriteTransaction(
     turnId = null,
     owner = 'agent',
     kind = 'agent',
+    authorHostId = null,
+    authorModelId = null,
+    authorModelFamily = null,
+    authorModelLineage = null,
     rejectIfBusy = false,
     leaseManager = defaultWriteLeaseManager,
     derivedProtectedPaths = DERIVED_PROTECTED_REL_PATHS,
+    allowedWritePathPredicate = null,
     readOnlySourceFiles = [],
     maxCaptureBytesPerFile = 16 * 1024 * 1024,
     onTransactionCommitted = null,
@@ -106,9 +135,37 @@ export async function executeWriteTransaction(
         });
       }
 
+      const { inferModelFamily, inferModelLineage } = await loadDriverModelInferrers();
+      const initialAuthorHostId = typeof authorHostId === 'string' && authorHostId.trim() && authorHostId.trim().toLowerCase() !== 'auto'
+        ? authorHostId.trim()
+        : null;
+      const initialAuthorModelId = normalizeValidAuthorModelId(authorModelId);
+      let detectedAuthorModelId = null;
+      let detectedAuthorHostId = null;
+
+      const setDetectedAuthorModel = (info = {}) => {
+        if (typeof info === 'string') {
+          const valid = normalizeValidAuthorModelId(info);
+          if (valid && (!detectedAuthorModelId || inferModelFamily(null, valid) || !inferModelFamily(null, detectedAuthorModelId))) {
+            detectedAuthorModelId = valid;
+          }
+          return;
+        }
+        if (!info || typeof info !== 'object') return;
+        const validModel = normalizeValidAuthorModelId(info.modelId ?? info.detectedModelId ?? info.resolvedModelId);
+        if (validModel && (!detectedAuthorModelId || inferModelFamily(null, validModel) || !inferModelFamily(null, detectedAuthorModelId))) {
+          detectedAuthorModelId = validModel;
+        }
+        if (typeof info.hostId === 'string' && info.hostId.trim() && info.hostId.trim().toLowerCase() !== 'auto') {
+          detectedAuthorHostId = info.hostId.trim();
+        }
+      };
+
       let execResult = null;
       let execError = null;
       let aborted = false;
+      let timedOut = false;
+      let timeoutKind = null;
       const agentTouchedPaths = new Set();
 
       try {
@@ -117,12 +174,21 @@ export async function executeWriteTransaction(
           rootReal: absRoot,
           worktreeRoot: absExecRoot,
           lease: leaseInfo,
+          setDetectedAuthorModel,
           markTouched: (p) => {
             const norm = toPosixRelPath(p);
             if (norm) agentTouchedPaths.add(norm);
           },
         });
         aborted = Boolean(execResult?.aborted);
+        timedOut = Boolean(execResult?.timedOut);
+        timeoutKind = execResult?.timeoutKind || null;
+        if (execResult?.detectedModelId || execResult?.resolvedModelId) {
+          setDetectedAuthorModel({
+            modelId: execResult.detectedModelId ?? execResult.resolvedModelId,
+            hostId: execResult.hostId ?? null,
+          });
+        }
         if (Array.isArray(execResult?.agentTouchedPaths)) {
           for (const p of execResult.agentTouchedPaths) {
             const norm = toPosixRelPath(p);
@@ -132,11 +198,38 @@ export async function executeWriteTransaction(
       } catch (err) {
         execError = err;
         aborted = Boolean(err?.aborted);
+        timedOut = Boolean(err?.timedOut);
+        timeoutKind = err?.timeoutKind || null;
+        if (err?.detectedModelId || err?.resolvedModelId) {
+          setDetectedAuthorModel({
+            modelId: err.detectedModelId ?? err.resolvedModelId,
+            hostId: err.hostId ?? null,
+          });
+        }
         if (Array.isArray(err?.agentTouchedPaths)) {
           for (const p of err.agentTouchedPaths) {
             const norm = toPosixRelPath(p);
             if (norm) agentTouchedPaths.add(norm);
           }
+        }
+      }
+
+      const effectiveAuthorHostId = initialAuthorHostId || detectedAuthorHostId || null;
+      let effectiveAuthorModelId = initialAuthorModelId;
+      let effectiveAuthorModelFamily = normalizeProvenanceToken(authorModelFamily);
+      if (effectiveAuthorModelFamily) effectiveAuthorModelFamily = effectiveAuthorModelFamily.split(':')[0];
+      let effectiveAuthorModelLineage = normalizeProvenanceToken(authorModelLineage);
+
+      if (!initialAuthorModelId && detectedAuthorModelId) {
+        effectiveAuthorModelId = detectedAuthorModelId;
+        effectiveAuthorModelFamily = normalizeProvenanceToken(inferModelFamily(effectiveAuthorHostId, detectedAuthorModelId));
+        effectiveAuthorModelLineage = normalizeProvenanceToken(inferModelLineage(effectiveAuthorHostId, detectedAuthorModelId));
+      } else if (initialAuthorModelId || effectiveAuthorHostId) {
+        if (!effectiveAuthorModelFamily) {
+          effectiveAuthorModelFamily = normalizeProvenanceToken(inferModelFamily(effectiveAuthorHostId, initialAuthorModelId));
+        }
+        if (!effectiveAuthorModelLineage) {
+          effectiveAuthorModelLineage = normalizeProvenanceToken(inferModelLineage(effectiveAuthorHostId, initialAuthorModelId));
         }
       }
 
@@ -162,6 +255,23 @@ export async function executeWriteTransaction(
         }
       }
 
+      // 4.5 doc_edit 等受限档位 L2 写集路径白名单守卫：越权写入代码/测试/依赖目录即刻自动还原（Carbon P0-3）
+      const restoredOutOfScopeFiles = [];
+      if (kind === 'agent' && typeof allowedWritePathPredicate === 'function') {
+        const restoredSet = new Set(restoredDerivedFiles);
+        for (const ch of rawChanges) {
+          if (restoredSet.has(ch.relPath)) continue;
+          if (allowedWritePathPredicate(ch.relPath)) continue;
+          const beforeEntry = preSnapshot.entries.get(ch.relPath);
+          if (beforeEntry && beforeEntry.bytes !== null) {
+            await restoreBytesToTarget(absExecRoot, ch.relPath, beforeEntry.bytes);
+          } else if (!beforeEntry) {
+            await removeTargetPath(absExecRoot, ch.relPath);
+          }
+          restoredOutOfScopeFiles.push(ch.relPath);
+        }
+      }
+
       // 5. 类型 C 原制度文件 SHA-256 零改动守卫：被误改即刻自动还原并标记告警
       const restoredReadOnlySourceFiles = [];
       for (const baseline of sourceBaselines) {
@@ -181,7 +291,11 @@ export async function executeWriteTransaction(
         }
       }
 
-      if (restoredDerivedFiles.length > 0 || restoredReadOnlySourceFiles.length > 0) {
+      if (
+        restoredDerivedFiles.length > 0
+        || restoredOutOfScopeFiles.length > 0
+        || restoredReadOnlySourceFiles.length > 0
+      ) {
         postSnapshot = await captureUnlimitedTreeSnapshot(absExecRoot, {
           previousSnapshot: preSnapshot,
           captureBytes: false,
@@ -218,9 +332,11 @@ export async function executeWriteTransaction(
         });
       }
 
-      const status = execError
-        ? (aborted ? 'aborted' : 'blocked')
-        : (aborted ? 'aborted' : 'committed');
+      const status = timedOut
+        ? 'timed_out'
+        : (execError
+          ? (aborted ? 'aborted' : 'blocked')
+          : (aborted ? 'aborted' : 'committed'));
 
       const txnRecord = {
         schemaVersion: TXN_SCHEMA_VERSION,
@@ -234,8 +350,14 @@ export async function executeWriteTransaction(
         turnId: turnId ? String(turnId) : null,
         owner: String(owner || 'agent'),
         kind: String(kind || 'agent'),
+        ...(effectiveAuthorHostId ? { authorHostId: String(effectiveAuthorHostId) } : {}),
+        ...(effectiveAuthorModelId ? { authorModelId: String(effectiveAuthorModelId) } : {}),
+        ...(effectiveAuthorModelFamily ? { authorModelFamily: String(effectiveAuthorModelFamily) } : {}),
+        ...(effectiveAuthorModelLineage ? { authorModelLineage: String(effectiveAuthorModelLineage) } : {}),
         status,
         aborted,
+        ...(timedOut ? { timedOut: true } : {}),
+        ...(timeoutKind ? { timeoutKind: String(timeoutKind) } : {}),
         errorMessage: execError ? String(execError.message || execError) : null,
         createdAt,
         completedAt: new Date().toISOString(),
@@ -244,6 +366,8 @@ export async function executeWriteTransaction(
         changes: persistedChanges,
         discardedPaths: [],
         restoredDerivedFiles,
+        restoredOutOfScopeFiles,
+        outOfScopeWriteAlert: restoredOutOfScopeFiles.length > 0,
         restoredReadOnlySourceFiles,
         sourceMutationAlert: restoredReadOnlySourceFiles.length > 0,
       };
@@ -252,6 +376,20 @@ export async function executeWriteTransaction(
         join(txnDir, 'txn.json'),
         `${JSON.stringify(txnRecord, null, 2)}\n`,
       );
+      if (
+        persistedChanges.length > 0
+        && (effectiveAuthorHostId || effectiveAuthorModelId || effectiveAuthorModelFamily || effectiveAuthorModelLineage)
+      ) {
+        await recordTxnModelProvenance({
+          layout,
+          txnId,
+          changes: persistedChanges,
+          authorHostId: effectiveAuthorHostId,
+          authorModelId: effectiveAuthorModelId,
+          authorModelFamily: effectiveAuthorModelFamily,
+          authorModelLineage: effectiveAuthorModelLineage,
+        }).catch(() => null);
+      }
 
       if (typeof onTransactionCommitted === 'function') {
         await onTransactionCommitted(txnRecord);
@@ -462,4 +600,51 @@ export async function listTransactions({
   }
   items.sort((a, b) => String(b.completedAt || b.createdAt || '').localeCompare(String(a.completedAt || a.createdAt || '')));
   return items.slice(0, Math.max(1, Number(limit) || 50));
+}
+
+export async function readTransactionRecord({
+  rootReal,
+  runtimeBaseDir = null,
+  homeDir = null,
+  txnId,
+} = {}) {
+  if (!txnId) return null;
+  const absRoot = await realpath(resolve(String(rootReal)));
+  const { txnRootDir } = await resolveTxnDirs(absRoot, { runtimeBaseDir, homeDir });
+  const safeTxnId = sanitizeIdSegment(txnId, '');
+  if (!safeTxnId) return null;
+  const txnDir = await assertSafePathWithinBase(txnRootDir, join(txnRootDir, safeTxnId));
+  try {
+    return JSON.parse(await readFile(join(txnDir, 'txn.json'), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 将无文件改动的事务自动收口为 no_changes（仅更新仓外 txn.json，不改动任何工作区文件）。
+ */
+export async function markTransactionNoChanges({
+  rootReal,
+  runtimeBaseDir = null,
+  homeDir = null,
+  txnId,
+} = {}) {
+  if (!txnId) return null;
+  const absRoot = await realpath(resolve(String(rootReal)));
+  const { txnRootDir } = await resolveTxnDirs(absRoot, { runtimeBaseDir, homeDir });
+  const safeTxnId = sanitizeIdSegment(txnId, '');
+  if (!safeTxnId) return null;
+  const txnDir = await assertSafePathWithinBase(txnRootDir, join(txnRootDir, safeTxnId));
+  const txnFile = join(txnDir, 'txn.json');
+  let txn;
+  try {
+    txn = JSON.parse(await readFile(txnFile, 'utf8'));
+  } catch {
+    return null;
+  }
+  if (Array.isArray(txn.changes) && txn.changes.length > 0) return txn;
+  const updated = { ...txn, status: 'no_changes', closedAt: new Date().toISOString() };
+  await writeAtomicWithFsync(txnFile, `${JSON.stringify(updated, null, 2)}\n`);
+  return updated;
 }

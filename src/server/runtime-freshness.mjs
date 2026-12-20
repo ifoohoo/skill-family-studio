@@ -9,6 +9,9 @@ import { lstat, readdir, readFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeFileAtomic } from 'skill-family-harness-node';
+import { assertSafePathWithinBase } from '../runtime-store.mjs';
+import { scanPngFilesDigest } from '../test-suite-runner/three-track-probe.mjs';
+import { inspectVisualSignoffEvidence } from '../test-suite-runner/visual-signoff-evidence.mjs';
 
 const STUDIO_PKG_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const SCAN_TARGETS = ['package.json', 'bin', 'src'];
@@ -125,6 +128,7 @@ async function resolveContainedRegularFile(repoReal, relPath) {
   if (!rel || rel.startsWith('..') || rel.startsWith('/')) return null;
   let st;
   try {
+    await assertSafePathWithinBase(repoReal, abs);
     st = await lstat(abs);
   } catch {
     return null;
@@ -257,6 +261,39 @@ export async function syncVerifiedReceiptDigest({
             error: `检测到前端 UI 源码在 ${relPath} 生成之后又有改动，请先重跑视觉签收后再同步摘要。`,
           };
         }
+      }
+    }
+    const canonicalVisualRel = '.runs/release-testing/visual-signoff-receipt.json';
+    const canonicalVisualLoc = await resolveContainedRegularFile(repoReal, canonicalVisualRel);
+    const isCanonicalVisualReceipt = recLoc.rel === canonicalVisualRel || Boolean(
+      canonicalVisualLoc
+      && recLoc.stat.dev === canonicalVisualLoc.stat.dev
+      && recLoc.stat.ino === canonicalVisualLoc.stat.ino,
+    );
+    const isVisualReceipt = parsed?.kind === 'skill-family-test.visual-signoff-receipt' || isCanonicalVisualReceipt;
+    if (isCanonicalVisualReceipt && parsed?.kind !== 'skill-family-test.visual-signoff-receipt') {
+      return {
+        ok: false,
+        statusCode: 409,
+        code: 'VISUAL_DIAGNOSTICS_NOT_PASSED',
+        error: '规范视觉收据缺少预期 kind，已按失败关闭并禁止同步摘要。',
+      };
+    }
+    if (isVisualReceipt) {
+      const current = await scanPngFilesDigest(repoReal, '.runs/release-testing/visual-signoff-frames');
+      const integrity = await inspectVisualSignoffEvidence({
+        repoReal,
+        visualReceipt: parsed,
+        visualReceiptBytes: bytes,
+        currentFrames: current.frames,
+      });
+      if (!integrity.ok) {
+        return {
+          ok: false,
+          statusCode: 409,
+          code: 'VISUAL_DIAGNOSTICS_NOT_PASSED',
+          error: `视觉诊断、最近尝试、不可变归档或当前帧未通过完整性核验（${integrity.failures.join(', ')}），禁止同步摘要。`,
+        };
       }
     }
     const sha256 = createHash('sha256').update(bytes).digest('hex');

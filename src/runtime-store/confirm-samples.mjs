@@ -303,6 +303,7 @@ export async function enqueueReturnSample({
       summary: mask(sample?.summary || sample?.reason || sample?.note || '同事标记为错判退回待重审').trim(),
       oldCat: sample?.oldCat !== undefined ? mask(sample.oldCat).trim() : undefined,
       targetCat: sample?.targetCat !== undefined ? mask(sample.targetCat).trim() : undefined,
+      targetStage: ['clarify', 'design', 'build', 'verify'].includes(sample?.targetStage) ? sample.targetStage : undefined,
       colleagueNote: mask(sample?.colleagueNote || sample?.note || sample?.reason || '').trim(),
       sourceSliceId: sample?.sourceSliceId || sample?.sliceId || 'primary-slice',
       source: sample?.source === 'feedback_pack' ? 'feedback_pack' : 'local',

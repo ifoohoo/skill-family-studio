@@ -9,7 +9,6 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, realpath } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { VERSION_LOCK_PATH } from 'artifact-graph';
-import { MANAGED_LOCK_PATH, runRelock } from 'skill-family-engineering-kit';
 import { readFileContained, resolveContained, writeFileAtomic } from 'skill-family-harness-node';
 import { applyDecisionMutation, cleanString } from '../review-state.mjs';
 import { assertSafePathWithinBase, computePathDigest, defaultVersionLockQueue } from '../runtime-store.mjs';
@@ -39,8 +38,9 @@ import {
   writeRequirementsLedger,
 } from './ledger.mjs';
 import { listInteractiveRequirements } from './query.mjs';
+import { syncFoundationRelockForExplicitFiles } from './foundation-relock.mjs';
 
-export { allocateNextRequirementId };
+export { allocateNextRequirementId, syncFoundationRelockForExplicitFiles };
 
 export function validateRequirementStatusInput(rawStatus, allowedStatuses) {
   const clean = cleanString(rawStatus, 60);
@@ -83,46 +83,40 @@ function validateCustomRequirementId(rawCustomId, existingIds, idPattern) {
   return clean;
 }
 
-const FOUNDATION_FILE_REGISTRY_PATH = '.foundation/file-registry.json';
-
-async function syncFoundationRelockForExplicitFiles(writeTargetRoot, writtenRelPaths = []) {
-  const cleanFiles = [...new Set(
-    (Array.isArray(writtenRelPaths) ? writtenRelPaths : [])
-      .map(p => String(p || '').trim().replace(/\\/g, '/').replace(/^\.\//, ''))
-      .filter(p => p && !p.startsWith('/') && !p.includes('..')),
-  )];
-  if (!writeTargetRoot || cleanFiles.length === 0) return { relocked: false, warning: null };
-  const hasManagedLock = await existsNonSymlink(join(writeTargetRoot, MANAGED_LOCK_PATH));
-  const hasRegistry = await existsNonSymlink(join(writeTargetRoot, FOUNDATION_FILE_REGISTRY_PATH));
-  if (!hasManagedLock || !hasRegistry) return { relocked: false, warning: null };
-  try {
-    const regDoc = await readJsonSafeContained(writeTargetRoot, FOUNDATION_FILE_REGISTRY_PATH);
-    const existingSet = new Set([
-      ...(Array.isArray(regDoc?.managed) ? regDoc.managed : []),
-      ...(Array.isArray(regDoc?.handwritten) ? regDoc.handwritten : []),
-      ...(Array.isArray(regDoc?.trackedToolLocks) ? regDoc.trackedToolLocks : []),
-    ].map(x => (typeof x === 'string' ? x : String(x?.path || ''))).filter(Boolean));
-    const pendingFiles = cleanFiles.filter(f => !existingSet.has(f));
-    if (pendingFiles.length === 0) return { relocked: false, warning: null };
-    await runRelock({ root: writeTargetRoot, files: pendingFiles });
-    return { relocked: true, warning: null };
-  } catch (err) {
-    return {
-      relocked: false,
-      warning: `Foundation 文件登记自动同步已跳过：${err?.message || '请手动运行 relock'}`,
-    };
-  }
-}
-
-export async function refreshRepoVersionLockIfPresent(writeTargetRoot, { writtenRelPaths = [] } = {}) {
+export async function refreshRepoVersionLockIfPresent(
+  writeTargetRoot,
+  { writtenRelPaths = [], onRelockWarning = null } = {},
+) {
   if (!writeTargetRoot) return false;
-  if (Array.isArray(writtenRelPaths) && writtenRelPaths.length > 0) {
-    await syncFoundationRelockForExplicitFiles(writeTargetRoot, writtenRelPaths).catch(() => null);
-  }
   const hasLock = await existsNonSymlink(join(writeTargetRoot, VERSION_LOCK_PATH));
-  if (!hasLock) return false;
-  await defaultVersionLockQueue.refreshVersionLock(writeTargetRoot, { all: true }).catch(() => null);
-  return true;
+  if (hasLock) {
+    await defaultVersionLockQueue.refreshVersionLock(writeTargetRoot, { all: true }).catch(() => null);
+  }
+  const candidatePaths = [...new Set([
+    ...(Array.isArray(writtenRelPaths) ? writtenRelPaths : []),
+    VERSION_LOCK_PATH,
+    'artifacts/portfolio-allocations.json',
+  ].map(p => String(p || '').trim().replace(/\\/g, '/').replace(/^\.\//, ''))
+    .filter(p => p && !p.startsWith('/') && !p.includes('..')))];
+  const existingRelPaths = [];
+  for (const rel of candidatePaths) {
+    if (await existsNonSymlink(join(writeTargetRoot, rel))) {
+      existingRelPaths.push(rel);
+    }
+  }
+  if (existingRelPaths.length > 0) {
+    try {
+      const relockRes = await syncFoundationRelockForExplicitFiles(writeTargetRoot, existingRelPaths);
+      if (relockRes?.warning && typeof onRelockWarning === 'function') {
+        onRelockWarning(relockRes.warning);
+      }
+    } catch (err) {
+      if (typeof onRelockWarning === 'function') {
+        onRelockWarning(`Foundation 文件登记自动同步失败：${err?.message || '请手动运行 relock'}。`);
+      }
+    }
+  }
+  return Boolean(hasLock);
 }
 
 /**
@@ -241,13 +235,20 @@ export async function createRequirementEntry({
       }
     }
 
+    let relockWarning = null;
     if (!overlayReal) {
-      await refreshRepoVersionLockIfPresent(writeTargetRoot, { writtenRelPaths: [relPath] });
+      await refreshRepoVersionLockIfPresent(writeTargetRoot, {
+        writtenRelPaths: [relPath],
+        onRelockWarning: warning => {
+          relockWarning = warning;
+        },
+      });
     }
 
     return {
       ok: true,
       writtenToDraftOverlay: Boolean(overlayReal),
+      ...(relockWarning ? { relockWarning } : {}),
       created: {
         uid: `requirement:${nextId}`,
         id: nextId,

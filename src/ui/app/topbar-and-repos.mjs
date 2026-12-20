@@ -20,9 +20,13 @@
 // @design design-studio-ui-architecture
 
 export {
+  closeTopbarHealthPopover,
+  closeTopbarOverflowMenu,
   renderEnvPill,
   renderTopContextBars,
+  renderTopbarHealthLight,
   resolveEnvPillEngineText,
+  syncTopbarOverflowMenu,
   updateTopbarSummary,
 } from './topbar-repos-topbar.mjs';
 export {

@@ -346,7 +346,19 @@ export async function collectDiskFilesWithOverlay({
   };
 }
 
-export function buildRepoSlicedReviewSummary({ store, repoId, repoReal, uiState = null, totalReviewItems = 0 }) {
+export function hasValidIndependentReviewReceipt(item, { strictIndependent = false } = {}) {
+  const rev = item?.independentReview;
+  if (!rev || typeof rev !== 'object' || rev.isPassing === false) return false;
+  const statusToken = String(rev.status || '').trim().toLowerCase();
+  const hashStatusToken = String(rev.hashStatus || '').trim().toLowerCase();
+  const hashMatched = (statusToken === 'matched' || (!statusToken && hashStatusToken === 'matched'))
+    && (!hashStatusToken || hashStatusToken === 'matched');
+  if (!hashMatched || String(rev.verdict || '').trim().toUpperCase() !== 'PASS') return false;
+  if (String(rev.independenceStatus || '').trim().toLowerCase() === 'same_family_self_review') return false;
+  return strictIndependent ? rev.independent === true : rev.independent !== false;
+}
+
+export function buildScopedReviewStore({ store, repoId, repoReal }) {
   const targetReal = repoReal ? resolve(String(repoReal)) : null;
   const repoDigest = targetReal ? computePathDigest(targetReal) : null;
   const repoLeaf = targetReal ? basename(targetReal) : null;
@@ -376,39 +388,142 @@ export function buildRepoSlicedReviewSummary({ store, repoId, repoReal, uiState 
     slicedAnnotations.push(ann);
   }
 
-  const scopedStore = {
-    schemaVersion: store?.schemaVersion || 2,
-    decisions: slicedDecisions,
-    annotations: slicedAnnotations,
+  return {
+    slicedDecisions,
+    slicedAnnotations,
+    scopedStore: {
+      schemaVersion: store?.schemaVersion || 2,
+      decisions: slicedDecisions,
+      annotations: slicedAnnotations,
+    },
   };
+}
 
-  const targetKeys = new Set(Object.keys(slicedDecisions));
-  for (const ann of slicedAnnotations) {
-    if (ann.target) targetKeys.add(ann.target);
+export function evaluateReviewItemEffectiveStatus(item, repoId, scopedStore, slicedDecisions) {
+  const raw = String(item?.target || item?.uid || '').trim();
+  const qTarget = !raw ? '' : (raw.startsWith('repo:') ? raw : (repoId ? `repo:${repoId}:${raw}` : raw));
+  let eff = qTarget ? computeEffectiveReviewStatus(qTarget, scopedStore) : 'pending';
+  // 若曾审批通过但绑定了 contentSha256 且当前磁盘哈希已变化，自动退回待复审（防审后改稿漏检）
+  const decRec = qTarget ? slicedDecisions[qTarget] : null;
+  if (eff === 'approved' && decRec?.contentSha256 && item.contentSha256 && decRec.contentSha256 !== item.contentSha256) {
+    eff = 'pending';
   }
+  return { qTarget, eff };
+}
+
+export function buildRepoSlicedReviewSummary({
+  store,
+  repoId,
+  repoReal,
+  uiState = null,
+  totalReviewItems = 0,
+  reviewItems = null,
+  repoTier = null,
+}) {
+  const normalizedRepoTier = typeof repoTier === 'string' && repoTier.trim()
+    ? repoTier.trim().toLowerCase()
+    : null;
+  const isSupportTier = normalizedRepoTier === 'support';
+  const { slicedDecisions, slicedAnnotations, scopedStore } = buildScopedReviewStore({
+    store,
+    repoId,
+    repoReal,
+  });
 
   let changesRequestedCount = 0;
   let approvedCount = 0;
   let reviewingCount = 0;
   let deferredCount = 0;
   let pendingCount = 0;
-  for (const qTarget of targetKeys) {
-    const eff = computeEffectiveReviewStatus(qTarget, scopedStore);
-    if (eff === 'changes_requested') changesRequestedCount += 1;
-    else if (eff === 'approved') approvedCount += 1;
-    else if (eff === 'reviewing') reviewingCount += 1;
-    else if (eff === 'deferred') deferredCount += 1;
-    else if (eff === 'pending') pendingCount += 1;
+  let missingIndependentReceiptCount = 0;
+  const missingIndependentReceiptPathSet = new Set();
+  let baselineCount = 0;
+  let referenceCount = 0;
+  let activeTotal = 0;
+
+  if (Array.isArray(reviewItems)) {
+    const seenQualified = new Set();
+    for (const item of reviewItems) {
+      if (!item || typeof item !== 'object') continue;
+      if (item.isMachineContract || item.reviewScope === 'reference' || item.isTestSpec) {
+        referenceCount += 1;
+        continue;
+      }
+      const { qTarget, eff } = evaluateReviewItemEffectiveStatus(item, repoId, scopedStore, slicedDecisions);
+      if (qTarget) seenQualified.add(qTarget);
+      if (item.reviewScope === 'baseline') {
+        baselineCount += 1;
+        if (eff === 'changes_requested') changesRequestedCount += 1;
+        else if (eff === 'reviewing') reviewingCount += 1;
+        continue;
+      }
+      activeTotal += 1;
+      if (isSupportTier) {
+        // support 仓严格双满足（AND）：人工阶段② approved 且存在 matched + PASS + independent === true（非同族自审）的独立收据
+        const hasStrictIndependentPassReceipt = hasValidIndependentReviewReceipt(item, { strictIndependent: true });
+        if (eff === 'changes_requested') {
+          changesRequestedCount += 1;
+        } else if (eff === 'approved') {
+          if (hasStrictIndependentPassReceipt) {
+            approvedCount += 1;
+          } else {
+            pendingCount += 1;
+            missingIndependentReceiptCount += 1;
+            const relPath = String(item.path || item.relPath || '').trim().replace(/\\/g, '/');
+            if (relPath) missingIndependentReceiptPathSet.add(relPath);
+          }
+        } else if (eff === 'reviewing') {
+          reviewingCount += 1;
+        } else if (eff === 'deferred') {
+          deferredCount += 1;
+        } else {
+          pendingCount += 1;
+        }
+      } else {
+        // 非 support 仓保留原有兼容逻辑，仅认可非同族自审且未显式标为 non-independent 的 matched PASS 收据
+        const hasMatchedPassReceipt = hasValidIndependentReviewReceipt(item, { strictIndependent: false });
+        if (eff === 'changes_requested') changesRequestedCount += 1;
+        else if (eff === 'approved' || (eff === 'pending' && hasMatchedPassReceipt)) approvedCount += 1;
+        else if (eff === 'reviewing') reviewingCount += 1;
+        else if (eff === 'deferred') deferredCount += 1;
+        else pendingCount += 1;
+      }
+    }
+    for (const qTarget of Object.keys(slicedDecisions)) {
+      if (seenQualified.has(qTarget)) continue;
+      const eff = computeEffectiveReviewStatus(qTarget, scopedStore);
+      if (eff === 'changes_requested') changesRequestedCount += 1;
+      else if (eff === 'reviewing') reviewingCount += 1;
+    }
+  } else {
+    const targetKeys = new Set(Object.keys(slicedDecisions));
+    for (const ann of slicedAnnotations) {
+      if (ann.target) targetKeys.add(ann.target);
+    }
+    for (const qTarget of targetKeys) {
+      const eff = computeEffectiveReviewStatus(qTarget, scopedStore);
+      if (eff === 'changes_requested') changesRequestedCount += 1;
+      else if (eff === 'approved') approvedCount += 1;
+      else if (eff === 'reviewing') reviewingCount += 1;
+      else if (eff === 'deferred') deferredCount += 1;
+      else if (eff === 'pending') pendingCount += 1;
+    }
+    const reviewedFallback = approvedCount + changesRequestedCount + reviewingCount + deferredCount;
+    activeTotal = Math.max(Number(totalReviewItems) || 0, reviewedFallback + pendingCount);
+    pendingCount = Math.max(pendingCount, Math.max(0, activeTotal - reviewedFallback));
   }
 
   const reviewed = approvedCount + changesRequestedCount + reviewingCount + deferredCount;
-  const total = Math.max(Number(totalReviewItems) || 0, reviewed + pendingCount);
+  const total = activeTotal;
   const unresolvedAnnotationsCount = slicedAnnotations.filter(a => !a.resolved).length;
   const openReturnedSampleCount = Array.isArray(uiState?.returnSamples)
     ? uiState.returnSamples.filter(item => item && !item.resolved).length
     : (uiState?.returnedSampleTodo && !uiState.returnedSampleTodo.resolved ? 1 : 0);
+  // Carbon P0-2: 仍在工作区的 active 文档标为 deferred 不得放行下游推进，统一计入阻断数
+  const unreviewedBlockingCount = pendingCount + reviewingCount + changesRequestedCount + deferredCount;
 
   return {
+    repoTier: normalizedRepoTier,
     changesRequestedCount,
     unresolvedAnnotationsCount,
     openReturnedSampleCount,
@@ -416,8 +531,15 @@ export function buildRepoSlicedReviewSummary({ store, repoId, repoReal, uiState 
     reviewingCount,
     deferredCount,
     pendingCount,
+    missingIndependentReceiptCount,
+    missingIndependentReceiptPaths: [...missingIndependentReceiptPathSet].sort(),
     reviewed,
     total,
+    activeTotal,
+    baselineCount,
+    referenceCount,
+    unreviewedBlockingCount,
+    hasUnreviewedBlocking: unreviewedBlockingCount > 0 || unresolvedAnnotationsCount > 0,
   };
 }
 

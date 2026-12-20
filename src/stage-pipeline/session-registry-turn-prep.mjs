@@ -105,6 +105,8 @@ export async function prepareAndPersistTurnStart({
     sessionId = null,
     repoId = null,
     hostId = 'auto',
+    modelId = null,
+    addDirs = [],
     role = null,
     sliceTrack = null,
     anchor = null,
@@ -187,7 +189,18 @@ export async function prepareAndPersistTurnStart({
     ? sliceTrack.trim().slice(0, 64)
     : null;
 
-  // 宿主首轮绑定不可原地覆写：若已有绑定会话收到不同 hostId，必走带摘要分叉派生新会话
+  const cleanModelId = typeof modelId === 'string' && modelId.trim()
+    ? modelId.trim().slice(0, 120)
+    : null;
+  const cleanAddDirs = [...new Set(
+    (Array.isArray(addDirs) ? addDirs : [])
+      .map(d => (typeof d === 'string' ? d.trim() : ''))
+      .filter(Boolean),
+  )].slice(0, 8);
+  const inferFamilyFn = typeof driver?.inferModelFamily === 'function' ? driver.inferModelFamily : null;
+  const resolvedModelFamily = inferFamilyFn ? inferFamilyFn(resolvedHostId, cleanModelId) : null;
+
+  // 宿主与模型家族首轮绑定不可原地覆写：若已有绑定会话收到不同 hostId 或 modelFamily，必走带摘要分叉派生新会话
   let activeSessionId = requestedSessionId;
   let forkedFromSessionId = null;
   let forkedByHostSwitch = false;
@@ -197,7 +210,13 @@ export async function prepareAndPersistTurnStart({
   if (preCheck.exists && preCheck.session.hostBound) {
     if (requestedHost === 'auto') {
       resolvedHostId = preCheck.session.hostId;
-    } else if (resolvedHostId !== preCheck.session.hostId) {
+    }
+    const familySwitched = Boolean(
+      resolvedModelFamily
+      && preCheck.session.modelFamily
+      && resolvedModelFamily !== preCheck.session.modelFamily,
+    );
+    if (resolvedHostId !== preCheck.session.hostId || familySwitched) {
       const fromIdx = Math.max(0, preCheck.session.turns.length - 1);
       const forked = await forkSessionRecord({
         runs,
@@ -207,6 +226,8 @@ export async function prepareAndPersistTurnStart({
         sessionId: requestedSessionId,
         fromTurnIndex: fromIdx,
         hostId: resolvedHostId,
+        modelId: cleanModelId,
+        modelFamily: resolvedModelFamily,
         role: normRole || preCheck.session.role,
         anchor: normAnchor || preCheck.session.anchor,
         sliceTrack: normSliceTrack || preCheck.session.sliceTrack,
@@ -276,6 +297,24 @@ export async function prepareAndPersistTurnStart({
   const cleanParentTxnId = typeof parentTxnId === 'string' && parentTxnId.trim() ? parentTxnId.trim() : null;
   const cleanReviewTargets = Array.isArray(reviewTargets) ? reviewTargets.map(String).filter(Boolean) : [];
 
+  // 同仓 1 Writer (exec) + N Readers (think) 并发护栏：落盘前拦截第二路同仓不同会话 exec 防击穿 L2 CAS 回滚
+  if (effectiveDispatchTier === 'exec') {
+    for (const activeRun of runs.values()) {
+      if (
+        activeRun
+        && activeRun.status === 'running'
+        && activeRun.rootDigest === layout.rootDigest
+        && activeRun.dispatchTier === 'exec'
+        && activeRun.sessionId !== safeSessionId
+      ) {
+        throw Object.assign(
+          new Error('当前仓库已有另一可写执行会话正在运行；为保护事务前像与 CAS 回滚一致性，同一仓库同时仅允许 1 路可写执行（可随时并发开启只读探讨/审阅会话）。'),
+          { statusCode: 409, code: 'CONCURRENT_EXEC_BUSY' },
+        );
+      }
+    }
+  }
+
   // 串行化单会话落盘登记（避免并发 sendTurn 竞争 turnIndex 与 sessions/<sid>.json）
   const { persistedSession, turnIndex, turnRecord, effectiveAnchor } = await withSessionLock(
     sessionInitChains,
@@ -287,6 +326,8 @@ export async function prepareAndPersistTurnStart({
         session.hostId = resolvedHostId;
         session.hostBound = true;
       }
+      if (cleanModelId && !session.modelId) session.modelId = cleanModelId;
+      if (resolvedModelFamily && !session.modelFamily) session.modelFamily = resolvedModelFamily;
       if (repoId) session.repoId = String(repoId).slice(0, 160);
       session.storageRoot = layout.rootReal;
       if (normRole) session.role = normRole;
@@ -303,6 +344,8 @@ export async function prepareAndPersistTurnStart({
         turnIndex: nextTurnIdx,
         runId,
         hostId: resolvedHostId,
+        ...(cleanModelId ? { modelId: cleanModelId } : {}),
+        ...(resolvedModelFamily ? { modelFamily: resolvedModelFamily } : {}),
         track,
         dispatchTier: effectiveDispatchTier,
         toolProfile: effectiveToolProfile,
@@ -395,6 +438,8 @@ export async function prepareAndPersistTurnStart({
     layout,
     turnIndex,
     hostId: resolvedHostId,
+    modelId: cleanModelId,
+    modelFamily: resolvedModelFamily,
     track,
     dispatchTier: effectiveDispatchTier,
     toolProfile: effectiveToolProfile,
@@ -446,6 +491,9 @@ export async function prepareAndPersistTurnStart({
       sliceId,
       contextWindowTokens,
       resolvedHostId,
+      resolvedModelId: cleanModelId,
+      resolvedModelFamily,
+      cleanAddDirs,
       safeSessionId,
       runId,
       turnIndex,

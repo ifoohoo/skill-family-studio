@@ -34,6 +34,7 @@ import {
   extractContractBrief,
 } from './shared.mjs';
 import { buildRepoTestSuite } from './test-suite.mjs';
+import { annotateReviewItemsScope } from './review-scope.mjs';
 import { loadRepoSchemaSafe } from './workspace-config.mjs';
 import { inspectRepoProfileContext } from '../facets/profile-facets.mjs';
 import { isThreeTrackEligible } from '../test-suite-runner/three-track-probe.mjs';
@@ -359,6 +360,13 @@ export async function inspectProjectRepo(record, emptyScanDir, { runtimeDir = nu
       const totalAll = (audit.totalLocks ?? 0) + (audit.totalArtifactRelationLocks ?? 0);
       const freshAll = (audit.fresh ?? 0) + (audit.artifactRelationFresh ?? 0);
       const ok = blockingCount === 0 && (audit.issues ?? []).length === 0;
+      const compactIssues = (audit.issues ?? []).slice(0, 120).map(i => ({
+        code: i?.code || '',
+        path: i?.path || i?.filePath || null,
+        sourcePath: i?.sourcePath || null,
+        targetPath: i?.targetPath || null,
+        node: i?.node || i?.uid || i?.target || null,
+      }));
       versionLock = {
         present: true,
         status: ok ? 'fresh' : 'stale',
@@ -367,6 +375,7 @@ export async function inspectProjectRepo(record, emptyScanDir, { runtimeDir = nu
         issueCount: (audit.issues ?? []).length,
         codeLocksCount: audit.totalLocks ?? 0,
         relationLocksCount: audit.totalArtifactRelationLocks ?? 0,
+        issues: compactIssues,
       };
     } catch {
       versionLock = { present: true, status: 'diagnostic', badgeTone: 'amber', badgeLabel: '追溯锁待核实', issueCount: 0, codeLocksCount: 0 };
@@ -555,7 +564,14 @@ export async function inspectProjectRepo(record, emptyScanDir, { runtimeDir = nu
   for (const item of colResult.extraItems) {
     if (item.inlineDoc) inlineDocs.set(item.uid, item.inlineDoc);
   }
-  const publicItems = sortedReviewItems.map(({ inlineDoc: _omit, ...rest }) => rest);
+  const rawPublicItems = sortedReviewItems.map(({ inlineDoc: _omit, ...rest }) => rest);
+  const { reviewItems: publicItems, reviewScopeSummary } = await annotateReviewItemsScope({
+    repoReal: record.realPath,
+    reviewItems: rawPublicItems,
+    contents,
+    versionLock,
+    validationIssues,
+  });
 
   // 按阅读任务主次分组与排序分类胶囊
   const catDefs = [
@@ -644,6 +660,7 @@ export async function inspectProjectRepo(record, emptyScanDir, { runtimeDir = nu
       edges,
       categories,
       reviewItems: publicItems,
+      reviewScopeSummary,
       independentReviewSummary,
       archifyDiagrams: colResult.archifyDiagrams,
       testSuite: { ...publicTestSuite, threeTrackEligible: Boolean(threeTrackEligible) },

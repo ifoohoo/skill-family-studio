@@ -34,6 +34,13 @@ import {
   resolveCommandExecutable,
 } from './shared.mjs';
 
+
+export function computeAdaptiveSuiteTimeoutMs(scriptCount, { baseMs = 180_000, perScriptMs = 15_000, capMs = 3_600_000 } = {}) {
+  const count = Number.isFinite(Number(scriptCount)) ? Math.max(0, Math.floor(Number(scriptCount))) : 0;
+  const adaptive = baseMs + Math.max(0, count - 8) * perScriptMs;
+  return Math.max(baseMs, Math.min(capMs, adaptive));
+}
+
 /**
  * 受控测试套件运行器：支持 smoke / full / single、双轨收据隔离、v2 沙箱只读联结与跑毕二次指纹复核。
  */
@@ -276,9 +283,14 @@ export class StudioTestSuiteRunner {
     const repoPathDigest = computePathDigest(repoReal);
     const jobId = `test-${randomUUID().slice(0, 12)}`;
     const startedAtMs = Date.now();
+    const discoveredAllForProgress = await discoverRepoTestFiles(execRoot).catch(() => []);
+    const plannedScriptCount = cleanMode === 'single'
+      ? 1
+      : (cleanMode === 'smoke' && !args.includes('test:smoke') ? Math.min(8, discoveredAllForProgress.length) : discoveredAllForProgress.length);
+    const adaptiveSuiteTimeoutMs = computeAdaptiveSuiteTimeoutMs(plannedScriptCount, { baseMs: this.#defaultSuiteTimeoutMs });
     const effectiveTimeoutMs = Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0
       ? Math.max(50, Math.round(Number(timeoutMs)))
-      : (cleanMode === 'single' ? this.#defaultSingleTimeoutMs : this.#defaultSuiteTimeoutMs);
+      : (cleanMode === 'single' ? this.#defaultSingleTimeoutMs : adaptiveSuiteTimeoutMs);
 
     const job = {
       jobId,
@@ -321,11 +333,6 @@ export class StudioTestSuiteRunner {
         }
       }
     }
-
-    const discoveredAllForProgress = await discoverRepoTestFiles(execRoot).catch(() => []);
-    const plannedScriptCount = cleanMode === 'single'
-      ? 1
-      : (cleanMode === 'smoke' && !args.includes('test:smoke') ? Math.min(8, discoveredAllForProgress.length) : discoveredAllForProgress.length);
 
     const child = spawn(cmd, args, {
       cwd: execRoot,

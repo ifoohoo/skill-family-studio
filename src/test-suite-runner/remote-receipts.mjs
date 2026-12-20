@@ -6,7 +6,7 @@
 
 import { execFile } from 'node:child_process';
 import { mkdir, realpath, rename, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { computePathDigest } from '../runtime-store.mjs';
 import { makeHttpError, readJsonSafeNoFollow } from './shared.mjs';
@@ -15,6 +15,9 @@ const execFileAsync = promisify(execFile);
 
 export const REMOTE_RECOMMENDED_COMMAND = 'pytest -o junit_family=xunit1 --junitxml=remote-junit.xml';
 const MAX_REMOTE_PAYLOAD_BYTES = 2 * 1024 * 1024;
+const MAX_REMOTE_FAILED_CASES = 30;
+const MAX_FAILURE_MESSAGE_CHARS = 400;
+const MAX_FAILURE_TRACE_CHARS = 1200;
 
 function normalizeRelFilePath(raw) {
   const clean = String(raw || '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
@@ -24,10 +27,66 @@ function normalizeRelFilePath(raw) {
   return clean;
 }
 
+function decodeXmlEntitiesSinglePass(raw) {
+  return String(raw || '').replace(/&(#x[0-9a-fA-F]{1,6}|#[0-9]{1,7}|lt|gt|amp|quot|apos);/g, (_m, ent) => {
+    if (ent === 'lt') return '<';
+    if (ent === 'gt') return '>';
+    if (ent === 'amp') return '&';
+    if (ent === 'quot') return '"';
+    if (ent === 'apos') return "'";
+    const cp = ent.startsWith('#x')
+      ? Number.parseInt(ent.slice(2), 16)
+      : Number.parseInt(ent.slice(1), 10);
+    if (!Number.isFinite(cp) || cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
+      return '';
+    }
+    if (cp < 0x20 && cp !== 0x09 && cp !== 0x0A && cp !== 0x0D) {
+      return '';
+    }
+    try {
+      return String.fromCodePoint(cp);
+    } catch {
+      return '';
+    }
+  });
+}
+
+function decodeXmlText(raw) {
+  const src = String(raw || '');
+  if (!src) return '';
+  let out = '';
+  let cursor = 0;
+  const cdataRe = /<!\[CDATA\[([\s\S]*?)\]\]>/g;
+  let m;
+  while ((m = cdataRe.exec(src)) !== null) {
+    if (m.index > cursor) {
+      out += decodeXmlEntitiesSinglePass(src.slice(cursor, m.index));
+    }
+    out += m[1];
+    cursor = m.index + m[0].length;
+  }
+  if (cursor < src.length) {
+    out += decodeXmlEntitiesSinglePass(src.slice(cursor));
+  }
+  return out;
+}
+
+function normalizeFailedCaseEntry(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const name = String(raw.name || raw.title || '').trim().slice(0, 180);
+  const classname = String(raw.classname || raw.suite || '').trim().slice(0, 180);
+  const file = normalizeRelFilePath(raw.file || raw.path) || '';
+  const type = String(raw.type || raw.errorType || 'failure').trim().slice(0, 80);
+  const message = String(raw.message || raw.errorSummary || '').trim().slice(0, MAX_FAILURE_MESSAGE_CHARS);
+  const trace = String(raw.trace || raw.stack || raw.body || '').trim().slice(0, MAX_FAILURE_TRACE_CHARS);
+  if (!name && !message && !trace) return null;
+  return { name: name || '未命名用例', classname, file, type, message, trace };
+}
+
 function extractXmlAttr(attrText, attrName) {
   const re = new RegExp(`(?:^|\\s)${attrName}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i');
   const m = re.exec(attrText);
-  return m ? (m[1] ?? m[2] ?? '') : '';
+  return m ? decodeXmlEntitiesSinglePass(m[1] ?? m[2] ?? '') : '';
 }
 
 /**
@@ -49,12 +108,15 @@ export function parseRemoteReceiptPayload({ format = 'junit_xml', content = '' }
       throw makeHttpError(400, '安全守卫拒绝包含 DOCTYPE 或 ENTITY 声明的 XML 载荷。', 'UNSAFE_XML_DTD');
     }
     const coveredSet = new Set();
+    const failedCases = [];
+    let failedCasesTruncated = false;
     let total = 0;
     let failed = 0;
     let skipped = 0;
 
-    // 匹配自闭合或成对 <testcase ...> 标签
-    const tcRe = /<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/gi;
+    // 零回溯引号感知正则：防止属性内含 '>' 或 '/>' 提前截断导致假绿
+    const tcRe = /<testcase\b((?:[^>"']|"[^"]*"|'[^']*')*)(?:\/>|>([\s\S]*?)<\/testcase>)/gi;
+    const failRe = /<(failure|error)\b((?:[^>"']|"[^"]*"|'[^']*')*)(?:\/>|>([\s\S]*?)<\/(?:failure|error)>)/i;
     let m;
     while ((m = tcRe.exec(raw)) !== null) {
       total += 1;
@@ -62,16 +124,30 @@ export function parseRemoteReceiptPayload({ format = 'junit_xml', content = '' }
       const body = m[2] || '';
       const fileAttr = normalizeRelFilePath(extractXmlAttr(attrs, 'file'));
       if (fileAttr) coveredSet.add(fileAttr);
-      if (/<(?:failure|error)\b/i.test(body)) {
+      const failMatch = failRe.exec(body);
+      if (failMatch) {
         failed += 1;
+        if (failedCases.length < MAX_REMOTE_FAILED_CASES) {
+          const failAttrs = failMatch[2] || '';
+          const entry = normalizeFailedCaseEntry({
+            name: extractXmlAttr(attrs, 'name'),
+            classname: extractXmlAttr(attrs, 'classname'),
+            file: fileAttr || '',
+            type: extractXmlAttr(failAttrs, 'type') || failMatch[1],
+            message: extractXmlAttr(failAttrs, 'message'),
+            trace: decodeXmlText(failMatch[3] || ''),
+          });
+          if (entry) failedCases.push(entry);
+        } else {
+          failedCasesTruncated = true;
+        }
       } else if (/<skipped\b/i.test(body)) {
         skipped += 1;
       }
     }
 
     if (total === 0) {
-      // 检查是否至少有有效的 <testsuite tests="..."> 声明
-      const suiteM = /<testsuite\b([^>]*)>/i.exec(raw);
+      const suiteM = /<testsuite\b((?:[^>"']|"[^"]*"|'[^']*')*)>/i.exec(raw);
       if (!suiteM) {
         throw makeHttpError(400, '未在内容中识别到有效的 JUnit XML（缺少 <testcase> 或 <testsuite>）。', 'INVALID_REMOTE_RECEIPT');
       }
@@ -92,6 +168,8 @@ export function parseRemoteReceiptPayload({ format = 'junit_xml', content = '' }
       skipped,
       status,
       coveredFiles: [...coveredSet].sort((a, b) => a.localeCompare(b)),
+      failedCases,
+      failedCasesTruncated,
     };
   }
 
@@ -110,6 +188,20 @@ export function parseRemoteReceiptPayload({ format = 'junit_xml', content = '' }
       : parsed;
     const items = Array.isArray(runObj?.items) ? runObj.items : [];
     const coveredSet = new Set();
+    const failedCases = [];
+    let failedCasesTruncated = false;
+    const pushFailedCase = (cand) => {
+      const norm = normalizeFailedCaseEntry(cand);
+      if (!norm) return;
+      if (failedCases.length < MAX_REMOTE_FAILED_CASES) failedCases.push(norm);
+      else failedCasesTruncated = true;
+    };
+    if (Array.isArray(runObj?.failedCases)) {
+      for (const fc of runObj.failedCases) pushFailedCase(fc);
+    }
+    if (Array.isArray(runObj?.failures)) {
+      for (const fc of runObj.failures) pushFailedCase(fc);
+    }
     if (Array.isArray(runObj?.coveredFiles)) {
       for (const f of runObj.coveredFiles) {
         const norm = normalizeRelFilePath(f);
@@ -128,8 +220,17 @@ export function parseRemoteReceiptPayload({ format = 'junit_xml', content = '' }
       for (const it of items) {
         const st = String(it?.status || it?.verdict || it?.outcome || '').toLowerCase();
         if (st === 'passed' || st === 'pass' || st === 'ok') iPass += 1;
-        else if (st === 'failed' || st === 'fail' || st === 'error') iFail += 1;
-        else if (st === 'skipped' || st === 'skip') iSkip += 1;
+        else if (st === 'failed' || st === 'fail' || st === 'error') {
+          iFail += 1;
+          pushFailedCase({
+            name: it?.name || it?.title || it?.id,
+            classname: it?.suite || it?.classname || '',
+            file: it?.file || it?.path || it?.target || '',
+            type: it?.errorType || st,
+            message: it?.message || it?.error || it?.reason || '',
+            trace: it?.trace || it?.stack || it?.details || '',
+          });
+        } else if (st === 'skipped' || st === 'skip') iSkip += 1;
         const cand = normalizeRelFilePath(it?.file || it?.path || it?.target);
         if (cand && /\.(?:py|mjs|cjs|js|ts)$/i.test(cand)) coveredSet.add(cand);
       }
@@ -151,6 +252,8 @@ export function parseRemoteReceiptPayload({ format = 'junit_xml', content = '' }
       skipped,
       status: isPassed ? 'passed' : 'failed',
       coveredFiles: [...coveredSet].sort((a, b) => a.localeCompare(b)),
+      failedCases,
+      failedCasesTruncated,
     };
   }
 
@@ -159,16 +262,27 @@ export function parseRemoteReceiptPayload({ format = 'junit_xml', content = '' }
 
 export async function inspectRepoGitHeadAndCleanState(repoReal) {
   try {
+    const absRepo = await realpath(resolve(repoReal)).catch(() => resolve(repoReal));
+    const gitEnv = { ...process.env, GIT_CEILING_DIRECTORIES: dirname(absRepo) };
+    const { stdout: topOut } = await execFileAsync(
+      'git',
+      ['--no-optional-locks', 'rev-parse', '--show-toplevel'],
+      { cwd: absRepo, env: gitEnv, timeout: 3000 },
+    );
+    const topReal = await realpath(resolve(String(topOut || '').trim())).catch(() => '');
+    if (!topReal || topReal !== absRepo) {
+      return { isGitRepo: false, headSha: null, trackedTreeClean: false };
+    }
     const { stdout: headOut } = await execFileAsync(
       'git',
       ['--no-optional-locks', 'rev-parse', 'HEAD'],
-      { cwd: repoReal, timeout: 3000 },
+      { cwd: absRepo, env: gitEnv, timeout: 3000 },
     );
     const headSha = String(headOut || '').trim().toLowerCase();
     const { stdout: statusOut } = await execFileAsync(
       'git',
       ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=no'],
-      { cwd: repoReal, timeout: 3000 },
+      { cwd: absRepo, env: gitEnv, timeout: 3000 },
     );
     const trackedTreeClean = String(statusOut || '').trim().length === 0;
     return { isGitRepo: Boolean(headSha), headSha: headSha || null, trackedTreeClean };
@@ -202,28 +316,41 @@ export async function evaluateRemoteReceiptBinding({
   const git = await inspectRepoGitHeadAndCleanState(repoReal);
   const coveredSet = new Set(Array.isArray(storedReceipt.coveredFiles) ? storedReceipt.coveredFiles : []);
   const pyList = Array.isArray(discoveredPythonFiles) ? discoveredPythonFiles : [];
+  const matchedPythonFiles = pyList.filter(p => coveredSet.has(p));
   const missingFiles = pyList.filter(p => !coveredSet.has(p));
   const coversAllPythonFiles = pyList.length > 0 && missingFiles.length === 0;
   const commitMatchesHead = commitMatchesGitHead(storedReceipt.commitSha, git.headSha);
   const trackedTreeClean = Boolean(git.isGitRepo && git.trackedTreeClean);
   const passed = storedReceipt.status === 'passed' && Number(storedReceipt.failed || 0) === 0;
 
-  let staleReason = null;
+  const staleReasons = [];
   if (!passed) {
-    staleReason = `远端测试收据存在失败项（失败 ${Number(storedReceipt.failed || 0)} 项）`;
-  } else if (!git.isGitRepo) {
-    staleReason = '当前目录不是有效的 Git 仓库，无法校验远端提交与本机 HEAD 一致性';
-  } else if (!commitMatchesHead) {
-    staleReason = '导入者自报 Commit SHA 与本机当前 Git HEAD 不一致（仅作参考摘要）';
-  } else if (!trackedTreeClean) {
-    staleReason = '本机存在未提交的已跟踪文件改动，请先提交并保持干净工作树后再核验远端收据';
-  } else if (pyList.length === 0) {
-    staleReason = '当前仓库未发现 Python 测试脚本，远端收据仅作参考记录';
-  } else if (!coversAllPythonFiles) {
-    staleReason = `远端收据未通过 file 属性覆盖全部 Python 测试脚本（缺少 ${missingFiles.length} 个，建议使用 ${REMOTE_RECOMMENDED_COMMAND}）`;
+    staleReasons.push(`远端测试收据存在失败项（失败 ${Number(storedReceipt.failed || 0)} 项）`);
+  } else {
+    if (!git.isGitRepo) {
+      staleReasons.push('当前目录不是有效的 Git 仓库，无法校验远端提交与本机 HEAD 一致性');
+    } else {
+      if (!commitMatchesHead) {
+        staleReasons.push('导入者自报提交与本机当前提交不一致，请同步最新代码后在远端重跑并重新导入');
+      }
+      if (!trackedTreeClean) {
+        staleReasons.push('本机存在未提交的已跟踪文件改动（TDD 期间可暂作参考，最终交付需提交并保持干净工作树）');
+      }
+    }
+    if (pyList.length === 0) {
+      staleReasons.push('当前仓库未发现 Python 测试脚本，远端收据仅作参考记录');
+    } else if (!coversAllPythonFiles) {
+      if (coveredSet.size === 0 && Number(storedReceipt.total || 0) > 0) {
+        staleReasons.push(`未在 <testcase> 中识别到显式 file 属性（请确认使用 ${REMOTE_RECOMMENDED_COMMAND}）`);
+      } else {
+        staleReasons.push(`仅覆盖 ${matchedPythonFiles.length}/${pyList.length} 个 Python 测试脚本（局部聚焦套件，尚缺 ${missingFiles.length} 个未覆盖脚本）`);
+      }
+    }
   }
 
   const verifiedIndirect = Boolean(passed && commitMatchesHead && trackedTreeClean && coversAllPythonFiles);
+  const staleReason = verifiedIndirect ? null : (staleReasons.join('；') || null);
+  const coverageScope = coversAllPythonFiles ? 'full' : (matchedPythonFiles.length > 0 ? 'partial' : 'none');
 
   return {
     provenance: 'remote',
@@ -234,6 +361,9 @@ export async function evaluateRemoteReceiptBinding({
     trackedTreeClean,
     commitMatchesHead,
     coversAllPythonFiles,
+    coverageScope,
+    matchedPythonCount: matchedPythonFiles.length,
+    matchedFiles: matchedPythonFiles.slice(0, 20),
     missingFiles: missingFiles.slice(0, 20),
     coveredFilesCount: coveredSet.size,
     discoveredPythonCount: pyList.length,
@@ -244,8 +374,11 @@ export async function evaluateRemoteReceiptBinding({
     passed: Number(storedReceipt.passed || 0),
     failed: Number(storedReceipt.failed || 0),
     skipped: Number(storedReceipt.skipped || 0),
+    failedCases: Array.isArray(storedReceipt.failedCases) ? storedReceipt.failedCases.slice(0, MAX_REMOTE_FAILED_CASES) : [],
+    failedCasesTruncated: Boolean(storedReceipt.failedCasesTruncated),
     verifiedIndirect,
     staleReason,
+    staleReasons,
   };
 }
 
@@ -285,6 +418,8 @@ export async function saveRemoteTestReceipt({
     failed: parsed.failed,
     skipped: parsed.skipped,
     coveredFiles: parsed.coveredFiles,
+    failedCases: parsed.failedCases || [],
+    failedCasesTruncated: Boolean(parsed.failedCasesTruncated),
   };
 
   const { normRepoReal, remoteDir, filePath } = await resolveRemoteReceiptPath(repoReal, runtimeDir);

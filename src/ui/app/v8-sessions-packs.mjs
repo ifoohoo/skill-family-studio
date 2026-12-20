@@ -215,11 +215,16 @@ export function renderUiPacksDrawer() {
       el('strong', p.displayName),
       el('span', p.installed && p.enabled ? '已安装且启用' : (p.installed ? '已安装 (已停用)' : '未安装'), `badge ${p.installed && p.enabled ? 'badge-green' : 'badge-neutral'}`),
     );
-    ci.append(rTop, el('div', `${p.description ? `${p.description} | ` : ''}协议: ${(p.spdxLicenses || []).join(' / ')} | 组件: ${p.sbomSummary || ''}`, 'st-muted-xs'));
+    const packMeta = el('details', null, 'st-muted-xs');
+    packMeta.append(
+      el('summary', '查看包名、版本与许可信息'),
+      el('div', `包名: ${p.packId} | 版本: ${p.version || '未标注'} | 协议: ${(p.spdxLicenses || []).join(' / ')} | 组件: ${p.sbomSummary || ''}`),
+    );
+    ci.append(rTop, el('div', p.description || '本地自包含扩展组件', 'st-muted-xs'), packMeta);
 
     const acts = el('div', null, 'st-focus-title-row');
     acts.style.marginTop = '8px';
-    const actBtn = el('button', p.installed && p.enabled ? '停用' : '安装并启用', `pill-btn ${p.installed && p.enabled ? '' : 'primary'}`);
+    const actBtn = el('button', p.installed && p.enabled ? '停用' : '安装并启用', 'pill-btn');
     actBtn.type = 'button';
     actBtn.setAttribute('data-testid', `ui-pack-action-btn-${p.packId}`);
     actBtn.addEventListener('click', () => {

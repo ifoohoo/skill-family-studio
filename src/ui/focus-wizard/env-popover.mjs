@@ -73,6 +73,9 @@ export function mountEnvironmentPopover(host, opts = {}) {
     appStatus = null,
     writable = true,
     securityTier = 'public',
+    modelBindings = {},
+    onLoadHostModels = null,
+    onSaveModelBindings = null,
     onClose = null,
     onSwitchEnv = null,
     onPatchEnv = null,
@@ -98,6 +101,9 @@ export function mountEnvironmentPopover(host, opts = {}) {
     })(),
   );
   host.append(header);
+  const scrollHint = mk('div', '↓ 下滑查看全部设置；切换后立即生效，无需保存。', 'st-muted-xs');
+  scrollHint.setAttribute('data-testid', 'env-popover-scroll-hint');
+  host.append(scrollHint);
 
   const canMutateEnv = !isReadOnlyConsumer && (envState?.writable ?? writable) !== false && !Boolean(envState?.readonlyLocked);
   // 区块一：数据隐私保护档位
@@ -109,7 +115,7 @@ export function mountEnvironmentPopover(host, opts = {}) {
   const activeTier = securityTier === 'intranet' ? 'intranet' : 'public';
   for (const [tierKey, testId, tierLabel] of [
     ['intranet', 'env-popover-tier-intranet', '公司内网模型直连（数据不出内网）'],
-    ['public', 'env-popover-tier-public', '外部公网模型自动脱敏（原件留本机，文档与表格中的凭据及底价自动脱敏）'],
+    ['public', 'env-popover-tier-public', '外部公网模型自动脱敏（原件留本机；文档、表格、图谱与图片中的敏感内容按统一规则检查，无法确认安全的输入会阻止发送）'],
   ]) {
     const selected = activeTier === tierKey;
     const tBtn = mk('button', null, `st-env-tier-btn${selected ? ' is-selected' : ''}`);
@@ -135,7 +141,7 @@ export function mountEnvironmentPopover(host, opts = {}) {
   const engineSec = mk('div', null, 'st-env-section st-env-engine-section');
   engineSec.setAttribute('data-testid', 'env-popover-cli-pool-section');
   engineSec.append(
-    mk('div', '本机智能体引擎（默认主执行者）', 'st-env-sec-title'),
+    mk('div', '本机智能体引擎（选择策略与本次执行者）', 'st-env-sec-title'),
     mk('div', '工作台统一通过本机已登录的受支持智能体（Antigravity、Claude Code、Codex、Kimi Code、DeepSeek 助手）编排对话澄清、修订与独立复核。', 'st-muted-xs'),
   );
 
@@ -147,13 +153,15 @@ export function mountEnvironmentPopover(host, opts = {}) {
   const hostGrid = mk('div', null, 'st-env-host-grid');
 
   const autoSelected = preferred === 'auto';
+  const effectiveHostId = envState?.effectiveHostId && envState.effectiveHostId !== 'auto' ? envState.effectiveHostId : '';
+  const effectiveShort = effectiveHostId ? formatHostShortName(effectiveHostId) : '';
   const autoBtn = mk('button', null, `st-env-host-btn${autoSelected ? ' is-selected' : ''}`);
   autoBtn.type = 'button';
   autoBtn.disabled = !canMutateEnv;
   autoBtn.dataset.hostOption = 'auto';
   autoBtn.append(
-    mk('span', '自动优选可用 CLI'),
-    autoSelected ? badge('当前主执行 ✓', 'emerald') : badge('推荐', 'indigo'),
+    mk('span', effectiveShort ? `自动优选可用 CLI（本次：${effectiveShort}）` : '自动优选可用 CLI'),
+    autoSelected ? badge('当前策略 ✓', 'emerald') : badge('推荐', 'indigo'),
   );
   autoBtn.addEventListener('click', () => {
     if (!canMutateEnv) return;
@@ -194,6 +202,7 @@ export function mountEnvironmentPopover(host, opts = {}) {
       createStatusBadgeNode(doc, ready ? `本机已就绪${ver}` : '未安装', ready ? 'indigo' : 'zinc', { withDot: true }),
     );
     if (active) badgesWrap.append(badge('当前主执行 ✓', 'emerald'));
+    if (autoSelected && (effectiveHostId === h.id || effectiveHostId === h.rawId)) badgesWrap.append(badge('本次将使用', 'emerald'));
     hb.append(
       mk('span', h.label || formatHostShortName(h.id)),
       badgesWrap,
@@ -205,6 +214,7 @@ export function mountEnvironmentPopover(host, opts = {}) {
     hostGrid.append(hb);
   }
   engineSec.append(hostGrid);
+  if (autoSelected) engineSec.append(mk('div', '自动模式每次按可用性选择；上方按钮显示当前策略，页面顶部引擎胶囊与本次标签显示本次实际执行者。', 'st-muted-xs'));
 
   // 默认独立审阅者选择
   const reviewerWrap = mk('div', null, 'st-env-reviewer-row');
@@ -231,6 +241,120 @@ export function mountEnvironmentPopover(host, opts = {}) {
   });
   reviewerWrap.append(reviewerSel);
   engineSec.append(reviewerWrap);
+
+  // 分层模型路由配置（折叠展示以保持移动端弹窗紧凑：explore / exec / review）
+  if (!isReadOnlyConsumer && typeof onSaveModelBindings === 'function') {
+    const modelFold = mk('details', null, 'st-env-advanced-fold');
+    modelFold.setAttribute('data-testid', 'env-popover-model-bindings-fold');
+    modelFold.append(mk('summary', '分层模型路由（探索 / 日常执行 / 独立审阅）'));
+    const mbBody = mk('div', null, 'st-env-section');
+    const curBindings = modelBindings && typeof modelBindings === 'object' ? modelBindings : {};
+    const draft = {
+      explore: { hostId: curBindings.explore?.hostId || preferred || 'auto', modelId: curBindings.explore?.modelId || '' },
+      exec: { hostId: curBindings.exec?.hostId || preferred || 'auto', modelId: curBindings.exec?.modelId || '' },
+      review: { hostId: curBindings.review?.hostId || preferredReviewer || 'auto', modelId: curBindings.review?.modelId || '' },
+    };
+    const modelDatalistId = 'st-env-detected-models-list';
+    const datalist = mk('datalist');
+    datalist.id = modelDatalistId;
+    mbBody.append(datalist);
+    const loadModelsHint = mk('div', '展开后自动按需探测当前宿主可用模型，亦可手动填写精确模型标识。', 'st-muted-xs');
+    const populateModels = async (targetHostId, forceRefresh = false) => {
+      if (typeof onLoadHostModels !== 'function') return;
+      loadModelsHint.textContent = '正在探测可用模型列表…';
+      try {
+        const res = await onLoadHostModels(targetHostId || 'antigravity', forceRefresh);
+        const list = Array.isArray(res?.models) ? res.models : [];
+        datalist.replaceChildren();
+        for (const m of list) {
+          const opt = mk('option');
+          opt.value = m.id || '';
+          opt.label = m.label || m.id || '';
+          datalist.append(opt);
+        }
+        loadModelsHint.textContent = list.length > 0
+          ? `已探测到 ${list.length} 个可用模型（已填入候选项）`
+          : (res?.note || '当前宿主未返回模型清单，可留空使用默认或手动填写标识');
+      } catch {
+        loadModelsHint.textContent = '模型列表探测失败，已降级为手动填写模式';
+      }
+    };
+    let modelsLoadedOnce = false;
+    modelFold.addEventListener('toggle', () => {
+      if (modelFold.open && !modelsLoadedOnce) {
+        modelsLoadedOnce = true;
+        void populateModels(preferred === 'auto' ? 'antigravity' : preferred, false);
+      }
+    });
+    const quotaWarn = mk('div', '', 'st-muted-xs');
+    const syncQuotaHint = () => {
+      quotaWarn.textContent = /opus|xhigh|carbon-high/i.test(draft.exec.modelId || '')
+        ? '提示：日常执行槽位选择了审阅级高阶模型，请注意额度和耗时消耗。'
+        : '';
+    };
+    for (const [tierKey, tierLabel] of [
+      ['explore', '只读探索 / 讨论'],
+      ['exec', '日常文档与代码执行'],
+      ['review', '独立冷读审阅（建议异构高阶模型）'],
+    ]) {
+      const row = mk('div', null, 'st-env-reviewer-row');
+      row.append(mk('div', tierLabel, 'st-muted-xs'));
+      const inputsRow = mk('div', null, 'st-env-input-row');
+      const hSel = mk('select', null, 'st-select');
+      hSel.setAttribute('data-testid', `env-model-host-${tierKey}`);
+      const hAuto = mk('option', '自动');
+      hAuto.value = 'auto';
+      if (draft[tierKey].hostId === 'auto') hAuto.selected = true;
+      hSel.append(hAuto);
+      for (const h of readyHosts) {
+        const o = mk('option', formatHostShortName(h.id));
+        o.value = h.id;
+        if (draft[tierKey].hostId === h.id) o.selected = true;
+        hSel.append(o);
+      }
+      hSel.disabled = !canMutateEnv;
+      hSel.addEventListener('change', () => {
+        draft[tierKey].hostId = hSel.value;
+      });
+      const mInp = mk('input', null, 'st-input');
+      mInp.type = 'text';
+      mInp.setAttribute('list', modelDatalistId);
+      mInp.setAttribute('data-testid', `env-model-id-${tierKey}`);
+      mInp.placeholder = '默认（留空）或选择/输入模型标识';
+      mInp.value = draft[tierKey].modelId;
+      mInp.disabled = !canMutateEnv;
+      mInp.addEventListener('input', () => {
+        draft[tierKey].modelId = mInp.value.trim();
+        syncQuotaHint();
+      });
+      inputsRow.append(hSel, mInp);
+      row.append(inputsRow);
+      mbBody.append(row);
+    }
+    syncQuotaHint();
+    const actRow = mk('div', null, 'st-env-rw-row');
+    const refreshModelsBtn = mk('button', '刷新模型列表', 'st-btn st-btn-xs');
+    refreshModelsBtn.type = 'button';
+    refreshModelsBtn.disabled = !canMutateEnv;
+    refreshModelsBtn.addEventListener('click', () => {
+      void populateModels(preferred === 'auto' ? 'antigravity' : preferred, true);
+    });
+    const saveMbBtn = mk('button', '保存分层路由', 'st-btn st-btn-xs');
+    saveMbBtn.type = 'button';
+    saveMbBtn.setAttribute('data-testid', 'env-model-bindings-save-btn');
+    saveMbBtn.disabled = !canMutateEnv;
+    saveMbBtn.addEventListener('click', () => {
+      void onSaveModelBindings({
+        explore: { hostId: draft.explore.hostId, modelId: draft.explore.modelId || null },
+        exec: { hostId: draft.exec.hostId, modelId: draft.exec.modelId || null },
+        review: { hostId: draft.review.hostId, modelId: draft.review.modelId || null },
+      });
+    });
+    actRow.append(refreshModelsBtn, saveMbBtn);
+    mbBody.append(loadModelsHint, quotaWarn, actRow);
+    modelFold.append(mbBody);
+    engineSec.append(modelFold);
+  }
 
   // 可选：企业内网 / 代理启动前置环境脚本（仅保存路径，绝不展示脚本原文或凭据）
   const initSec = mk('div', null, 'st-env-reviewer-row');

@@ -42,9 +42,22 @@ import {
 } from '../src/runtime-store.mjs';
 import { collectStudioSnapshot, createStudioServer, normalizeStudioTab, runStudioDoctor } from '../src/server.mjs';
 import { computePathDigest, initWorkspaceConfig, inspectSetup } from '../src/setup-advisor.mjs';
+import { runCheckGates } from '../src/guard/check-gates.mjs';
+import { runGuardCommand } from '../src/guard/guard-cli.mjs';
+import { runTxnCliCommand } from '../src/execution-txn-manager/txn-cli.mjs';
 
 export const DEFAULT_STUDIO_PORT = 57630;
 const CLI_PATH = fileURLToPath(import.meta.url);
+const INHERITED_STUDIO_SESSION_ENV = process.env[STUDIO_SESSION_ENV_KEY];
+
+function buildGuardEnv() {
+  return {
+    ...process.env,
+    ...(INHERITED_STUDIO_SESSION_ENV !== undefined
+      ? { [STUDIO_SESSION_ENV_KEY]: INHERITED_STUDIO_SESSION_ENV }
+      : { [STUDIO_SESSION_ENV_KEY]: undefined }),
+  };
+}
 
 function printHelp() {
   process.stdout.write(`skill-family-studio —— 制品图谱审阅与 Foundation 运行态监控统一控制台
@@ -64,6 +77,9 @@ function printHelp() {
   uninstall-app  安全移除 Studio 桌面入口（绝不删除 ~/SkillStudio/Projects 项目文件）
   snapshot            离线采集设计态制品图、审阅汇总与运行态 JSON 快照
   doctor              核验本地 Node.js 版本、离线宽屏前端资产与生态仓库扫描状态
+  check-gates         只读执行仓内治理门禁检查（返回结构化 JSON 与退出码 0/2）
+  guard <install|status|uninstall> 管理或查看本地治理门禁守卫（安装须在人类原生终端显式确认）
+  txn <list|rollback> 人类原生终端受控事务排查与严格 CAS 前像回滚（免签急救锁）
   handoff             只读采集跨宿主上下文并装配四卡核对台（支持 sidebar / browser 双模式）
   serve-sidecar-proxy 启动 Sidecar 本地回环代理并转发至当前活动 Studio 端口
 
@@ -84,6 +100,9 @@ function printHelp() {
   --no-native-compile     install-app 在 macOS 上跳过 swiftc 原生窗口编译，仅生成脚本壳
   --app-launch            ensure 默认回落至上次工作区或 ~/SkillStudio/Projects
   --mode <mode>           init-workspace 模式：single | related | custom
+  --guard                 init-workspace 同步安装治理门禁守卫（与 guard install 同等失败关闭）
+  --base <ref>            check-gates 指定的 Git 对比基线引用
+  --confirm-human-terminal guard install 显式确认当前处于人类原生终端
   --title <text>          init-workspace 工作区标题
   --role <role>           init-workspace 角色（portfolio | workspace）
   --reviews-file <path>   审阅台账保存路径（默认仓外 ~/.skill-family-studio/runtime/<digest>/reviews.json）
@@ -155,6 +174,9 @@ export function parseStudioCliArgs(argv = []) {
       'no-native-compile': { type: 'boolean', default: false },
       'app-launch': { type: 'boolean', default: false },
       mode: { type: 'string' },
+      base: { type: 'string' },
+      guard: { type: 'boolean', default: false },
+      'confirm-human-terminal': { type: 'boolean', default: false },
       title: { type: 'string' },
       role: { type: 'string' },
       'from-host': { type: 'string' },
@@ -206,6 +228,7 @@ export function parseStudioCliArgs(argv = []) {
 
   return {
     subcommand,
+    subAction: positionals[1] || null,
     help: Boolean(values.help),
     version: Boolean(values.version),
     json: Boolean(values.json),
@@ -236,6 +259,9 @@ export function parseStudioCliArgs(argv = []) {
     writable: effectiveWritable,
     out: values.out || null,
     mode: values.mode || 'single',
+    baseRef: values.base || null,
+    guard: Boolean(values.guard),
+    confirmHumanTerminal: Boolean(values['confirm-human-terminal']),
     title: values.title || null,
     role: values.role || null,
   };
@@ -403,6 +429,10 @@ async function resolveAppLaunchRoot({ explicitRoot, root }) {
 }
 
 async function main(argv = process.argv.slice(2)) {
+  if (argv[0] === 'txn') {
+    await runTxnCliCommand(argv.slice(1), { env: process.env });
+    return;
+  }
   const opts = parseStudioCliArgs(argv);
   if (opts.help || opts.subcommand === 'help') {
     printHelp();
@@ -571,7 +601,49 @@ async function main(argv = process.argv.slice(2)) {
       title: opts.title,
       role: opts.role,
     });
+    if (opts.guard) {
+      const guardResult = await runGuardCommand({
+        action: 'install',
+        root: opts.root,
+        homeDir: opts.homeDir,
+        env: buildGuardEnv(),
+        confirmHumanTerminal: opts.confirmHumanTerminal,
+      });
+      const payload = { ...created, ok: Boolean(created?.ok && guardResult?.ok), guardResult };
+      process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
+      process.exitCode = typeof guardResult?.exitCode === 'number'
+        ? guardResult.exitCode
+        : (guardResult?.ok ? 0 : 1);
+      return;
+    }
     process.stdout.write(`${JSON.stringify(created, null, 2)}\n`);
+    return;
+  }
+
+  if (opts.subcommand === 'check-gates') {
+    const out = await runCheckGates({
+      root: opts.root,
+      repo: opts.repo,
+      baseRef: opts.baseRef,
+      scanRoots: opts.scanRoots || 'none',
+      homeDir: opts.homeDir,
+      runtimeBaseDir: opts.runtimeBaseDir,
+    });
+    process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
+    process.exitCode = out.exitCode;
+    return;
+  }
+
+  if (opts.subcommand === 'guard') {
+    const out = await runGuardCommand({
+      action: opts.subAction || 'status',
+      root: opts.root,
+      homeDir: opts.homeDir,
+      env: buildGuardEnv(),
+      confirmHumanTerminal: opts.confirmHumanTerminal,
+    });
+    process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
+    process.exitCode = out.exitCode;
     return;
   }
 
@@ -683,7 +755,7 @@ async function main(argv = process.argv.slice(2)) {
     return;
   }
 
-  throw new Error(`未知子命令 "${opts.subcommand}"；请运行 skill-family-studio --help 查看支持的命令（inspect-setup / init-workspace / serve / ensure / open / app / install-app / status-app / uninstall-app / snapshot / doctor / handoff / serve-sidecar-proxy）。`);
+  throw new Error(`未知子命令 "${opts.subcommand}"；请运行 skill-family-studio --help 查看支持的命令（inspect-setup / init-workspace / serve / ensure / open / app / install-app / status-app / uninstall-app / snapshot / doctor / check-gates / guard / handoff / serve-sidecar-proxy）。`);
 }
 
 function resolveEntryRealPath(targetPath) {

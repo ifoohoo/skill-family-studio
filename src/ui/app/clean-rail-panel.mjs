@@ -49,6 +49,8 @@ import {
   spotlightElement,
 } from './clean-rail-navigation.mjs';
 import {
+  dispatchReturnSampleToAgent,
+  normalizeCleanReturnId,
   openCrossRoleReworkDialog,
   registerRailRenderer,
 } from './clean-rail-rework.mjs';
@@ -60,7 +62,12 @@ import {
 export function renderCleanRightProgressRail() {
   if (typeof document === 'undefined') return;
   const rail = document.getElementById('cleanRightProgressRail');
-  if (!rail || !appActions.isCleanShellActive()) return;
+  if (!rail) {
+    appActions.renderCleanCollabRail?.();
+    return;
+  }
+  appActions.renderCleanCollabRail?.();
+  if (!appActions.isCleanShellActive?.()) return;
 
   const activeClean = state.cleanTab || 'dialogue';
   const roConsumer = appActions.isCleanReadOnlyConsumer();
@@ -251,6 +258,7 @@ export function renderCleanRightProgressRail() {
       ).filter(r => r && !r.resolved && r.status !== 'resolved' && r.status !== 'cancelled');
       for (const ret of openReturns.slice(0, 3)) {
         const retId = String(ret.returnId || ret.id || 'RET');
+        const cleanRetId = normalizeCleanReturnId(retId);
         const retRow = el('div', null, 'st-rework-alert-row is-rework st-rework-manual-item');
         retRow.setAttribute('data-testid', `rail-rework-item-${retId}`);
         const retBody = el('div', null, 'st-rework-manual-body');
@@ -258,6 +266,18 @@ export function renderCleanRightProgressRail() {
           el('span', `退回上游：${ret.summary || ret.colleagueNote || '待上游修订'}`),
           ...(ret.targetCat ? [el('div', `目标：${ret.targetCat}`, 'st-muted-xs')] : []),
         );
+        const retActs = el('div', null, 'st-graph-controls');
+        if (!roConsumer && state.writable && typeof appActions.openAnchorCollaborationSession === 'function') {
+          const fixMiniBtn = el('button', '派修', 'st-btn st-btn-xs');
+          fixMiniBtn.type = 'button';
+          fixMiniBtn.setAttribute('data-testid', `rail-rework-fix-btn-${cleanRetId}`);
+          fixMiniBtn.setAttribute('data-dispatch', 'exec');
+          fixMiniBtn.addEventListener('click', ev => {
+            ev.stopPropagation();
+            dispatchReturnSampleToAgent(ret, { repoId: state.repoId });
+          });
+          retActs.append(fixMiniBtn);
+        }
         const resolveMiniBtn = el('button', '已处理', 'st-btn st-btn-xs');
         resolveMiniBtn.type = 'button';
         resolveMiniBtn.disabled = roConsumer;
@@ -279,7 +299,8 @@ export function renderCleanRightProgressRail() {
             showStudioToast(err?.message || '更新返工状态失败', { tone: 'warn' });
           }
         });
-        retRow.append(el('span', '◉', 'st-clean-rail-symbol'), retBody, resolveMiniBtn);
+        retActs.append(resolveMiniBtn);
+        retRow.append(el('span', '◉', 'st-clean-rail-symbol'), retBody, retActs);
         macroList.append(retRow);
         reworkAlerts.push(`人工退回：${ret.summary || retId}`);
       }

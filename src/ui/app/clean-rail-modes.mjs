@@ -21,7 +21,6 @@
 // 右侧导航栏专属分支视图（工具抽屉操作指引与同事只读视角）
 
 import { preserveScrollAndFocus } from '../dom-preserve.mjs';
-import { createStatusDotNode } from '../tri-shell-state.mjs';
 import {
   el,
   state,
@@ -102,53 +101,8 @@ export function renderDrawerGuideRail(rail, activeDrawer) {
   }, { doc: document });
 }
 
-export function renderColleagueReadonlyRail(rail, lp) {
-  preserveScrollAndFocus(rail, () => {
-    rail.replaceChildren();
-    const fullBody = el('div', null, 'st-rail-full-body');
-    fullBody.setAttribute('data-testid', 'colleague-readonly-rail-status');
-    const liveSec = el('section', null, 'st-clean-rail-section');
-    const liveHead = el('div', null, 'st-clean-rail-section-title');
-    liveHead.append(el('span', '日常运行状态'));
-    liveSec.append(liveHead);
-    if (lp.liveReleaseBadge?.hasLiveRelease) {
-      const badgeBox = el('div', null, 'st-clean-rail-live-badge');
-      badgeBox.setAttribute('data-testid', 'clean-live-release-badge');
-      badgeBox.append(el('span', '线上正式版：稳定运行 ✓'));
-      if (lp.liveReleaseBadge.versionLabel) {
-        badgeBox.append(el('span', `当前正式版 ${lp.liveReleaseBadge.versionLabel}`, 'st-muted-xs'));
-      }
-      liveSec.append(badgeBox);
-    } else {
-      liveSec.append(el('div', '等待作者发布正式可用版本，届时可直接运行核验。', 'st-muted-xs'));
-    }
-    fullBody.append(liveSec);
-
-    const microSec = el('section', null, 'st-clean-rail-section');
-    const microHead = el('div', null, 'st-clean-rail-section-title');
-    microHead.append(el('span', '当前视角说明'));
-    microSec.append(microHead);
-    const microWrap = el('div', null, 'st-clean-rail-tree');
-    microWrap.setAttribute('data-testid', 'clean-micro-subpath-tree');
-    const roItems = [
-      { id: 'colleague_view_locked', label: '只读使用保护已开启', state: 'completed', note: '仅展示可运行的正式工具，作者配置与发布页面已自动隔离' },
-      { id: 'colleague_daily_ready', label: lp.liveReleaseBadge?.hasLiveRelease ? '正式工具已就绪，可直接运行与签字' : '等待作者发布正式版后开放运行', state: lp.liveReleaseBadge?.hasLiveRelease ? 'completed' : 'pending', note: '' },
-    ];
-    for (const item of roItems) {
-      const nodeEl = el('div', null, `st-clean-rail-node st-colleague-status-row is-${item.state}`);
-      nodeEl.setAttribute('data-testid', `micro-subpath-node-${item.id}`);
-      nodeEl.setAttribute('data-node-state', item.state);
-      const rowHead = el('div', null, 'st-colleague-status-head');
-      rowHead.append(
-        createStatusDotNode(document, item.state === 'completed' ? 'emerald' : 'zinc'),
-        el('span', item.label),
-      );
-      nodeEl.append(rowHead);
-      if (item.note) nodeEl.append(el('div', item.note, 'st-muted-xs'));
-      microWrap.append(nodeEl);
-    }
-    microSec.append(microWrap);
-    fullBody.append(microSec);
-    rail.append(fullBody);
-  }, { doc: document });
+export function renderColleagueReadonlyRail(rail) {
+  if (!rail) return;
+  rail.hidden = true;
+  rail.replaceChildren();
 }

@@ -54,6 +54,9 @@ function sanitizeParsedStore(parsed, defaultPrimaryRepoId = null) {
         ...(typeof v.lastCommittedTxnId === 'string' && v.lastCommittedTxnId.trim()
           ? { lastCommittedTxnId: cleanString(v.lastCommittedTxnId, 120) }
           : {}),
+        ...(typeof v.contentSha256 === 'string' && v.contentSha256.trim()
+          ? { contentSha256: cleanString(v.contentSha256, 80) }
+          : {}),
         updatedAt: v.updatedAt ?? null,
       };
     } catch {}

@@ -5,6 +5,7 @@
 // 阶段②下游制品直接新建与单需求一键联动拆解（含双向边自动对称补齐与验证预检）
 
 import { formatHumanStatus, humanizeDocumentBaseTitle } from '../../human-semantic-summary.mjs';
+import { state } from '../app/state-and-dom.mjs';
 import { createDom } from './shared-dom.mjs';
 import { normalizeRequirementsPayload } from './requirements-mod-shared.mjs';
 
@@ -16,6 +17,9 @@ const DECOMPOSE_TYPES = Object.freeze([
 ]);
 
 export async function refreshLedgerAfterArtifactWrite(ctx) {
+  ctx?.state?.docCache?.clear?.();
+  ctx?.docCache?.clear?.();
+  state?.docCache?.clear?.();
   const { rq, curRepoId, snap, apiJson, triggerLoadRequirements, onRefreshRepo } = ctx;
   delete rq.dataByRepo[curRepoId];
   if (typeof apiJson === 'function') {
@@ -56,14 +60,19 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
     decisionId: '',
     decisionIds: [],
     scenarioId: '',
+    scenarioIds: [],
     designId: '',
-    autoLinkDesign: true,
+    specIds: [],
+    autoLinkDesign: false,
   });
   if (!Array.isArray(form.parentReqIds)) {
     form.parentReqIds = form.parentReqId ? [form.parentReqId] : [];
   }
   if (!Array.isArray(form.decisionIds)) {
     form.decisionIds = form.decisionId ? [form.decisionId] : [];
+  }
+  if (!Array.isArray(form.scenarioIds)) {
+    form.scenarioIds = form.scenarioId ? [form.scenarioId] : [];
   }
 
   if (creatable.length > 0 && !creatable.some(c => c.type === form.type)) {
@@ -79,9 +88,6 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
     form.status = form.type === 'e2e_test' ? 'planned' : (statuses.includes('active') ? 'active' : statuses[0]);
   }
   const designItems = existingByType.design || [];
-  if (!form.designId && designItems.length > 0 && form.autoLinkDesign !== false) {
-    form.designId = designItems[0].id;
-  }
 
   const card = mk('section', null, 'st-card st-wb-panel-card st-downstream-create-card');
   card.setAttribute('data-testid', 'stage2-create-artifact-form');
@@ -251,8 +257,9 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
     {
       label: '验收场景',
       items: existingByType.scenario || [],
-      render: () => mkRefSelect('关联验收场景', 'downstream-link-scenario-select', existingByType.scenario || [], form.scenarioId, v => {
-        form.scenarioId = v;
+      render: () => mkMultiRefPicker('关联验收场景（可多选）', 'downstream-link-scenario-select', existingByType.scenario || [], form.scenarioIds, nextIds => {
+        form.scenarioIds = nextIds;
+        form.scenarioId = nextIds[0] || '';
         rq.downstreamPreview = null;
       }),
     },
@@ -291,21 +298,26 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
     : null;
   if (emptyRelSummary) emptyRelSummary.setAttribute('data-testid', 'downstream-empty-relations-summary');
 
+  const isDecisionType = form.type === 'decision';
   const summaryBox = mk('label', null, 'st-field');
-  summaryBox.append(mk('span', '一句话摘要（可选）', 'st-field-label'));
+  summaryBox.append(mk('span', isDecisionType ? '决策背景摘要 / 一句话摘要（可选）' : '一句话摘要（可选）', 'st-field-label'));
   const summaryInp = mk('input', null, 'st-input');
   summaryInp.value = form.summary || '';
-  summaryInp.placeholder = '简要概括本制品目标与适用边界，便于检索与审阅';
+  summaryInp.placeholder = isDecisionType
+    ? '简述问题背景或取舍原因（留空将自动生成不与结论重复的背景段落）'
+    : '简要概括本制品目标与适用边界，便于检索与审阅';
   summaryInp.setAttribute('data-testid', 'downstream-summary-input');
   summaryInp.addEventListener('input', () => { form.summary = summaryInp.value; rq.downstreamPreview = null; });
   summaryBox.append(summaryInp);
 
   const contentBox = mk('label', null, 'st-field');
-  contentBox.append(mk('span', '核心能力 / 正文描述与验收条件', 'st-field-label'));
+  contentBox.append(mk('span', isDecisionType ? '决策结论 / 正文描述' : '核心能力 / 正文描述与验收条件', 'st-field-label'));
   const contentTa = mk('textarea', null, 'st-textarea');
   contentTa.rows = 2;
   contentTa.value = form.content || '';
-  contentTa.placeholder = '输入核心说明、触发步骤或决策依据（留空将基于标题生成标准模板正文）…';
+  contentTa.placeholder = isDecisionType
+    ? '输入最终采用的技术方案与约束结论（将仅写入「决策结论」，不再重复写入背景）…'
+    : '输入核心说明、触发步骤或决策依据（留空将基于标题生成标准模板正文）…';
   contentTa.setAttribute('data-testid', 'downstream-content-input');
   contentTa.addEventListener('input', () => { form.content = contentTa.value; });
   contentBox.append(contentTa);
@@ -331,6 +343,10 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
       ...(Array.isArray(form.decisionIds) ? form.decisionIds : []),
       ...(form.decisionId ? [form.decisionId] : []),
     ].filter(Boolean))];
+    const scenIds = [...new Set([
+      ...(Array.isArray(form.scenarioIds) ? form.scenarioIds : []),
+      ...(form.scenarioId ? [form.scenarioId] : []),
+    ].filter(Boolean))];
     const specIds = [...new Set((Array.isArray(form.specIds) ? form.specIds : []).filter(Boolean))];
     return {
       type: form.type,
@@ -339,12 +355,12 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
       status: form.status || 'active',
       summary: form.summary?.trim() || undefined,
       content: form.content?.trim() || undefined,
-      autoLinkDesign: Boolean(form.designId || form.autoLinkDesign),
+      autoLinkDesign: Boolean(form.designId),
       links: {
         ...(reqIds.length > 0 ? { requirements: reqIds } : {}),
         ...(form.featureId ? { features: [form.featureId] } : {}),
         ...(decIds.length > 0 ? { decisions: decIds } : {}),
-        ...(form.scenarioId ? { scenarios: [form.scenarioId] } : {}),
+        ...(scenIds.length > 0 ? { scenarios: scenIds } : {}),
         ...(form.designId ? { designDocs: [form.designId] } : {}),
         ...(specIds.length > 0 ? { specs: specIds } : {}),
       },
@@ -432,11 +448,18 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
             const targetReviewUid = newItem?.reviewUid || newItem?.uid || '';
             form.title = '';
             form.customId = '';
+            form.summary = '';
             form.content = '';
             form.parentReqId = '';
             form.parentReqIds = [];
+            form.featureId = '';
             form.decisionId = '';
             form.decisionIds = [];
+            form.scenarioId = '';
+            form.scenarioIds = [];
+            form.designId = '';
+            form.specIds = [];
+            form.autoLinkDesign = false;
             rq.downstreamPreview = null;
             rq.downstreamCreateOpen = false;
             await refreshLedgerAfterArtifactWrite(ctx);

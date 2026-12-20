@@ -11,6 +11,8 @@
 // 对话会话顶栏、历史会话抽屉与事务修订 Diff 卡片组件
 
 import { humanizeDocumentBaseTitle } from '../../human-semantic-summary.mjs';
+import { renderTxnFileDiffDetails } from './dialogue-txn-diff-preview.mjs';
+import { renderCompactAndCarryBackButtons } from './dialogue-review-and-compact.mjs';
 import { createDom } from './shared-dom.mjs';
 import {
   extractErrorCodeAndStatus,
@@ -68,11 +70,12 @@ export function renderDialogueSessionTopbar(doc, {
   const chatHead = mk('div', null, 'st-focus-card-head st-session-topbar');
   chatHead.setAttribute('data-testid', 'studio-session-topbar');
   const chatHeadLeft = mk('div', null, 'st-graph-controls');
-  const hostRoleBadge = badge('主会话', 'indigo');
-  hostRoleBadge.title = `当前执行引擎：${activeHostLabel}（可在左下角执行引擎面板切换）`;
+  const hostRoleBadge = badge(activeMeta?.role === 'review' ? '冷读审阅' : '主会话', activeMeta?.role === 'review' ? 'amber' : 'indigo');
+  hostRoleBadge.title = `当前执行引擎：${activeHostLabel}${activeMeta?.modelId ? ` / ${activeMeta.modelId}` : ''}（可在左下角执行引擎面板切换）`;
   chatHeadLeft.append(
     mk('strong', isUnconfigured ? '需求梳理对话' : `协作会话 | ${anchorTitleLabel}`, 'st-primary-title'),
     hostRoleBadge,
+    ...(activeMeta?.modelId ? [badge(String(activeMeta.modelId).slice(0, 28), 'zinc')] : []),
     badge(stageLabel, stageTone, { withDot: true }),
     (() => {
       const tokEl = badge(tokenText, 'zinc');
@@ -195,8 +198,49 @@ export function renderDialogueSessionTopbar(doc, {
   );
 
   const chatHeadRight = mk('div', null, 'st-graph-controls');
+  const activeAnchorKind = activeMeta?.anchor?.kind || '';
+  const activeRetCode = activeAnchorKind === 'return_sample'
+    ? String(activeMeta?.anchor?.code || String(activeMeta?.anchor?.uid || '').replace(/^return_sample:/, '')).replace(/^#+/, '').trim()
+    : '';
+  const openReturnsForRepo = activeRetCode
+    ? (Array.isArray(state?._cleanShell?.release?.returnSamplesByRepo?.[curRepoId])
+      ? state._cleanShell.release.returnSamplesByRepo[curRepoId]
+      : []).filter(it => it && !it.resolved)
+    : [];
+  const matchingOpenRet = activeRetCode
+    ? openReturnsForRepo.find(it => {
+      const rawId = String(it.returnId || it.id || '').replace(/^#+/, '').trim();
+      return rawId === activeRetCode;
+    }) || null
+    : null;
+  if (matchingOpenRet && writable && typeof apiPost === 'function') {
+    const resolveRetBtn = testBtn('同步标为已处理', 'session-resolve-return-sample-btn', 'st-btn st-btn-emerald st-btn-xs', async () => {
+      try {
+        const res = await apiPost('/api/studio/return-samples', {
+          action: 'resolve',
+          repo: curRepoId,
+          returnId: matchingOpenRet.returnId || matchingOpenRet.id,
+        });
+        const queue = Array.isArray(res?.returnSamples) ? res.returnSamples : [];
+        if (state?._cleanShell?.release?.returnSamplesByRepo) {
+          state._cleanShell.release.returnSamplesByRepo[curRepoId] = queue;
+        }
+        await opts.onRefreshEnvAndRail?.();
+        onToast?.('已将该返工单同步标为已处理', { tone: 'emerald' });
+        rerenderDialogue();
+      } catch (err) {
+        onToast?.(err?.message || '更新返工单状态失败', { tone: 'warn' });
+      }
+    }, Boolean(dlg.streamingActive));
+    chatHeadRight.append(resolveRetBtn);
+  }
   const newDialogueBtn = testBtn('新建对话', 'dialogue-clear-turns-btn', 'st-btn st-btn-xs', () => {
     if (!writable) return;
+    const prevSid = dlg.activeSessionId || dlg.activeSessionByRepo[curRepoId] || '';
+    if (prevSid && dlg.streamingActive) {
+      dlg.streamingBySessionId = dlg.streamingBySessionId || {};
+      dlg.streamingBySessionId[prevSid] = true;
+    }
     dlg.streamSeq = (Number(dlg.streamSeq) || 0) + 1;
     if (dlg.eventSource) { try { dlg.eventSource.close(); } catch {} dlg.eventSource = null; }
     dlg.streamingActive = false;
@@ -207,13 +251,29 @@ export function renderDialogueSessionTopbar(doc, {
     dlg.activeSessionMetaByRepo[curRepoId] = { sessionId: null, title: curRepoName, role: 'clarify' };
     dlg.historyPopoverOpen = false;
     rerenderDialogue();
-  }, !writable || Boolean(dlg.streamingActive));
+  }, !writable);
   if (!writable) {
     newDialogueBtn.title = '当前为只读浏览模式（--readonly），不可新建对话';
   }
+  const extraSessionBtns = renderCompactAndCarryBackButtons(doc, {
+    state,
+    dlg,
+    opts,
+    curRepoId,
+    writable,
+    activeMeta,
+    activeHostId,
+    anchorTitleLabel,
+    turns,
+    isCurrentStreaming: Boolean(dlg.streamingActive),
+    apiPost,
+    onToast,
+    rerenderDialogue,
+  });
   chatHeadRight.append(
     toggleTreeBtnRef,
     historyBtn,
+    ...extraSessionBtns,
     forkHostBtn,
     newDialogueBtn,
   );
@@ -263,9 +323,14 @@ export function renderDialogueSessionTopbar(doc, {
         const sTitle = String(hs.title || hs.displayTitle || '协作会话').slice(0, 40);
         row.append(
           mk('span', `${sTitle}（${formatStudioHostLabel(hs.hostId || 'auto')}）`, 'st-muted-xs'),
-          testBtn(sid === dlg.activeSessionId ? '当前会话' : '切换打开', `dialogue-open-history-${sid}`, 'st-btn st-btn-xs', async () => {
-            if (!sid || sid === dlg.activeSessionId || dlg.streamingActive || typeof apiJson !== 'function') return;
+          testBtn(sid === dlg.activeSessionId ? '当前会话' : (dlg.streamingBySessionId?.[sid] ? '后台运行中 | 切换' : '切换打开'), `dialogue-open-history-${sid}`, 'st-btn st-btn-xs', async () => {
+            if (!sid || sid === dlg.activeSessionId || typeof apiJson !== 'function') return;
             try {
+              const prevSid = dlg.activeSessionId || '';
+              if (prevSid && dlg.streamingActive) {
+                dlg.streamingBySessionId = dlg.streamingBySessionId || {};
+                dlg.streamingBySessionId[prevSid] = true;
+              }
               dlg.streamSeq = (dlg.streamSeq || 0) + 1;
               if (dlg.eventSource && typeof dlg.eventSource.close === 'function') {
                 dlg.eventSource.close();
@@ -277,14 +342,19 @@ export function renderDialogueSessionTopbar(doc, {
                 dlg.activeSessionId = sid;
                 dlg.activeSessionByRepo[curRepoId] = sid;
                 dlg.activeSessionMetaByRepo[curRepoId] = sessObj;
-                dlg.turnsByRepo[curRepoId] = hydrateSessionTurnsFromPayload(sessObj);
+                const hydrated = hydrateSessionTurnsFromPayload(sessObj);
+                dlg.turnsByRepo[curRepoId] = hydrated;
+                const stillRunning = Boolean(sessObj.turns?.some?.(t => t && t.stopReason === 'running'));
+                dlg.streamingBySessionId = dlg.streamingBySessionId || {};
+                dlg.streamingBySessionId[sid] = stillRunning;
+                dlg.streamingActive = stillRunning;
                 dlg.historyPopoverOpen = false;
                 rerenderDialogue();
               }
             } catch {
               onToast?.('加载该历史会话失败', { tone: 'warn' });
             }
-          }, sid === dlg.activeSessionId || Boolean(dlg.streamingActive)),
+          }, sid === dlg.activeSessionId),
         );
         hList.append(row);
       }
@@ -307,7 +377,7 @@ export function renderTxnDiffCard(doc, {
 }, txnId, changesList, extraMeta = {}) {
   const { mk, badge, testBtn } = createDom(doc);
   const safeChanges = Array.isArray(changesList) ? changesList : [];
-  if (!txnId && safeChanges.length === 0) return null;
+  if (safeChanges.length === 0 || String(extraMeta.txnStatus || '').toLowerCase() === 'no_changes') return null;
   const diffCard = mk('div', null, 'st-wb-subcard st-txn-diff-card');
   diffCard.setAttribute('data-testid', 'session-txn-diff-card');
   if (txnId) diffCard.setAttribute('data-txn-id', String(txnId));
@@ -319,6 +389,7 @@ export function renderTxnDiffCard(doc, {
     : (Array.isArray(txnsData?.txns) ? txnsData.txns : []);
   const txnRec = txnId ? txnList.find(t => t && (t.txnId === txnId || t.id === txnId)) : null;
   const recStatus = String(txnRec?.status || '').toLowerCase();
+  if (recStatus === 'no_changes') return null;
   const isDiscarded = Boolean(
     extraMeta.discarded
     || (actionFeedback && !actionFeedback.isError && (actionFeedback.outcome === 'discarded' || String(actionFeedback.message || '').includes('放弃')))
@@ -341,10 +412,12 @@ export function renderTxnDiffCard(doc, {
   const attributed = safeChanges.filter(c => c && c.attribution !== 'unattributed');
   const unattributed = safeChanges.filter(c => c && c.attribution === 'unattributed');
 
+  const resolveChangePath = ch => String(ch?.path || ch?.relPath || ch?.filePath || ch?.file || '').trim();
+
   const groupByArtifactNode = list => {
     const map = new Map();
     for (const ch of list) {
-      const p = String(ch.path || ch.relPath || '').replace(/\\/g, '/');
+      const p = resolveChangePath(ch).replace(/\\/g, '/');
       const segs = p.split('/').filter(Boolean);
       const groupTitle = segs[0] === 'artifacts'
         ? `制品层：${segs[1] || '通用'}`
@@ -364,16 +437,20 @@ export function renderTxnDiffCard(doc, {
       subLbl.append(badge(nodeGroup, tone));
       gBox.append(subLbl);
       for (const ch of subItems) {
-        const p = String(ch.path || ch.relPath || '未知文件');
-        const op = ch.kind === 'created' || ch.op === 'add' ? '新增' : (ch.kind === 'deleted' || ch.op === 'delete' ? '删除' : '修改');
+        const rawPath = resolveChangePath(ch);
+        const displayPath = rawPath || '未知文件';
+        const op = ch.kind === 'created' || ch.op === 'add' || ch.op === 'added' ? '新增' : (ch.kind === 'deleted' || ch.op === 'delete' || ch.op === 'deleted' ? '删除' : '修改');
         const row = mk('div', null, 'st-txn-diff-row');
-        row.setAttribute('data-diff-path', p);
+        row.setAttribute('data-diff-path', displayPath);
         row.append(
           badge(op, op === '删除' ? 'rose' : (op === '新增' ? 'emerald' : 'indigo')),
-          mk('span', humanizeDocumentBaseTitle(p, '') || p, 'st-primary-title'),
-          mk('span', p, 'st-muted-xs'),
+          mk('span', humanizeDocumentBaseTitle(displayPath, '') || displayPath, 'st-primary-title'),
         );
+        const diffFold = txnId
+          ? renderTxnFileDiffDetails(doc, { txnId, relPath: rawPath, curRepoId, apiJson, dlg })
+          : null;
         gBox.append(row);
+        if (diffFold) gBox.append(diffFold);
       }
     }
     diffCard.append(gBox);

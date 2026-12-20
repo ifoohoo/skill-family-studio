@@ -529,6 +529,7 @@ export async function handlePostDailyWorkbenchRoutes(ctx, mut, req, res, url, pa
             summary: maskStr(mut.body.summary || mut.body.reason || mut.body.note || '同事标记为错判退回待重审', 240) || '同事标记为错判退回待重审',
             oldCat: maskStr(mut.body.oldCat || mut.body.originalCategory || mut.body.fromCategory || '', 120),
             targetCat: maskStr(mut.body.targetCat || mut.body.targetCategory || '', 120),
+            targetStage: ['clarify', 'design', 'build', 'verify'].includes(mut.body.targetStage) ? mut.body.targetStage : undefined,
             colleagueNote: maskStr(mut.body.colleagueNote || mut.body.note || mut.body.reason || '', 500),
             sourceSliceId: mut.body.sourceSliceId || mut.body.sliceId ? normalizeSliceId(mut.body.sourceSliceId || mut.body.sliceId) : 'primary-slice',
             source: mut.body.source === 'feedback_pack' ? 'feedback_pack' : 'local',

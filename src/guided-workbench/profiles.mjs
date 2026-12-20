@@ -43,48 +43,48 @@ import {
 const PROFILE_QA_QUESTIONS = Object.freeze([
   Object.freeze({
     id: 'project_kind',
-    prompt: '问题 1：你当前正在做什么类型的项目？',
-    hint: '不用背专业术语，按最接近的研发形态选一项即可。',
+    prompt: '问题 1：你的项目主要做哪一类事情？',
+    hint: '按最接近的选项选一个即可，不用先懂工程术语；之后还能回来改。',
     options: [
       {
         id: 'software-web',
-        title: '通用 Web 工程',
-        summary: '面向 Web 应用、数据分析与前后端服务的标准需求、架构决策、实施规格与测试闭环。',
+        title: '网页或服务类项目',
+        summary: '有浏览器界面、接口或数据分析页面，需要按步骤做出可验收的成果。',
         specs: ['software-engineering:web'],
         answers: { hasWebUi: true, hasApi: true },
       },
       {
         id: 'software-cli',
-        title: '命令行与工具库工程',
-        summary: '无浏览器界面，聚焦脚本工具、数据处理管线、接口契约与自动化单元测试闭环。',
+        title: '脚本、工具或数据处理项目',
+        summary: '没有网页界面，主要产出命令行工具、数据流程或自动化脚本。',
         specs: ['software-engineering:cli'],
         answers: { hasCli: true },
       },
       {
         id: 'skill-l1',
-        title: '轻量单技能工程',
-        summary: '适合 1 至 2 个轻技能快速成稿、验收场景与基础测试闭环。',
+        title: '简单技能或小工具',
+        summary: '只做一两个简单功能，想尽快产出可验收的结果。',
         specs: ['skill-family:L1'],
         answers: { hasSkill: true, complexity: 'lightweight' },
       },
       {
         id: 'skill-l2',
-        title: '完整技能族工程',
-        summary: '包含需求、用户故事、领域模型、功能特性、设计规格与独立审签门禁。',
+        title: '完整技能项目',
+        summary: '需要一步步梳理需求、用户故事、设计与验收。',
         specs: ['skill-family:L2'],
         answers: { hasSkill: true, isMultiHostSkillFamily: true, complexity: 'standard' },
       },
       {
         id: 'hybrid-skill-web',
-        title: '技能族 + Web 混合工程',
-        summary: '同时包含多宿主技能与浏览器前端/接口服务（自动分离技能测试与端到端浏览器测试）。',
+        title: '技能项目 + 网页界面',
+        summary: '既有可复用的技能，也有网页或接口界面。',
         specs: ['skill-family:L2', 'software-engineering:web'],
         answers: { hasSkill: true, hasWebUi: true, hasApi: true, isMultiHostSkillFamily: true },
       },
       {
         id: 'portfolio-gov',
-        title: '多仓组合治理',
-        summary: '用于统筹多个上下游仓库的需求分配、依赖对齐与跨仓发布门禁。',
+        title: '多个仓库一起治理',
+        summary: '需要统筹多个相关仓库的需求、依赖与发布。',
         specs: ['portfolio-governance:standard'],
         answers: { isMultiRepoPortfolio: true },
       },
@@ -92,15 +92,15 @@ const PROFILE_QA_QUESTIONS = Object.freeze([
   }),
   Object.freeze({
     id: 'extra_surfaces',
-    prompt: '问题 2：是否需要叠加额外的运行端或治理能力？',
-    hint: '可按需多选叠加，系统会自动合并目录规范、验收清单并检测技能冲突。',
+    prompt: '可选：还要补充哪些运行或治理能力？',
+    hint: '不确定可以先不选，系统会给一份合适的默认配置；之后还能回来改。',
     options: [
-      { id: 'none', title: '仅按问题 1 所选默认配置即可', addSpecs: [] },
-      { id: 'add-web', title: '补充 Web 浏览器界面与 Playwright E2E 门禁', addSpecs: ['software-engineering:web'] },
-      { id: 'add-api', title: '补充 HTTP/RPC 接口契约与服务端测试', addSpecs: ['software-engineering:api'] },
-      { id: 'add-cli', title: '补充 CLI 命令行入口与退出码契约', addSpecs: ['software-engineering:cli'] },
-      { id: 'add-desktop', title: '补充桌面端集成测试门禁', addSpecs: ['software-engineering:desktop'] },
-      { id: 'add-gov', title: '叠加跨仓统筹治理能力', addSpecs: ['portfolio-governance:standard'] },
+      { id: 'none', title: '先不补充，按上面的选择即可', addSpecs: [] },
+      { id: 'add-web', title: '补充网页界面与自动浏览器测试', addSpecs: ['software-engineering:web'] },
+      { id: 'add-api', title: '补充接口约定与服务端测试', addSpecs: ['software-engineering:api'] },
+      { id: 'add-cli', title: '补充命令行入口与退出码约定', addSpecs: ['software-engineering:cli'] },
+      { id: 'add-desktop', title: '补充桌面端集成测试', addSpecs: ['software-engineering:desktop'] },
+      { id: 'add-gov', title: '补充跨仓库统筹治理', addSpecs: ['portfolio-governance:standard'] },
     ],
   }),
 ]);
@@ -309,10 +309,10 @@ export function composeWorkbenchProfiles({
   const toggleableTypes = buildToggleableTypeOptions({ specs: uniqueSpecs, composed, signals });
 
   const dimensionLabels = {
-    value: { id: 'value', title: '价值维 (Value)', subtitle: '为什么做 — 解决谁的痛点' },
-    ontology: { id: 'ontology', title: '本体维 (Ontology)', subtitle: '有哪些对象、边界与接口契约' },
-    epistemology: { id: 'epistemology', title: '认识维 (Epistemology)', subtitle: '怎么验证成立 — 场景与测试收据' },
-    methodology: { id: 'methodology', title: '方法维 (Methodology)', subtitle: '怎么落地实现 — 技能/设计/源码' },
+    value: { id: 'value', title: '目标与价值', subtitle: '为什么做 — 解决谁的痛点' },
+    ontology: { id: 'ontology', title: '对象与边界', subtitle: '需要处理哪些对象、边界和接口' },
+    epistemology: { id: 'epistemology', title: '验收依据', subtitle: '怎么验证是否做成 — 场景与验收' },
+    methodology: { id: 'methodology', title: '执行方式', subtitle: '怎么实现 — 技能、设计与源码' },
   };
   const fourDimensions = ['value', 'ontology', 'epistemology', 'methodology'].map(dim => ({
     ...dimensionLabels[dim],

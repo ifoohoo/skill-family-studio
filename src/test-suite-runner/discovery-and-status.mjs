@@ -25,6 +25,7 @@ import {
   TEST_FILE_EXT_RE,
 } from './shared.mjs';
 import {
+  inspectRepoGitHeadAndCleanState,
   readEvaluatedRemoteTestReceipt,
   REMOTE_RECOMMENDED_COMMAND,
 } from './remote-receipts.mjs';
@@ -260,11 +261,16 @@ export async function getRepoLiveTestStatus(repoRec, runtimeDir, options = {}) {
   const discoveredPythonFiles = discoveredTestFilesDetailed
     .filter(d => d.runtimeKind === 'python')
     .map(d => d.path);
-  const remoteReceipt = await readEvaluatedRemoteTestReceipt({
-    repoReal,
-    runtimeDir,
-    discoveredPythonFiles,
-  }).catch(() => null);
+  const [remoteReceipt, remoteGitState] = await Promise.all([
+    readEvaluatedRemoteTestReceipt({
+      repoReal,
+      runtimeDir,
+      discoveredPythonFiles,
+    }).catch(() => null),
+    discoveredRuntimeKinds.includes('python')
+      ? inspectRepoGitHeadAndCleanState(repoReal).catch(() => null)
+      : Promise.resolve(null),
+  ]);
 
   if (!stored) {
     return {
@@ -285,6 +291,7 @@ export async function getRepoLiveTestStatus(repoRec, runtimeDir, options = {}) {
       discoveredTestFilesDetailed,
       discoveredRuntimeKinds,
       remoteReceipt,
+      remoteGitState,
       remoteRecommendedCommand: REMOTE_RECOMMENDED_COMMAND,
     };
   }
@@ -337,6 +344,7 @@ export async function getRepoLiveTestStatus(repoRec, runtimeDir, options = {}) {
     discoveredTestFilesDetailed,
     discoveredRuntimeKinds,
     remoteReceipt,
+    remoteGitState,
     remoteRecommendedCommand: REMOTE_RECOMMENDED_COMMAND,
   };
 }

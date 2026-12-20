@@ -117,9 +117,10 @@ export function applyDecisionMutation(
     ? store.decisions[qualifiedTarget]
     : { target: qualifiedTarget, status: 'pending', dispositionIntent: '', note: '' };
   const rawNote = body.note !== undefined ? cleanString(body.note, 1000) : (prev.note ?? '');
+  const nextStatus = status ?? prev.status ?? 'pending';
   const next = {
     target: qualifiedTarget,
-    status: status ?? prev.status ?? 'pending',
+    status: nextStatus,
     dispositionIntent: dispositionIntent ?? prev.dispositionIntent ?? '',
     note: maskSensitiveLiterals(String(rawNote), { extraSecrets }),
     ...(body.pendingRevisionRunId !== undefined
@@ -131,6 +132,9 @@ export function applyDecisionMutation(
     ...(body.lastCommittedTxnId !== undefined
       ? (body.lastCommittedTxnId ? { lastCommittedTxnId: cleanString(body.lastCommittedTxnId, 120) } : {})
       : (prev.lastCommittedTxnId ? { lastCommittedTxnId: prev.lastCommittedTxnId } : {})),
+    ...(body.contentSha256 !== undefined
+      ? (body.contentSha256 && nextStatus === 'approved' ? { contentSha256: cleanString(body.contentSha256, 80) } : {})
+      : (nextStatus === 'approved' && prev.contentSha256 ? { contentSha256: prev.contentSha256 } : {})),
     updatedAt: now,
   };
   if (

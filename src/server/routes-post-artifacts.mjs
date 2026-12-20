@@ -32,6 +32,41 @@ import {
   resolveHostForExecution,
 } from '../stage-pipeline.mjs';
 import { sendJson } from './http-security.mjs';
+import { maskSensitiveLiterals } from '../sheet-guard.mjs';
+
+async function resolveServerVerifiedProvenance(ctx, { storageRoot, sessionId, turnId }) {
+  const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!trimmedSessionId || typeof ctx.sessionRegistry?.getSession !== 'function') return null;
+  const sessionDoc = await ctx.sessionRegistry.getSession({
+    workspaceRoot: storageRoot,
+    homeDir: ctx.effectiveHomeDir,
+    runtimeBaseDir: ctx.runtimeBaseDir,
+    sessionId: trimmedSessionId,
+  }).catch(() => null);
+  if (!sessionDoc || typeof sessionDoc !== 'object') return null;
+  const hostId = typeof sessionDoc.hostId === 'string' ? sessionDoc.hostId.trim() : '';
+  const modelId = typeof sessionDoc.modelId === 'string' ? sessionDoc.modelId.trim() : '';
+  if (!hostId && !modelId) return null;
+  let authorModelFamily = null;
+  try {
+    const driver = typeof ctx.pipelineOverrides?.loadExecutionDriver === 'function'
+      ? await ctx.pipelineOverrides.loadExecutionDriver()
+      : await loadExecutionDriver();
+    if (typeof driver?.inferModelFamily === 'function') {
+      authorModelFamily = driver.inferModelFamily(hostId, modelId) || null;
+    }
+  } catch {
+    authorModelFamily = null;
+  }
+  return {
+    sessionId: sessionDoc.sessionId || trimmedSessionId,
+    turnId: turnId ? String(turnId).slice(0, 120) : null,
+    authorHostId: hostId || null,
+    authorModelId: modelId || null,
+    authorModelFamily: authorModelFamily || null,
+    provenanceSource: 'session_turn',
+  };
+}
 
 function invalidateAndBroadcastRepo(ctx, record, action, extra = {}) {
   ctx.cachedCatalog = null;
@@ -178,6 +213,7 @@ export async function handlePostArtifactLifecycleRoutes(ctx, mut, req, res, url,
     await (async () => {
       if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
       if (!mut.requireV1Csrf()) return;
+      if (await mut.rejectIfConsumerLocked('生成制品变更预览')) return;
       const { record } = await mut.resolveExplicitRepoRecord();
       if (!record) return;
       const storageRoot = ctx.resolveStorageRootForRecord(record, Boolean(mut.body.repo || mut.body.repoId));
@@ -192,15 +228,31 @@ export async function handlePostArtifactLifecycleRoutes(ctx, mut, req, res, url,
       const rawDraft = mut.body.draft && typeof mut.body.draft === 'object'
         ? mut.body.draft
         : { artifacts: Array.isArray(mut.body.artifacts) ? mut.body.artifacts : [] };
-      const preview = await buildMultiArtifactDraftPreview({
-        repoRecord: record,
-        draftFilesOverlayDir: draftOverlayDir,
-        draft: rawDraft,
-        extraSecrets,
-        homeDir: ctx.effectiveHomeDir,
-        runtimeBaseDir: ctx.runtimeBaseDir,
-      });
-      sendJson(res, 200, { ...preview, ...mut.issueNextCsrfFields() });
+      try {
+        const serverProvenanceBinding = await resolveServerVerifiedProvenance(ctx, {
+          storageRoot,
+          sessionId: mut.body.sessionId,
+          turnId: mut.body.turnId,
+        });
+        const preview = await buildMultiArtifactDraftPreview({
+          repoRecord: record,
+          draftFilesOverlayDir: draftOverlayDir,
+          draft: rawDraft,
+          serverProvenanceBinding,
+          extraSecrets,
+          homeDir: ctx.effectiveHomeDir,
+          runtimeBaseDir: ctx.runtimeBaseDir,
+        });
+        sendJson(res, 200, { ...preview, ...mut.issueNextCsrfFields() });
+      } catch (err) {
+        const safeMsg = maskSensitiveLiterals(String(err?.message || '生成制品变更预览失败。'), { extraSecrets });
+        sendJson(res, Number(err?.statusCode) || 400, {
+          ok: false,
+          code: err?.code || 'DRAFT_PREVIEW_FAILED',
+          error: safeMsg,
+          ...mut.issueNextCsrfFields(),
+        });
+      }
     })();
     return true;
   }
@@ -228,38 +280,58 @@ export async function handlePostArtifactLifecycleRoutes(ctx, mut, req, res, url,
             : { artifacts: Array.isArray(mut.body.artifacts) ? mut.body.artifacts : [] });
 
       const backfillModuleIds = sanitizeBackfillModuleIds(mut.body.backfillModuleIds);
-      const appliedOut = await ctx.enqueueWrite(async () => {
-        const out = await applyMultiArtifactDraft({
-          repoRecord: record,
-          writable: ctx.activeWritable,
-          draftFilesOverlayDir: draftOverlayDir,
-          draft: rawDraft,
-          extraSecrets,
-          homeDir: ctx.effectiveHomeDir,
-          runtimeBaseDir: ctx.runtimeBaseDir,
+      try {
+        const serverProvenance = await resolveServerVerifiedProvenance(ctx, {
+          storageRoot,
+          sessionId: mut.body.sessionId,
+          turnId: mut.body.turnId,
         });
-        if (out?.writtenToDraftOverlay && draftCtx.track === 'draft' && draftCtx.sliceId) {
-          await ctx.syncIterationDraftMetadataAfterWrite({ storageRoot, sliceId: draftCtx.sliceId });
-        }
-        if (out?.ok && backfillModuleIds.length > 0 && Array.isArray(out.created) && out.created.length > 0) {
-          await recordBackfillLedgerCoverage({
-            workspaceRoot: storageRoot || ctx.activeRootReal,
-            repoId: record.id || 'default',
-            moduleIds: backfillModuleIds,
-            artifactIds: out.created.map(c => c.id).filter(Boolean),
+        const appliedOut = await ctx.enqueueWrite(async () => {
+          const out = await applyMultiArtifactDraft({
+            repoRecord: record,
+            writable: ctx.activeWritable,
+            draftFilesOverlayDir: draftOverlayDir,
+            draft: rawDraft,
+            previewToken: mut.body.previewToken || null,
+            serverProvenance,
+            extraSecrets,
             homeDir: ctx.effectiveHomeDir,
             runtimeBaseDir: ctx.runtimeBaseDir,
-          }).catch(() => null);
+          });
+          if (out?.writtenToDraftOverlay && draftCtx.track === 'draft' && draftCtx.sliceId) {
+            await ctx.syncIterationDraftMetadataAfterWrite({ storageRoot, sliceId: draftCtx.sliceId });
+          }
+          if (out?.ok && backfillModuleIds.length > 0 && Array.isArray(out.created) && out.created.length > 0) {
+            await recordBackfillLedgerCoverage({
+              workspaceRoot: storageRoot || ctx.activeRootReal,
+              repoId: record.id || 'default',
+              moduleIds: backfillModuleIds,
+              artifactIds: out.created.map(c => c.id).filter(Boolean),
+              homeDir: ctx.effectiveHomeDir,
+              runtimeBaseDir: ctx.runtimeBaseDir,
+            }).catch(() => null);
+          }
+          return out;
+        });
+        if (appliedOut?.ok) {
+          invalidateCodeBackfillCache(record.realPath || null);
+          invalidateAndBroadcastRepo(ctx, record, 'artifact-draft-applied', {
+            createdIds: (appliedOut.created || []).map(c => c.id),
+            updatedIds: (appliedOut.updated || []).map(u => (typeof u === 'string' ? u : u?.id)).filter(Boolean),
+            deprecatedIds: (appliedOut.deprecated || []).map(d => (typeof d === 'string' ? d : d?.id)).filter(Boolean),
+            txnId: appliedOut.txnId || null,
+          });
         }
-        return out;
-      });
-      if (appliedOut?.ok) {
-        invalidateCodeBackfillCache(record.realPath || null);
-        invalidateAndBroadcastRepo(ctx, record, 'artifact-draft-applied', {
-          createdIds: (appliedOut.created || []).map(c => c.id),
+        sendJson(res, 200, { ...appliedOut, ...mut.issueNextCsrfFields() });
+      } catch (err) {
+        const safeMsg = maskSensitiveLiterals(String(err?.message || '应用制品变更草案失败。'), { extraSecrets });
+        sendJson(res, Number(err?.statusCode) || 400, {
+          ok: false,
+          code: err?.code || 'DRAFT_APPLY_FAILED',
+          error: safeMsg,
+          ...mut.issueNextCsrfFields(),
         });
       }
-      sendJson(res, 200, { ...appliedOut, ...mut.issueNextCsrfFields() });
     })();
     return true;
   }

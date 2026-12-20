@@ -28,6 +28,17 @@ import {
   SHEET_GUARD_ERROR_CODES,
   makeGuardError,
 } from './core.mjs';
+import {
+  IDENTIFIER_EXEMPTION_POLICY,
+  isExemptArtifactIdAssignment,
+  isExemptSourceIdentifierAssignment,
+} from './identifier-exemption.mjs';
+
+export {
+  IDENTIFIER_EXEMPTION_POLICY,
+  isExemptArtifactIdAssignment,
+  isExemptSourceIdentifierAssignment,
+};
 
 const execFileAsync = promisify(execFile);
 
@@ -103,11 +114,13 @@ function isNormalFilePathToken(tok) {
 
 function isExcludedCredentialCandidate(candidate, keyName = '') {
   if (!candidate) return true;
-  if (/^sha(?:256|512)$/i.test(String(keyName || '').trim())) return true;
-  if (/^sha(?:256|512):/i.test(candidate)) return true;
-  if (STANDARD_UUID_RE.test(candidate)) return true;
-  if (HEX_DIGEST_HASH_RE.test(candidate)) return true;
-  if (isNormalFilePathToken(candidate)) return true;
+  const trimmedKey = String(keyName || '').trim();
+  const rawCandidate = String(candidate);
+  if (/^sha(?:256|512)$/i.test(trimmedKey)) return true;
+  if (/^sha(?:256|512):/i.test(rawCandidate)) return true;
+  if (STANDARD_UUID_RE.test(rawCandidate)) return true;
+  if (HEX_DIGEST_HASH_RE.test(rawCandidate)) return true;
+  if (isNormalFilePathToken(rawCandidate)) return true;
   return false;
 }
 
@@ -182,8 +195,31 @@ function applyMaskSensitiveLiteralsDetailed(text, options = {}) {
     return '[REDACTED_KEY]';
   });
 
-  out = out.replace(ASSIGNMENT_HEADER_TOKEN_RE, (full, prefix, keyName, sep, authScheme, quote, candidate) => {
+  out = out.replace(ASSIGNMENT_HEADER_TOKEN_RE, (full, prefix, keyName, sep, authScheme, quote, candidate, offset, wholeStr) => {
     if (isExcludedCredentialCandidate(candidate, keyName)) return full;
+    const hasValidArtifactBound = typeof wholeStr === 'string'
+      && typeof full === 'string'
+      && (quote ? full.endsWith(quote) : full.endsWith(candidate));
+    if (hasValidArtifactBound && isExemptArtifactIdAssignment({
+      keyName,
+      candidate,
+      quote,
+      nextChar: wholeStr.charAt(offset + full.length),
+    })) {
+      return full;
+    }
+    if (isExemptSourceIdentifierAssignment({
+      keyName,
+      candidate,
+      quote,
+      authScheme,
+      full,
+      offset,
+      wholeStr,
+      computeEntropy: computeShannonEntropy,
+    })) {
+      return full;
+    }
     if (candidate.length >= 24 && computeShannonEntropy(candidate) >= 4.0) {
       reasons.add('high_entropy_credential');
       return `${prefix}${keyName}${sep} ${authScheme || ''}${quote}[已脱敏凭据]${quote}`.replace(/\s{2,}/g, ' ');

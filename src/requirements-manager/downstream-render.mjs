@@ -274,6 +274,61 @@ export function validateSafeCustomArtifactId(rawId, idPattern, existingSet, { ty
   return id;
 }
 
+function normalizeMarkdownHeadingText(raw) {
+  return String(raw || '')
+    .replace(/\s*\{#[^}]+\}\s*$/, '')
+    .replace(/\s+#+\s*$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function stripHeadingOrdinalPrefix(text) {
+  return String(text || '').replace(/^[一二三四五六七八九十\d]+[、.．]\s*/, '').trim();
+}
+
+/**
+ * 逐行状态机扫描围栏代码块（``` 与 ~~~）外的 Markdown 标题，避免将代码块内的 # 注释误判为标题。
+ */
+export function detectMarkdownHeadingsOutsideCodeFences(markdownText) {
+  const headings = new Set();
+  let hasH1 = false;
+  const lines = String(markdownText || '').replace(/\r\n/g, '\n').split('\n');
+  let fenceChar = null;
+  let fenceLen = 0;
+
+  for (const line of lines) {
+    if (fenceChar) {
+      const closeRe = fenceChar === '`' ? /^ {0,3}(`{3,})[ \t]*$/ : /^ {0,3}(~{3,})[ \t]*$/;
+      const cm = closeRe.exec(line);
+      if (cm && cm[1].length >= fenceLen) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+      continue;
+    }
+    const openTick = /^ {0,3}(`{3,})[^`]*$/.exec(line);
+    if (openTick) {
+      fenceChar = '`';
+      fenceLen = openTick[1].length;
+      continue;
+    }
+    const openTilde = /^ {0,3}(~{3,}).*$/.exec(line);
+    if (openTilde) {
+      fenceChar = '~';
+      fenceLen = openTilde[1].length;
+      continue;
+    }
+    const hm = /^ {0,3}(#{1,6})[ \t]+(.+?)\s*$/.exec(line);
+    if (!hm) continue;
+    const text = normalizeMarkdownHeadingText(hm[2]);
+    if (!text) continue;
+    if (hm[1].length === 1) hasH1 = true;
+    headings.add(text);
+  }
+
+  return { hasH1, headings };
+}
+
 export function renderDownstreamArtifactMarkdown({
   type,
   id,
@@ -330,7 +385,9 @@ export function renderDownstreamArtifactMarkdown({
     const relDecisions = Array.isArray(fmList.related_decisions) ? fmList.related_decisions : [];
     const relDesigns = Array.isArray(fmList.related_design_docs) ? fmList.related_design_docs : [];
     const relSpecs = Array.isArray(fmList.related_specs) ? fmList.related_specs : [];
-    const scopeText = [...relFeatures, ...relSpecs, ...relScenarios, ...parentReqIds].join(', ') || id;
+    const coverageRefText = [...relFeatures, ...relSpecs, ...relScenarios, ...parentReqIds].join(', ') || id;
+    // 注意：artifact-graph 会从 scope 与 **覆盖功能** 提取特性编号；无关联 feature 时严禁把场景/需求/规格编号灌入 scope 或 **覆盖功能**（防产生无效 feature:S-02 告警）
+    const scopeText = relFeatures.length > 0 ? relFeatures.join(', ') : '按关联验收场景与规格契约验证';
     const acCoverage = relFeatures.length > 0
       ? Object.fromEntries(relFeatures.map(f => [f, ['AC1']]))
       : null;
@@ -351,8 +408,8 @@ export function renderDownstreamArtifactMarkdown({
     const e2eYaml = stringifyYaml(e2eFm, { lineWidth: 0 }).trim();
     const tcFeatureCoverage = relFeatures.length > 0
       ? relFeatures.map(f => `${f}(AC1)`).join(', ')
-      : scopeText;
-    const tcScenarioCoverage = relScenarios.join(', ') || 'S-01';
+      : '无独立功能特性（按验收场景验证）';
+    const tcScenarioCoverage = relScenarios.join(', ') || '待绑定验收场景';
     const e2eBody = [
       `# ${id}：${title}`,
       '',
@@ -369,7 +426,7 @@ export function renderDownstreamArtifactMarkdown({
       '<!-- marker: coverage -->',
       '## 三、覆盖映射',
       '',
-      `- 覆盖范围：${scopeText}`,
+      `- 覆盖范围：${coverageRefText}`,
       '',
       '<!-- marker: environment-data -->',
       '## 四、环境与数据准备',
@@ -409,137 +466,178 @@ export function renderDownstreamArtifactMarkdown({
   }
   const fmYaml = stringifyYaml(fmObj, { lineWidth: 0 }).trim();
 
-  let bodyLines = [];
-  if (type === 'user_story') {
-    bodyLines = [
+  const cleanContent = String(content || '').trim();
+  const headingInfo = detectMarkdownHeadingsOutsideCodeFences(cleanContent);
+  const hasContentHeading = target => {
+    const norm = normalizeMarkdownHeadingText(target);
+    if (!norm) return false;
+    if (headingInfo.headings.has(norm)) return true;
+    const bareTarget = stripHeadingOrdinalPrefix(norm);
+    if (!bareTarget) return false;
+    for (const h of headingInfo.headings) {
+      if (stripHeadingOrdinalPrefix(h) === bareTarget) return true;
+    }
+    return false;
+  };
+  const buildStandardBody = (primaryHeading, fallbackBody, tailHeading = null, tailLines = []) => {
+    const bodyContent = cleanContent || fallbackBody;
+    const tailTitle = tailHeading ? tailHeading.replace(/^#{1,6}\s+/, '') : '';
+    const tailBlock = tailHeading && !hasContentHeading(tailTitle)
+      ? ['', tailHeading, '', ...tailLines]
+      : [];
+    if (headingInfo.hasH1) {
+      return [bodyContent, ...tailBlock];
+    }
+    const primaryTitle = primaryHeading.replace(/^#{1,6}\s+/, '');
+    return [
       `# ${id}：${title}`,
       '',
-      content || `作为产品核心使用者，我希望围绕「${title}」完成清晰可核验的业务操作并获得可靠结果。`,
-      '',
-      '## 验收条件',
-      '',
-      ...acBullets,
+      ...(hasContentHeading(primaryTitle) ? [] : [primaryHeading, '']),
+      bodyContent,
+      ...tailBlock,
     ];
+  };
+
+  let bodyLines = [];
+  if (type === 'user_story') {
+    const tailBlock = !hasContentHeading('验收条件') ? ['', '## 验收条件', '', ...acBullets] : [];
+    const mainText = cleanContent || `作为产品核心使用者，我希望围绕「${title}」完成清晰可核验的业务操作并获得可靠结果。`;
+    bodyLines = headingInfo.hasH1
+      ? [mainText, ...tailBlock]
+      : [`# ${id}：${title}`, '', mainText, ...tailBlock];
   } else if (type === 'feature') {
     const reqLinks = parentReqIds.length > 0
       ? `承接需求：${parentReqIds.map(r => `[${r}](../../requirements/${r}.md)`).join('、')}。\n`
       : '';
-    bodyLines = [
-      `# ${id}：${title}`,
-      '',
-      ...(reqLinks ? [reqLinks] : []),
-      '## 核心能力',
-      '',
-      content || `1. 落地「${title}」核心业务逻辑与边界校验。\n2. 补齐对应验收场景与设计对齐约束，保障可追溯闭环。`,
-    ];
+    if (headingInfo.hasH1) {
+      const missingReqLink = reqLinks && !parentReqIds.every(r => cleanContent.includes(r));
+      bodyLines = [cleanContent, ...(missingReqLink ? ['', reqLinks.trimEnd()] : [])];
+    } else {
+      bodyLines = [
+        `# ${id}：${title}`,
+        '',
+        ...(reqLinks ? [reqLinks] : []),
+        ...(hasContentHeading('核心能力') ? [] : ['## 核心能力', '']),
+        cleanContent || `1. 落地「${title}」核心业务逻辑与边界校验。\n2. 补齐对应验收场景与设计对齐约束，保障可追溯闭环。`,
+      ];
+    }
   } else if (type === 'scenario') {
-    const cleanContent = String(content || '').trim();
     const bodyRelLines = Object.entries(bodyList)
       .filter(([label]) => !cleanContent.includes(`**${label}**`))
       .map(([label, items]) => `**${label}**：${items.join(', ')}`);
-    bodyLines = [
-      `## ${id}：${title}`,
-      '',
-      ...bodyRelLines,
-      ...(bodyRelLines.length > 0 ? [''] : []),
-      '### 前提条件',
-      '',
-      `- 相关功能能力与运行环境已就绪，满足「${title}」触发前提。`,
-      '',
-      '### 触发动作',
-      '',
-      `1. ${content || `按规格执行「${title}」完整业务流转。`}`,
-      '',
-      '### 预期结果',
-      '',
-      ...acBullets.map(l => `- ${l.replace(/^\d+\.\s*/, '')}`),
-    ];
+    const hasTopTitle = headingInfo.hasH1
+      || hasContentHeading(`${id}：${title}`)
+      || hasContentHeading(`${id} ${title}`);
+    const hasTriggerHeading = hasContentHeading('触发动作');
+    const hasPrecondHeading = hasContentHeading('前提条件');
+    const hasExpectedHeading = hasContentHeading('预期结果');
+    if (headingInfo.hasH1 || hasTriggerHeading) {
+      bodyLines = [
+        ...(hasTopTitle ? [] : [`## ${id}：${title}`, '']),
+        ...bodyRelLines,
+        ...(bodyRelLines.length > 0 ? [''] : []),
+        ...(!headingInfo.hasH1 && !hasPrecondHeading
+          ? ['### 前提条件', '', `- 相关功能能力与运行环境已就绪，满足「${title}」触发前提。`, '']
+          : []),
+        cleanContent,
+        ...(!hasExpectedHeading
+          ? ['', '### 预期结果', '', ...acBullets.map(l => `- ${l.replace(/^\d+\.\s*/, '')}`)]
+          : []),
+      ];
+    } else {
+      bodyLines = [
+        ...(hasTopTitle ? [] : [`## ${id}：${title}`, '']),
+        ...bodyRelLines,
+        ...(bodyRelLines.length > 0 ? [''] : []),
+        ...(hasPrecondHeading ? [] : ['### 前提条件', '', `- 相关功能能力与运行环境已就绪，满足「${title}」触发前提。`, '']),
+        '### 触发动作',
+        '',
+        `1. ${cleanContent || `按规格执行「${title}」完整业务流转。`}`,
+        ...(!hasExpectedHeading
+          ? ['', '### 预期结果', '', ...acBullets.map(l => `- ${l.replace(/^\d+\.\s*/, '')}`)]
+          : []),
+      ];
+    }
   } else if (type === 'decision') {
-    bodyLines = [
-      `# ${id}：${title}`,
-      '',
-      '## 决策背景',
-      '',
-      summary || content || `围绕「${title}」存在多种方案取舍，需要固化架构边界。`,
-      '',
-      '## 决策结论',
-      '',
-      content || `采用明确分层与单一权威事实源实现「${title}」，避免跨边界隐式耦合。`,
-      '',
-      '## 影响范围',
-      '',
-      '- 关联功能与验收场景严格遵照本决策约束执行。',
-    ];
+    const cleanSummary = String(summary || '').trim();
+    const defaultBg = parentReqIds.length > 0
+      ? `围绕上游需求（${parentReqIds.join('、')}）及「${title}」，存在方案取舍与边界收敛诉求，需要固化架构约束。`
+      : `围绕「${title}」存在多种方案取舍，需要固化架构边界。`;
+    const defaultConclusion = `采用明确分层与单一权威事实源实现「${title}」，避免跨边界隐式耦合。`;
+    const bgText = cleanSummary && cleanSummary !== cleanContent ? cleanSummary : defaultBg;
+    const conclusionText = cleanContent || defaultConclusion;
+    const impactBlock = !hasContentHeading('影响范围')
+      ? ['', '## 影响范围', '', '- 关联功能与验收场景严格遵照本决策约束执行。']
+      : [];
+    if (headingInfo.hasH1) {
+      bodyLines = [conclusionText, ...impactBlock];
+    } else if (hasContentHeading('决策背景')) {
+      bodyLines = [`# ${id}：${title}`, '', conclusionText, ...impactBlock];
+    } else if (hasContentHeading('决策结论')) {
+      bodyLines = [`# ${id}：${title}`, '', '## 决策背景', '', bgText, '', conclusionText, ...impactBlock];
+    } else {
+      bodyLines = [
+        `# ${id}：${title}`,
+        '',
+        '## 决策背景',
+        '',
+        bgText,
+        '',
+        '## 决策结论',
+        '',
+        conclusionText,
+        ...impactBlock,
+      ];
+    }
   } else if (type === 'spec') {
-    bodyLines = [
-      `# ${id}：${title}`,
-      '',
-      '<!-- marker: scope -->',
-      '## 一、目标与范围',
-      '',
-      content || summary || `承接上级需求与特性，明确「${title}」实施写集与验证要求。`,
-      '',
-      '<!-- marker: verification -->',
-      '## 二、独立验证',
-      '',
-      ...acBullets,
-    ];
+    const specBody = cleanContent || summary || `承接上级需求与特性，明确「${title}」实施写集与验证要求。`;
+    const verifyBlock = !hasContentHeading('二、独立验证')
+      ? ['', '<!-- marker: verification -->', '## 二、独立验证', '', ...acBullets]
+      : [];
+    if (headingInfo.hasH1) {
+      bodyLines = [specBody, ...verifyBlock];
+    } else {
+      bodyLines = [
+        `# ${id}：${title}`,
+        '',
+        ...(hasContentHeading('一、目标与范围') ? [] : ['<!-- marker: scope -->', '## 一、目标与范围', '']),
+        specBody,
+        ...verifyBlock,
+      ];
+    }
   } else if (type === 'cli_contract') {
-    bodyLines = [
-      `# ${id}：${title}`,
-      '',
+    bodyLines = buildStandardBody(
       '## 一、命令与入口规范',
-      '',
-      content || summary || `定义「${title}」的 CLI 参数、默认值与退出码约定。`,
-      '',
+      summary || `定义「${title}」的 CLI 参数、默认值与退出码约定。`,
       '## 二、约束与校验口径',
-      '',
-      ...acBullets.map(l => `- ${l.replace(/^\d+\.\s*/, '')}`),
-    ];
+      acBullets.map(l => `- ${l.replace(/^\d+\.\s*/, '')}`),
+    );
   } else if (type === 'data_contract') {
-    bodyLines = [
-      `# ${id}：${title}`,
-      '',
+    bodyLines = buildStandardBody(
       '## 一、数据结构与字段契约',
-      '',
-      content || summary || `定义「${title}」的结构化字段、版本兼容性与默认值。`,
-      '',
+      summary || `定义「${title}」的结构化字段、版本兼容性与默认值。`,
       '## 二、不变量与边界约束',
-      '',
-      ...acBullets.map(l => `- ${l.replace(/^\d+\.\s*/, '')}`),
-    ];
+      acBullets.map(l => `- ${l.replace(/^\d+\.\s*/, '')}`),
+    );
   } else if (type === 'agent_skill') {
-    bodyLines = [
-      `# ${id}：${title}`,
-      '',
+    bodyLines = buildStandardBody(
       '## 技能边界与输入输出契约',
-      '',
-      content || summary || `定义技能「${title}」的适用边界、前置门禁与交付格式。`,
-      '',
+      summary || `定义技能「${title}」的适用边界、前置门禁与交付格式。`,
       '## 验收条目',
-      '',
-      ...acBullets,
-    ];
+      acBullets,
+    );
   } else if (type === 'skill_test_plan') {
-    bodyLines = [
-      `# ${id}：${title}`,
-      '',
+    bodyLines = buildStandardBody(
       '## 测试范围与执行分层',
-      '',
-      content || summary || `围绕「${title}」组织单元测试、集成门禁与真机验收清单。`,
-      '',
+      summary || `围绕「${title}」组织单元测试、集成门禁与真机验收清单。`,
       '## 用例与核收标准',
-      '',
-      ...acBullets,
-    ];
+      acBullets,
+    );
   } else {
-    bodyLines = [
-      `# ${id}：${title}`,
-      '',
+    bodyLines = buildStandardBody(
       '## 设计与规范说明',
-      '',
-      content || summary || `定义「${title}」的模块职责、数据契约与边界校验。`,
-    ];
+      summary || `定义「${title}」的模块职责、数据契约与边界校验。`,
+    );
   }
 
   return maskText(`---\n${fmYaml}\n---\n\n${bodyLines.join('\n')}\n`);

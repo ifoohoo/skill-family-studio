@@ -69,23 +69,40 @@ export function syncModuleTabStageStates(lpOverride = null) {
     release: `⑤ ${releaseLabel}`,
   };
   const stageNumById = { clarify: '1', design: '2', build: '3', verify: '4', release: '5' };
+  const curRepoForTabs = state.repos.find(r => r.id === state.repoId) || null;
+  const tabRevProg = curRepoForTabs ? countRepoProgress(curRepoForTabs) : { hasUnreviewedBlocking: false, blockingCount: 0, unresolvedAnnotations: 0 };
+  const isReviewGateLocked = Boolean(tabRevProg.hasUnreviewedBlocking);
+  const lockedForwardStages = new Set(['build', 'verify', 'release']);
   tabBar.querySelectorAll('[data-stage-id]').forEach(node => {
     const stageId = node.getAttribute('data-stage-id');
     const st = stagesById.get(stageId) || null;
     const stState = st && (st.status === 'completed' || st.status === 'rework') ? st.status : 'pending';
     node.setAttribute('data-stage-state', stState);
+    const isForwardLocked = isReviewGateLocked && lockedForwardStages.has(stageId);
+    if (isForwardLocked) {
+      node.setAttribute('data-review-gate-locked', '1');
+    } else {
+      node.removeAttribute('data-review-gate-locked');
+    }
     const glyphEl = node.querySelector('.st-stage-glyph');
-    // P2-4 + F-07: 保持固定 18px 单字符状态徽标（待推进显示 1-5，已完成显示 ✓，返工显示 ◉），严禁扩宽导致一级页签横坐标跳动
-    const glyphTxt = stState === 'completed' ? '✓' : (stState === 'rework' ? '◉' : (stageNumById[stageId] || '○'));
+    const hasStepNum = Boolean(node.querySelector('.st-stage-tab-num'));
+    // P2-4 + F-07 + v0.13.0: 保留独立步骤数字徽标 1-5，状态图标同步展示 ✓ / ◉ / ○
+    const glyphTxt = stState === 'completed'
+      ? '✓'
+      : (stState === 'rework' ? '◉' : (hasStepNum ? '○' : (stageNumById[stageId] || '○')));
     let stateHuman = stState === 'completed' ? '已完成' : (stState === 'rework' ? '待返工核对' : '待推进');
     if (stState === 'rework' && st?.reason) {
       stateHuman = `返工中：${st.reason}`;
+    } else if (isForwardLocked) {
+      stateHuman = `审阅门禁锁定：本轮尚有 ${tabRevProg.blockingCount || tabRevProg.unresolvedAnnotations} 项内容未审阅，完成后方可推进`;
     }
     if (glyphEl) glyphEl.textContent = glyphTxt;
     const baseLbl = baseLabels[stageId] || stageId;
     node.setAttribute('aria-label', `${baseLbl}，${stateHuman}`);
     if (stState === 'rework' && st?.reason) {
       node.setAttribute('data-overflow-tooltip', `${baseLbl} | ${st.reason}`);
+    } else if (isForwardLocked) {
+      node.setAttribute('data-overflow-tooltip', `${baseLbl} | ${stateHuman}`);
     } else {
       node.removeAttribute('data-overflow-tooltip');
     }
@@ -95,10 +112,11 @@ export function syncModuleTabStageStates(lpOverride = null) {
 export function syncCleanModuleTabs() {
   if (typeof document === 'undefined') return;
   const curTab = state.cleanTab || 'dialogue';
+  document.documentElement.dataset.cleanTab = curTab;
   const curReqSub = ensureCleanShellState(state).requirements.subView || 'ledger';
   appActions.syncLifecycleTabVisibility();
 
-  // 更新「逐篇文档审阅」子页签上的实时进度计数 (已完成/总数)
+  // 同步阶段② S1 主画布内聚四视图切换条上的实时进度计数与选中态
   const reviewTabBtn = document.getElementById('stage2TabReviewBtn');
   if (reviewTabBtn) {
     const curRepo = state.repos.find(r => r.id === state.repoId) || null;
@@ -114,19 +132,14 @@ export function syncCleanModuleTabs() {
     btn.classList.toggle('is-active', active);
     btn.setAttribute('aria-selected', String(active));
   });
-  const isStage2Active = curTab === 'requirements' || curTab === 'graph';
-  const stage2SubBar = document.getElementById('studioStage2SubBar');
-  if (stage2SubBar) {
-    stage2SubBar.hidden = !isCleanShellActive() || !isStage2Active;
-    stage2SubBar.querySelectorAll('[data-clean-tab]').forEach(btn => {
-      const subAttr = btn.dataset.stage2Sub || '';
-      const active = btn.dataset.cleanTab === 'graph'
-        ? curTab === 'graph'
-        : (curTab === 'requirements' && subAttr === curReqSub);
-      btn.classList.toggle('is-active', active);
-      btn.setAttribute('aria-selected', String(active));
-    });
-  }
+  document.querySelectorAll('.st-stage2-inline-subtabs [data-clean-tab]').forEach(btn => {
+    const subAttr = btn.dataset.stage2Sub || '';
+    const active = btn.dataset.cleanTab === 'graph'
+      ? curTab === 'graph'
+      : (curTab === 'requirements' && subAttr === curReqSub);
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
   document.documentElement.classList.toggle('is-clean-guide-focus', isCleanShellActive() && curTab === 'guide');
   syncModuleTabStageStates();
   const manualBtn = document.getElementById('st-manual-btn');
@@ -137,11 +150,10 @@ export function syncCleanModuleTabs() {
     manualBtn.textContent = '手册';
     manualBtn.title = isGuide ? '正在阅读操作手册（再次点击或按 Esc 返回工作台）' : '按需查阅操作手册与图例说明';
   }
-  if (curTab === 'guide' || curTab === 'lifecycle' || !isCleanShellActive()) {
-    document.getElementById('studioTabbarCtaSlot')?.replaceChildren();
-  }
   syncFirstRunOnboardingBar();
   syncDevModeReturnBar();
+  appActions.renderTopbarHealthLight?.();
+  appActions.syncTopbarOverflowMenu?.();
 }
 
 export function syncTopbarBackgroundTestBadge(info = null) {
@@ -184,6 +196,10 @@ export function switchCleanTab(nextCleanTab, { skipScrollReset = false, fromOnbo
     state.lastNonGuideCleanTab = targetTab;
   }
   state.cleanTab = targetTab;
+  if (typeof document !== 'undefined') {
+    document.documentElement.dataset.cleanTab = state.cleanTab || 'dialogue';
+  }
+  appActions.closeMobileChatDrawer?.();
   syncTopbarBackgroundTestBadge();
   if (prevTab !== targetTab) {
     clearStudioToast();
@@ -192,6 +208,8 @@ export function switchCleanTab(nextCleanTab, { skipScrollReset = false, fromOnbo
   appActions.closeEnvPopover();
   appActions.closeSecurityPopover();
   appActions.closeModuleDropdown();
+  appActions.closeTopbarHealthPopover?.();
+  appActions.closeTopbarOverflowMenu?.();
   if (typeof document !== 'undefined') {
     document.getElementById('st-wizard-modal')?.remove();
     document.getElementById('st-rework-return-backdrop')?.remove();
@@ -237,9 +255,6 @@ export function syncCleanReviewFocusClass() {
   const reqSub = ensureCleanShellState(state).requirements?.subView || 'ledger';
   const isReviewFocus = Boolean(isCleanShellActive() && activeClean === 'requirements' && reqSub === 'review');
   document.documentElement.classList.toggle('is-clean-review-focus', isReviewFocus);
-  if (!isReviewFocus) {
-    document.getElementById('cleanRightProgressRail')?.classList?.remove('is-rail-popover-open');
-  }
 }
 
 shellBridge.switchCleanTab = switchCleanTab;

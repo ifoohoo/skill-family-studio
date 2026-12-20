@@ -8,7 +8,7 @@
 - **部门内网小网页**（例如填表汇总站、审批台账页，通过本地守护进程在局域网共享）；
 - **跨宿主 AI 技能与流程规范包**（面向研发或流程团队的标准化技能工程与评审包）。
 
-整套工作流收进同一块四区界面（按 `Cmd / Ctrl + E` 可在标准五步与开发者专业全景之间切换）：
+整套工作流收进现代三栏协作界面（左栏切换项目与可续聊会话，顶栏「更多」菜单收拢主题切换与操作手册，阶段①居中宽幅对话，阶段②～⑤右侧常驻协作对话栏，窄屏自动折叠抽屉，同事只读视图隐藏协作栏；按 `Cmd / Ctrl + E` 可与开发者专业全景无损切换）：
 
 - **① 构想与对话**：支持 `@` 挂载真实文件与高敏表格假数字脱敏（不勾不读），单题追问生成红线拍板卡，左栏持久化保存可续聊会话；
 - **② 方案设计**：查看需求清单与制品图谱，写好批注点击「保存意见并由智能体修订」原地异步改稿并内联对比 Diff（点击「需修改」仅保存退回状态）；
@@ -63,6 +63,11 @@ skill-family-studio handoff --root /absolute/project/path --from-host auto
 
 # 离线导出图谱、双向对齐与审阅汇总 JSON 快照
 skill-family-studio snapshot --root /absolute/project/path --scan-roots none
+
+# 只读检查治理门禁、查看守卫状态与列出受控执行事务
+skill-family-studio check-gates --root /absolute/project/path --json
+skill-family-studio guard status --root /absolute/project/path
+skill-family-studio txn list --root /absolute/project/path
 ```
 
 </details>
@@ -83,7 +88,8 @@ skill-family-studio snapshot --root /absolute/project/path --scan-roots none
 
 1. **环境与版本体检**：先运行 `npx skill-family-studio doctor --root /absolute/project/path --scan-roots none`，确认 Node.js 处于 `>=22.22.2 <23` 且至少一个 CLI 已在终端完成官方登录；
 2. **端口占用或跨项目复用**：使用 `ensure --port 57630 --scan-roots none` 时若端口已被其他项目占用，改用新端口（如 `--port 57631`）；
-3. **发布按钮锁死或导出报错**：依次核对审阅零未决（含 `#RET`）、冒烟/全量实测通过（非单脚本运行）、无小抄盲测全命中与 `pending_confirm` 清零；导出 `.skillpack` 返回 `422` 时请确认已声明 `runtimeLlm`；更多故障排查见 [在线排障手册](https://ifoohoo.github.io/skill-family-studio-site/troubleshooting.html)。
+3. **发布按钮锁死或导出报错**：依次核对审阅零未决（含 `#RET`）、冒烟/全量实测通过（非单脚本运行）、无小抄盲测全命中与 `pending_confirm` 清零；导出 `.skillpack` 返回 `422` 时请确认已声明 `runtimeLlm`；
+4. **长任务停滞或页面异常恢复**：先在实时日志中确认空闲心跳状态并按需点「安全中止」；若工作台页面本身无法加载，直接访问 `http://127.0.0.1:57630/__rescue` 独立恢复页，或在人类原生终端执行 `skill-family-studio txn list` / `skill-family-studio txn rollback` 按内容摘要安全回滚；更多故障排查见 [在线排障手册](https://ifoohoo.github.io/skill-family-studio-site/troubleshooting.html)。
 
 ## 开源许可与署名
 

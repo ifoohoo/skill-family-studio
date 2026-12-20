@@ -10,15 +10,67 @@
 // @design design-studio-ui-architecture
 // 模块 2 需求清单与方案设计主视图装配与子页签路由
 
+import { appActions } from '../app/state-and-dom.mjs';
 import { preserveScrollAndFocus } from '../dom-preserve.mjs';
 import { renderSlicesBoardView } from '../guided-workbench-ui.mjs';
-import { createDom } from './shared-dom.mjs';
+import {
+  computeActiveReviewGateState,
+  createDom,
+  hasValidSelectedRepo,
+  renderEmptyNoRepoPlaceholder,
+  renderStage2InlineSubTabs,
+} from './shared-dom.mjs';
 import { ensureCleanShellState } from './state-and-tree.mjs';
 import {
   normalizeRequirementsPayload,
   renderRequirementsSummaryStrip,
 } from './requirements-mod-shared.mjs';
 import { renderRequirementsLedgerSection } from './requirements-mod-ledger.mjs';
+
+function computeRequirementsCounts(items) {
+  return {
+    total: items.length,
+    verified: items.filter(x => (x.computedSatisfaction || x.satisfaction || x.derivedStatus) === 'verified_satisfied').length,
+    retained: items.filter(x => (x.disposition || 'retained') === 'retained').length,
+    deferred: items.filter(x => x.disposition === 'deferred').length,
+    merged: items.filter(x => x.disposition === 'merged').length,
+    abandoned: items.filter(x => x.disposition === 'abandoned').length,
+  };
+}
+
+export function refreshRequirementsSummaryStripIfActive(ctx) {
+  if (!ctx || !ctx.state || ctx.state.cleanTab !== 'requirements') return null;
+  const {
+    doc = document,
+    state,
+    opts,
+    rq,
+    curRepoId,
+    writable = true,
+    snap,
+    triggerLoadRequirements,
+    remountRequirementsIfActive,
+  } = ctx;
+  const latestRepoId = state.repoId || curRepoId || 'default';
+  const latestSnap = state.snap || snap;
+  const latestWritable = typeof state.writable === 'boolean' ? state.writable : writable;
+  const payload = rq.dataByRepo[latestRepoId] || normalizeRequirementsPayload(null, latestSnap);
+  const items = payload.requirements || [];
+  const counts = computeRequirementsCounts(items);
+  const isUnconfRepo = latestSnap?.configStatus === 'unconfigured';
+  return renderRequirementsSummaryStrip(doc, {
+    state,
+    snap: latestSnap,
+    opts: { ...opts, snap: latestSnap, repoId: latestRepoId, writable: latestWritable },
+    rq,
+    curRepoId: latestRepoId,
+    writable: latestWritable,
+    isUnconfRepo,
+    counts,
+    triggerLoadRequirements,
+    remountRequirementsIfActive,
+  });
+}
 
 export function renderRequirementsModuleHost(host, opts = {}, { remountRequirements }) {
   const {
@@ -35,7 +87,20 @@ export function renderRequirementsModuleHost(host, opts = {}, { remountRequireme
     onOpenExecutionDrawer,
     renderReviewHost,
   } = opts;
-  const { mk, testBtn } = createDom(doc);
+  const { mk } = createDom(doc);
+  if (!hasValidSelectedRepo(state, { repoId, repo: opts.repo, snap })) {
+    preserveScrollAndFocus(host, () => {
+      opts.onBeforeReplace?.();
+      host.replaceChildren();
+      host.append(renderEmptyNoRepoPlaceholder(doc, {
+        pageId: 'requirements',
+        writable,
+        isReadOnlyConsumer: Boolean(opts.isReadOnlyConsumer),
+      }));
+    }, { doc });
+    opts.onAfterModuleRender?.();
+    return;
+  }
   const cleanState = ensureCleanShellState(state);
   const rq = cleanState.requirements;
   const curRepoId = repoId || state.repoId || 'default';
@@ -84,6 +149,36 @@ export function renderRequirementsModuleHost(host, opts = {}, { remountRequireme
       });
   }
 
+  let activeStripEl = null;
+  const stripCtx = {
+    doc,
+    state,
+    opts,
+    rq,
+    curRepoId,
+    writable,
+    snap,
+    triggerLoadRequirements,
+    remountRequirementsIfActive,
+  };
+  const refreshStrip = () => {
+    const nextStripEl = refreshRequirementsSummaryStripIfActive(stripCtx);
+    if (nextStripEl && activeStripEl?.parentNode) {
+      activeStripEl.replaceWith(nextStripEl);
+      activeStripEl = nextStripEl;
+    } else if (!nextStripEl && activeStripEl?.parentNode) {
+      activeStripEl.remove();
+      activeStripEl = null;
+    }
+    return nextStripEl;
+  };
+  if (appActions && typeof appActions === 'object') {
+    appActions.refreshCleanRequirementsSummaryStrip = refreshStrip;
+  }
+  if (opts.appActions && typeof opts.appActions === 'object') {
+    opts.appActions.refreshCleanRequirementsSummaryStrip = refreshStrip;
+  }
+
   preserveScrollAndFocus(host, () => {
     opts.onBeforeReplace?.();
     host.replaceChildren();
@@ -92,14 +187,7 @@ export function renderRequirementsModuleHost(host, opts = {}, { remountRequireme
 
     const payload = rq.dataByRepo[curRepoId] || normalizeRequirementsPayload(null, snap);
     const items = payload.requirements || [];
-    const counts = {
-      total: items.length,
-      verified: items.filter(x => (x.computedSatisfaction || x.satisfaction || x.derivedStatus) === 'verified_satisfied').length,
-      retained: items.filter(x => (x.disposition || 'retained') === 'retained').length,
-      deferred: items.filter(x => x.disposition === 'deferred').length,
-      merged: items.filter(x => x.disposition === 'merged').length,
-      abandoned: items.filter(x => x.disposition === 'abandoned').length,
-    };
+    const counts = computeRequirementsCounts(items);
     const isUnconfRepo = snap?.configStatus === 'unconfigured';
 
     const stripEl = renderRequirementsSummaryStrip(doc, {
@@ -114,32 +202,33 @@ export function renderRequirementsModuleHost(host, opts = {}, { remountRequireme
       triggerLoadRequirements,
       remountRequirementsIfActive,
     });
-    if (stripEl) wrap.append(stripEl);
+    activeStripEl = stripEl || null;
+    const revGate = computeActiveReviewGateState(state, snap, curRepoId);
+    const revDecided = (revGate.activeApproved || 0) + (revGate.changesCount || 0) + (revGate.activeDeferred || 0);
+    const inlineSubTabs = renderStage2InlineSubTabs(doc, {
+      activeTab: 'requirements',
+      activeSubView: rq.subView || 'ledger',
+      reviewDecided: revDecided,
+      reviewTotal: revGate.activeTotal || 0,
+      onSwitchTab: nextTab => {
+        if (typeof opts.onOpenTab === 'function') opts.onOpenTab(nextTab);
+        else appActions?.switchCleanTab?.(nextTab);
+      },
+      onSwitchSubView: svKey => {
+        if (!svKey) return;
+        rq.subView = svKey;
+        remountRequirementsIfActive();
+        const mc = doc?.querySelector?.('#st-main-canvas');
+        if (mc) mc.scrollTop = 0;
+        opts.onSubViewChange?.(svKey);
+      },
+    });
+    const s1Header = mk('div', null, `st-stage2-s1-header${stripEl ? '' : ' is-subtabs-only'}`);
+    if (stripEl) s1Header.append(stripEl);
+    s1Header.append(inlineSubTabs);
+    wrap.append(s1Header);
 
     const primaryCanvas = mk('div', null, 'st-wb-section-stack st-page-primary-canvas');
-
-    const hasTopbarStage2Subtabs = Boolean(doc?.querySelector?.('#studioStage2SubBar [data-stage2-sub="review"], #studioModuleTabBar [data-stage2-sub="review"]'));
-    if (!hasTopbarStage2Subtabs) {
-      const subNav = mk('div', null, 'st-card st-clean-subnav');
-      const pills = mk('div', null, 'st-segmented-control');
-      for (const [svKey, svLbl, tid] of [
-        ['ledger', '需求清单与查重', 'req-subview-ledger'],
-        ['slices', '拆分进度与变更影响', 'req-subview-slices'],
-        ['review', '逐篇文档审阅', 'req-subview-review'],
-      ]) {
-        pills.append(
-          testBtn(svLbl, tid, `st-seg-btn${rq.subView === svKey ? ' is-active' : ''}`, () => {
-            rq.subView = svKey;
-            remountRequirementsIfActive();
-            const mc = doc?.querySelector?.('#st-main-canvas');
-            if (mc) mc.scrollTop = 0;
-            opts.onSubViewChange?.(svKey);
-          }),
-        );
-      }
-      subNav.append(pills);
-      primaryCanvas.append(subNav);
-    }
 
     if (rq.subView === 'slices') {
       const slicesHost = mk('div');

@@ -28,6 +28,7 @@ export function mountLifecyclePanel(host, {
   onSelectRepo = null,
   onOpenDoc = null,
   onOpenWorkbench = null,
+  onOpenGuide = null,
 } = {}) {
   const { mk, badge } = createDomHelpers(doc);
   preserveScrollAndFocus(host, () => {
@@ -45,6 +46,13 @@ export function mountLifecyclePanel(host, {
         backBtn.setAttribute('data-testid', 'lifecycle-empty-back-btn');
         backBtn.addEventListener('click', () => { onOpenWorkbench(); });
         empty.append(backBtn);
+      }
+      if (typeof onOpenGuide === 'function') {
+        const guideBtn = mk('button', '查看如何启用多仓协同', 'st-btn st-btn-sm');
+        guideBtn.type = 'button';
+        guideBtn.setAttribute('data-testid', 'lifecycle-empty-guide-btn');
+        guideBtn.addEventListener('click', () => { onOpenGuide(); });
+        empty.append(guideBtn);
       }
       host.append(empty);
       return;

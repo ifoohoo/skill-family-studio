@@ -124,10 +124,15 @@ export function ensureCleanShellState(state) {
           content: '',
           acceptanceCriteria: '',
           parentReqId: '',
+          parentReqIds: [],
           featureId: '',
+          decisionId: '',
+          decisionIds: [],
           scenarioId: '',
+          scenarioIds: [],
           designId: '',
-          autoLinkDesign: true,
+          specIds: [],
+          autoLinkDesign: false,
         },
         downstreamPreview: null,
         downstreamBusy: false,
@@ -171,13 +176,10 @@ export function ensureCleanShellState(state) {
         returnSamplesByRepo: {},
         dryRunResult: null,
         dryRunBusy: false,
-        packId: '',
-        packVersion: '1.0.0',
         lockRules: true,
         skillpackBusy: false,
-        skillpackResult: null,
         syncBusy: false,
-        syncResult: null,
+        skillpackByRepo: {},
         selectedTrackByRepo: {},
         draftStartedSliceByRepo: {},
         draftBusy: false,
@@ -250,12 +252,36 @@ export function ensureCleanShellState(state) {
   cs.tests.e2eFilterQuery ??= '';
   cs.tests.rawLogOpen ??= false;
   cs.graph ??= { initBusy: false };
+  cs.release.skillpackByRepo ??= {};
   cs.release.selectedTrackByRepo ??= {};
   cs.release.draftStartedSliceByRepo ??= {};
   cs.release.draftEvalByRepo ??= {};
   cs.release.lcByRepo ??= {};
   cs.release.lcLoadingByRepo ??= {};
   return cs;
+}
+
+export function getReleaseSkillpackState(relState, repoId, { defaultPackId = '', defaultVersion = '1.0.0' } = {}) {
+  const target = relState && typeof relState === 'object' ? relState : {};
+  target.skillpackByRepo ??= {};
+  const key = String(repoId || '__primary__');
+  if (!target.skillpackByRepo[key]) {
+    target.skillpackByRepo[key] = {
+      packId: defaultPackId,
+      packVersion: defaultVersion,
+      packVersionUserEdited: false,
+      skillpackResult: null,
+      syncResult: null,
+    };
+  }
+  const entry = target.skillpackByRepo[key];
+  if (!entry.packId && defaultPackId) {
+    entry.packId = defaultPackId;
+  }
+  if (!entry.packVersionUserEdited && (!entry.packVersion || entry.packVersion === '1.0.0') && defaultVersion) {
+    entry.packVersion = defaultVersion;
+  }
+  return entry;
 }
 
 export const CLARIFY_DIM_META = Object.freeze([

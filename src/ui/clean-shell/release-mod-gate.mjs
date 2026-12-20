@@ -11,6 +11,8 @@
 // 发布状态初始化、三真门禁计算与发布/草稿操作控制器
 
 import { describeBlindEvalMissingReason } from './release-runtime-llm-helpers.mjs';
+import { computeActiveReviewGateState } from './shared-dom.mjs';
+import { getReleaseSkillpackState } from './state-tree-core.mjs';
 import { resolveActiveTestStatusQuery } from './tests-module.mjs';
 import { ensureWebUsabilityStatusLoaded } from './web-usability-panel.mjs';
 
@@ -20,10 +22,12 @@ export function initReleaseRepoState(relState, { curRepoId, repo, state, opts })
       .replace(/[^a-zA-Z0-9._-]+/g, '-')
       .replace(/^-+|-+$/g, '') || 'studio-skillpack'
   ).slice(0, 40);
+  const defaultRepoVersion = String(repo?.version || state?.snap?.version || '1.0.0').replace(/^v/i, '') || '1.0.0';
 
-  if (!relState.packId) {
-    relState.packId = relSlug;
-  }
+  getReleaseSkillpackState(relState, curRepoId, {
+    defaultPackId: relSlug,
+    defaultVersion: defaultRepoVersion,
+  });
   relState.runtimeLlmByRepo ??= {};
   relState.rawBlindEvalByRepo ??= {};
   const lpInitial = state?.snap?.lifecycleProgress || state?.lifecycleProgress || opts.lifecycleProgress || null;
@@ -94,50 +98,38 @@ export function computeReleaseGateContext({
   const promoteBlockedByTest = testStatusPending || dirtySinceLastPass || lastRunFailed || (Boolean(testStatus) && !hasLocalPass);
   const lpForGate = lp || state?.lifecycleProgress || snap?.lifecycleProgress || null;
   const ttGate = lpForGate?.threeTruthGate || null;
-  const repoAnnPrefix = curRepoId ? `repo:${curRepoId}:` : '';
-  const localUnresolvedAnns = Array.isArray(state?.annotations)
-    ? state.annotations.filter(a => a && !a.resolved && (!repoAnnPrefix || String(a.target || '').startsWith(repoAnnPrefix))).length
-    : 0;
-  const localChangesReq = Object.entries(state?.decisions || {}).filter(([k, v]) => (
-    (!repoAnnPrefix || k.startsWith(repoAnnPrefix)) && v?.status === 'changes_requested'
-  )).length;
-  const localApprovedCount = Object.entries(state?.decisions || {}).filter(([k, v]) => (
-    (!repoAnnPrefix || k.startsWith(repoAnnPrefix)) && v?.status === 'approved'
-  )).length;
-  const gateTotalReviewCount = Number(
-    ttGate?.details?.totalReviewCount
-    ?? (Array.isArray(snap?.reviewItems) ? snap.reviewItems.filter(i => !i?.isMachineContract).length : 0),
-  );
+  const liveReviewGate = computeActiveReviewGateState(state, snap, curRepoId);
+  const hasSnapReviewItems = Array.isArray(snap?.reviewItems) && snap.reviewItems.length > 0;
   const reviewLiveHydrated = Boolean(state?._reviewStateHydrated);
-  const gateApprovedCount = reviewLiveHydrated
-    ? localApprovedCount
-    : Math.max(Number(ttGate?.details?.approvedReviewCount || 0), localApprovedCount);
+  const gateTotalReviewCount = hasSnapReviewItems
+    ? liveReviewGate.activeTotal
+    : Number(ttGate?.details?.totalReviewCount ?? 0);
+  const gateApprovedCount = (reviewLiveHydrated && hasSnapReviewItems)
+    ? liveReviewGate.activeApproved
+    : Math.max(Number(ttGate?.details?.approvedReviewCount || 0), liveReviewGate.activeApproved);
   const gateUnresolvedAnns = reviewLiveHydrated
-    ? localUnresolvedAnns
-    : Math.max(Number(ttGate?.details?.unresolvedAnnotationsCount || 0), localUnresolvedAnns);
+    ? liveReviewGate.unresolvedAnnotations
+    : Math.max(Number(ttGate?.details?.unresolvedAnnotationsCount || 0), liveReviewGate.unresolvedAnnotations);
   const gateChangesReq = reviewLiveHydrated
-    ? localChangesReq
-    : Math.max(Number(ttGate?.details?.changesRequestedCount || 0), localChangesReq);
+    ? liveReviewGate.changesCount
+    : Math.max(Number(ttGate?.details?.changesRequestedCount || 0), liveReviewGate.changesCount);
   const gateOpenReturns = Number(ttGate?.details?.openReturnedSampleCount || 0);
   const gatePendingConfirm = Number(ttGate?.pendingConfirmCount ?? ttGate?.details?.pendingConfirmCount ?? 0);
-  const gateHasUnreviewedDocs = reviewLiveHydrated
-    ? Boolean(
-      snap?.configStatus !== 'unconfigured'
-      && gateTotalReviewCount > 0
-      && gateApprovedCount === 0
-      && !hasRealRelease,
-    )
+  const gateUnreviewedCount = (reviewLiveHydrated && hasSnapReviewItems)
+    ? liveReviewGate.blockingCount
+    : (hasSnapReviewItems
+      ? Math.max(Number(ttGate?.details?.unreviewedDocsCount ?? 0), liveReviewGate.blockingCount)
+      : Number(ttGate?.details?.unreviewedDocsCount ?? Math.max(0, gateTotalReviewCount - gateApprovedCount)));
+  const gateHasUnreviewedDocs = (reviewLiveHydrated && hasSnapReviewItems)
+    ? Boolean(snap?.configStatus !== 'unconfigured' && liveReviewGate.blockingCount > 0)
     : Boolean(
-      ttGate?.details?.hasUnreviewedDocs !== undefined
+      (snap?.configStatus !== 'unconfigured' && liveReviewGate.blockingCount > 0)
+      || (ttGate?.details?.hasUnreviewedDocs !== undefined
         ? ttGate.details.hasUnreviewedDocs
         : (snap?.configStatus !== 'unconfigured'
           && gateTotalReviewCount > 0
-          && gateApprovedCount === 0
-          && !hasRealRelease),
+          && gateApprovedCount < gateTotalReviewCount)),
     );
-  const gateUnreviewedCount = reviewLiveHydrated
-    ? Math.max(0, gateTotalReviewCount - gateApprovedCount)
-    : Number(ttGate?.details?.unreviewedDocsCount ?? Math.max(0, gateTotalReviewCount - gateApprovedCount));
   const gateTruth1Ok = Boolean(
     (reviewLiveHydrated ? true : (ttGate ? ttGate.truth1ReviewAndReturnsOk !== false : true))
     && gateUnresolvedAnns === 0
@@ -201,6 +193,20 @@ export function computeReleaseGateContext({
       if (!gateMissingReasons.includes(r)) gateMissingReasons.push(r);
     }
   }
+  const threeTrack = testStatus?.threeTrackSummary || null;
+  if (threeTrack?.eligible === true) {
+    const trackLabels = { track2: '新手视角体验走查', track3: '界面视觉与无障碍评审' };
+    for (const key of ['track2', 'track3']) {
+      const st = threeTrack[key]?.status;
+      if (st && st !== 'passed') {
+        const human = st === 'needs_fix' ? '发现待修' : (st === 'stale' ? '已过期，需重跑' : (st === 'pending' ? '待派发' : st));
+        gateMissingReasons.push(`三轨复核「${trackLabels[key]}」：${human}`);
+      }
+    }
+  }
+  const aiReceiptDrift = Number(state?.snap?.independentReviewSummary?.driftedTargets || 0);
+  if (aiReceiptDrift > 0) gateMissingReasons.push(`独立 AI 审阅收据仍有 ${aiReceiptDrift} 项漂移，需人工复核后再发布`);
+
   const promoteBlockedByThreeTruth = Boolean(
     !gateTruth1Ok
     || !gateTruth2Ok
@@ -213,6 +219,7 @@ export function computeReleaseGateContext({
   const promoteBlockedAny = promoteBlockedByTest || promoteBlockedByThreeTruth;
 
   return {
+    reviewGate: liveReviewGate,
     isReallyDirtyAfterPass,
     needsFirstRunNotice,
     promoteBlockedByTest,

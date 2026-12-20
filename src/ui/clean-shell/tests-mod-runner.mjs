@@ -17,6 +17,7 @@ import { describeDocumentIdentity, formatEntityHoverTooltip } from '../../human-
 import { createResilientEventSource } from '../tri-shell-state.mjs';
 import { formatHumanDurationMs } from './state-and-tree.mjs';
 import { renderRemoteOnlyExecToolbar } from './profile-verify-facets.mjs';
+import { renderTestFailureHighlightsCard } from './tests-mod-bugfix.mjs';
 import { humanizeTestScriptTitle } from './tests-mod-status.mjs';
 import { parseTestRunOutput } from './tests-tap-parser.mjs';
 
@@ -56,8 +57,13 @@ function buildStructuredConclusionText({ parsed, tsState, elapsedSecNow }) {
 export function renderParsedTestResultsContent({
   mk,
   badge,
+  testBtn = null,
   tsState,
   elapsedSecNow = 0,
+  curRepoId = '',
+  curRepoName = '',
+  canDispatch = false,
+  onOpenAnchorSession = null,
 }) {
   const frag = [];
   const parsed = parseTestRunOutput(tsState.consoleLogs, {
@@ -67,6 +73,10 @@ export function renderParsedTestResultsContent({
     runningMode: tsState.runningMode,
     testFile: tsState.runningTestFile,
   });
+  if (curRepoId) {
+    tsState.lastParsedResultByRepo = tsState.lastParsedResultByRepo || {};
+    tsState.lastParsedResultByRepo[curRepoId] = parsed;
+  }
 
   // 1. 结论句与计数胶囊条
   const summaryBox = mk('div', null, 'st-tests-result-summary');
@@ -96,36 +106,18 @@ export function renderParsedTestResultsContent({
   summaryBox.append(pills);
   frag.push(summaryBox);
 
-  // 2. 失败用例与错误高亮诊断区
-  if (parsed.failedItems.length > 0 || (tsState.runStatus === 'failed' && parsed.stderrHighlights.length > 0)) {
-    const failCard = mk('div', null, 'st-tests-failure-highlights');
-    failCard.setAttribute('data-testid', 'tests-failure-highlights');
-    failCard.append(mk('div', '失败项与异常诊断', 'st-tests-failure-head'));
-    for (const fi of parsed.failedItems) {
-      const fRow = mk('div', null, 'st-tests-failure-item');
-      const fTitle = fi.suiteName ? `${fi.suiteName} / ${fi.title}` : fi.title;
-      fRow.append(mk('div', fTitle, 'st-test-case-title'));
-      const detailParts = [];
-      if (fi.errorCode) detailParts.push(`错误码：${fi.errorCode}`);
-      if (fi.expected !== undefined || fi.actual !== undefined) {
-        const expText = fi.expected !== undefined ? String(fi.expected).trim() : '';
-        const actText = fi.actual !== undefined ? String(fi.actual).trim() : '';
-        if (expText !== '' || actText !== '') {
-          detailParts.push(`期望 ${expText || '(未提供)'}，实际 ${actText || '(未提供)'}`);
-        }
-      }
-      if (fi.errorSummary) detailParts.push(fi.errorSummary);
-      else if (fi.stackTop) detailParts.push(fi.stackTop);
-      if (detailParts.length > 0) {
-        fRow.append(mk('div', detailParts.join(' | '), 'st-muted-xs st-tests-error-detail'));
-      }
-      failCard.append(fRow);
-    }
-    if (parsed.failedItems.length === 0 && parsed.stderrHighlights.length > 0) {
-      failCard.append(mk('div', parsed.stderrHighlights.join('\n'), 'st-muted-xs st-tests-error-detail'));
-    }
-    frag.push(failCard);
-  }
+  // 2. 失败用例与错误高亮诊断区（含一键排查/派修 Bug）
+  const failCard = renderTestFailureHighlightsCard({
+    mk,
+    testBtn,
+    parsed,
+    tsState,
+    curRepoId,
+    curRepoName,
+    canDispatch,
+    onOpenAnchorSession,
+  });
+  if (failCard) frag.push(failCard);
 
   // 3. 逐项可读测试列表
   const listHost = mk('div', null, 'st-tests-parsed-list');
@@ -198,7 +190,7 @@ export function createTestsRunnerController({
   statusQuerySliceId,
   statusKey,
   testFiles,
-  writable,
+  writable, reviewGateBlocked = false, reviewGateCount = 0,
   apiPost,
   onToast,
   onRefreshRepo,
@@ -562,6 +554,8 @@ export function createTestsRunnerController({
   };
 
   const renderExecToolbarAndConsole = (root, { isSmokeAvailable, isRemoteOnlySuite = false, elapsedSecNow, isRunningFull, isRunningSmoke, renderCustomToolbar = null }) => {
+    const execLocked = !writable || reviewGateBlocked;
+    const lockTip = reviewGateBlocked ? `本轮尚有 ${reviewGateCount || '待审'} 项方案未审阅签收，完成后方可启动测试` : '当前处于只读浏览模式，无法启动测试';
     if (isRemoteOnlySuite) {
       const { execBar, roleGuide } = renderRemoteOnlyExecToolbar({
         mk,
@@ -569,6 +563,8 @@ export function createTestsRunnerController({
         testFilesCount: testFiles.length,
         isRunning: tsState.runStatus === 'running',
         writable,
+        reviewGateBlocked,
+        reviewGateCount,
         onJumpToRemoteImport: () => {
           tsState.remoteImportOpen = true;
           tsState.remoteImportError = null;
@@ -587,8 +583,8 @@ export function createTestsRunnerController({
       ...(isSmokeAvailable
         ? { accentClass: isRunningSmoke ? 'st-btn is-loading' : 'st-btn-install-cta' }
         : { className: `st-btn${isRunningSmoke ? ' is-loading' : ''}` }),
-      disabled: !isSmokeAvailable || tsState.runStatus === 'running' || !writable,
-      ...(!isSmokeAvailable ? { title: '当前项目暂无独立冒烟用例（冒烟 0 条），请直接运行全量测试' } : {}),
+      disabled: !isSmokeAvailable || tsState.runStatus === 'running' || execLocked,
+      ...(reviewGateBlocked ? { title: lockTip } : (!isSmokeAvailable ? { title: '当前项目暂无独立冒烟用例（冒烟 0 条），请直接运行全量测试' } : {})),
       onClick: () => { void startTestRun({ mode: 'smoke' }); },
     };
     const fullActionSpec = {
@@ -597,10 +593,8 @@ export function createTestsRunnerController({
       ...(!isSmokeAvailable
         ? { accentClass: isRunningFull ? 'st-btn is-loading' : 'st-btn-install-cta' }
         : { className: `st-btn${isRunningFull ? ' is-loading' : ''}` }),
-      disabled: tsState.runStatus === 'running' || !writable,
-      title: writable
-        ? '运行全部自动化测试脚本；全部通过后才可解锁正式发布'
-        : '当前处于只读浏览模式，无法启动全量测试',
+      disabled: tsState.runStatus === 'running' || execLocked,
+      title: !execLocked ? '运行全部自动化测试脚本；全部通过后才可解锁正式发布' : lockTip,
       onClick: () => { void startTestRun({ mode: 'full' }); },
     };
 
@@ -610,9 +604,7 @@ export function createTestsRunnerController({
         testId: 'tests-run-sample-trial-btn',
         className: `st-btn${tsState.sampleTrialOpen ? ' is-active' : ''}`,
         disabled: tsState.runStatus === 'running' || !writable,
-        title: writable
-          ? '不改动项目文件，用最小真实输入试跑一遍产出预览'
-          : '当前处于只读浏览模式，无法启动最小样例试跑',
+        title: writable ? '展开查看历史试跑记录或准备最小真实输入预览' : '当前处于只读浏览模式，无法启动最小样例试跑',
         onClick: () => {
           if (!writable) return;
           tsState.sampleTrialOpen = !tsState.sampleTrialOpen;
@@ -730,8 +722,8 @@ export function createTestsRunnerController({
                   mode: tsState.runningMode || 'smoke',
                   testFile: tsState.runningTestFile || null,
                 });
-              }, tsState.runStatus === 'running' || !writable);
-              if (!writable) rerunBtn.title = '当前处于只读浏览模式，不可重新运行测试';
+              }, tsState.runStatus === 'running' || execLocked);
+              if (execLocked) rerunBtn.title = lockTip;
               return rerunBtn;
             })(),
             testBtn('清空输出', 'tests-console-clear-btn', 'st-btn st-btn-xs', () => {
@@ -752,11 +744,22 @@ export function createTestsRunnerController({
 
       const resultsHost = mk('div', null, 'st-tests-results-body');
       resultsHost.setAttribute('data-testid', 'tests-results-body');
+      const canDispatchBugfix = Boolean(
+        writable
+        && state?.navState?.entryRole !== 'colleague'
+        && state?.navState?.previewRole !== 'colleague'
+        && state?.navState?.consumerLockMode !== 'locked_consumer',
+      );
       const { frag, parsed } = renderParsedTestResultsContent({
         mk,
         badge,
+        testBtn,
         tsState,
         elapsedSecNow,
+        curRepoId,
+        curRepoName: state?.snap?.projectName || state?.snap?.repoName || curRepoId,
+        canDispatch: canDispatchBugfix,
+        onOpenAnchorSession: opts?.onOpenAnchorSession,
       });
       lastParsedSnapshot = parsed;
       resultsHost.append(...frag);

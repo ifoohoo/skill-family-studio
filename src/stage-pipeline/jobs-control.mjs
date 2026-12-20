@@ -53,6 +53,8 @@ import { createInitialMilestones, runActivateOrPublishPipeline } from './jobs-ac
 export async function startManagedPipelineJob({
   stageId,
   repoReal,
+  repoId = null,
+  reviewsPath = null,
   hostId = 'auto',
   userDecision = null,
   sampleText = '',
@@ -165,6 +167,8 @@ export async function startManagedPipelineJob({
       } else {
         await runActivateOrPublishPipeline(job, {
           repoReal: canonicalRepo,
+          repoId,
+          reviewsPath,
           homeDir,
           runtimeBaseDir,
           hostTargetsRoot,

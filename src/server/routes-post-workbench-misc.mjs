@@ -26,6 +26,8 @@ import { executeStudioTemplateScaffold } from '../template-wizard.mjs';
 import { ALLOWED_STAGE_ACTIONS, applyWorkbenchProfile, startStageExecutionJob } from '../guided-workbench.mjs';
 import { maskDeepStringsWithSecrets, resolveEffectiveEndpointTier, sendJson } from './http-security.mjs';
 
+const REVIEW_GATED_EXECUTION_ACTIONS = new Set(['public_package_build', 'deps_install_controlled', 'dsh_headless_trial', 'sft_validate_plan']);
+
 export async function handlePostWorkbenchMiscRoutes(ctx, mut, req, res, url, pathname, reqMethod) {
 if (pathname === '/api/studio/workbench/profiles/apply') {
   await (async () => {
@@ -101,6 +103,9 @@ if (pathname === '/api/studio/execution/run') {
             return;
           }
           const storageRoot = ctx.resolveStorageRootForRecord(target.record, Boolean(mut.body.repo || mut.body.repoId));
+          if (REVIEW_GATED_EXECUTION_ACTIONS.has(actionId)) {
+            await ctx.assertReviewGateClear({ record: target.record, repoReal: target.repoReal || ctx.activeRootReal, storageRoot, actionLabel: `执行受控工序 ${actionId}` });
+          }
           const draftCtx = await ctx.resolveActiveDraftContext({
             storageRoot,
             requestedTrack: mut.body.track || null,
@@ -219,6 +224,21 @@ if (pathname === '/api/studio/annotations' || pathname === '/api/studio/decision
             ...(typeof mut.body.dispositionIntent === 'string' ? { dispositionIntent: maskSensitiveLiterals(mut.body.dispositionIntent, { extraSecrets, endpointTier: effectiveTier }) } : {}),
           };
           const effectiveRepoId = checkRepo || catalog.primaryRepoId || 'workspace';
+          if (pathname === '/api/studio/decisions' && sanitizedBody.status === 'approved' && !sanitizedBody.contentSha256) {
+            const targetRec = catalog.byId.get(effectiveRepoId) || null;
+            if (targetRec) {
+              const entry = await ctx.getRepoEntry(targetRec, false).catch(() => null);
+              const items = Array.isArray(entry?.publicSnapshot?.reviewItems) ? entry.publicSnapshot.reviewItems : [];
+              const rawTarget = cleanString(sanitizedBody.target, 280);
+              const strippedTarget = splitQualifiedTargetId(rawTarget).target || rawTarget;
+              const matchedItem = items.find(it => (
+                it && (it.target === strippedTarget || it.uid === strippedTarget || it.target === rawTarget || it.uid === rawTarget)
+              ));
+              if (matchedItem?.contentSha256) {
+                sanitizedBody.contentSha256 = matchedItem.contentSha256;
+              }
+            }
+          }
           const fb = ctx.getLegacyFallback(catalog);
           const out = await ctx.enqueueWrite(async () => {
             const store = await readStudioReviewStore(ctx.activeRoot, {
@@ -476,6 +496,7 @@ if (pathname === '/api/studio/driver/run-trial') {
             sendJson(res, 400, { ok: false, error: '缺少人工显式确认（hitlConfirmed: true），已拒绝启动最小样例试跑沙箱。', ...mut.issueNextCsrfFields() });
             return;
           }
+          await ctx.assertReviewGateClear({ repoReal: ctx.activeRootReal, storageRoot: ctx.activeRootReal, actionLabel: '启动最小样例试跑沙箱' });
           const [uiCur, extraSecrets] = await Promise.all([
             readUiState({ workspaceRoot: ctx.activeRootReal, homeDir: ctx.effectiveHomeDir, runtimeBaseDir: ctx.runtimeBaseDir }).catch(() => null),
             ctx.getExtraSecrets(),
@@ -537,6 +558,7 @@ if (pathname === '/api/studio/web-usability/run') {
             sendJson(res, 404, { ok: false, code: 'REPO_NOT_FOUND', error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
             return;
           }
+          await ctx.assertReviewGateClear({ record: target.targetRecord, repoReal: target.targetRepoReal, storageRoot: target.storageRoot, actionLabel: '运行 Web 体验盲测' });
           const targetLayout = await resolveStudioRuntimeLayout({
             workspaceRoot: target.storageRoot || ctx.activeRootReal,
             homeDir: ctx.effectiveHomeDir,
@@ -596,6 +618,7 @@ if (pathname === '/api/studio/web-usability/dispose') {
             sendJson(res, 404, { ok: false, code: 'REPO_NOT_FOUND', error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
             return;
           }
+          await ctx.assertReviewGateClear({ record: target.targetRecord, repoReal: target.targetRepoReal, storageRoot: target.storageRoot, actionLabel: '处置 Web 体验盲测 P0 发现' });
           const targetLayout = await resolveStudioRuntimeLayout({
             workspaceRoot: target.storageRoot || ctx.activeRootReal,
             homeDir: ctx.effectiveHomeDir,
@@ -653,6 +676,7 @@ if (pathname === '/api/studio/web-usability/skip') {
             sendJson(res, 404, { ok: false, code: 'REPO_NOT_FOUND', error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
             return;
           }
+          await ctx.assertReviewGateClear({ record: target.targetRecord, repoReal: target.targetRepoReal, storageRoot: target.storageRoot, actionLabel: '跳过 Web 体验盲测环境阻断' });
           const targetLayout = await resolveStudioRuntimeLayout({
             workspaceRoot: target.storageRoot || ctx.activeRootReal,
             homeDir: ctx.effectiveHomeDir,
@@ -699,11 +723,13 @@ if (pathname === '/api/studio/wizard/scaffold') {
             parentDir: mut.body.parentDir,
             projectId: mut.body.projectId,
             projectName: mut.body.projectName,
+            templateKind: mut.body.templateKind || null,
             templateId: mut.body.templateId,
             profileId: mut.body.profileId,
             licensingProfile: mut.body.licensingProfile,
             licensingVariant: mut.body.licensingVariant,
             seedArtifactGraph: mut.body.seedArtifactGraph !== false,
+            initGitRepo: mut.body.initGitRepo !== false,
             expectedPlanDigest: mut.body.expectedPlanDigest,
             hitlConfirmed: true,
             allowedRoots: ctx.allowedRoots,
@@ -711,11 +737,12 @@ if (pathname === '/api/studio/wizard/scaffold') {
 
           let addedRepoId = null;
           let ecosystemPayload = null;
-          if (mut.body.registerInStudio !== false && created.seedArtifactGraph !== false) {
+          if (mut.body.registerInStudio !== false && (created.seedArtifactGraph !== false || created.templateKind === 'software')) {
             try {
               const saved = await ctx.enqueueWrite(async () => registerStudioRepo(ctx.activeRoot, {
                 repoPath: created.targetReal,
                 title: created.project.projectName,
+                allowUnconfigured: created.seedArtifactGraph === false,
               }, {
                 homeDir: ctx.effectiveHomeDir,
                 runtimeBaseDir: ctx.runtimeBaseDir,

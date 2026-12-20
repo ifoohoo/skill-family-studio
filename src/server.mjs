@@ -98,6 +98,7 @@ import { createServerContextHelpers } from './server/context-helpers.mjs';
 import { createStudioRealtimeController } from './server/server-watchers.mjs';
 import { createStudioRequestHandler } from './server/server-dispatch.mjs';
 import { createRuntimeFreshnessTracker } from './server/runtime-freshness.mjs';
+import { captureUiBundleSnapshot } from './server/ui-bundle-snapshot.mjs';
 
 export {
   injectArchifyBridgeHtml,
@@ -129,8 +130,10 @@ export async function createStudioServer({
   pipelineOverrides = null,
   webUsabilityOptions = null,
   onRequestRestart = null,
+  uiSnapshotMode = 'frozen',
   env = process.env,
 } = {}) {
+  const uiBundleSnapshot = uiSnapshotMode === 'live' ? null : await captureUiBundleSnapshot();
   const resolvedWebUsabilityOpts = {
     ...(pipelineOverrides?.webUsabilityOptions && typeof pipelineOverrides.webUsabilityOptions === 'object'
       ? pipelineOverrides.webUsabilityOptions
@@ -484,6 +487,7 @@ export async function createStudioServer({
     globalSseBuffer: realtime.globalSseBuffer,
     broadcast: realtime.broadcast,
     refreshRuntimeWatchers: realtime.refreshRuntimeWatchers,
+    uiBundleSnapshot,
     get server() { return server; },
     get activeRoot() { return activeRoot; },
     set activeRoot(v) { activeRoot = v; },

@@ -26,6 +26,8 @@ import {
   humanizeDocumentBaseTitle,
 } from '../../human-semantic-summary.mjs';
 import { ensureCleanShellState } from '../clean-shell-modules-ui.mjs';
+import { activateSessionBucket } from '../clean-shell/dialogue-mod-composer-keys.mjs';
+import { hasValidSelectedRepo } from '../clean-shell/shared-dom.mjs';
 import { createDefaultTaskFleetState } from '../overview-ui.mjs';
 import { createStatusDotNode } from '../tri-shell-state.mjs';
 import {
@@ -49,6 +51,7 @@ import {
 import { requestUnregisterRepo } from './v8-sessions-repos.mjs';
 
 export function renderV8Sidebar() {
+  if (typeof document === 'undefined') return;
   const nav = state.navState;
   const v8 = ensureV8State();
   const sidebar = document.getElementById('agentSidebar');
@@ -91,9 +94,10 @@ export function renderV8Sidebar() {
   if (appActions.isCleanShellActive()) {
     if (isColleague || isLocked) {
       const realTools = appActions.getRealPublishedTools();
+      if (colPill) colPill.textContent = realTools.length > 0 ? '同事已发布只读工具（安全保护中）' : '同事只读访问（暂无已发布工具）';
       listsHost.append(el('div', '当前可用工具', 'sidebar-section-lbl'));
       if (realTools.length === 0) {
-        listsHost.append(el('div', '当前工作区已锁定消费使用，请在右侧「日常运行」处理或导出脱敏反馈', 'st-muted-xs sidebar-real-empty'));
+        listsHost.append(el('div', '当前没有可用的已发布工具；等待作者完成验证并发布后，在此刷新查看。', 'st-muted-xs sidebar-real-empty'));
       } else {
         for (const rt of realTools) {
           const tBtn = el('button', null, `sidebar-item${state.cleanTab === 'release' ? ' active' : ''}`);
@@ -116,20 +120,23 @@ export function renderV8Sidebar() {
       return;
     }
 
+    const hasValidRepoNow = hasValidSelectedRepo(state);
     // 上区：紧凑项目切换器（保留现有项目列表与新建/导入/外部 handoff 入口）
     const projZone = el('section', null, 'st-sidebar-projects-zone');
     projZone.setAttribute('data-testid', 'sidebar-projects-section');
     const projHead = el('div', null, 'sidebar-real-header');
     projHead.append(el('div', `我的项目 (${state.repos.length})`, 'sidebar-section-lbl'));
-    const handoffBtn = el('button', '承接交接', 'sidebar-open-dir-btn');
-    handoffBtn.type = 'button';
-    handoffBtn.setAttribute('data-testid', 'sidebar-handoff-btn');
-    handoffBtn.title = '从外部 CLI 会话承接历史上下文';
-    handoffBtn.addEventListener('click', () => {
-      ensureCleanShellState(state).dialogue.activeToolDrawer = 'handoff';
-      appActions.switchCleanTab('dialogue');
-    });
-    projHead.append(handoffBtn);
+    if (hasValidRepoNow && state.writable) {
+      const handoffBtn = el('button', '承接交接', 'sidebar-open-dir-btn');
+      handoffBtn.type = 'button';
+      handoffBtn.setAttribute('data-testid', 'sidebar-handoff-btn');
+      handoffBtn.title = '从外部 CLI 会话承接历史上下文';
+      handoffBtn.addEventListener('click', () => {
+        ensureCleanShellState(state).dialogue.activeToolDrawer = 'handoff';
+        appActions.switchCleanTab('dialogue');
+      });
+      projHead.append(handoffBtn);
+    }
     projZone.append(projHead);
 
     const repoDisambig = computeDisambiguatedLabels(state.repos, {
@@ -227,6 +234,9 @@ export function renderV8Sidebar() {
     }
     projZone.append(realList);
     listsHost.append(projZone);
+    if (!hasValidRepoNow) {
+      return;
+    }
 
     // 中区（制作者视角专属）：当前项目的 Studio 可续聊会话列表
     const sessSection = el('section', null, 'st-sidebar-sessions-zone');
@@ -252,31 +262,44 @@ export function renderV8Sidebar() {
     newSessBtn.addEventListener('click', () => {
       if (!canStartNewSession) return;
       const dlg = ensureCleanShellState(state).dialogue;
-      dlg.streamSeq = (Number(dlg.streamSeq) || 0) + 1;
-      if (dlg.eventSource) { try { dlg.eventSource.close(); } catch {} dlg.eventSource = null; }
-      dlg.streamingActive = false;
-      dlg.activeRunId = null;
-      dlg.activeSessionId = null;
+      dlg.activeToolDrawer = null;
+      dlg.pendingExecPrefill = null;
+      dlg.pendingAnchorDispatch = null;
       if (curRepoId) {
-        dlg.activeSessionByRepo[curRepoId] = null;
-        dlg.turnsByRepo[curRepoId] = [];
-        dlg.activeSessionMetaByRepo = dlg.activeSessionMetaByRepo || {};
-        dlg.activeSessionMetaByRepo[curRepoId] = { sessionId: null, title: '新构想会话', role: 'clarify' };
+        const draftBucket = activateSessionBucket(dlg, curRepoId, null, {
+          turns: [],
+          meta: { sessionId: null, title: '新构想会话', role: 'clarify' },
+          resetDraft: true,
+        });
+        if (draftBucket.streamingActive) {
+          draftBucket.streamSeq = (Number(draftBucket.streamSeq) || 0) + 1;
+          if (draftBucket.eventSource) { try { draftBucket.eventSource.close(); } catch {} draftBucket.eventSource = null; }
+          draftBucket.streamingActive = false;
+          draftBucket.activeRunId = null;
+          draftBucket.turns = [];
+          dlg.turnsByRepo[curRepoId] = draftBucket.turns;
+          dlg.streamingActive = false;
+          dlg.activeRunId = null;
+          dlg.eventSource = null;
+        }
       }
+      appActions.closeMobileChatDrawer?.();
       appActions.switchCleanTab('dialogue');
       renderV8Sidebar();
     });
     sessHead.append(newSessBtn);
     sessSection.append(sessHead);
 
-    const activeSid = ensureCleanShellState(state).dialogue.activeSessionId
-      || (curRepoId ? ensureCleanShellState(state).dialogue.activeSessionByRepo?.[curRepoId] : null);
+    const dlgRef = ensureCleanShellState(state).dialogue;
+    const activeSid = (curRepoId && Object.hasOwn(dlgRef.activeSessionByRepo || {}, curRepoId))
+      ? dlgRef.activeSessionByRepo[curRepoId]
+      : (dlgRef.activeSessionId || null);
     const pinnedSessions = sessionsList.filter(isSidebarSessionPinned);
     const recentSessions = sessionsList.filter(s => !isSidebarSessionPinned(s));
 
     const appendSessionRow = (sess, containerEl) => {
       const sid = String(sess.sessionId || '');
-      const isAct = Boolean(activeSid && sid === activeSid && state.cleanTab === 'dialogue');
+      const isAct = Boolean(activeSid && sid === activeSid);
       const pinned = isSidebarSessionPinned(sess);
       const roleMeta = formatSidebarSessionRoleBadge(sess.role);
       const hostLabel = formatSidebarSessionHostBadge(sess.hostId);

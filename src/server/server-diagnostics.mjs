@@ -53,6 +53,7 @@ import { buildStudioReviewSummary, readStudioReviewStore } from '../review-state
 import { collectStudioRuntimeView } from '../runtime-bridge.mjs';
 import { resolveStudioRuntimeLayout } from '../runtime-store.mjs';
 import { inspectPreEntryReadiness } from '../setup-advisor.mjs';
+import { inspectGuardStatus } from '../guard/guard-cli.mjs';
 import { UI_DIR, loadExecutionDriverMod, maskDeepStringsWithSecrets } from './http-security.mjs';
 
 export async function collectStudioSnapshot({
@@ -163,12 +164,13 @@ export async function runStudioDoctor({ root = '.', scanRoots, homeDir = undefin
   });
 
   const execDriverMod = await loadExecutionDriverMod().catch(() => ({}));
-  const [catalog, rawPreEntry, persistentTransports] = await Promise.all([
+  const [catalog, rawPreEntry, persistentTransports, guardInfo] = await Promise.all([
     discoverStudioRepos(resolve(root), { scanRoots, env }),
     inspectPreEntryReadiness({ root: resolve(root), env, homeDir }).catch(() => null),
     typeof execDriverMod.probePersistentTransportCapabilities === 'function'
       ? execDriverMod.probePersistentTransportCapabilities(['deepseek-harness', 'kimi-code', 'codex', 'claude-code'], { env, homeDir }).catch(() => [])
       : Promise.resolve([]),
+    inspectGuardStatus({ root: resolve(root), homeDir }).catch(() => null),
   ]);
   const preEntryReadiness = rawPreEntry
     ? maskDeepStringsWithSecrets(rawPreEntry, [], 'intranet_private')
@@ -189,6 +191,27 @@ export async function runStudioDoctor({ root = '.', scanRoots, homeDir = undefin
       detail: `多 CLI 双向持久会话探查（只读 --help）：${summaryText}`,
     });
   }
+
+  const guardOk = Boolean(guardInfo?.ok);
+  const guardStatus = guardInfo?.status || (guardOk ? 'managed_node_guard_active' : 'not_installed');
+  const guardInstallHint = '请在人类原生终端运行：skill-family-studio guard install --confirm-human-terminal';
+  let guardDetail;
+  if (guardOk) {
+    guardDetail = guardInfo?.detail || `治理门禁守卫已激活（${guardStatus}）`;
+  } else if (guardStatus === 'legacy_python_guard') {
+    guardDetail = `检测到旧版 Python 守卫（${guardStatus}），请升级为托管 Node 守卫；${guardInstallHint}`;
+  } else if (guardStatus === 'drifted_node_guard') {
+    guardDetail = `托管 Node 守卫配置或脚本已漂移（${guardStatus}），请重新安装对齐；${guardInstallHint}`;
+  } else if (guardStatus === 'not_installed') {
+    guardDetail = `尚未安装治理门禁守卫（${guardStatus}）；${guardInstallHint}`;
+  } else {
+    guardDetail = `${guardInfo?.detail || `治理门禁守卫状态异常（${guardStatus}）`}；${guardInstallHint}`;
+  }
+  checks.push({
+    id: 'governance-guard',
+    ok: guardOk,
+    detail: guardDetail,
+  });
 
   const ok = checks.every(c => c.ok);
   return {

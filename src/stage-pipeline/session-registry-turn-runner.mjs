@@ -12,6 +12,7 @@ import { join, relative, resolve, sep } from 'node:path';
 import {
   ensureFixedDraftWorktree,
   executeWriteTransaction,
+  isDocEditAllowedPath,
   syncDraftWorktreeToOverlay,
 } from '../execution-txn-manager.mjs';
 import { buildStudioChildEnv } from '../runtime-store.mjs';
@@ -71,10 +72,10 @@ function buildStage1CliPromptEnvelope(promptText, {
       '',
       '---',
       '【工作台阶段①只读分析与草案协议】',
-      '1. 当前轮次为只读计划（plan/think）模式：上方已内联锚定制品全文与仓内制品索引。请直接基于已有文本与至多 3-5 个最核心设计/契约文档完成精炼分析，严禁通读 src/ 大文件、长测试文件或 traceability-version-lock.json，严禁调用写文件工具、run_command、派生异步子智能体（invoke_subagent）或读取工作区外路径（../），确保在 60 秒内直接作答；',
-      '2. 回复正文控制在 500~1000 字精炼要点；若用户需要新建/拆解/修改需求、用户故事、产品特性、验收场景、架构决策、设计文档、CLI 契约、数据契约、技能规格或测试方案，请在答复末尾附加结构化多制品草案块（工作台将渲染可视化预览与“确认创建至仓库”按钮）：',
+      '1. 当前轮次为只读计划（plan/think）模式：上方已内联锚定制品全文与仓内制品索引。请直接基于已有文本与至多 3-5 个最核心设计/契约文档完成精炼分析，严禁通读 src/ 大文件、长测试文件或 traceability-version-lock.json，严禁调用写文件工具、run_command、派生异步子智能体（invoke_subagent）或读取工作区外路径（../），确保在 60 秒内直接作答；面向普通业务负责人请始终用平实中文答复，尽量不裸露内部脚本路径与图谱黑话；',
+      '2. 回复正文控制在 500~1000 字精炼要点；若用户需要调整、废止或新建需求、用户故事、产品特性、验收场景、架构决策、设计文档、CLI 契约、数据契约、技能规格或测试方案，请在答复末尾附加结构化多制品草案块（工作台将自动剥离原始 JSON 并渲染可视化「方案变更预览」卡与一键保存按钮）。其中：**调整既有方案规则时必须使用 `"action":"update"` + `"targetRef":"<既有制品ID或路径>"` 并写明 `"changeSummary"`；仅废止旧规则时使用 `"action":"deprecate"` + `"targetRef"`；仅在真正新增全新主题时才使用 `"action":"create"`**：',
       '```studio-artifact-draft',
-      '{"summary":"一句话说明拟新建或联动的制品范围","artifacts":[{"type":"requirement|user_story|feature|scenario|decision|design|spec|cli_contract|data_contract|agent_skill|skill_test_plan","title":"自然中文动宾标题","status":"active","summary":"业务目的摘要","content":"详细正文或验收条件","acceptanceCriteria":["可验收条件1"],"links":{"requirements":["$0"],"designDocs":[]}}]}',
+      '{"summary":"一句话说明拟修订或联动的方案范围","artifacts":[{"action":"update","targetRef":"REQ-...","changeSummary":"一句话说明本次调整的业务规则","type":"requirement|user_story|feature|scenario|decision|design|spec|cli_contract|data_contract|agent_skill|skill_test_plan","title":"自然中文动宾标题","status":"draft","summary":"业务目的摘要","content":"详细正文或验收条件","acceptanceCriteria":["可验收条件1"],"links":{"requirements":["$0"],"designDocs":[]}}]}',
       '```',
       '3. 若仍需追问业务边界（目标/边界/异常/验收四维），可同时附加 ```studio-tail JSON 块（包含 proposals、nextQuestion、quickOptions）；严禁以“计划模式受限”为由空白拒答，也不要在等待子工具时提前结束。',
     ].join('\n');
@@ -83,13 +84,14 @@ function buildStage1CliPromptEnvelope(promptText, {
     assembledBody,
     '',
     '---',
-    '【工作台阶段①受控执行提示】当前轮次允许受控写入（exec）。涉及新建需求或下游制品时，可直接写入合规范的 artifacts/**/*.md 文件；如需由人工确认再批量落盘，也可以在答复末尾输出 ```studio-artifact-draft JSON 草案块。',
+    '【工作台阶段①受控执行提示】当前轮次允许受控写入（exec）。面向普通业务负责人请用平实中文答复，尽量不裸露内部脚本路径与图谱黑话；涉及调整、废止或新建方案制品时，可直接写入合规范的 artifacts/**/*.md 文件，如需由人工确认再批量落盘，也可在答复末尾输出 ```studio-artifact-draft JSON 草案块（调整既有规则时使用 "action":"update" + "targetRef" + "changeSummary"）。',
   ].join('\n');
 }
 
 async function runAgentCoreForTurn({
   cwdRoot,
   markTouched,
+  setDetectedAuthorModel = null,
   run,
   emitFrame,
   layout,
@@ -103,6 +105,8 @@ async function runAgentCoreForTurn({
   runId,
   turnIndex,
   resolvedHostId,
+  resolvedModelId = null,
+  cleanAddDirs = [],
   effectiveCheckpointPrefix,
   graphContextSummary,
   anchorArtifactContext = '',
@@ -123,7 +127,22 @@ async function runAgentCoreForTurn({
 }) {
   let stopReason = 'end_turn';
   let hostSessionIdOut = initialHostSessionIdOut;
+  let timedOut = false;
+  let timeoutKind = null;
   const agentTouchedPaths = [];
+  const turnBudgets = typeof driver?.resolveTurnTimeoutBudgets === 'function'
+    ? driver.resolveTurnTimeoutBudgets({
+        dispatchTier: effectiveDispatchTier,
+        toolProfile: effectiveToolProfile,
+      })
+    : {
+        turnIdleTimeoutMs: 240_000,
+        maxWallMs: effectiveToolProfile === 'code_and_test'
+          ? 1_200_000
+          : (effectiveToolProfile === 'doc_edit' || effectiveDispatchTier === 'review'
+            ? 600_000
+            : (effectiveDispatchTier === 'exec' ? 1_200_000 : 300_000)),
+      };
 
   const recordTouched = (rawPath) => {
     const norm = normalizeTouchedRelPath(rawPath, cwdRoot, layout.rootReal);
@@ -132,6 +151,18 @@ async function runAgentCoreForTurn({
     if (typeof markTouched === 'function') markTouched(norm);
   };
   run.activeMarkTouched = recordTouched;
+
+  let detectedModelIdOut = null;
+  const reportDetectedModel = (rawModelId, rawHostId = resolvedHostId) => {
+    if (typeof rawModelId !== 'string') return;
+    const trimmed = rawModelId.trim();
+    if (!trimmed || ['auto', 'default', 'none', 'unknown'].includes(trimmed.toLowerCase())) return;
+    detectedModelIdOut = trimmed;
+    run.detectedModelId = trimmed;
+    if (typeof setDetectedAuthorModel === 'function') {
+      setDetectedAuthorModel({ modelId: trimmed, hostId: rawHostId || resolvedHostId });
+    }
+  };
 
   try {
     if (typeof mockRunner === 'function') {
@@ -160,12 +191,25 @@ async function runAgentCoreForTurn({
         mentions: cleanMentions,
         history: latestSessionDoc.turns,
         signal: run.abortController.signal,
-        emit: emitFrame,
+        emit: (evType, payload) => {
+          if (evType === 'turn_complete' && (payload?.detectedModelId || payload?.resolvedModelId)) {
+            reportDetectedModel(payload.detectedModelId || payload.resolvedModelId, payload.hostId || resolvedHostId);
+          }
+          return emitFrame(evType, payload);
+        },
         markTouched: recordTouched,
+        setDetectedAuthorModel: (info) => {
+          if (typeof info === 'string') reportDetectedModel(info, resolvedHostId);
+          else if (info && typeof info === 'object') reportDetectedModel(info.modelId || info.detectedModelId, info.hostId || resolvedHostId);
+        },
         onProcSpawned: handle => {
           run.procHandle = handle;
         },
       });
+
+      if (mockOut && typeof mockOut === 'object' && (mockOut.detectedModelId || mockOut.resolvedModelId)) {
+        reportDetectedModel(mockOut.detectedModelId || mockOut.resolvedModelId, mockOut.hostId || resolvedHostId);
+      }
 
       if (run.abortController.signal.aborted || run.aborted) {
         stopReason = 'aborted_by_user';
@@ -215,6 +259,7 @@ async function runAgentCoreForTurn({
           poolEntry.hostSession?.isClosed
           || poolEntry.workspaceRoot !== cwdRoot
           || poolEntry.toolProfile !== effectiveToolProfile
+          || poolEntry.modelId !== (resolvedModelId || null)
           || poolEntry.cliEnvInitScript !== effectiveCliEnvInitScript
         )
       ) {
@@ -223,6 +268,9 @@ async function runAgentCoreForTurn({
       }
       if (!poolEntry) {
         await enforcePoolLimitForRoot(hostPool, layout.rootDigest, maxActivePerRoot);
+        const agyAddDirExtraArgs = resolvedHostId === 'antigravity' && Array.isArray(cleanAddDirs) && cleanAddDirs.length > 0
+          ? cleanAddDirs.flatMap(dir => ['--add-dir', dir])
+          : [];
         const hostSession = driver.createStreamingHostSession({
           hostId: resolvedHostId,
           studioSessionId: safeSessionId,
@@ -232,15 +280,20 @@ async function runAgentCoreForTurn({
           checkpointPrefix: effectiveCheckpointPrefix,
           contextWindowTokens: effectiveWinTokens,
           toolProfile: effectiveToolProfile,
+          ...(resolvedModelId ? { modelId: resolvedModelId } : {}),
+          ...(agyAddDirExtraArgs.length > 0 ? { extraArgs: agyAddDirExtraArgs } : {}),
           cliEnvInitScript: effectiveCliEnvInitScript,
           sourceEnv: buildStudioChildEnv(process.env),
-          timeoutMs: effectiveDispatchTier === 'exec' ? 300000 : 240000,
+          turnIdleTimeoutMs: turnBudgets.turnIdleTimeoutMs,
+          maxWallMs: turnBudgets.maxWallMs,
+          timeoutMs: turnBudgets.maxWallMs,
           useOsSandbox: true,
         });
         poolEntry = {
           rootDigest: layout.rootDigest,
           sessionId: safeSessionId,
           hostId: resolvedHostId,
+          modelId: resolvedModelId || null,
           workspaceRoot: cwdRoot,
           toolProfile: effectiveToolProfile,
           cliEnvInitScript: effectiveCliEnvInitScript,
@@ -259,18 +312,46 @@ async function runAgentCoreForTurn({
         sampleText: safeSample,
       });
 
-      const driverRes = await poolEntry.hostSession.sendTurn({
-        prompt: effectiveCliPrompt,
-        runId,
-        contextWindowTokens: effectiveWinTokens,
-        toolProfile: effectiveToolProfile,
-        signal: run.abortController.signal,
-        onEvent: (evType, payload) => {
-          if (!run.turnCompleteEmitted) {
-            emitFrame(evType, payload);
-          }
-        },
-      });
+      if (poolEntry.idleTimer) {
+        clearTimeout(poolEntry.idleTimer);
+        poolEntry.idleTimer = null;
+      }
+      let driverRes;
+      try {
+        driverRes = await poolEntry.hostSession.sendTurn({
+          prompt: effectiveCliPrompt,
+          runId,
+          contextWindowTokens: effectiveWinTokens,
+          toolProfile: effectiveToolProfile,
+          signal: run.abortController.signal,
+          onEvent: (evType, payload) => {
+            if (evType === 'turn_complete' && (payload?.detectedModelId || payload?.resolvedModelId)) {
+              reportDetectedModel(payload.detectedModelId || payload.resolvedModelId, payload.hostId || resolvedHostId);
+            }
+            if (!run.turnCompleteEmitted) {
+              emitFrame(evType, payload);
+            }
+          },
+        });
+      } catch (turnErr) {
+        const errDet = turnErr?.detectedModelId
+          || turnErr?.resolvedModelId
+          || poolEntry.hostSession?.getTransportDiagnostics?.()?.detectedModelId
+          || null;
+        if (errDet) reportDetectedModel(errDet, resolvedHostId);
+        throw turnErr;
+      } finally {
+        if (!poolEntry.hostSession?.isClosed) {
+          touchHostPoolEntry(hostPool, poolKey, poolEntry, idleTimeoutMs);
+        }
+      }
+      const resDetectedModel = driverRes?.detectedModelId
+        || driverRes?.resolvedModelId
+        || poolEntry.hostSession?.getTransportDiagnostics?.()?.detectedModelId
+        || null;
+      if (resDetectedModel) {
+        reportDetectedModel(resDetectedModel, driverRes?.hostId || resolvedHostId);
+      }
       if (driverRes?.hostSessionId) hostSessionIdOut = driverRes.hostSessionId;
       run.transportMode = driverRes?.transportMode || poolEntry.hostSession?.transportMode || null;
       run.fallbackReason = driverRes?.fallbackReason || null;
@@ -300,6 +381,10 @@ async function runAgentCoreForTurn({
       if (driverRes?.aborted) {
         run.aborted = true;
         stopReason = 'aborted_by_user';
+      } else if (driverRes?.timedOut) {
+        timedOut = true;
+        timeoutKind = driverRes.timeoutKind || 'WALL_TIMEOUT';
+        stopReason = driverRes.stopReason || (timeoutKind === 'IDLE_TIMEOUT' ? 'idle_timeout' : 'wall_timeout');
       } else if (
         run.deferredTurnCompletePayload?.stopReason === 'permission_denied'
         || (Array.isArray(driverRes?.permissionDenials) && driverRes.permissionDenials.length > 0)
@@ -343,7 +428,9 @@ async function runAgentCoreForTurn({
             sourceEnv: buildStudioChildEnv(process.env),
             launchRoleSpec: { role: 'worker', duty: '探索工作台对话' },
             signal: run.abortController.signal,
-            timeoutMs: 90000,
+            turnIdleTimeoutMs: turnBudgets.turnIdleTimeoutMs,
+            maxWallMs: turnBudgets.maxWallMs,
+            timeoutMs: turnBudgets.maxWallMs,
           });
           const reply = await readManagedReplyFromTrace(traceDir, bundleId);
           if (reply) {
@@ -368,6 +455,9 @@ async function runAgentCoreForTurn({
     hostSessionIdOut,
     agentTouchedPaths,
     aborted: Boolean(run.aborted || run.abortController.signal.aborted),
+    timedOut,
+    ...(timeoutKind ? { timeoutKind } : {}),
+    ...(detectedModelIdOut ? { detectedModelId: detectedModelIdOut } : {}),
   };
 }
 
@@ -390,6 +480,9 @@ export async function executeManagedTurnRun({
     sliceId,
     contextWindowTokens,
     resolvedHostId,
+    resolvedModelId = null,
+    resolvedModelFamily = null,
+    cleanAddDirs = [],
     safeSessionId,
     runId,
     turnIndex,
@@ -438,10 +531,11 @@ export async function executeManagedTurnRun({
       graphContextSummary || '',
     ].filter(Boolean).join('');
 
-    const invokeCore = async ({ cwdRoot, markTouched }) => {
+    const invokeCore = async ({ cwdRoot, markTouched, setDetectedAuthorModel = null }) => {
       const res = await runAgentCoreForTurn({
         cwdRoot,
         markTouched,
+        setDetectedAuthorModel,
         run,
         emitFrame,
         layout,
@@ -455,6 +549,8 @@ export async function executeManagedTurnRun({
         runId,
         turnIndex,
         resolvedHostId,
+        resolvedModelId,
+        cleanAddDirs,
         effectiveCheckpointPrefix,
         graphContextSummary,
         anchorArtifactContext,
@@ -478,6 +574,7 @@ export async function executeManagedTurnRun({
       return {
         aborted: res.aborted,
         agentTouchedPaths: res.agentTouchedPaths,
+        ...(res.detectedModelId ? { detectedModelId: res.detectedModelId } : {}),
       };
     };
 
@@ -519,7 +616,11 @@ export async function executeManagedTurnRun({
                 turnId: runId,
                 owner: resolvedHostId,
                 kind: 'agent',
+                authorHostId: resolvedHostId,
+                authorModelId: resolvedModelId || null,
+                authorModelFamily: resolvedModelFamily || null,
                 leaseManager: effectiveLeaseManager,
+                allowedWritePathPredicate: effectiveToolProfile === 'doc_edit' ? isDocEditAllowedPath : null,
                 readOnlySourceFiles: effectiveReadOnlySourceFiles,
                 onTransactionCommitted: effectiveOnTxnCommitted
                   ? async (txnRec) => {
@@ -536,7 +637,8 @@ export async function executeManagedTurnRun({
                     }
                   : null,
               },
-              async ({ markTouched }) => invokeCore({ cwdRoot, markTouched }),
+              async ({ markTouched, setDetectedAuthorModel }) =>
+                invokeCore({ cwdRoot, markTouched, setDetectedAuthorModel }),
             );
             run.txn = txnOut.txn;
             return txnOut.txn;

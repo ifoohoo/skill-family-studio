@@ -31,6 +31,14 @@ function resolveIndReviewMeta(indRev) {
   if (!indRev.isPassing) {
     return { shortLabel: 'AI未通过', fullLabel: 'AI 独立审阅未通过', tone: 'rose' };
   }
+  const indStatus = String(indRev.independenceStatus || '').trim().toLowerCase();
+  if (indStatus === 'same_family_self_review' || indRev.independent === false) {
+    return { shortLabel: '非独立自审', fullLabel: '同族自审收据（不计入独立门禁）', tone: 'amber' };
+  }
+  const decisionCode = String(indRev.decision || indRev.verdict || '').trim().toUpperCase();
+  if (decisionCode === 'CONDITIONAL_PASS' || decisionCode === 'PASS_WITH_RESIDUAL_MINOR') {
+    return { shortLabel: '有条件通过', fullLabel: '有条件通过（严格门禁需 PASS）', tone: 'amber' };
+  }
   if (indRev.hashStatus === 'matched') {
     return { shortLabel: 'AI已核', fullLabel: 'AI 独立审阅已核（哈希对齐）', tone: 'emerald' };
   }
@@ -149,8 +157,8 @@ export function renderIndependentReviewSummaryBanner(
   const humanBadge = createBadge(
     doc,
     totalHuman > 0
-      ? (decided >= totalHuman ? `已人工确认 (${decided}/${totalHuman})` : `已人工确认 (${decided}/${totalHuman})`)
-      : '待人工确认',
+      ? (decided >= totalHuman ? `已人工确认 (${decided}/${totalHuman})（本轮）` : `已人工确认 (${decided}/${totalHuman})（本轮）`)
+      : '待人工确认（本轮）',
     totalHuman > 0 && decided >= totalHuman ? 'emerald' : 'indigo',
     { withDot: true },
   );

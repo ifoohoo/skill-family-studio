@@ -9,6 +9,9 @@ function cleanString(value, maxLen = 400) {
 }
 
 const ARTIFACT_DRAFT_FENCE_RE = /```studio-artifact-draft[ \t]*\r?\n([\s\S]*?)```/gi;
+const MAX_DRAFT_CONTENT_CHARS = 120000;
+const VALID_DRAFT_ACTIONS = new Set(['create', 'update', 'deprecate']);
+const VALID_PATCH_MODES = new Set(['replace_body', 'merge_fields']);
 const VALID_DRAFT_TYPES = new Set([
   'requirement',
   'user_story',
@@ -87,24 +90,63 @@ export function parseArtifactDraftBlock(text) {
   for (let i = 0; i < rawList.length && artifacts.length < 20; i += 1) {
     const item = rawList[i];
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const rawContentVal = item.content !== undefined && item.content !== null && String(item.content) !== ''
+      ? item.content
+      : item.body;
+    const rawContent = rawContentVal !== undefined && rawContentVal !== null ? String(rawContentVal) : '';
+    if (rawContent.length > MAX_DRAFT_CONTENT_CHARS) {
+      return {
+        ok: false,
+        reason: 'content_too_long',
+        error: '单篇制品正文超过 120000 字符上限，已拒绝静默截断。',
+        draft: null,
+      };
+    }
+
+    const rawAction = cleanString(item.action, 40).toLowerCase();
+    if (rawAction && !VALID_DRAFT_ACTIONS.has(rawAction)) continue;
+    const action = rawAction || 'create';
+
+    const targetRef = cleanString(
+      item.targetRef ?? item.target ?? item.targetId ?? item.targetUid,
+      200,
+    );
+    const expectedTargetSha256 = cleanString(item.expectedTargetSha256, 128);
+    const changeSummary = cleanString(item.changeSummary, 1000);
+    const rawPatchMode = cleanString(item.patchMode, 40).toLowerCase();
+    const patchMode = VALID_PATCH_MODES.has(rawPatchMode) ? rawPatchMode : '';
+
     const rawType = cleanString(item.type, 40).toLowerCase();
-    const type = VALID_DRAFT_TYPES.has(rawType) ? rawType : 'requirement';
     const title = cleanString(item.title, 300);
-    if (!title) continue;
+    let type = '';
+    if (action === 'create') {
+      type = VALID_DRAFT_TYPES.has(rawType) ? rawType : 'requirement';
+      if (!title) continue;
+    } else {
+      if (!targetRef) continue;
+      if (rawType && VALID_DRAFT_TYPES.has(rawType)) type = rawType;
+    }
+
     const customId = cleanString(item.customId ?? item.id, 120);
     const alias = cleanString(item.alias || item.refKey || `$${i}`, 60);
-    const status = cleanString(item.status, 40) || 'active';
+    const rawStatus = cleanString(item.status, 40);
+    const status = action === 'create' ? (rawStatus || 'active') : rawStatus;
     const summary = cleanString(item.summary, 1000);
-    const content = cleanString(item.content || item.body, 8000);
+    const content = rawContent.trim();
     const acceptanceCriteria = Array.isArray(item.acceptanceCriteria)
       ? item.acceptanceCriteria.map(x => cleanString(x, 400)).filter(Boolean).slice(0, 12)
       : [];
     artifacts.push({
       alias,
-      type,
+      action,
+      ...(type ? { type } : {}),
+      ...(targetRef ? { targetRef } : {}),
+      ...(expectedTargetSha256 ? { expectedTargetSha256 } : {}),
+      ...(changeSummary ? { changeSummary } : {}),
+      ...(patchMode ? { patchMode } : {}),
       ...(customId ? { customId } : {}),
-      title,
-      status,
+      ...(title ? { title } : {}),
+      ...(status ? { status } : {}),
       ...(summary ? { summary } : {}),
       ...(content ? { content } : {}),
       ...(acceptanceCriteria.length > 0 ? { acceptanceCriteria } : {}),
@@ -114,11 +156,15 @@ export function parseArtifactDraftBlock(text) {
   if (artifacts.length === 0) {
     return { ok: false, reason: 'empty_artifacts', draft: null };
   }
+  const hasNonCreate = artifacts.some(a => a.action !== 'create');
+  const defaultSummary = hasNonCreate
+    ? `拟变更 ${artifacts.length} 份结构化制品`
+    : `拟新建 ${artifacts.length} 份结构化制品并自动建立关联`;
   return {
     ok: true,
     matchedFenceCount: matches.length,
     draft: {
-      summary: cleanString(parsed.summary || parsed.note || `拟新建 ${artifacts.length} 份结构化制品并自动建立关联`, 400),
+      summary: cleanString(parsed.summary || parsed.note || defaultSummary, 400),
       artifacts,
     },
   };

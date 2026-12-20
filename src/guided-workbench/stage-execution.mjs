@@ -31,7 +31,13 @@ import {
   resolveVersionLockRefreshArgs,
   resolveWorkbenchOverlayDir,
 } from './shared.mjs';
+import { defaultWriteLeaseManager } from '../execution-txn-manager/write-lease.mjs';
+import {
+  SKILL_FAMILY_STAGE_ACTION_IDS,
+  runSkillFamilyStageAction,
+} from './stage-actions-skill-family.mjs';
 import { runSopReverseEngineering } from './sop-reverse.mjs';
+import { syncFoundationRelockForExplicitFiles } from '../requirements-manager/foundation-relock.mjs';
 
 const MAX_JOBS = 40;
 const MAX_EXECUTION_SSE_CLIENTS = 16;
@@ -290,6 +296,16 @@ export async function startStageExecutionJob({
         exitCode = proc.exitCode;
         summary = exitCode === 0 ? `${spec.title} 执行通过` : `${spec.title} 返回退出码 ${exitCode}`;
         if (actionId === 'version_lock_refresh' && exitCode === 0) {
+          if (!overlayReal) {
+            const relockRes = await syncFoundationRelockForExplicitFiles(repoReal, [VERSION_LOCK_PATH]);
+            if (relockRes.relocked) {
+              const syncedList = relockRes.registeredFiles?.length ? relockRes.registeredFiles.join('、') : VERSION_LOCK_PATH;
+              emitLines('stdout', `已同步将 ${syncedList} 登记至 Foundation 文件注册表。\n`);
+            }
+            if (relockRes.warning) {
+              emitLines('stderr', `${relockRes.warning}\n`);
+            }
+          }
           try {
             await onWriteComplete?.({
               actionId,
@@ -339,6 +355,27 @@ export async function startStageExecutionJob({
         });
         emitLines('stdout', `试跑完成: trialId=${trialOut.trial?.trialId || 'ok'} | verdict=${trialOut.stbEntry?.verdict || 'PASS'}\n`);
         summary = `最小样例试跑完成 (${trialOut.stbEntry?.verdict || 'PASS'})`;
+      } else if (SKILL_FAMILY_STAGE_ACTION_IDS.has(actionId)) {
+        const runProc = await resolveStreamingProcessRunner();
+        const invokeAction = () => runSkillFamilyStageAction({
+          actionId,
+          repoReal,
+          execRoot,
+          params,
+          env,
+          emitLines,
+          runProc,
+        });
+        const actionOut = spec.mutatesWorkspace
+          ? await defaultWriteLeaseManager.withWriteLease(repoReal, invokeAction, { owner: `stage-execution:${actionId}` })
+          : await invokeAction();
+        exitCode = actionOut.exitCode;
+        summary = actionOut.summary;
+        if (spec.mutatesWorkspace && exitCode === 0) {
+          try {
+            await onWriteComplete?.({ actionId, repoReal });
+          } catch {}
+        }
       }
 
       job.exitCode = exitCode;

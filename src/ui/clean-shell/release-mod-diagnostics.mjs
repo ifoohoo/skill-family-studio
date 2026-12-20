@@ -78,8 +78,8 @@ export function renderReleaseGateCard({
       if (!gateTruth1Ok) {
         blockerCtaRow.append(testBtn(
           !writable
-            ? '前往 ② 浏览方案文档 →'
-            : (gateHasUnreviewedDocs ? '前往 ② 签收审阅文档 →' : '前往 ② 处理审阅意见 →'),
+            ? '前往阶段②浏览方案文档 →'
+            : '前往阶段②审阅 →',
           'page-primary-release-go-review-btn',
           'st-btn st-btn-xs',
           () => {

@@ -68,7 +68,7 @@ export function bindV8ShellEvents() {
   });
 
   document.getElementById('newAssistantBtn')?.addEventListener('click', () => {
-    if (!state.navState) return;
+    if (!state.navState || !state.writable || appActions.isCleanReadOnlyConsumer?.()) return;
     if (appActions.isCleanShellActive()) {
       openTemplateWizardModal({
         writable: state.writable,
@@ -135,7 +135,6 @@ export function bindV8ShellEvents() {
     });
   };
   bindTabBarNavigation(document.getElementById('studioModuleTabBar'));
-  bindTabBarNavigation(document.getElementById('studioStage2SubBar'));
 
   document.getElementById('backToLauncherBtn')?.addEventListener('click', () => {
     if (
@@ -160,6 +159,7 @@ export function bindV8ShellEvents() {
   });
 
   document.getElementById('uiPacksQuickBtn')?.addEventListener('click', () => {
+    if (appActions.isCleanReadOnlyConsumer?.()) return;
     v8.uiPacksDrawerOpen = true;
     void appActions.fetchUiPacksState().then(() => appActions.renderUiPacksDrawer());
     appActions.renderUiPacksDrawer();

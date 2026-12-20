@@ -5,8 +5,9 @@
 // G5 测试收据摘要受控同步与 G6 常驻工作台串行平滑重启 POST 路由
 
 import { refreshRepoVersionLockIfPresent } from '../requirements-manager/mutations.mjs';
-import { getRepoLiveTestStatus, recordThreeTrackReview } from '../test-suite-runner.mjs';
+import { getRepoLiveTestStatus, createThreeTrackReviewAssignment, recordThreeTrackReview } from '../test-suite-runner.mjs';
 import { sendJson } from './http-security.mjs';
+import { preflightUiAndServerBundle } from './ui-bundle-snapshot.mjs';
 import { syncVerifiedReceiptDigest } from './runtime-freshness.mjs';
 
 export async function handlePostErgonomicsRoutes(ctx, mut, req, res, url, pathname, reqMethod) {
@@ -24,6 +25,12 @@ export async function handlePostErgonomicsRoutes(ctx, mut, req, res, url, pathna
 
     const { record } = await mut.resolveExplicitRepoRecord();
     if (!record) return true;
+    await ctx.assertReviewGateClear({
+      record,
+      repoReal: record.realPath,
+      storageRoot: ctx.resolveStorageRootForRecord(record, Boolean(mut.body?.repo || mut.body?.repoId)),
+      actionLabel: '同步测试收据摘要',
+    });
     const receiptRelPath = typeof mut.body?.receiptPath === 'string' && mut.body.receiptPath.trim()
       ? mut.body.receiptPath.trim()
       : null;
@@ -64,6 +71,61 @@ export async function handlePostErgonomicsRoutes(ctx, mut, req, res, url, pathna
     return true;
   }
 
+  if (pathname === '/api/studio/tests/three-track-dispatch') {
+    if (reqMethod !== 'POST') {
+      sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' });
+      return true;
+    }
+    if (await mut.rejectIfConsumerLocked('派发多模态复核')) return true;
+    if (!ctx.activeWritable) {
+      sendJson(res, 403, { ok: false, error: '当前控制台处于只读模式，禁止派发多模态复核。' });
+      return true;
+    }
+    if (!mut.requireV1Csrf('派发多模态复核')) return true;
+    const { record } = await mut.resolveExplicitRepoRecord();
+    if (!record) return true;
+    await ctx.assertReviewGateClear({
+      record,
+      repoReal: record.realPath,
+      storageRoot: ctx.resolveStorageRootForRecord(record, Boolean(mut.body?.repo || mut.body?.repoId)),
+      actionLabel: '派发多模态复核',
+    });
+    const [entry, liveStatus] = await Promise.all([
+      ctx.getRepoEntry(record, false),
+      getRepoLiveTestStatus(record, ctx.activeLayout.runtimeDir, {
+        homeDir: ctx.effectiveHomeDir,
+        runtimeBaseDir: ctx.runtimeBaseDir,
+        reviewsPath: ctx.reviewsPath || ctx.activeLayout.reviewsFile,
+        repoId: record.id,
+      }).catch(() => null),
+    ]);
+    const runWrite = () => createThreeTrackReviewAssignment({
+      repoReal: record.realPath,
+      runtimeDir: ctx.activeLayout.runtimeDir,
+      profileContext: entry?.publicSnapshot?.profileContext || null,
+      liveStatus,
+      track: mut.body?.track,
+    });
+    const result = typeof ctx.enqueueWrite === 'function'
+      ? await ctx.enqueueWrite(runWrite, { rootReal: record.realPath, owner: 'three-track-dispatch' })
+      : await runWrite();
+    if (!result.ok) {
+      sendJson(res, result.statusCode || 400, {
+        ok: false,
+        code: result.code || 'THREE_TRACK_DISPATCH_FAILED',
+        error: result.error || '派发多模态复核失败。',
+        ...mut.issueNextCsrfFields(),
+      });
+      return true;
+    }
+    const csrfFields = mut.issueNextCsrfFields();
+    const writebackToken = csrfFields.nextCsrfToken || csrfFields.csrfToken || null;
+    const prompt = `${result.prompt}${writebackToken ? `\n本次回写 csrfToken=${writebackToken}；仅在上述本地写接口使用，不要写入仓库文件。` : ''}`;
+    ctx.broadcast?.('repo_changed', { repoId: record.id, reason: 'three_track_review_dispatched', track: result.assignment.track });
+    sendJson(res, 200, { ...result, prompt, repoId: record.id, ...csrfFields });
+    return true;
+  }
+
   if (pathname === '/api/studio/tests/three-track-review') {
     if (reqMethod !== 'POST') {
       sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' });
@@ -78,6 +140,12 @@ export async function handlePostErgonomicsRoutes(ctx, mut, req, res, url, pathna
 
     const { record } = await mut.resolveExplicitRepoRecord();
     if (!record) return true;
+    await ctx.assertReviewGateClear({
+      record,
+      repoReal: record.realPath,
+      storageRoot: ctx.resolveStorageRootForRecord(record, Boolean(mut.body?.repo || mut.body?.repoId)),
+      actionLabel: '登记三轨复核结论',
+    });
     const [entry, liveStatus] = await Promise.all([
       ctx.getRepoEntry(record, false),
       getRepoLiveTestStatus(record, ctx.activeLayout.runtimeDir, {
@@ -99,6 +167,14 @@ export async function handlePostErgonomicsRoutes(ctx, mut, req, res, url, pathna
       p2Count: mut.body?.p2Count ?? 0,
       summary: mut.body?.summary ?? '',
       sessionId: mut.body?.sessionId ?? null,
+      assignmentId: mut.body?.assignmentId ?? null,
+      hostId: mut.body?.hostId ?? null,
+      nativeMultimodal: mut.body?.nativeMultimodal === true,
+      reviewedFrames: mut.body?.reviewedFrames ?? [],
+      findings: mut.body?.findings ?? [],
+      frameManifestDigest: mut.body?.frameManifestDigest ?? null,
+      skillId: mut.body?.skillId ?? null,
+      skillSha256: mut.body?.skillSha256 ?? null,
     });
     const result = typeof ctx.enqueueWrite === 'function'
       ? await ctx.enqueueWrite(runWrite, { rootReal: record.realPath, owner: 'three-track-review' })
@@ -159,6 +235,19 @@ export async function handlePostErgonomicsRoutes(ctx, mut, req, res, url, pathna
         code: 'ACTIVE_WORK_IN_PROGRESS',
         error: `当前存在进行中的受控任务（${activeWork.reasons.join('、')}），请等待完成后再重启，或显式确认强制中断。`,
         activeWork,
+        ...mut.issueNextCsrfFields(),
+      });
+      return true;
+    }
+
+    const preflight = await preflightUiAndServerBundle();
+    if (!preflight.ok) {
+      const sample = preflight.issues.slice(0, 3).map(it => `${it.file}: ${it.message}`).join('；');
+      sendJson(res, 409, {
+        ok: false,
+        code: 'UI_BUNDLE_BROKEN',
+        error: `磁盘前端或入口模块预检未通过，已阻止重启以保护当前运行中的控制台（${sample}）。请先补全改动或回滚事务后再重启。`,
+        issues: preflight.issues,
         ...mut.issueNextCsrfFields(),
       });
       return true;

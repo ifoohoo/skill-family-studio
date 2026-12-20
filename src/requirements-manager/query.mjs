@@ -146,6 +146,7 @@ export async function listInteractiveRequirements({
   reviewStore = null,
   writable = true,
   draftFilesOverlayDir = null,
+  includeArtifactMeta = true,
 } = {}) {
   if (!repoRecord?.realPath) {
     throw makeHttpError(400, '缺少有效的目标仓库记录。', 'INVALID_REPO');
@@ -477,31 +478,35 @@ export async function listInteractiveRequirements({
     }
   }
 
-  const reqGraphCfg = hasGraphConfig
-    ? await readRequirementGraphConfig(repoReal)
-    : { idPattern: null, allowedStatuses: null };
-  const allowedStatuses = Array.isArray(reqGraphCfg.allowedStatuses) && reqGraphCfg.allowedStatuses.length > 0
-    ? reqGraphCfg.allowedStatuses
-    : [...DEFAULT_FALLBACK_STATUSES];
-  const requirementMeta = {
-    isConfigured: Boolean(hasGraphConfig),
-    idPattern: reqGraphCfg.idPattern || null,
-    nextAutoId: allocateNextRequirementId(items.map(i => i.id), reqGraphCfg.idPattern),
-    allowedStatuses,
-    defaultStatus: chooseInitialRequirementStatus(reqGraphCfg.allowedStatuses),
-    existingIds: items.map(i => i.id),
-  };
+  let requirementMeta = null;
+  let artifactMeta = null;
+  if (includeArtifactMeta !== false) {
+    const reqGraphCfg = hasGraphConfig
+      ? await readRequirementGraphConfig(repoReal)
+      : { idPattern: null, allowedStatuses: null };
+    const allowedStatuses = Array.isArray(reqGraphCfg.allowedStatuses) && reqGraphCfg.allowedStatuses.length > 0
+      ? reqGraphCfg.allowedStatuses
+      : [...DEFAULT_FALLBACK_STATUSES];
+    requirementMeta = {
+      isConfigured: Boolean(hasGraphConfig),
+      idPattern: reqGraphCfg.idPattern || null,
+      nextAutoId: allocateNextRequirementId(items.map(i => i.id), reqGraphCfg.idPattern),
+      allowedStatuses,
+      defaultStatus: chooseInitialRequirementStatus(reqGraphCfg.allowedStatuses),
+      existingIds: items.map(i => i.id),
+    };
 
-  const artifactMeta = await inspectRepoArtifactMeta({
-    repoRecord,
-    draftFilesOverlayDir: overlayReal,
-  }).catch(() => ({
-    ok: true,
-    configured: false,
-    creatableTypes: [],
-    existingArtifactsByType: {},
-    allowedStatuses,
-  }));
+    artifactMeta = await inspectRepoArtifactMeta({
+      repoRecord,
+      draftFilesOverlayDir: overlayReal,
+    }).catch(() => ({
+      ok: true,
+      configured: false,
+      creatableTypes: [],
+      existingArtifactsByType: {},
+      allowedStatuses,
+    }));
+  }
 
   return {
     ok: true,
@@ -640,42 +645,47 @@ export async function checkRequirementDuplicates({
 
   const searchedScopes = [];
   const candidatePool = [];
+  const primaryRealPath = seenRealPaths.values().next().value;
+  const MAX_DEDUP_CONCURRENCY = 4;
 
-  for (const rec of reposToSearch) {
-    const listed = await listInteractiveRequirements({
-      repoRecord: rec,
-      catalog,
-      runtimeDir,
-    });
-    const repoDiskItems = listed.items.filter(it => it.storageOrigin !== 'runtime_ledger');
-    const ledgerItems = listed.items.filter(it => it.storageOrigin === 'runtime_ledger');
-
-    const hasPortfolio = await existsNonSymlink(join(rec.realPath, 'artifacts', 'portfolio-allocations.json'));
-    searchedScopes.push({
-      repoId: rec.id,
-      repoName: rec.name,
-      repoRole: listed.repoRole,
-      scope: hasPortfolio
-        ? 'artifacts/requirements/**/*.md + artifacts/portfolio-allocations.json'
-        : 'artifacts/requirements/**/*.md',
-      itemCount: repoDiskItems.length,
-    });
-    if (rec.realPath === seenRealPaths.values().next().value || ledgerItems.length > 0) {
+  for (let i = 0; i < reposToSearch.length; i += MAX_DEDUP_CONCURRENCY) {
+    const batch = reposToSearch.slice(i, i + MAX_DEDUP_CONCURRENCY);
+    const batchResults = await Promise.all(batch.map(async rec => {
+      const [listed, hasPortfolio] = await Promise.all([
+        listInteractiveRequirements({
+          repoRecord: rec,
+          catalog,
+          runtimeDir,
+          includeArtifactMeta: false,
+        }),
+        existsNonSymlink(join(rec.realPath, 'artifacts', 'portfolio-allocations.json')),
+      ]);
+      return { rec, listed, hasPortfolio };
+    }));
+    for (const { rec, listed, hasPortfolio } of batchResults) {
+      const repoDiskItems = listed.items.filter(it => it.storageOrigin !== 'runtime_ledger');
+      const ledgerItems = listed.items.filter(it => it.storageOrigin === 'runtime_ledger');
       searchedScopes.push({
         repoId: rec.id,
         repoName: rec.name,
         repoRole: listed.repoRole,
-        scope: 'runtime/requirements-ledger.json',
-        itemCount: ledgerItems.length,
+        scope: hasPortfolio
+          ? 'artifacts/requirements/**/*.md + artifacts/portfolio-allocations.json'
+          : 'artifacts/requirements/**/*.md',
+        itemCount: repoDiskItems.length,
       });
-    }
-
-    for (const it of listed.items) {
-      candidatePool.push({
-        ...it,
-        repoId: rec.id,
-        repoName: rec.name,
-      });
+      if (rec.realPath === primaryRealPath || ledgerItems.length > 0) {
+        searchedScopes.push({
+          repoId: rec.id,
+          repoName: rec.name,
+          repoRole: listed.repoRole,
+          scope: 'runtime/requirements-ledger.json',
+          itemCount: ledgerItems.length,
+        });
+      }
+      for (const it of listed.items) {
+        candidatePool.push({ ...it, repoId: rec.id, repoName: rec.name });
+      }
     }
   }
 

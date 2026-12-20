@@ -19,6 +19,24 @@ import {
   parseFrontmatterSafe,
 } from './shared.mjs';
 
+export const PLACEHOLDER_SENTENCES = Object.freeze([
+  '待补充当前问题处境。',
+  '待补充可验收期望结果。',
+  '待补充当前问题处境',
+  '待补充可验收期望结果',
+]);
+
+const SUMMARY_MAX_UTF16 = 240;
+const ZH_SECTION_NUMS = Object.freeze(['一', '二', '三', '四', '五', '六']);
+
+function stripPlaceholderSentences(text) {
+  let out = String(text ?? '');
+  for (const phrase of PLACEHOLDER_SENTENCES) {
+    if (out.includes(phrase)) out = out.split(phrase).join('');
+  }
+  return out.trim();
+}
+
 function extractSectionsFromBody(bodyText) {
   const lines = String(bodyText ?? '').replace(/\r\n/g, '\n').split('\n');
   const sections = [];
@@ -57,8 +75,12 @@ function extractSectionsFromBody(bodyText) {
     .trim();
 
   const rawQuote = cleanBlock(pickSection([/用户原话/, /原始诉求/, /^原话/]));
-  const problemContext = cleanBlock(pickSection([/问题处境/, /核心痛点/, /真实痛点/, /脱节问题/, /背景/, /处境/]));
-  const expectedOutcome = cleanBlock(pickSection([/期望结果/, /目标能力/, /目标产品能力/, /成功标准/, /验收/, /^目标/]));
+  const problemContext = stripPlaceholderSentences(
+    cleanBlock(pickSection([/问题处境/, /核心痛点/, /真实痛点/, /脱节问题/, /背景/, /处境/])),
+  );
+  const expectedOutcome = stripPlaceholderSentences(
+    cleanBlock(pickSection([/期望结果/, /目标能力/, /目标产品能力/, /成功标准/, /验收/, /^目标/])),
+  );
   const openQuestionsRaw = pickSection([/待确认项/, /未定项/, /待澄清/, /开放问题/]);
   const openQuestions = normalizeOpenQuestions(openQuestionsRaw);
 
@@ -287,7 +309,8 @@ export async function scanRepoRequirementMarkdownFiles(repoReal, draftFilesOverl
 
 function pickNonPlaceholderSummarySource(...candidates) {
   for (const cand of candidates) {
-    const clean = cleanInlinePlain(cand);
+    const stripped = stripPlaceholderSentences(cand);
+    const clean = cleanInlinePlain(stripped).replace(/\s+/g, ' ').trim();
     if (!clean) continue;
     if (/^待补充(?:当前问题处境|可验收期望结果|问题处境|期望结果)?[。.]?$/.test(clean)) continue;
     return clean;
@@ -297,8 +320,11 @@ function pickNonPlaceholderSummarySource(...candidates) {
 
 export function buildRequirementSummary({ rawQuote, problemContext, expectedOutcome, title }) {
   const base = pickNonPlaceholderSummarySource(expectedOutcome, problemContext, rawQuote, title);
-  if (base.length <= 105) return base;
-  return `${base.slice(0, 99).replace(/[，、；：,\s]+$/, '')}…`;
+  if (base.length <= SUMMARY_MAX_UTF16) return base;
+  let end = SUMMARY_MAX_UTF16 - 1;
+  const code = base.charCodeAt(end - 1);
+  if (code >= 0xD800 && code <= 0xDBFF) end -= 1;
+  return `${base.slice(0, end).replace(/[，、；：,\s]+$/, '')}…`;
 }
 
 export function renderRequirementMarkdown({
@@ -314,10 +340,11 @@ export function renderRequirementMarkdown({
   disposition = 'retained',
   date = new Date().toISOString().slice(0, 10),
 }) {
+  const cleanSummary = stripPlaceholderSentences(summary);
   const fmObj = {
     id,
     title,
-    summary,
+    summary: cleanSummary,
     status,
     date,
     demand_kind: demandKind,
@@ -326,41 +353,39 @@ export function renderRequirementMarkdown({
   const fmYaml = stringifyYaml(fmObj, { lineWidth: 0 }).trim();
   const quoteText = cleanString(rawQuote, 2000) || title;
   const quoteLines = quoteText.split(/\r?\n/).map(l => `> ${l}`).join('\n');
-  const contextText = cleanString(problemContext, 4000) || '待补充当前问题处境。';
-  const outcomeText = cleanString(expectedOutcome, 4000) || '待补充可验收期望结果。';
+  const contextText = cleanString(stripPlaceholderSentences(problemContext), 4000);
+  const outcomeText = cleanString(stripPlaceholderSentences(expectedOutcome), 4000);
   const questionsList = normalizeOpenQuestions(openQuestions);
   const questionsText = questionsList.length > 0
     ? questionsList.map(q => `- ${q}`).join('\n')
     : '- 暂无';
 
-  return [
+  const bodyLines = [
     '---',
     fmYaml,
     '---',
     '',
     `# ${id} ${title}`,
     '',
-    '## 一、用户原话',
-    '',
-    quoteLines,
-    '',
-    '## 二、问题处境',
-    '',
-    contextText,
-    '',
-    '## 三、期望结果',
-    '',
-    outcomeText,
-    '',
-    '## 四、待确认项',
-    '',
-    questionsText,
-    '',
-    '## 五、处置安排',
-    '',
-    `- disposition: ${disposition}`,
-    '',
-  ].join('\n');
+  ];
+  if (!contextText && !outcomeText && cleanSummary && cleanSummary !== quoteText) {
+    bodyLines.push(cleanSummary, '');
+  }
+
+  let secIdx = 0;
+  const pushSection = (headingTitle, contentText) => {
+    const num = ZH_SECTION_NUMS[secIdx] || String(secIdx + 1);
+    secIdx += 1;
+    bodyLines.push(`## ${num}、${headingTitle}`, '', contentText, '');
+  };
+
+  pushSection('用户原话', quoteLines);
+  if (contextText) pushSection('问题处境', contextText);
+  if (outcomeText) pushSection('期望结果', outcomeText);
+  pushSection('待确认项', questionsText);
+  pushSection('处置安排', `- disposition: ${disposition}`);
+
+  return bodyLines.join('\n');
 }
 
 export function escapeRegExpLiteral(str) {
@@ -513,10 +538,10 @@ export function updateMarkdownDispositionPreservingOriginal(rawMd, {
   }
 
   let nextBody = body;
-  // 若存在 ## 五、处置安排，仅在当前段落内更新 - disposition: 行（不跨入后续章节）
-  if (/^##\s+五、处置安排/m.test(nextBody)) {
+  // 若存在处置安排小节，仅在当前段落内更新 - disposition: 行（不跨入后续章节）
+  if (/^##\s+(?:[一二三四五六七八九十]+、)?处置安排/m.test(nextBody)) {
     nextBody = nextBody.replace(
-      /(^##\s+五、处置安排(?:(?!\n##\s+)[\s\S])*?\n-\s+disposition\s*:\s*)([^\n]*)/m,
+      /(^##\s+(?:[一二三四五六七八九十]+、)?处置安排(?:(?!\n##\s+)[\s\S])*?\n-\s+disposition\s*:\s*)([^\n]*)/m,
       `$1${disposition}`,
     );
   }

@@ -14,7 +14,10 @@ import { preserveScrollAndFocus } from '../dom-preserve.mjs';
 import {
   areModuleExitAssertionsAllPassed,
   createDom,
+  hasValidSelectedRepo,
   renderCanonicalPageSummaryStrip,
+  renderEmptyNoRepoPlaceholder,
+  renderReviewGateBlockerBanner,
 } from './shared-dom.mjs';
 import { ensureCleanShellState } from './state-and-tree.mjs';
 import { renderWebUsabilityPanel } from './web-usability-panel.mjs';
@@ -31,6 +34,7 @@ import {
 } from './release-mod-diagnostics.mjs';
 import { renderProfileConfigInvalidCard } from './profile-verify-facets.mjs';
 import { renderProfileDeliveryChecklistCard } from './profile-deliver-facets.mjs';
+import { renderReleaseGitAndWorkflowPanel } from './release-git-and-workflow-panel.mjs';
 
 export function mountCleanReleaseModule(host, opts = {}) {
   const {
@@ -47,12 +51,26 @@ export function mountCleanReleaseModule(host, opts = {}) {
     mountRealDailyPanel,
   } = opts;
   const { mk, badge, testBtn } = createDom(doc);
+  const isReadOnlyConsumer = Boolean(opts.isReadOnlyConsumer);
+  if (!hasValidSelectedRepo(state, { repoId, repo, snap })) {
+    preserveScrollAndFocus(host, () => {
+      opts.onBeforeReplace?.();
+      host.replaceChildren();
+      host.append(renderEmptyNoRepoPlaceholder(doc, {
+        pageId: 'release',
+        writable,
+        isReadOnlyConsumer,
+      }));
+    }, { doc });
+    opts.onAfterModuleRender?.();
+    return;
+  }
   const cleanState = ensureCleanShellState(state);
   const relState = cleanState.release;
   const testsState = cleanState.tests;
-  const curRepoId = repoId || state.repoId || 'default';
+  const resolvedRepoId = String(repoId || state.repoId || snap?.repoId || repo?.id || '').trim();
+  const curRepoId = resolvedRepoId || 'default';
   const curRepoName = repo?.displayName || repo?.name || snap?.repoName || '当前项目';
-  const isReadOnlyConsumer = Boolean(opts.isReadOnlyConsumer);
 
   const {
     relSlug,
@@ -77,7 +95,20 @@ export function mountCleanReleaseModule(host, opts = {}) {
   };
 
   const profileContext = snap?.profileContext || null;
-  const exitGatePolicy = lp?.exitGatePolicy || profileContext?.exitGatePolicy || 'skill-family-three-truth';
+  const rawDeclaredSpecs = Array.isArray(profileContext?.declaredSpecs) ? profileContext.declaredSpecs : [];
+  const inferredNonSfProfile = Boolean(
+    profileContext
+    && (
+      profileContext.hasSkillFamilyPack === false
+      || (rawDeclaredSpecs.length > 0 && !rawDeclaredSpecs.some(s => String(s || '').startsWith('skill-family')))
+    ),
+  );
+  const exitGatePolicy = lp?.exitGatePolicy
+    || profileContext?.exitGatePolicy
+    || (snap?.configStatus === 'unconfigured'
+      ? 'unconfigured'
+      : (inferredNonSfProfile ? 'profile-exit-gates' : 'skill-family-three-truth'));
+  const isUnconfiguredDir = snap?.configStatus === 'unconfigured' || exitGatePolicy === 'unconfigured';
   const isProfileMode = Boolean(profileContext && exitGatePolicy !== 'skill-family-three-truth');
 
   if (!isReadOnlyConsumer && !isProfileMode && !relState.preflightLoaded && typeof apiJson === 'function') {
@@ -91,9 +122,9 @@ export function mountCleanReleaseModule(host, opts = {}) {
   }
   testsState.onStatusSettledByKey ??= {};
   const needStatusFetch = Boolean(testsState.needsStatusRefresh) || !Object.hasOwn(testsState.statusByKey, statusCacheKey);
-  if (!isReadOnlyConsumer && needStatusFetch && testsState.loadingByKey[statusCacheKey]) {
+  if (resolvedRepoId && !isReadOnlyConsumer && needStatusFetch && testsState.loadingByKey[statusCacheKey]) {
     testsState.onStatusSettledByKey[statusCacheKey] = remountReleaseIfActive;
-  } else if (!isReadOnlyConsumer && needStatusFetch && typeof apiJson === 'function') {
+  } else if (resolvedRepoId && !isReadOnlyConsumer && needStatusFetch && typeof apiJson === 'function') {
     testsState.needsStatusRefresh = false;
     testsState.loadingByKey[statusCacheKey] = true;
     void apiJson(statusUrl)
@@ -122,7 +153,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
     hasRealRelease,
     lp,
     isReadOnlyConsumer,
-    apiJson,
+    apiJson: resolvedRepoId ? apiJson : null,
     remountReleaseIfActive,
   });
   const {
@@ -173,10 +204,53 @@ export function mountCleanReleaseModule(host, opts = {}) {
       onClick: async () => {
         testsState.needsStatusRefresh = true;
         relState.preflightLoaded = false;
+        if (relState.deliverySummaryByRepo) delete relState.deliverySummaryByRepo[curRepoId];
         await (opts.onRefreshRelease ? opts.onRefreshRelease() : opts.onRefreshEnvAndRail?.());
         remountReleaseIfActive();
       },
     };
+
+    if (isReadOnlyConsumer && isUnconfiguredDir) {
+      const ov = snap?.unconfiguredOverview || {};
+      const scriptsCnt = Array.isArray(ov.scripts) ? ov.scripts.length : 0;
+      const sheetsCnt = Array.isArray(ov.spreadsheets) ? ov.spreadsheets.length : 0;
+      const reportsCnt = Array.isArray(ov.htmlReports) ? ov.htmlReports.length : 0;
+      const docsCnt = Array.isArray(ov.docs) ? ov.docs.length : 0;
+      const totalCnt = Number(ov.totalFiles ?? (scriptsCnt + sheetsCnt + reportsCnt + docsCnt)) || 0;
+      wrap.append(renderCanonicalPageSummaryStrip(doc, {
+        pageId: 'release',
+        statusTone: 'zinc',
+        exitAssertionsPassed: false,
+        conclusionText: `只读查阅视角：「${curRepoName}」当前为普通本地目录（原始文件零改动），尚未发布可用工具或交付检查单。`,
+        primaryAction: null,
+        secondaryActions: [],
+      }));
+      const primaryCanvas = mk('div', null, 'st-wb-section-stack st-page-primary-canvas');
+      const roUnconfCard = mk('section', null, 'st-card st-wb-panel-card');
+      roUnconfCard.setAttribute('data-testid', 'colleague-unconfigured-readonly-card');
+      const roHead = mk('div', null, 'st-focus-card-head');
+      roHead.append(
+        mk('h2', `只读目录概览（${curRepoName}）`, 'st-wb-h3'),
+        badge('普通目录只读保护', 'zinc'),
+      );
+      roUnconfCard.append(
+        roHead,
+        mk(
+          'p',
+          `当前目录共识别 ${totalCnt} 份本地文件（脚本 ${scriptsCnt} 份 | 表格 ${sheetsCnt} 份 | 报告 ${reportsCnt} 份 | 文档 ${docsCnt} 份），原始磁盘文件全程保持只读零改动。`,
+          'st-muted-xs',
+        ),
+        mk(
+          'p',
+          '当前目录尚未配置并发布面向同事使用的正式工具或交付检查单；如需切换至其他已发布项目，可从左侧可用工具列表或顶部项目切换器安全返回。',
+          'st-muted-xs',
+        ),
+      );
+      primaryCanvas.append(roUnconfCard);
+      wrap.append(primaryCanvas);
+      host.append(wrap);
+      return;
+    }
 
     if (isProfileMode) {
       if (exitGatePolicy === 'unconfigured') {
@@ -192,9 +266,16 @@ export function mountCleanReleaseModule(host, opts = {}) {
         const primaryCanvas = mk('div', null, 'st-wb-section-stack st-page-primary-canvas');
         const emptyCard = mk('section', null, 'st-card st-wb-panel-card');
         emptyCard.setAttribute('data-testid', 'release-unconfigured-card');
+        const preflightList = mk('ul', null, 'st-muted-xs');
+        preflightList.append(
+          mk('li', '1. 初始化项目配置：选择这个业务目录所属的领域画像。'),
+          mk('li', '2. 建链并补齐制品图谱：让需求、设计、验收和测试能追溯到同一组交付目标。'),
+          mk('li', '3. 完成阶段④的测试与三轨检查后，交付检查单才会给出可发布结论。'),
+        );
         emptyCard.append(
           mk('strong', '待建链后激活交付检查单'),
-          mk('p', '完成项目画像初始化与制品图谱建链后，本页将自动呈现该领域画像对应的交付就绪检查单。', 'st-muted-xs'),
+          mk('p', '从选中文档提取需求只是整理草稿，不会跳过以下准备。完成项目画像初始化与制品图谱建链后，本页才会呈现该领域画像对应的交付就绪检查单。', 'st-muted-xs'),
+          preflightList,
         );
         primaryCanvas.append(emptyCard);
         wrap.append(primaryCanvas);
@@ -223,7 +304,27 @@ export function mountCleanReleaseModule(host, opts = {}) {
       }
 
       const profileExitGates = lp?.profileExitGates || null;
-      const allOk = Boolean(profileExitGates?.allBlockingPassed);
+      relState.deliverySummaryByRepo = relState.deliverySummaryByRepo || {};
+      relState.deliverySummaryLoadingByRepo = relState.deliverySummaryLoadingByRepo || {};
+      const cachedDeliverySummary = resolvedRepoId ? (relState.deliverySummaryByRepo[resolvedRepoId] || null) : null;
+      if (resolvedRepoId && !isReadOnlyConsumer && typeof apiJson === 'function' && !cachedDeliverySummary && !relState.deliverySummaryLoadingByRepo[resolvedRepoId]) {
+        relState.deliverySummaryLoadingByRepo[resolvedRepoId] = true;
+        void apiJson(`/api/studio/delivery/summary?repo=${encodeURIComponent(resolvedRepoId)}`)
+          .then(res => {
+            relState.deliverySummaryByRepo[resolvedRepoId] = res;
+          })
+          .catch(() => {
+            relState.deliverySummaryByRepo[resolvedRepoId] = { ok: false, hasGit: false, openReturnCount: 0 };
+          })
+          .finally(() => {
+            relState.deliverySummaryLoadingByRepo[resolvedRepoId] = false;
+            if (!state.repoId || state.repoId === resolvedRepoId) {
+              remountReleaseIfActive();
+            }
+          });
+      }
+      const openReturnCountNow = Number(cachedDeliverySummary?.openReturnCount || 0);
+      const allOk = Boolean(profileExitGates?.allBlockingPassed) && openReturnCountNow === 0;
       const hasIndirect = Boolean(profileExitGates?.hasIndirectEvidence);
       wrap.append(renderCanonicalPageSummaryStrip(doc, {
         pageId: 'release',
@@ -232,22 +333,58 @@ export function mountCleanReleaseModule(host, opts = {}) {
         conclusionText: isReadOnlyConsumer
           ? `只读查阅视角：「${curRepoName}」${allOk ? '全部阻断门禁已达标，当前处于可交付就绪态。' : '尚有阻断门禁待作者补齐。'}`
           : (allOk
-            ? `「${curRepoName}」全部阻断门禁已达标${hasIndirect ? '（含远端间接证据）' : ''}，可按本项目既定流程执行交付。`
-            : `「${curRepoName}」尚有阻断门禁待补齐，补齐下方核验项后即可进入交付。`),
+            ? `「${curRepoName}」全部阻断门禁已达标${hasIndirect ? '（含远端间接证据）' : ''}，可按本项目既定流程执行交付收口。`
+            : (openReturnCountNow > 0
+              ? `「${curRepoName}」尚有 ${openReturnCountNow} 项未处理返工单，结项后即可进入交付收口。`
+              : `「${curRepoName}」尚有阻断门禁待补齐，补齐下方核验项后即可进入交付。`)),
         secondaryActions: isReadOnlyConsumer ? [] : [refreshReleaseAction],
       }));
       const primaryCanvas = mk('div', null, 'st-wb-section-stack st-page-primary-canvas');
+      if (gate.reviewGate?.blocked && !isReadOnlyConsumer) {
+        const relGateBanner = renderReviewGateBlockerBanner(doc, gate.reviewGate, {
+          onGoReview: () => {
+            cleanState.requirements.subView = 'review';
+            onOpenTab?.('requirements');
+          },
+        });
+        if (relGateBanner) primaryCanvas.append(relGateBanner);
+      }
       primaryCanvas.append(renderProfileDeliveryChecklistCard({
         mk,
         badge,
         testBtn,
+        curRepoId,
         curRepoName,
         profileContext,
         profileExitGates,
+        deliverySummary: cachedDeliverySummary,
         isReadOnlyConsumer,
-        onOpenTab,
+        writable,
+        onOpenTab: isReadOnlyConsumer ? null : onOpenTab,
         onOpenExecutionDrawer: isReadOnlyConsumer ? null : opts.onOpenExecutionDrawer,
+        onOpenAnchorSession: isReadOnlyConsumer ? null : opts.onOpenAnchorSession,
       }));
+      const profileGitPanel = resolvedRepoId
+        ? renderReleaseGitAndWorkflowPanel(doc, {
+            curRepoId: resolvedRepoId,
+            curRepoName,
+            relState,
+            writable,
+            isReadOnlyConsumer,
+            reviewGate: gate.reviewGate,
+            releaseBlocked: !allOk || Boolean(gate.reviewGate?.blocked),
+            releaseBlockedReasons: [
+              ...(Array.isArray(profileExitGates?.blockingReasons) ? profileExitGates.blockingReasons : []),
+              ...(openReturnCountNow > 0 ? [`尚有 ${openReturnCountNow} 项未处理返工单`] : []),
+            ],
+            apiJson,
+            apiPost,
+            onToast,
+            onOpenAnchorSession: opts.onOpenAnchorSession,
+            remountReleaseIfActive,
+          })
+        : null;
+      if (profileGitPanel) primaryCanvas.append(profileGitPanel);
       wrap.append(primaryCanvas);
       host.append(wrap);
       return;
@@ -312,6 +449,15 @@ export function mountCleanReleaseModule(host, opts = {}) {
     }
 
     const primaryCanvas = mk('div', null, 'st-wb-section-stack st-page-primary-canvas');
+    if (gate.reviewGate?.blocked && !isReadOnlyConsumer) {
+      const relGateBanner = renderReviewGateBlockerBanner(doc, gate.reviewGate, {
+        onGoReview: () => {
+          cleanState.requirements.subView = 'review';
+          onOpenTab?.('requirements');
+        },
+      });
+      if (relGateBanner) primaryCanvas.append(relGateBanner);
+    }
     wrap.append(primaryCanvas);
     host.append(wrap);
 
@@ -437,6 +583,25 @@ export function mountCleanReleaseModule(host, opts = {}) {
     }
 
     primaryCanvas.append(packCard);
+
+    const sfGitPanel = resolvedRepoId
+      ? renderReleaseGitAndWorkflowPanel(doc, {
+          curRepoId: resolvedRepoId,
+          curRepoName,
+          relState,
+          writable,
+          isReadOnlyConsumer,
+          reviewGate: gate.reviewGate,
+          releaseBlocked: promoteBlockedAny || Boolean(gate.reviewGate?.blocked),
+          releaseBlockedReasons: gateMissingReasons,
+          apiJson,
+          apiPost,
+          onToast,
+          onOpenAnchorSession: opts.onOpenAnchorSession,
+          remountReleaseIfActive,
+        })
+      : null;
+    if (sfGitPanel) wrap.append(sfGitPanel);
 
     wrap.append(renderReleaseDiagnosticsFold({
       doc,

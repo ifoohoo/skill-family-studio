@@ -4,14 +4,25 @@
 // 阶段②多制品草案原子落盘与单需求一键拆解装配
 
 import { createHash } from 'node:crypto';
-import { mkdir, realpath } from 'node:fs/promises';
+import { mkdir, readFile, realpath } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { writeFileAtomic } from 'skill-family-harness-node';
 import { cleanString } from '../review-state.mjs';
 import { assertSafePathWithinBase } from '../runtime-store.mjs';
+import { executeWriteTransaction } from '../execution-txn-manager.mjs';
 import { existsNonSymlink, makeHttpError, readJsonSafeContained } from './shared.mjs';
 import { refreshRepoVersionLockIfPresent } from './mutations.mjs';
-import { buildMultiArtifactDraftPreview, inspectRepoArtifactMeta } from './downstream-preview.mjs';
+import {
+  claimPreviewToken,
+  finalizePreviewToken,
+  scanDanglingDownstream,
+} from './draft-patch-engine.mjs';
+import {
+  buildMultiArtifactDraftPreview,
+  inspectRepoArtifactMeta,
+  loadSchemaSafe,
+  scanRepoGraphSafe,
+} from './downstream-preview.mjs';
 import { allocateNextArtifactIdForType } from './downstream-render.mjs';
 
 export { allocateNextArtifactIdForType, buildMultiArtifactDraftPreview, inspectRepoArtifactMeta };
@@ -24,20 +35,22 @@ export async function applyMultiArtifactDraft({
   writable = true,
   draftFilesOverlayDir = null,
   draft = {},
+  previewToken = null,
+  serverProvenance = null,
   extraSecrets = [],
   homeDir = null,
   runtimeBaseDir = null,
 } = {}) {
-  const preview = await buildMultiArtifactDraftPreview({
-    repoRecord,
-    draftFilesOverlayDir,
-    draft,
-    extraSecrets,
-    homeDir,
-    runtimeBaseDir,
-  });
-
   if (!writable) {
+    const preview = await buildMultiArtifactDraftPreview({
+      repoRecord,
+      draftFilesOverlayDir,
+      draft,
+      extraSecrets,
+      homeDir,
+      runtimeBaseDir,
+      serverProvenanceBinding: serverProvenance,
+    });
     return {
       ok: false,
       code: 'READONLY_HANDOFF_REQUIRED',
@@ -46,86 +59,226 @@ export async function applyMultiArtifactDraft({
     };
   }
 
+  if (!repoRecord?.realPath) {
+    throw makeHttpError(400, '缺少有效的目标仓库记录。', 'INVALID_REPO');
+  }
   const repoReal = await realpath(resolve(String(repoRecord.realPath))).catch(() => resolve(String(repoRecord.realPath)));
   const overlayReal = draftFilesOverlayDir
     ? await realpath(resolve(String(draftFilesOverlayDir))).catch(() => null)
     : null;
   const writeTargetRoot = overlayReal || repoReal;
 
-  for (const fileItem of preview.files) {
-    await assertSafePathWithinBase(writeTargetRoot, join(writeTargetRoot, fileItem.path));
-    await mkdir(dirname(join(writeTargetRoot, fileItem.path)), { recursive: true });
-    await writeFileAtomic(writeTargetRoot, fileItem.path, fileItem.markdown);
-  }
+  let resolvedProv = serverProvenance || null;
+  let capturedTxnId = null;
+  let appliedFiles = [];
+  let validationIssues = [];
+  let totalGraphIssues = 0;
+  let versionLockRefreshed = false;
 
-  const portRel = 'artifacts/portfolio-allocations.json';
-  const hasOverlayPort = overlayReal ? await existsNonSymlink(join(overlayReal, portRel)) : false;
-  const hasRepoPort = await existsNonSymlink(join(repoReal, portRel));
-  if (hasOverlayPort || hasRepoPort) {
-    const portDoc = await readJsonSafeContained(hasOverlayPort ? overlayReal : repoReal, portRel);
-    if (portDoc && Array.isArray(portDoc.items)) {
-      let portChanged = false;
-      const newCreated = preview.files.filter(f => f.action === 'create');
-      for (const nf of newCreated) {
-        if (nf.type === 'requirement') {
-          if (!portDoc.items.some(it => it?.sourceUid === nf.uid)) {
-            const sourceDigest = `sha256:${createHash('sha256').update(nf.markdown, 'utf8').digest('hex')}`;
-            portDoc.items.push({
-              sourceUid: nf.uid,
-              sourcePath: nf.path,
-              sourceDigest,
-              title: nf.title,
-              disposition: 'retained',
-              dispositionNote: '通过工作台新建',
-              mergedInto: null,
-              remainingScope: [],
-              allocations: [],
-            });
-            portChanged = true;
-          }
-          continue;
+  const txnResult = await executeWriteTransaction({
+    rootReal: repoReal,
+    worktreeRoot: overlayReal || null,
+    runtimeBaseDir,
+    homeDir,
+    sessionId: resolvedProv?.sessionId || null,
+    turnId: resolvedProv?.turnId || null,
+    owner: 'studio_draft_apply',
+    kind: 'artifact_draft_apply',
+    authorHostId: resolvedProv?.authorHostId || null,
+    authorModelId: resolvedProv?.authorModelId || null,
+    authorModelFamily: resolvedProv?.authorModelFamily || null,
+    rejectIfBusy: false,
+  }, async ({ txnId, markTouched }) => {
+    capturedTxnId = txnId || null;
+    const tokenStr = cleanString(previewToken, 200);
+    let claimedToken = null;
+    try {
+      let planFiles = [];
+      if (tokenStr) {
+        const claimed = claimPreviewToken(tokenStr, repoRecord.id);
+        claimedToken = claimed.token || tokenStr;
+        const plan = claimed.plan || {};
+        planFiles = Array.isArray(plan.files) ? plan.files : [];
+        if (!resolvedProv && plan.provenanceBinding) {
+          resolvedProv = plan.provenanceBinding;
         }
-        for (const patch of preview.files.filter(f => f.action === 'update_links' && f.type === 'requirement')) {
-          const item = portDoc.items.find(it => it?.sourceUid === patch.uid);
-          if (item) {
-            if (!Array.isArray(item.allocations)) item.allocations = [];
-            if (!item.allocations.some(a => a?.targetUid === nf.uid)) {
-              item.allocations.push({
-                targetRepo: repoRecord.id,
-                targetRepoName: repoRecord.name,
-                targetUid: nf.uid,
-                targetCode: nf.id,
-                targetPath: nf.path,
-                targetTitle: nf.title,
-                targetTypeLabel: nf.typeLabel,
-              });
-              item.disposition = 'allocated';
-              portChanged = true;
+        validationIssues = Array.isArray(plan.validationIssues) ? plan.validationIssues : [];
+        totalGraphIssues = Number.isFinite(plan.totalGraphIssues) ? plan.totalGraphIssues : 0;
+      } else {
+        const preview = await buildMultiArtifactDraftPreview({
+          repoRecord,
+          draftFilesOverlayDir,
+          draft,
+          extraSecrets,
+          homeDir,
+          runtimeBaseDir,
+          serverProvenanceBinding: resolvedProv,
+        });
+        planFiles = Array.isArray(preview.files) ? preview.files : [];
+        validationIssues = Array.isArray(preview.validationIssues) ? preview.validationIssues : [];
+        totalGraphIssues = Number.isFinite(preview.totalGraphIssues) ? preview.totalGraphIssues : 0;
+      }
+
+      const needsDeprecateGraphCheck = planFiles.some(
+        f => f.action === 'deprecate' && Boolean(f.downstreamDigest),
+      );
+      let currentGraph = null;
+      let currentContents = null;
+      if (needsDeprecateGraphCheck) {
+        const schema = await loadSchemaSafe(repoReal);
+        if (schema) {
+          const scanned = await scanRepoGraphSafe(repoReal, schema, overlayReal);
+          currentGraph = scanned.graph;
+          currentContents = scanned.contents;
+        }
+      }
+
+      for (const fileItem of planFiles) {
+        const targetAbs = join(writeTargetRoot, fileItem.path);
+        await assertSafePathWithinBase(writeTargetRoot, targetAbs);
+
+        if (fileItem.action === 'create' && fileItem.mustNotExist) {
+          if (await existsNonSymlink(targetAbs)) {
+            throw makeHttpError(409, '目标新建文件已存在，已拒绝覆盖。', 'ARTIFACT_DRIFTED');
+          }
+        } else if (
+          fileItem.action === 'update'
+          || fileItem.action === 'deprecate'
+          || fileItem.action === 'update_links'
+        ) {
+          let readAbs = targetAbs;
+          if (overlayReal && !(await existsNonSymlink(readAbs))) {
+            const repoFallback = join(repoReal, fileItem.path);
+            if (await existsNonSymlink(repoFallback)) {
+              readAbs = repoFallback;
+            }
+          }
+          let currentText;
+          try {
+            currentText = await readFile(readAbs, 'utf8');
+          } catch {
+            throw makeHttpError(409, '目标文件自预览后已发生漂移，请重新生成预览。', 'ARTIFACT_DRIFTED');
+          }
+          const currentSha = createHash('sha256').update(currentText, 'utf8').digest('hex');
+          const expectedSha = fileItem.preSha256 || fileItem.expectedTargetSha256 || null;
+          if (!expectedSha || currentSha !== expectedSha) {
+            throw makeHttpError(409, '目标文件自预览后已发生漂移，请重新生成预览。', 'ARTIFACT_DRIFTED');
+          }
+          if (fileItem.action === 'deprecate' && fileItem.downstreamDigest) {
+            const targetNode = (currentGraph?.nodes || []).find(
+              n => n.uid === fileItem.uid
+                || n.path === fileItem.path
+                || (n.type === fileItem.type && n.code === fileItem.id),
+            );
+            if (!currentGraph || !targetNode) {
+              throw makeHttpError(409, '受影响下游图谱已变化，请重新生成废止预览。', 'ARTIFACT_DRIFTED');
+            }
+            const { downstreamDigest: latestDigest } = scanDanglingDownstream(currentGraph, targetNode, currentContents);
+            if (latestDigest !== fileItem.downstreamDigest) {
+              throw makeHttpError(409, '受影响下游图谱已变化，请重新生成废止预览。', 'ARTIFACT_DRIFTED');
             }
           }
         }
       }
-      if (portChanged) {
-        await mkdir(dirname(join(writeTargetRoot, portRel)), { recursive: true });
-        await writeFileAtomic(writeTargetRoot, portRel, `${JSON.stringify(portDoc, null, 2)}\n`);
+
+      for (const fileItem of planFiles) {
+        const targetAbs = join(writeTargetRoot, fileItem.path);
+        await assertSafePathWithinBase(writeTargetRoot, targetAbs);
+        await mkdir(dirname(targetAbs), { recursive: true });
+        await writeFileAtomic(writeTargetRoot, fileItem.path, fileItem.markdown);
+        markTouched(fileItem.path);
       }
+
+      const portRel = 'artifacts/portfolio-allocations.json';
+      const hasOverlayPort = overlayReal ? await existsNonSymlink(join(overlayReal, portRel)) : false;
+      const hasRepoPort = await existsNonSymlink(join(repoReal, portRel));
+      if (hasOverlayPort || hasRepoPort) {
+        const portDoc = await readJsonSafeContained(hasOverlayPort ? overlayReal : repoReal, portRel);
+        if (portDoc && Array.isArray(portDoc.items)) {
+          let portChanged = false;
+          const newCreated = planFiles.filter(f => f.action === 'create');
+          for (const nf of newCreated) {
+            if (nf.type === 'requirement') {
+              if (!portDoc.items.some(it => it?.sourceUid === nf.uid)) {
+                const sourceDigest = `sha256:${createHash('sha256').update(nf.markdown, 'utf8').digest('hex')}`;
+                portDoc.items.push({
+                  sourceUid: nf.uid,
+                  sourcePath: nf.path,
+                  sourceDigest,
+                  title: nf.title,
+                  disposition: 'retained',
+                  dispositionNote: '通过工作台新建',
+                  mergedInto: null,
+                  remainingScope: [],
+                  allocations: [],
+                });
+                portChanged = true;
+              }
+              continue;
+            }
+            for (const patch of planFiles.filter(f => f.action === 'update_links' && f.type === 'requirement')) {
+              const item = portDoc.items.find(it => it?.sourceUid === patch.uid);
+              if (item) {
+                if (!Array.isArray(item.allocations)) item.allocations = [];
+                if (!item.allocations.some(a => a?.targetUid === nf.uid)) {
+                  item.allocations.push({
+                    targetRepo: repoRecord.id,
+                    targetRepoName: repoRecord.name,
+                    targetUid: nf.uid,
+                    targetCode: nf.id,
+                    targetPath: nf.path,
+                    targetTitle: nf.title,
+                    targetTypeLabel: nf.typeLabel,
+                  });
+                  item.disposition = 'allocated';
+                  portChanged = true;
+                }
+              }
+            }
+          }
+          if (portChanged) {
+            await mkdir(dirname(join(writeTargetRoot, portRel)), { recursive: true });
+            await writeFileAtomic(writeTargetRoot, portRel, `${JSON.stringify(portDoc, null, 2)}\n`);
+            markTouched(portRel);
+          }
+        }
+      }
+
+      if (!overlayReal) {
+        const allWrittenPaths = [...new Set(
+          planFiles
+            .filter(f => f.action === 'create' || f.action === 'update' || f.action === 'deprecate' || f.action === 'update_links')
+            .map(f => f.path)
+            .filter(Boolean),
+        )];
+        versionLockRefreshed = await refreshRepoVersionLockIfPresent(writeTargetRoot, { writtenRelPaths: allWrittenPaths });
+      }
+
+      appliedFiles = planFiles;
+      if (claimedToken) {
+        finalizePreviewToken(claimedToken, 'committed');
+      }
+    } catch (err) {
+      if (claimedToken) {
+        finalizePreviewToken(claimedToken, 'failed');
+      }
+      throw err;
     }
-  }
+  });
 
-  let versionLockRefreshed = false;
-  if (!overlayReal) {
-    const createdPaths = preview.files.filter(f => f.action === 'create').map(f => f.path).filter(Boolean);
-    versionLockRefreshed = await refreshRepoVersionLockIfPresent(writeTargetRoot, { writtenRelPaths: createdPaths });
-  }
-
+  const stripMd = ({ markdown: _m, ...rest }) => rest;
   return {
     ok: true,
+    txnId: capturedTxnId || txnResult?.txnId || null,
     writtenToDraftOverlay: Boolean(overlayReal),
-    created: preview.files.filter(f => f.action === 'create').map(({ markdown: _m, ...rest }) => rest),
-    updatedLinks: preview.files.filter(f => f.action === 'update_links').map(({ markdown: _m, ...rest }) => rest),
+    created: appliedFiles.filter(f => f.action === 'create').map(stripMd),
+    updated: appliedFiles.filter(f => f.action === 'update').map(stripMd),
+    deprecated: appliedFiles.filter(f => f.action === 'deprecate').map(stripMd),
+    updatedLinks: appliedFiles.filter(f => f.action === 'update_links').map(stripMd),
+    provenanceSource: resolvedProv ? 'session_turn' : 'manual_ui',
     versionLockRefreshed,
-    validationIssues: preview.validationIssues,
-    totalGraphIssues: preview.totalGraphIssues,
+    validationIssues,
+    totalGraphIssues,
   };
 }
 

@@ -44,6 +44,20 @@ import {
   fetchV1WithCsrf,
   showStudioToast,
 } from './api-and-feedback.mjs';
+import { isCleanReadOnlyConsumer } from './onboarding-shell-mode.mjs';
+
+function humanizeEmbedStatusCopy(raw) {
+  return String(raw || '')
+    .replace(/待确认[（(]\s*pending_confirm\s*[）)]/gi, '待确认采纳')
+    .replace(/[（(]\s*pending_confirm\s*[）)]/gi, '（待确认采纳）')
+    .replace(/\bpending_confirm\b/gi, '待确认采纳');
+}
+
+function formatEmbedSessionStatusLabel(rawStatus) {
+  const st = String(rawStatus || '').trim().toLowerCase();
+  if (st === 'pending_confirm' || st === 'waiting_confirm') return '待确认采纳';
+  return '运行中';
+}
 
 export function renderSidebarRemoteStack(host) {
   const nav = state.navState;
@@ -72,14 +86,15 @@ export function renderSidebarRemoteStack(host) {
 
   if (!isDemoStudio) {
     // 非演示真实工作区：5 段式真实窄屏伴随视图（零伪造 Batch-4 / 502）
-    const lp = appActions.getEffectiveLifecycleProgress();
+    const roConsumer = isCleanReadOnlyConsumer();
+    const lp = appActions.getEffectiveLifecycleProgress?.() || { macroStages: [] };
     const curRepo = state.repos.find(r => r.id === state.repoId) || null;
     const activeName = curRepo ? (curRepo.displayName || curRepo.name) : '未选择本地项目';
     const envData = state.env || state.envState || null;
-    const explicitEngineName = appActions.resolveEnvPillEngineText(envData);
+    const explicitEngineName = appActions.resolveEnvPillEngineText?.(envData) || '自动';
     const curSecTier = nav?.securityTier === 'intranet' ? 'intranet' : 'public';
     const tierLabel = curSecTier === 'intranet' ? '内网直连' : '公网自动脱敏';
-    const envWarn = appActions.computeEnvRailWarning();
+    const envWarn = roConsumer ? '' : (appActions.computeEnvRailWarning?.() || '');
     const isUnconfigured = state.snap?.configStatus === 'unconfigured';
 
     // 1. 紧凑顶部栏（<= 52px）：项目名 + 打开完整工作台
@@ -92,7 +107,7 @@ export function renderSidebarRemoteStack(host) {
     const fsBtn = el('button', '打开完整工作台', 'st-btn st-btn-xs');
     fsBtn.type = 'button';
     fsBtn.setAttribute('data-testid', 'sidebar-open-fullscreen-btn');
-    fsBtn.addEventListener('click', () => exitEmbedToWorkbench());
+    fsBtn.addEventListener('click', () => exitEmbedToWorkbench(roConsumer ? 'release' : null));
     topbar.append(titleGrp, fsBtn);
     host.append(topbar);
 
@@ -106,8 +121,8 @@ export function renderSidebarRemoteStack(host) {
       pill.setAttribute('data-testid', `embed-macro-stage-${st.id}`);
       pill.setAttribute('data-stage-state', stState);
       pill.title = `${st.label || MACRO_STAGE_SHORT_LABELS[st.id] || st.id}（点击进入完整工作台）`;
-      pill.append(el('span', `${st.symbol || appActions.railStatusSymbol(stState)} ${MACRO_STAGE_SHORT_LABELS[st.id] || st.label || st.id}`));
-      pill.addEventListener('click', () => exitEmbedToWorkbench(MACRO_STAGE_TO_CLEAN_TAB[st.id] || 'dialogue'));
+      pill.append(el('span', `${st.symbol || appActions.railStatusSymbol?.(stState) || '○'} ${MACRO_STAGE_SHORT_LABELS[st.id] || st.label || st.id}`));
+      pill.addEventListener('click', () => exitEmbedToWorkbench(roConsumer ? 'release' : (MACRO_STAGE_TO_CLEAN_TAB[st.id] || 'dialogue')));
       embedStrip.append(pill);
     }
     host.append(embedStrip);
@@ -119,7 +134,12 @@ export function renderSidebarRemoteStack(host) {
     let nextAdviceBtnLabel = '打开完整工作台';
     const firstRework = (lp.macroStages || []).find(s => s.status === 'rework');
     const firstPending = (lp.macroStages || []).find(s => s.status !== 'completed');
-    if (envWarn) {
+    if (roConsumer) {
+      nextAdviceTitle = '打开只读日常运行与核对视图';
+      nextAdviceDesc = '当前处于同事只读保护模式，可在完整工作台安全使用已发布工具或查阅交付就绪状态。';
+      nextAdviceTab = 'release';
+      nextAdviceBtnLabel = '打开只读工作台';
+    } else if (envWarn) {
       nextAdviceTitle = '先完成执行引擎与环境配置';
       nextAdviceDesc = envWarn;
       nextAdviceTab = 'dialogue';
@@ -131,8 +151,8 @@ export function renderSidebarRemoteStack(host) {
       nextAdviceBtnLabel = '前往构想与配置';
     } else if (firstRework) {
       nextAdviceTab = MACRO_STAGE_TO_CLEAN_TAB[firstRework.id] || 'tests';
-      nextAdviceTitle = `处理待修正项：${firstRework.label || MACRO_STAGE_SHORT_LABELS[firstRework.id] || firstRework.id}`;
-      nextAdviceDesc = firstRework.reason || (lp.reworkReasons && lp.reworkReasons[0]) || '当前阶段存在待重检或未解决条目。';
+      nextAdviceTitle = humanizeEmbedStatusCopy(`处理待修正项：${firstRework.label || MACRO_STAGE_SHORT_LABELS[firstRework.id] || firstRework.id}`);
+      nextAdviceDesc = humanizeEmbedStatusCopy(firstRework.reason || (lp.reworkReasons && lp.reworkReasons[0]) || '当前阶段存在待重检或未解决条目。');
       nextAdviceBtnLabel = '前往处理';
     } else if (firstPending) {
       nextAdviceTab = MACRO_STAGE_TO_CLEAN_TAB[firstPending.id] || 'requirements';
@@ -171,23 +191,23 @@ export function renderSidebarRemoteStack(host) {
     tasksCard.setAttribute('data-testid', 'sidebar-micro-tasks');
     const tHead = el('div', null, 'st-repo-opt-head');
     tHead.append(
-      el('strong', '正在运行的任务'),
+      el('strong', '后台执行任务'),
       el('span', `${activeSessions.length + activePlans.length} 项`, 'st-badge st-badge-zinc'),
     );
     tasksCard.append(tHead);
     if (activeSessions.length === 0 && activePlans.length === 0) {
-      tasksCard.append(el('div', '当前无正在运行的后台任务', 'st-muted-xs'));
+      tasksCard.append(el('div', '当前无正在运行的后台执行任务；上方“下一步建议”是流程的下一步，不是后台任务。', 'st-muted-xs'));
     } else {
       for (const s of activeSessions.slice(0, 4)) {
         const r = el('div', null, 'list-row');
         if (s.sessionId) r.dataset.sessionId = s.sessionId;
-        const lbl = el('span', s.displayTitle || s.name || '活跃智能体会话', 'st-primary-title');
+        const lbl = el('span', humanizeEmbedStatusCopy(s.displayTitle || s.name || '活跃智能体会话'), 'st-primary-title');
         lbl.style.flex = '1 1 0%';
         lbl.style.minWidth = '0';
         lbl.style.overflow = 'hidden';
         lbl.style.textOverflow = 'ellipsis';
         lbl.style.whiteSpace = 'nowrap';
-        r.append(lbl, createStatusBadgeNode(document, '运行中', 'indigo', { withDot: true }));
+        r.append(lbl, createStatusBadgeNode(document, formatEmbedSessionStatusLabel(s.status), 'indigo', { withDot: true }));
         tasksCard.append(r);
       }
       for (const p of activePlans.slice(0, 4)) {
@@ -207,19 +227,20 @@ export function renderSidebarRemoteStack(host) {
 
     // 4. 待处理事项（仅真实告警/锁漂移/审阅驳回/未归属会话）
     const realBlockers = [];
-    if (envWarn) realBlockers.push({ label: '执行引擎或核心扩展待配置', tone: 'amber' });
+    if (envWarn) realBlockers.push({ label: '执行引擎或核心扩展待配置', tone: 'amber', severity: '阻断', actionLabel: '去配置', actionTab: 'dialogue' });
     const vlIssues = Number(state.snap?.versionLock?.issueCount || 0);
     if (state.snap?.versionLock?.status === 'stale' || vlIssues > 0) {
-      realBlockers.push({ label: `版本锁存在 ${vlIssues || 1} 处漂移待同步`, tone: 'amber' });
+      realBlockers.push({ label: `版本锁存在 ${vlIssues || 1} 处漂移待同步`, tone: 'amber', severity: '待办', actionLabel: '去同步', actionTab: 'requirements' });
     }
-    for (const reason of lp.reworkReasons || []) {
+    for (const rawReason of lp.reworkReasons || []) {
+      const reason = humanizeEmbedStatusCopy(rawReason);
       if (reason && !realBlockers.some(b => b.label === reason)) {
-        realBlockers.push({ label: reason, tone: 'rose' });
+        realBlockers.push({ label: reason, tone: 'rose', severity: '待修正', actionLabel: '去处理', actionTab: nextAdviceTab || 'tests' });
       }
     }
     const unboundRealCount = (state.realOrchestration?.sessions || []).filter(s => s.poolStatus === 'unbound_pool').length;
     if (unboundRealCount > 0) {
-      realBlockers.push({ label: `${unboundRealCount} 个探索会话待绑定到任务`, tone: 'indigo' });
+      realBlockers.push({ label: `${unboundRealCount} 个探索会话待绑定到任务`, tone: 'indigo', severity: '建议', actionLabel: '去绑定', actionTab: 'orchestration' });
     }
     const alertsCard = el('div', null, 'st-embed-companion-card');
     alertsCard.setAttribute('data-testid', 'sidebar-micro-fleet-alerts');
@@ -234,26 +255,39 @@ export function renderSidebarRemoteStack(host) {
     } else {
       for (const blk of realBlockers.slice(0, 5)) {
         const r = el('div', null, 'list-row');
-        r.append(el('span', blk.label), createStatusDotNode(document, blk.tone));
+        const left = el('span', blk.label);
+        left.style.flex = '1 1 auto';
+        const right = el('span', null, 'st-graph-controls');
+        right.append(createStatusBadgeNode(document, blk.severity || '待办', blk.tone || 'amber', { withDot: false }));
+        if (blk.actionLabel) {
+          const actBtn = el('button', `${blk.actionLabel} ›`, 'st-btn st-btn-xs');
+          actBtn.type = 'button';
+          actBtn.setAttribute('data-testid', 'embed-blocker-action-btn');
+          actBtn.addEventListener('click', () => exitEmbedToWorkbench(blk.actionTab || nextAdviceTab));
+          right.append(actBtn);
+        }
+        r.append(left, right);
         alertsCard.append(r);
       }
     }
     host.append(alertsCard);
 
-    // 5. 紧凑底部栏：引擎 | 隐私模式（真实可点击按钮，呼出与 ⌘, 一致的引擎设置弹层）
-    const footer = el('button', null, 'st-embed-companion-footer');
-    footer.type = 'button';
-    footer.setAttribute('data-testid', 'embed-companion-env-btn');
-    footer.setAttribute('aria-keyshortcuts', 'Meta+Comma');
-    footer.setAttribute('aria-label', `执行引擎配置：${explicitEngineName} | ${tierLabel}`);
-    const grp = el('span', null, 'st-focus-title-row');
-    grp.append(createStatusDotNode(document, envWarn ? 'amber' : 'emerald'), el('span', `${explicitEngineName} | ${tierLabel}`));
-    footer.append(grp, el('span', '›', 'st-embed-footer-chevron'));
-    footer.addEventListener('click', ev => {
-      ev.stopPropagation();
-      appActions.toggleEnvPopover();
-    });
-    host.append(footer);
+    // 5. 紧凑底部栏：引擎 | 隐私模式（仅制作者 author 渲染；colleague / locked_consumer 物理零 DOM）
+    if (!roConsumer) {
+      const footer = el('button', null, 'st-embed-companion-footer');
+      footer.type = 'button';
+      footer.setAttribute('data-testid', 'embed-companion-env-btn');
+      footer.setAttribute('aria-keyshortcuts', 'Meta+Comma');
+      footer.setAttribute('aria-label', `执行引擎配置：${explicitEngineName} | ${tierLabel}`);
+      const grp = el('span', null, 'st-focus-title-row');
+      grp.append(createStatusDotNode(document, envWarn ? 'amber' : 'emerald'), el('span', `${explicitEngineName} | ${tierLabel}`));
+      footer.append(grp, el('span', '›', 'st-embed-footer-chevron'));
+      footer.addEventListener('click', ev => {
+        ev.stopPropagation();
+        appActions.toggleEnvPopover?.();
+      });
+      host.append(footer);
+    }
     return;
   }
 

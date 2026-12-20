@@ -65,6 +65,14 @@ import {
 } from './http-security.mjs';
 import { handleReadCoreRoutes } from './routes-read-core.mjs';
 import { handleReadWorkbenchRoutes } from './routes-read-workbench.mjs';
+import {
+  handlePostReviewsAndInboxRoutes,
+  handleReadReviewsAndModelsRoutes,
+} from './routes-reviews-and-inbox.mjs';
+import {
+  handlePostDeliveryAndReleaseRoutes,
+  handleReadDeliveryGitRoutes,
+} from './routes-delivery-and-release.mjs';
 import { handlePostReadonlyAllowedRoutes } from './routes-post-readonly-allowed.mjs';
 import { handlePostSetupTxnPipelineRoutes } from './routes-post-setup-txn-pipeline.mjs';
 import { handlePostSessionsUiStateRoutes } from './routes-post-sessions-ui-state.mjs';
@@ -73,6 +81,8 @@ import { handlePostWebappSkillpackRoutes } from './routes-post-webapp-skillpack.
 import { handlePostReleasesRoutes } from './routes-post-releases.mjs';
 import { handlePostWorkbenchMiscRoutes } from './routes-post-workbench-misc.mjs';
 import { handlePostErgonomicsRoutes } from './routes-post-ergonomics.mjs';
+import { handlePostRepoPickerRoutes } from './routes-post-repo-picker.mjs';
+import { handleRescueRoute } from './routes-rescue.mjs';
 import { handleStaticAssetRequest } from './static-assets.mjs';
 
 export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
@@ -102,8 +112,11 @@ export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
         return;
       }
 
+      if (await handleRescueRoute(ctx, req, res, url, pathname, reqMethod)) return;
       if (await handleReadCoreRoutes(ctx, req, res, url, pathname, reqMethod)) return;
       if (await handleReadWorkbenchRoutes(ctx, req, res, url, pathname, reqMethod)) return;
+      if (await handleReadReviewsAndModelsRoutes(ctx, req, res, url, pathname, reqMethod)) return;
+      if (await handleReadDeliveryGitRoutes(ctx, req, res, url, pathname, reqMethod)) return;
 
       if (pathname === '/api/studio/driver/csrf') {
         if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
@@ -273,6 +286,9 @@ export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
         if (await handlePostSheetsEvalDailyRoutes(ctx, mut, req, res, url, pathname, reqMethod)) return;
         if (await handlePostWebappSkillpackRoutes(ctx, mut, req, res, url, pathname, reqMethod)) return;
         if (await handlePostReleasesRoutes(ctx, mut, req, res, url, pathname, reqMethod)) return;
+        if (await handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, pathname, reqMethod)) return;
+        if (await handlePostDeliveryAndReleaseRoutes(ctx, mut, req, res, url, pathname, reqMethod)) return;
+        if (await handlePostRepoPickerRoutes(ctx, mut, req, res, url, pathname, reqMethod)) return;
         if (await handlePostWorkbenchMiscRoutes(ctx, mut, req, res, url, pathname, reqMethod)) return;
       }
 
@@ -294,7 +310,9 @@ export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
       const safeErrMsg = scrubTextWithSecrets(error?.message || '服务器内部错误');
       sendJson(res, status, {
         ok: false,
+        ...(error?.blocked ? { blocked: true } : {}),
         ...(error?.code ? { code: error.code } : {}),
+        ...(error?.reviewGate ? { reviewGate: error.reviewGate } : {}),
         ...(error?.packId ? { packId: error.packId } : {}),
         ...(Array.isArray(error?.violatingLicenses) ? { violatingLicenses: error.violatingLicenses } : {}),
         ...(Array.isArray(error?.violatingPackages) ? { violatingPackages: error.violatingPackages } : {}),

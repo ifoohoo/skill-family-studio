@@ -34,6 +34,10 @@ import {
   showStudioToast,
 } from './api-and-feedback.mjs';
 import {
+  dispatchReturnSampleToAgent,
+  normalizeCleanReturnId,
+} from './clean-rail-rework.mjs';
+import {
   getDraftKey,
   mutateAnnotation,
   submitDecision,
@@ -285,6 +289,17 @@ export function buildReaderDock({
           showStudioToast(err?.message || '更新返工状态失败', { tone: 'warn' });
         }
       });
+      if (!appActions.isCleanReadOnlyConsumer() && state.writable && typeof appActions.openAnchorCollaborationSession === 'function') {
+        const cleanRetId = normalizeCleanReturnId(rId);
+        const rFix = el('button', '派智能体处理', 'st-btn st-btn-xs');
+        rFix.type = 'button';
+        rFix.setAttribute('data-testid', `reader-rework-fix-btn-${cleanRetId}`);
+        rFix.setAttribute('data-dispatch', 'exec');
+        rFix.addEventListener('click', () => {
+          dispatchReturnSampleToAgent(ret, { repoId: state.repoId });
+        });
+        actRow.append(rFix);
+      }
       actRow.append(rCopy, rResolve);
       rItem.append(metaRow, bodyEl, actRow);
       reworkInlinePanel.append(rItem);
@@ -399,6 +414,26 @@ export function buildReaderDock({
       });
     });
     agentReviseGroup.append(saveAndReviseBtn);
+    if (!item.isMachineContract && typeof item.path === 'string' && item.path.endsWith('.md') && typeof appActions.openAnchorCollaborationSession === 'function') {
+      const polishBtn = el('button', '润色中文表达', 'st-btn st-btn-xs');
+      polishBtn.type = 'button';
+      polishBtn.setAttribute('data-testid', 'reader-humanize-rewrite-btn');
+      polishBtn.setAttribute('data-dispatch', 'exec');
+      polishBtn.title = '调用中文表达润色流程，仅优化行文自然度与可读性，保留全部技术事实、术语、路径与编号';
+      polishBtn.addEventListener('click', () => {
+        const relPath = item.path || '';
+        void appActions.openAnchorCollaborationSession({
+          anchor: itemAnchor,
+          dispatchTier: 'exec',
+          toolProfile: 'doc_edit',
+          role: 'build',
+          title: `表达润色：${itemHumanTitle}`,
+          prompt: `请按 shuorenhua / humanize-rewrite 口径对「${itemHumanTitle}」（文件：${relPath}）进行中文表达润色，去除翻译腔与 AI 腔，使行文自然清晰。\n硬边界约束：必须 100% 保留全部业务事实、技术术语、编号、代码片段、命令与路径，不删改合同字段，完成后展示 Diff 供确认。`,
+          autoSend: false,
+        });
+      });
+      agentReviseGroup.append(polishBtn);
+    }
     quickStatusRow.append(agentReviseGroup);
   }
 

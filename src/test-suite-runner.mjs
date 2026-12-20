@@ -24,6 +24,7 @@ export {
 export { StudioTestSuiteRunner } from './test-suite-runner/runner-class.mjs';
 export {
   computeUiSourceContentDigest,
+  createThreeTrackReviewAssignment,
   isThreeTrackEligible,
   probeThreeTrackSummary,
   recordThreeTrackReview,

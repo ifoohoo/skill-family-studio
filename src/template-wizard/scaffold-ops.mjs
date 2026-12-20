@@ -19,6 +19,12 @@ import { digestBytes, writeFileAtomic } from 'skill-family-harness-node';
 import { HUB_STARTER_BLUEPRINT_TEMPLATES } from './blueprints.mjs';
 import { buildOverlayFiles } from './overlays.mjs';
 import { computeSafeAllowedParentRoots, httpErr, normalizeSafeSingleLineName } from './shared.mjs';
+import {
+  executeSoftwareTemplateScaffold,
+  isSoftwareStarterTemplateId,
+  listSoftwareStarterTemplates,
+  previewSoftwareTemplateScaffold,
+} from './software-scaffolds.mjs';
 import { resolveWizardTargetLocation } from './target-location.mjs';
 
 export async function listStudioWizardCatalog({ root = '.', allowedRoots = [] } = {}) {
@@ -39,6 +45,7 @@ export async function listStudioWizardCatalog({ root = '.', allowedRoots = [] } 
       summary: t.summary,
       hasBlueprint: t.hasBlueprint,
     })),
+    softwareTemplates: listSoftwareStarterTemplates(),
     licensingProfiles: rawProfiles.map(p => ({
       key: `${p.id}/${p.variant}`,
       id: p.id,
@@ -55,13 +62,29 @@ export async function previewStudioTemplateScaffold({
   parentDir = '..',
   projectId,
   projectName,
+  templateKind = null,
   templateId = 'triage-validate-review-hitl',
   profileId = 'generic',
   licensingProfile = 'open-source',
   licensingVariant = 'default',
   seedArtifactGraph = true,
+  initGitRepo = true,
   allowedRoots = [],
 } = {}) {
+  if (templateKind === 'software' || isSoftwareStarterTemplateId(templateId)) {
+    const sw = await previewSoftwareTemplateScaffold({
+      workspaceRoot,
+      parentDir,
+      projectId,
+      projectName,
+      templateId,
+      seedArtifactGraph,
+      initGitRepo,
+      allowedRoots,
+    });
+    const { _sourceFiles: _omitSrc, _location: _omitLoc, ...publicPreview } = sw;
+    return publicPreview;
+  }
   const template = HUB_STARTER_BLUEPRINT_TEMPLATES.find(t => t.id === templateId);
   if (!template) {
     throw httpErr(400, 'UNKNOWN_WIZARD_TEMPLATE', `未知的起步模板标识：${String(templateId)}`);
@@ -177,15 +200,31 @@ export async function executeStudioTemplateScaffold({
   parentDir = '..',
   projectId,
   projectName,
+  templateKind = null,
   templateId = 'triage-validate-review-hitl',
   profileId = 'generic',
   licensingProfile = 'open-source',
   licensingVariant = 'default',
   seedArtifactGraph = true,
+  initGitRepo = true,
   expectedPlanDigest,
   hitlConfirmed = false,
   allowedRoots = [],
 } = {}) {
+  if (templateKind === 'software' || isSoftwareStarterTemplateId(templateId)) {
+    return executeSoftwareTemplateScaffold({
+      workspaceRoot,
+      parentDir,
+      projectId,
+      projectName,
+      templateId,
+      seedArtifactGraph,
+      initGitRepo,
+      expectedPlanDigest,
+      hitlConfirmed,
+      allowedRoots,
+    });
+  }
   if (hitlConfirmed !== true) {
     throw httpErr(400, 'HITL_CONFIRMATION_REQUIRED', '缺少人工显式确认（hitlConfirmed: true），已拒绝在磁盘创建项目。');
   }

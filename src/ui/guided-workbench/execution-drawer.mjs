@@ -21,10 +21,127 @@ const DRAWER_ACTION_META = [
   { id: 'sft_validate_plan', label: '测试方案与收据核验 (sft-test-plan / sft-runs)', idePrompt: '请调用 `skill-family-test` 核验当前仓库的 `artifacts/tests/sft-test-plan.json` 与 `sft-runs.json` 证据摘要。' },
   { id: 'sop_reverse_preview', label: 'SOP 草稿逆推预演 (sop-reverse)', idePrompt: '请调用 `user-story` 的 `sop-reverse.mjs` 将当前对话或草稿逆推为规范化的需求、用户故事与 GWT 场景剧本。' },
   { id: 'dsh_headless_trial', label: '无头隔离沙箱最小样例试跑（DeepSeek Harness）', idePrompt: '请在隔离临时沙箱调用 `skill-family-execution-driver` 执行最小样例试跑并核对 SessionTraceBundle 封存摘要。' },
+  { id: 'foundation_core_check', label: 'Foundation 闭世界与受管文件锁核验 (coreCheck)', idePrompt: '请在当前仓库排查 Foundation 闭世界与受管文件锁发现项并完成修复。' },
+  { id: 'project_synth', label: '工程配置合成 (projen synth)', idePrompt: '请在当前仓库核对 .projenrc.js 配置并执行 synth 同步派生文件。' },
+  { id: 'foundation_relock', label: '受管文件摘要重锁 (runRelock)', idePrompt: '请在当前仓库核对受管文件变更并刷新 skill-family.managed-file-lock.json。' },
+  { id: 'deps_install_controlled', label: '受控依赖安装 (pnpm/npm install，需人工确认)', idePrompt: '请在当前仓库核对 package.json 与锁文件后完成受控依赖安装。', requiresSecondaryHitl: true },
+  { id: 'public_package_build', label: '公开包与产物构建 (scripts.build)', idePrompt: '请在当前仓库修复构建报错并验证 scripts.build 通过。' },
+  { id: 'docs_site_check', label: '公开文档站三项只读检查（隔离目录预演）', idePrompt: '请结合 skill-family-docs-check-site 修复公开文档站校验发现的问题。' },
+  { id: 'docs_site_refresh_lock', label: '刷新公开文档站覆盖锁（需人工确认）', idePrompt: '请在完成文档站正文核对后刷新文档站覆盖锁。', requiresSecondaryHitl: true },
+  { id: 'skill_family_audit', label: '独立规范审计 (skill-family-audit)', idePrompt: '请逐条核对 skill-family-audit 输出的规范发现项并定位职责归属。' },
 ];
 
 function findDrawerIdePrompt(actionId) {
   return DRAWER_ACTION_META.find(a => a.id === actionId)?.idePrompt || '';
+}
+
+export function createExecDrawerRefreshCoordinator({ maxCompleted = 64 } = {}) {
+  const limit = Number.isInteger(maxCompleted) && maxCompleted > 0 ? maxCompleted : 64;
+  let refreshEpoch = 0;
+  const inFlightRefreshByRunId = new Map();
+  const refreshedRunIds = new Set();
+
+  function resetForRepoSwitch() {
+    refreshEpoch += 1;
+    inFlightRefreshByRunId.clear();
+    refreshedRunIds.clear();
+  }
+
+  function addCompleted(runId) {
+    if (refreshedRunIds.has(runId)) {
+      refreshedRunIds.delete(runId);
+    }
+    refreshedRunIds.add(runId);
+    if (refreshedRunIds.size > limit) {
+      const oldestKey = refreshedRunIds.values().next().value;
+      if (oldestKey !== undefined) refreshedRunIds.delete(oldestKey);
+    }
+  }
+
+  function triggerRefresh(runId, refreshFn) {
+    if (typeof runId !== 'string' || !runId.trim()) {
+      if (typeof refreshFn !== 'function') return Promise.resolve();
+      try {
+        return Promise.resolve(refreshFn());
+      } catch (err) {
+        return Promise.reject(err);
+      }
+    }
+    if (refreshedRunIds.has(runId)) {
+      return Promise.resolve({ skipped: true, reason: 'already_refreshed' });
+    }
+    if (inFlightRefreshByRunId.has(runId)) {
+      return inFlightRefreshByRunId.get(runId);
+    }
+    const capturedEpoch = refreshEpoch;
+    let p;
+    p = Promise.resolve()
+      .then(() => (typeof refreshFn === 'function' ? refreshFn() : undefined))
+      .then(result => {
+        if (capturedEpoch === refreshEpoch) {
+          addCompleted(runId);
+        }
+        return result;
+      })
+      .finally(() => {
+        if (capturedEpoch === refreshEpoch && inFlightRefreshByRunId.get(runId) === p) {
+          inFlightRefreshByRunId.delete(runId);
+        }
+      });
+    inFlightRefreshByRunId.set(runId, p);
+    return p;
+  }
+
+  function getInFlight(runId) {
+    return typeof runId === 'string' && runId.trim()
+      ? (inFlightRefreshByRunId.get(runId) || null)
+      : null;
+  }
+
+  function getState() {
+    return {
+      refreshEpoch,
+      inFlightCount: inFlightRefreshByRunId.size,
+      refreshedCount: refreshedRunIds.size,
+      hasRefreshed: id => refreshedRunIds.has(id),
+    };
+  }
+
+  return {
+    resetForRepoSwitch,
+    addCompleted,
+    triggerRefresh,
+    getInFlight,
+    getState,
+  };
+}
+
+const defaultExecRefreshCoordinator = createExecDrawerRefreshCoordinator();
+const activeRepoByCoordinator = new WeakMap();
+let execRunSeq = 0;
+
+function syncCoordinatorRepo(coordinator, repoId, state) {
+  const normalizedRepoId = repoId ?? null;
+  const prevRepoId = activeRepoByCoordinator.has(coordinator) ? activeRepoByCoordinator.get(coordinator) : null;
+  if (prevRepoId !== null && normalizedRepoId !== null && prevRepoId !== normalizedRepoId) {
+    coordinator.resetForRepoSwitch();
+    if (state) state.execRunId = null;
+  }
+  if (normalizedRepoId !== null) {
+    activeRepoByCoordinator.set(coordinator, normalizedRepoId);
+  }
+}
+
+function buildExecCloseMeta(coordinator, runId) {
+  const inFlightPromise = runId ? coordinator.getInFlight(runId) : null;
+  const alreadyRefreshed = Boolean(runId && coordinator.getState().hasRefreshed(runId));
+  return {
+    runId: runId || null,
+    refreshCoordinator: coordinator,
+    inFlightPromise,
+    alreadyRefreshed,
+    skipRefresh: Boolean(alreadyRefreshed || inFlightPromise),
+  };
 }
 
 export function mountExecutionDrawer(drawerHost, opts = {}) {
@@ -34,6 +151,7 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
     repoId,
     writable = true,
     apiJson,
+    refreshCoordinator = defaultExecRefreshCoordinator,
     onStateChange = () => {},
     onCopyText = null,
     onRefreshRepo = null,
@@ -41,6 +159,9 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
     onToast = null,
   } = opts;
   const { mk, label } = createDomHelpers(doc);
+
+  const normalizedRepoId = repoId ?? null;
+  syncCoordinatorRepo(refreshCoordinator, normalizedRepoId, state);
 
   drawerHost.hidden = !state.execDrawerOpen;
   if (!state.execDrawerOpen) {
@@ -74,6 +195,7 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
   closeBtn.addEventListener('click', () => {
     const returnKey = state.execReturnCellKey
       || (state.execSliceCode && state.execColId ? `${state.execSliceCode}:${state.execColId}` : '');
+    const closeMeta = buildExecCloseMeta(refreshCoordinator, state.execRunId || null);
     state.execDrawerOpen = false;
     onStateChange();
     const restoreTriggerFocus = () => {
@@ -83,7 +205,7 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
     };
     restoreTriggerFocus();
     if (typeof onClose === 'function') {
-      Promise.resolve(onClose()).finally(restoreTriggerFocus);
+      Promise.resolve(onClose(closeMeta)).finally(restoreTriggerFocus);
     }
   });
   head.append(titleWrap, closeBtn);
@@ -106,6 +228,7 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
     state.execIdePrompt = findDrawerIdePrompt(sel.value);
     if (state.execStatus !== 'running') {
       state.execStatus = 'idle';
+      state.execRunId = null;
       state.execLogs = [];
       state.execDeterministic = null;
       state.execIndependentReview = null;
@@ -132,6 +255,24 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
     orphanBox.append(orphanLabel);
     aside.append(orphanBox);
   }
+  if (state.execActionId === 'skill_family_audit') {
+    const modeBox = mk('div', null, 'st-wb-field');
+    modeBox.append(label('审计模式', 'st-exec-audit-mode'));
+    const modeSel = mk('select', null, 'st-select');
+    modeSel.id = 'st-exec-audit-mode';
+    modeSel.setAttribute('data-testid', 'exec-audit-mode-select');
+    for (const [val, txt] of [['conformance', '规范符合性审计 (conformance)'], ['release', '发布门禁审计 (release)']]) {
+      const o = mk('option', txt);
+      o.value = val;
+      if ((state.execAuditMode || 'conformance') === val) o.selected = true;
+      modeSel.append(o);
+    }
+    modeSel.addEventListener('change', () => {
+      state.execAuditMode = modeSel.value;
+    });
+    modeBox.append(modeSel);
+    aside.append(modeBox);
+  }
 
   const hitlBar = mk('div', null, 'st-wb-hitl-bar');
   const chkWrap = mk('label', null, 'st-wb-check-label');
@@ -151,6 +292,8 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
   runBtn.id = 'st-exec-run-btn';
   runBtn.disabled = !writable || !state.execHitl || state.execStatus === 'running';
   runBtn.addEventListener('click', async () => {
+    const currentRunId = `exec-run-${++execRunSeq}`;
+    state.execRunId = currentRunId;
     state.execStatus = 'running';
     state.execLogs = ['正在申请一次性确认令牌并启动受控工序…\n'];
     state.execDeterministic = { status: 'running', label: '确定性校验器运行中…', detail: '' };
@@ -165,9 +308,13 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
           actionId: state.execActionId,
           csrfToken: csrf.token,
           hitlConfirmed: true,
-          params: state.execActionId === 'version_lock_refresh' && state.execRemoveOrphans
-            ? { removeOrphans: true }
-            : {},
+          params: (() => {
+            const p = {};
+            if (state.execActionId === 'version_lock_refresh' && state.execRemoveOrphans) p.removeOrphans = true;
+            if (state.execActionId === 'deps_install_controlled' || state.execActionId === 'docs_site_refresh_lock') p.hitlConfirmed = true;
+            if (state.execActionId === 'skill_family_audit') p.auditMode = state.execAuditMode || 'conformance';
+            return p;
+          })(),
         }),
       });
       state.execJobId = started.jobId;
@@ -205,7 +352,11 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
               onStateChange();
               if (state.execStatus === 'succeeded') {
                 onToast?.(`✓ ${d.summary || '工序执行完成'}`, { tone: 'emerald' });
-                await onRefreshRepo?.();
+                if (state.repoId && normalizedRepoId && state.repoId !== normalizedRepoId) {
+                  syncCoordinatorRepo(refreshCoordinator, state.repoId, state);
+                  return;
+                }
+                await refreshCoordinator.triggerRefresh(currentRunId, () => onRefreshRepo?.());
               } else {
                 onToast?.(d.summary || '工序校验未通过', { tone: 'warn' });
               }
@@ -286,6 +437,7 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
     sendSessionBtn.id = 'st-exec-open-session-btn';
     sendSessionBtn.setAttribute('data-dispatch', 'exec');
     sendSessionBtn.addEventListener('click', () => {
+      const closeMeta = buildExecCloseMeta(refreshCoordinator, state.execRunId || null);
       state.execDrawerOpen = false;
       onStateChange();
       const targetWin = doc?.defaultView || (typeof window !== 'undefined' ? window : globalThis);
@@ -301,7 +453,7 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
           }));
         }
       }
-      onClose?.();
+      onClose?.(closeMeta);
     });
     footer.append(sendSessionBtn);
   } else {

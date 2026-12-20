@@ -706,6 +706,8 @@ export function normalizeExploreSessionRecord(raw, { safeSessionId = null, rootD
     hostId: normalizedHostId,
     hostBound,
     hostSessionId,
+    ...(typeof src.modelId === 'string' && src.modelId.trim() ? { modelId: src.modelId.trim().slice(0, 120) } : {}),
+    ...(typeof src.modelFamily === 'string' && src.modelFamily.trim() ? { modelFamily: src.modelFamily.trim().slice(0, 64) } : {}),
     role,
     sliceTrack,
     anchor,

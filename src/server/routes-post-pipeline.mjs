@@ -30,6 +30,12 @@ export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname
       const { record } = await mut.resolveExplicitRepoRecord();
       if (!record) return;
       const storageRoot = ctx.resolveStorageRootForRecord(record, Boolean(mut.body.repo || mut.body.repoId));
+      await ctx.assertReviewGateClear({
+        record,
+        repoReal: record.realPath,
+        storageRoot,
+        actionLabel: '启动受管测试套件',
+      });
       const draftCtx = await ctx.resolveActiveDraftContext({
         storageRoot,
         requestedTrack: mut.body.track || null,
@@ -75,6 +81,13 @@ export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname
       if (await mut.rejectIfConsumerLocked('导入远端测试收据')) return;
       const { record } = await mut.resolveExplicitRepoRecord();
       if (!record) return;
+      const storageRoot = ctx.resolveStorageRootForRecord(record, Boolean(mut.body.repo || mut.body.repoId));
+      await ctx.assertReviewGateClear({
+        record,
+        repoReal: record.realPath,
+        storageRoot,
+        actionLabel: '导入远端测试收据',
+      });
       const detailed = await discoverRepoTestFilesDetailed(record.realPath).catch(() => []);
       const discoveredPythonFiles = detailed.filter(d => d.runtimeKind === 'python').map(d => d.path);
       const remoteReceipt = await ctx.enqueueWrite(async () => saveRemoteTestReceipt({
@@ -86,7 +99,7 @@ export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname
         commitSha: mut.body.commitSha || '',
         command: mut.body.command || '',
         discoveredPythonFiles,
-      }));
+      }), { rootReal: record.realPath });
       ctx.repoCache.delete(record.id);
       ctx.lifecycleCache.clear();
       ctx.broadcast('runtime-change', {
@@ -197,6 +210,12 @@ export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname
         sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
         return;
       }
+      await ctx.assertReviewGateClear({
+        record: target.targetRecord,
+        repoReal: target.targetRepoReal,
+        storageRoot: target.storageRoot,
+        actionLabel: '将探索内容提炼为实现技能草稿',
+      });
       const [uiCur, extraSecrets] = await Promise.all([
         readUiState({ workspaceRoot: target.storageRoot, homeDir: ctx.effectiveHomeDir, runtimeBaseDir: ctx.runtimeBaseDir }).catch(() => null),
         ctx.getExtraSecrets(),
@@ -462,6 +481,15 @@ export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname
         targetRecord = catalog.byId.get(catalog.primaryRepoId) || null;
       }
       const storageRoot = ctx.resolveStorageRootForRecord(targetRecord, Boolean(explicitRepo));
+      const requestedStageId = String(mut.body.stageId || '').trim();
+      if (requestedStageId !== 'reverse_and_contract') {
+        await ctx.assertReviewGateClear({
+          record: targetRecord,
+          repoReal: targetRoot,
+          storageRoot,
+          actionLabel: '启动规则生成与实现流水线',
+        });
+      }
       const draftCtx = await ctx.resolveActiveDraftContext({
         storageRoot,
         requestedTrack: mut.body.track || null,
@@ -481,6 +509,8 @@ export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname
       const job = await ctx.enqueueWrite(() => ctx.ops.startManagedPipelineJob({
         stageId: mut.body.stageId,
         repoReal: targetRoot,
+        repoId: targetRepoId || targetRecord?.id || null,
+        reviewsPath: ctx.reviewsPath || ctx.activeLayout.reviewsFile,
         workspaceRoot: ctx.activeRootReal,
         sliceId: draftCtx.sliceId || mut.body.sliceId || null,
         track: draftCtx.track,
@@ -559,6 +589,18 @@ export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname
       if (target.notFoundRepo) {
         sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
         return;
+      }
+      const prevJobInfo = typeof ctx.ops.getManagedPipelineJob === 'function' && mut.body.jobId
+        ? ctx.ops.getManagedPipelineJob(mut.body.jobId)
+        : null;
+      const resumeStageId = String(prevJobInfo?.stageId || mut.body.stageId || 'reverse_and_contract').trim();
+      if (resumeStageId !== 'reverse_and_contract') {
+        await ctx.assertReviewGateClear({
+          record: target.targetRecord,
+          repoReal: target.targetRepoReal,
+          storageRoot: target.storageRoot,
+          actionLabel: '恢复规则生成与实现流水线',
+        });
       }
       const draftCtx = await ctx.resolveActiveDraftContext({
         storageRoot: target.storageRoot,

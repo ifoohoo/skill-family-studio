@@ -132,8 +132,16 @@ export function renderReviewPanel() {
       showStudioToast(`已汇总 ${repoAnnsOpen.length} 条批注至「① 构想与对话」，直接点击发送即可由本机智能体原地修订`, { tone: 'indigo' });
       return;
     }
+    if (prog.hasUnreviewedBlocking) {
+      showStudioToast(`本轮尚有 ${prog.blockingCount || prog.unresolvedAnnotations} 项内容未完成审阅签收，完成审阅后方可进入下一步`, { tone: 'warn' });
+      return;
+    }
     appActions.switchCleanTab('orchestration');
   });
+  if (inCleanShell && repoAnnsOpen.length === 0 && prog.hasUnreviewedBlocking) {
+    step3Btn.disabled = true;
+    step3Btn.title = `存在 ${prog.blockingCount || prog.unresolvedAnnotations} 项未审阅内容，完成后方可前往 ③ 开发与任务`;
+  }
   if (inCleanShell) {
     stepFlow.append(step1Btn, step2Btn);
     leftControls.append(stepFlow);
@@ -201,7 +209,41 @@ export function renderReviewPanel() {
   searchInp.value = state.reviewQuery;
   sidebar.append(searchInp);
 
+  const hasScopedBaseline = Number(prog.baselineTotal || 0) > 0 || Number(prog.referenceTotal || 0) > 0;
+  if (hasScopedBaseline && !state.reviewScopeFilterByRepo) state.reviewScopeFilterByRepo = {};
+  const scopeRepoKey = state.repoId || 'default';
+  if (hasScopedBaseline && !state.reviewScopeFilterByRepo[scopeRepoKey]) {
+    state.reviewScopeFilterByRepo[scopeRepoKey] = prog.activeTotal > 0 ? 'active' : 'all';
+  }
+  const activeScopeFilter = hasScopedBaseline ? (state.reviewScopeFilterByRepo[scopeRepoKey] || 'active') : 'all';
+  if (hasScopedBaseline) {
+    const scopeSel = el('select', null, 'st-select');
+    scopeSel.setAttribute('aria-label', '审阅范围过滤');
+    scopeSel.setAttribute('data-testid', 'review-scope-filter-select');
+    const allCountNow = (state.snap.reviewItems || []).length;
+    for (const [sv, sl] of [
+      ['active', `本轮待审 (${prog.activeTotal} 篇)`],
+      ['all', `全部存量 (${allCountNow} 篇)`],
+    ]) {
+      const o = el('option', sl);
+      o.value = sv;
+      if (activeScopeFilter === sv) o.selected = true;
+      scopeSel.append(o);
+    }
+    scopeSel.addEventListener('change', () => {
+      state.reviewScopeFilterByRepo[scopeRepoKey] = scopeSel.value;
+      state._reviewUserSelected = false;
+      renderReviewPanel();
+    });
+    sidebar.append(scopeSel);
+    const scopeHintTxt = `本轮待审 ${prog.activeTotal} 篇（已豁免历史基线 ${prog.baselineTotal} 篇${prog.referenceTotal > 0 ? `，参考规格 ${prog.referenceTotal} 篇` : ''}）`;
+    const scopeHintEl = el('div', scopeHintTxt, 'st-muted-xs st-tabular');
+    scopeHintEl.setAttribute('data-testid', 'review-incremental-scope-hint');
+    sidebar.append(scopeHintEl);
+  }
+
   const statusSel = el('select', null, 'st-select');
+  statusSel.setAttribute('aria-label', '审阅状态过滤');
   for (const [val, txt] of [
     ['all', '状态过滤：全部'],
     ['pending', '待审阅'],
@@ -249,6 +291,10 @@ export function renderReviewPanel() {
     const allItems = state.snap.reviewItems || [];
     return allItems.filter(item => {
       const eff = getEffectiveStatus(item.target || item.uid);
+      if (activeScopeFilter === 'active') {
+        if (item.isMachineContract || item.reviewScope === 'reference' || item.isTestSpec) return false;
+        if (item.reviewScope === 'baseline' && eff !== 'changes_requested' && eff !== 'reviewing') return false;
+      }
       if (state.reviewStatusFilter !== 'all' && eff !== state.reviewStatusFilter) return false;
       if (q && !`${item.id || ''} ${item.code || ''} ${item.uid || ''} ${item.path || ''} ${item.title || ''} ${item.summary || ''} ${item.typeLabel || ''}`.toLowerCase().includes(q)) return false;
       return true;
@@ -348,7 +394,7 @@ export function renderReviewPanel() {
       });
       const cntLbl = hasFilter
         ? `命中 ${visible.length}/${totalAll.length}`
-        : `已审 ${decidedCnt}/${totalAll.length}`;
+        : `本组已审 ${decidedCnt}/${totalAll.length}`;
       if (def.isContracts) hdrBtn.title = GLOSSARY['catGroup:contracts']?.short || '';
       const hdrRight = el('span', null, 'st-acc-folder-hdr-right');
       const cntBadge = el('span', cntLbl, 'st-badge st-badge-zinc');
@@ -387,6 +433,14 @@ export function renderReviewPanel() {
           const r1 = el('div', null, 'st-repo-opt-head st-review-item-meta');
           const r1Right = el('div', null, 'st-graph-controls');
           if (hasSavedDraft(item.uid)) r1Right.append(el('span', '草稿', 'st-draft-tag'));
+          if (item.reviewScope === 'baseline') {
+            r1Right.append(createStatusBadgeNode(document, '历史基线', 'zinc'));
+          } else if (item.reviewScope === 'active' && item.activeReviewReason) {
+            const shortReason = item.activeReviewReason.includes('新增或已改动')
+              ? '本轮变更'
+              : (item.activeReviewReason.includes('未定稿') ? '未定稿' : '本轮待审');
+            r1Right.append(createStatusBadgeNode(document, shortReason, 'indigo'));
+          }
           const indPill = createIndependentReviewPill(document, item.independentReview, {
             createBadge: createStatusBadgeNode,
           });

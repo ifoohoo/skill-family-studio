@@ -9,6 +9,7 @@ import {
   isAbsolute,
   join,
 } from 'node:path';
+import { isDocEditAllowedPath } from '../execution-txn-manager.mjs';
 import { cleanString } from '../review-state.mjs';
 import {
   assertSafePathWithinBase,
@@ -456,6 +457,9 @@ if (pathname === '/api/studio/releases/draft-files') {
               ...mut.issueNextCsrfFields(),
             });
             return;
+          }
+          if (Object.keys(mut.body.files).some(p => !isDocEditAllowedPath(p))) {
+            await ctx.assertReviewGateClear({ record: target.targetRecord, repoReal: target.targetRepoReal, storageRoot, actionLabel: '向隔离草稿写入代码或测试文件' });
           }
           const [uiCur, extraSecrets] = await Promise.all([
             readUiState({ workspaceRoot: storageRoot, homeDir: ctx.effectiveHomeDir, runtimeBaseDir: ctx.runtimeBaseDir }).catch(() => null),

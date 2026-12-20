@@ -136,6 +136,7 @@ export async function renderLifecyclePanel({ forceRefresh = false } = {}) {
         }
       },
       onOpenWorkbench: () => appActions.switchTab('workbench'),
+      onOpenGuide: () => appActions.switchCleanTab('guide'),
     });
   };
   paint();
@@ -166,7 +167,12 @@ export function renderExecDrawer() {
     onStateChange: renderExecDrawer,
     onCopyText: copyTextToClipboard,
     onToast: showStudioToast,
-    onClose: async () => {
+    onClose: async (meta = {}) => {
+      if (meta?.inFlightPromise) {
+        await meta.inFlightPromise.catch(() => null);
+        return;
+      }
+      if (meta?.skipRefresh) return;
       await appActions.silentRefreshRepoAndState({ refresh: true });
       if (!appActions.isCleanShellActive()) {
         await renderWorkbenchPanel({ forceRefresh: true });
@@ -196,6 +202,7 @@ export function openExecDrawer({ actionId = 'artifact_validate', idePrompt = '',
   if (state.execStatus !== 'running') {
     state.execStatus = 'idle';
     state.execRemoveOrphans = false;
+    state.execRunId = null;
   }
   renderExecDrawer();
 }

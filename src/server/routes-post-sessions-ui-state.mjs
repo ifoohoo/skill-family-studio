@@ -5,6 +5,7 @@
 // @scenario S-017
 // @scenario S-025
 
+import { dirname } from 'node:path';
 import { resolveRuntimeTargetPath } from '../runtime-bridge.mjs';
 import {
   normalizeSliceId,
@@ -199,6 +200,11 @@ if (pathname === '/api/studio/ui-state') {
                     onboarding: basePayload.onboarding !== undefined ? basePayload.onboarding : mut.body.onboarding,
                   }
                 : {}),
+              ...(curState.consumerLockMode !== 'locked_consumer' && (basePayload.modelBindings !== undefined || mut.body.modelBindings !== undefined)
+                ? {
+                    modelBindings: basePayload.modelBindings !== undefined ? basePayload.modelBindings : mut.body.modelBindings,
+                  }
+                : {}),
               ...(curState.consumerLockMode !== 'locked_consumer' && basePayload.securityTier !== undefined ? { securityTier: basePayload.securityTier } : {}),
               ...(curState.consumerLockMode !== 'locked_consumer' && candidateConsumerLockMode !== undefined
                 ? { consumerLockMode: candidateConsumerLockMode }
@@ -340,6 +346,37 @@ if (pathname === '/api/studio/explore/send' || pathname === '/api/studio/session
           const isBackfillReadonlyTurn = backfillModuleIds.length > 0;
           const enforcedDispatchTier = isBackfillReadonlyTurn ? 'think' : (mut.body.dispatchTier || null);
           const enforcedToolProfile = isBackfillReadonlyTurn ? 'readonly' : (mut.body.toolProfile || null);
+          const normDispatchTierCheck = typeof enforcedDispatchTier === 'string' ? enforcedDispatchTier.trim().toLowerCase() : '';
+          const normToolProfileCheck = typeof enforcedToolProfile === 'string' ? enforcedToolProfile.trim().toLowerCase() : '';
+          const normRoleCheck = typeof mut.body.role === 'string' ? mut.body.role.trim().toLowerCase() : '';
+          const normPermCheck = typeof mut.body.permissionMode === 'string' ? mut.body.permissionMode.trim().toLowerCase() : '';
+          const resolvedTierCheck = normDispatchTierCheck === 'think'
+            ? 'think'
+            : normDispatchTierCheck === 'exec'
+              ? 'exec'
+              : (normToolProfileCheck === 'readonly' || normPermCheck === 'readonly' ? 'think' : 'exec');
+          const resolvedProfileCheck = resolvedTierCheck === 'think'
+            ? 'readonly'
+            : (normToolProfileCheck === 'doc_edit' || normToolProfileCheck === 'code_and_test'
+                ? normToolProfileCheck
+                : 'code_and_test');
+          if (
+            (resolvedTierCheck === 'exec' && resolvedProfileCheck !== 'doc_edit')
+            || (normRoleCheck === 'build' && resolvedProfileCheck !== 'doc_edit')
+          ) {
+            await ctx.assertReviewGateClear({
+              record: target.targetRecord,
+              repoReal: target.targetRepoReal,
+              storageRoot: target.storageRoot,
+              toolProfile: resolvedProfileCheck,
+              anchor: mut.body.anchor || null,
+              mentions: Array.isArray(mut.body.mentions) ? mut.body.mentions : [],
+              actionLabel: '以代码与测试（code_and_test）权限启动受控执行',
+            });
+          }
+          const addDirsFromReadOnly = [...new Set(
+            validatedReadOnlySources.map(p => dirname(p)).filter(Boolean),
+          )].slice(0, 6);
           const sent = await ctx.sessionRegistry.sendTurn({
             workspaceRoot: target.storageRoot,
             homeDir: ctx.effectiveHomeDir || ctx.homeDir,
@@ -347,6 +384,8 @@ if (pathname === '/api/studio/explore/send' || pathname === '/api/studio/session
             sessionId: mut.body.sessionId || null,
             repoId: target.targetRecord?.id || null,
             hostId: mut.body.hostId || ctx.activePreferredHostId || 'auto',
+            modelId: typeof mut.body.modelId === 'string' && mut.body.modelId.trim() ? mut.body.modelId.trim().slice(0, 120) : null,
+            addDirs: addDirsFromReadOnly,
             role: mut.body.role || null,
             sliceTrack: mut.body.sliceTrack || draftCtx?.track || null,
             anchor: mut.body.anchor || null,
@@ -492,6 +531,18 @@ if (pathname === '/api/studio/sessions/authorize-continue') {
           if (target.notFoundRepo) {
             sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
             return;
+          }
+          const requestedContinueProfile = String(mut.body.toolProfile || 'code_and_test').trim().toLowerCase();
+          if (requestedContinueProfile !== 'doc_edit') {
+            await ctx.assertReviewGateClear({
+              record: target.targetRecord,
+              repoReal: target.targetRepoReal,
+              storageRoot: target.storageRoot,
+              toolProfile: requestedContinueProfile,
+              anchor: mut.body.anchor || null,
+              mentions: Array.isArray(mut.body.mentions) ? mut.body.mentions : [],
+              actionLabel: '授权升级至代码与测试（code_and_test）权限并续跑',
+            });
           }
           const extraSecrets = await ctx.getExtraSecrets();
           const draftCtx = await ctx.resolveActiveDraftContext({

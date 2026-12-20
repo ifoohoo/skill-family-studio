@@ -127,7 +127,7 @@ export function buildDialogueTreePane(doc, {
   treeSearch.setAttribute('data-preserve-focus', 'dialogue-tree-filter');
 
   const treeListHost = mk('div', null, 'clean-tree-scroll');
-  treeListHost.setAttribute('role', 'tree');
+  treeListHost.setAttribute('role', 'group');
   treeListHost.setAttribute('aria-label', '项目文件树');
   treeListHost.setAttribute('data-preserve-scroll', 'dialogue-tree-scroll');
 
@@ -210,7 +210,6 @@ export function buildDialogueTreePane(doc, {
 
       const fileBtn = mk('button', null, 'clean-tree-file-btn');
       fileBtn.type = 'button';
-      fileBtn.setAttribute('role', 'treeitem');
       fileBtn.dataset.relPath = rel;
       fileBtn.setAttribute('data-rel-path', rel);
       fileBtn.setAttribute('aria-label', fullHumanTitle);
@@ -409,7 +408,6 @@ export function buildDialogueTreePane(doc, {
         const groupWrap = mk('div', null, 'clean-tree-prefix-group');
         const groupBtn = mk('button', null, 'clean-tree-prefix-group-btn');
         groupBtn.type = 'button';
-        groupBtn.setAttribute('role', 'treeitem');
         groupBtn.setAttribute('aria-expanded', groupExpanded ? 'true' : 'false');
         groupBtn.dataset.prefixGroup = seg.prefixTrimmed;
         groupBtn.dataset.fullLabel = `${seg.prefixTrimmed}（共 ${seg.groupItems.length} 份文件）`;

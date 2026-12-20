@@ -115,6 +115,23 @@ function renderEnvPopover() {
     appStatus: state.appStatus,
     writable: state.writable,
     securityTier: state.navState?.securityTier || 'public',
+    modelBindings: state.navState?.modelBindings || {},
+    onLoadHostModels: async (hostId, forceRefresh = false) => apiJson(
+      `/api/studio/env/models?hostId=${encodeURIComponent(hostId || 'antigravity')}${forceRefresh ? '&refresh=1' : ''}`,
+    ),
+    onSaveModelBindings: async nextBindings => {
+      try {
+        const saved = await apiJsonWithSilentCsrf('/api/studio/ui-state', {
+          ...(state.navState || {}),
+          modelBindings: nextBindings,
+        });
+        state.navState = saved?.uiState || saved?.state || { ...(state.navState || {}), modelBindings: nextBindings };
+        renderEnvPopover();
+        showStudioToast('已保存分层模型绑定配置', { tone: 'emerald' });
+      } catch (err) {
+        showStudioToast(err?.message || '保存分层模型绑定失败', { tone: 'warn' });
+      }
+    },
     onSwitchSecurityTier: async tier => {
       await setSecurityTier(tier);
       renderEnvPopover();
@@ -152,6 +169,7 @@ function renderEnvPopover() {
 let envPopoverFetchSeq = 0;
 
 export async function toggleEnvPopover() {
+  if (appActions.isCleanReadOnlyConsumer?.()) return;
   state.envPopoverOpen = !state.envPopoverOpen;
   document.body?.classList?.toggle?.('is-env-popover-open', Boolean(state.envPopoverOpen));
   appActions.renderEnvPill();

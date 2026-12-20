@@ -18,12 +18,14 @@ import {
   formatStudioHostLabel,
 } from './state-and-tree.mjs';
 import { renderTxnDiffCard } from './dialogue-mod-session-topbar.mjs';
+import { renderReviewReceiptArchiveCard } from './dialogue-review-and-compact.mjs';
 import {
   extractInlineArtifactDraftFromText,
   isPlanRestrictionReply,
   renderDialogueArtifactDraftCard,
   renderPlanRestrictedRecoveryCard,
 } from './dialogue-mod-draft-card.mjs';
+import { renderRepoBusinessThemeSummary } from './dialogue-mod-theme-summary.mjs';
 
 export function renderDialogueStreamSection(doc, {
   host,
@@ -66,14 +68,17 @@ export function renderDialogueStreamSection(doc, {
 
   if (turns.length === 0) {
     const emptyBox = mk('div', null, `st-card clean-dialogue-empty${isReadinessBannerExpandedNow ? ' is-compact-welcome' : ''}`);
-    const reviewItemsForLanding = (snap?.reviewItems || []).filter(it => it && !it.isMachineContract);
+    const allHumanReviewItems = (snap?.reviewItems || []).filter(it => it && !it.isMachineContract && it.reviewScope !== 'reference' && !it.isTestSpec);
+    const baselineReviewCount = allHumanReviewItems.filter(it => it.reviewScope === 'baseline').length;
+    const referenceSpecCount = (snap?.reviewItems || []).filter(it => it && (it.reviewScope === 'reference' || it.isTestSpec)).length;
+    const reviewItemsForLanding = allHumanReviewItems.filter(it => it.reviewScope !== 'baseline');
     const decidedReviewCount = reviewItemsForLanding.filter(it => {
       const tk = String(it.target || it.uid || '').trim();
       const qk = curRepoId && tk && !tk.startsWith('repo:') ? `repo:${curRepoId}:${tk}` : tk;
       const st = opts?.getEffectiveStatus?.(tk, curRepoId)
         || state?.decisions?.[qk]?.status
         || state?.decisions?.[tk]?.status;
-      return st === 'approved' || st === 'changes_requested' || st === 'deferred';
+      return st === 'approved' || st === 'deferred';
     }).length;
     if (isUnconfigured) {
       emptyBox.append(
@@ -81,7 +86,7 @@ export function renderDialogueStreamSection(doc, {
         mk(
           'p',
           writable
-            ? '您可以直接输入业务目标，或点击右上角「从文档提取需求」先试跑预览；在您明确确认写入前，不会改动原文件夹。'
+            ? '您可以直接输入业务目标，或点击「从文档提取需求」先试跑预览；在您明确确认写入前，不会改动原文件夹。'
             : '当前处于只读浏览模式，可浏览目录文件清单与内容，暂不可发起对话或写入草稿。',
           'st-muted-xs',
         ),
@@ -93,10 +98,15 @@ export function renderDialogueStreamSection(doc, {
         catCounts.set(k, (catCounts.get(k) || 0) + 1);
       }
       const summaryChips = [...catCounts.entries()].map(([k, n]) => `${k} ${n} 篇`).join(' / ');
+      const baselineSuffix = baselineReviewCount > 0
+        ? `（另有 ${baselineReviewCount} 篇已归档的历史版本文档${referenceSpecCount > 0 ? `，以及 ${referenceSpecCount} 篇测试与接口参考文档` : ''}，无需重复审阅）`
+        : '';
       emptyBox.setAttribute('data-testid', 'mature-project-review-landing-card');
       const mHead = mk('div', null, 'st-focus-card-head');
       mHead.append(
-        mk('strong', `当前项目已有 ${reviewItemsForLanding.length} 篇方案文档待审阅`),
+        mk('strong', baselineReviewCount > 0
+          ? `本轮有 ${reviewItemsForLanding.length} 篇新增/变更方案文档待审阅`
+          : `当前项目已有 ${reviewItemsForLanding.length} 篇方案文档待审阅`),
         badge(`已审 ${decidedReviewCount}/${reviewItemsForLanding.length}`, 'indigo'),
       );
       emptyBox.append(
@@ -104,8 +114,8 @@ export function renderDialogueStreamSection(doc, {
         mk(
           'p',
           writable
-            ? `前期构想已完备（共 ${reviewItemsForLanding.length} 篇核心方案文档：${summaryChips}；项目目录共含 ${treeEntries.length || reviewItemsForLanding.length} 个文件）。建议先逐篇审阅签收，或直接展开「项目文件」并键入 @ 与智能体探讨。`
-            : `当前处于只读浏览模式（共 ${reviewItemsForLanding.length} 篇核心方案文档：${summaryChips}；项目目录共含 ${treeEntries.length || reviewItemsForLanding.length} 个文件）。可逐篇阅读方案并记录本地返工清单，原仓文件保持只读零改动。`,
+            ? `本轮待审范围：${summaryChips}${baselineSuffix}。完成本轮审阅确认后即可进入开发与后续步骤，也可以直接点击下方业务主题，或展开「项目文件」键入 @ 与智能体探讨。`
+            : `当前处于只读浏览模式（本轮待审：${summaryChips}${baselineSuffix}）。可逐篇阅读方案并记录修改意见，原项目文件保持只读不做改动。`,
           'st-muted-xs',
         ),
       );
@@ -126,13 +136,38 @@ export function renderDialogueStreamSection(doc, {
     } else if (isReadinessBannerExpandedNow) {
       emptyBox.append(
         mk('strong', `当前项目：${curRepoName}`),
-        mk('span', '直接描述目标，或键入 @ 引用项目文件即可开始对话。', 'st-muted-xs'),
+        mk('span', '直接用大白话描述目标或调整建议，也可键入 @ 引用项目文件开始对话。', 'st-muted-xs'),
       );
     } else {
       emptyBox.append(
         mk('strong', `当前项目：${curRepoName}`),
-        mk('p', '直接描述您的目标、规则修订或分析问题；在输入框键入 @，或点上方「项目文件」展开浏览后引用资料进入对话。', 'st-muted-xs'),
+        mk('p', '直接用大白话描述您的目标、方案调整建议或分析问题；也可以点击下方业务主题，或在输入框键入 @ 引用项目资料进入对话。', 'st-muted-xs'),
       );
+    }
+    if (!isUnconfigured) {
+      const themeSummaryEl = renderRepoBusinessThemeSummary(doc, {
+        snap,
+        curRepoName,
+        writable,
+        onPickTheme: item => {
+          if (!writable || !item?.title) return;
+          dlg.composerText = `我想围绕「${item.title}」调整现有方案：`;
+          rerenderDialogue();
+          const focusComposer = () => {
+            const input = doc.querySelector?.('[data-testid="clean-acp-composer-input"]');
+            if (input && typeof input.focus === 'function') {
+              input.focus();
+              if (typeof input.setSelectionRange === 'function') {
+                const len = String(input.value || '').length;
+                try { input.setSelectionRange(len, len); } catch {}
+              }
+            }
+          };
+          if (typeof requestAnimationFrame === 'function') requestAnimationFrame(focusComposer);
+          else focusComposer();
+        },
+      });
+      if (themeSummaryEl) emptyBox.append(themeSummaryEl);
     }
     streamEl.append(emptyBox);
   } else {
@@ -191,17 +226,30 @@ export function renderDialogueStreamSection(doc, {
           });
           dlg.turnRenderers.set(turn.id, renderer);
         }
-        renderer.update(turn.text || '', { isFinal: !turn.isStreaming });
+        let displayText = turn.text || '';
+        if (!turn.isStreaming && (displayText.includes('```studio-artifact-draft') || displayText.includes('```studio-tail'))) {
+          displayText = displayText
+            .replace(/```(?:studio-artifact-draft|studio-tail)[ \t]*\r?\n[\s\S]*?```[ \t]*\r?\n?/gi, '')
+            .replace(/\n{3,}/g, '\n\n')
+            .trim();
+        }
+        renderer.update(displayText, { isFinal: !turn.isStreaming });
       }
       msgCard.append(bodyHost);
 
-      if (turn.role === 'assistant' && !turn.isStreaming && (turn.txnId || (Array.isArray(turn.changes) && turn.changes.length > 0))) {
+      const rawTurnChanges = Array.isArray(turn.changes) && turn.changes.length > 0
+        ? turn.changes
+        : (Array.isArray(turn.fileDiffs) ? turn.fileDiffs : []);
+      if (turn.role === 'assistant' && !turn.isStreaming && rawTurnChanges.length > 0 && turn.txnStatus !== 'no_changes') {
         if (turn.txnId) shownTxnIds.add(turn.txnId);
-        const diffEl = renderTxnDiffCard(doc, txnCardCtx, turn.txnId, turn.changes || turn.fileDiffs || [], {
+        const diffEl = renderTxnDiffCard(doc, txnCardCtx, turn.txnId, rawTurnChanges, {
           confirmed: turn.txnStatus === 'confirmed',
           discarded: turn.txnStatus === 'discarded',
+          txnStatus: turn.txnStatus,
         });
         if (diffEl) msgCard.append(diffEl);
+      } else if (turn.txnId && turn.txnStatus === 'no_changes') {
+        shownTxnIds.add(turn.txnId);
       }
 
       if (turn.role === 'assistant' && !turn.isStreaming) {
@@ -223,6 +271,18 @@ export function renderDialogueStreamSection(doc, {
           });
           if (draftCard) msgCard.append(draftCard);
         }
+        const receiptArchiveCard = renderReviewReceiptArchiveCard(doc, {
+          state,
+          dlg,
+          curRepoId,
+          writable,
+          activeMeta: dlg.activeSessionMetaByRepo?.[curRepoId] || {},
+          apiPost,
+          onToast,
+          opts,
+          rerenderDialogue,
+        }, turn);
+        if (receiptArchiveCard) msgCard.append(receiptArchiveCard);
         if (isPlanRestrictionReply(turn)) {
           msgCard.append(renderPlanRestrictedRecoveryCard(doc, {
             turn,

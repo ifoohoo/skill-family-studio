@@ -6,6 +6,7 @@
  * sendTurn 轮次收口：L3->L4 studio-tail 澄清提案回流、Token 用量估算、会话落盘与 turn_complete 广播。
  */
 
+import { markTransactionNoChanges } from '../execution-txn-manager/transaction.mjs';
 import {
   applyGrillMeProposals,
   parseArtifactDraftBlock,
@@ -13,6 +14,11 @@ import {
   readClarifyState,
   writeClarifyState,
 } from '../runtime-store.mjs';
+import {
+  extractStudioReviewReceiptBlock,
+  snapshotReviewTargetHashes,
+} from '../review-state/review-archive.mjs';
+import { recordCompletedColdReviewRound } from '../review-state/cold-review-rounds.mjs';
 import { loadSessionFromDisk, saveSessionToDisk } from './session-registry-store.mjs';
 
 async function applyGrillMeTailIfPresent({ run, layout, homeDir, runtimeBaseDir, sliceId }) {
@@ -96,8 +102,39 @@ export async function finalizeAndPersistTurn({
   }
 
   run.finishedAt = new Date().toISOString();
-  const txnChanges = Array.isArray(run.txn?.changes) ? run.txn.changes : [];
-  const txnIdOut = run.txn?.txnId || null;
+  const rawTxnChanges = Array.isArray(run.txn?.changes) ? run.txn.changes : [];
+  const txnChanges = rawTxnChanges
+    .map(ch => {
+      if (typeof ch === 'string') {
+        const p = ch.trim();
+        return p ? { path: p, relPath: p } : null;
+      }
+      if (!ch || typeof ch !== 'object') return null;
+      const resolvedPath = String(ch.path || ch.relPath || ch.file || '').trim();
+      return {
+        ...ch,
+        ...(resolvedPath ? { path: resolvedPath, relPath: ch.relPath || resolvedPath } : {}),
+      };
+    })
+    .filter(Boolean);
+
+  let txnIdOut = run.txn?.txnId || null;
+  let txnStatusOut = run.txn?.status || null;
+  if (run.txn?.txnId && txnChanges.length === 0) {
+    const closedTxn = await markTransactionNoChanges({
+      rootReal: run.txn.rootReal || layout.rootReal,
+      runtimeBaseDir,
+      homeDir,
+      txnId: run.txn.txnId,
+    }).catch(() => null);
+    run.txn = {
+      ...run.txn,
+      status: 'no_changes',
+      closedAt: closedTxn?.closedAt || run.finishedAt,
+    };
+    txnIdOut = null;
+    txnStatusOut = 'no_changes';
+  }
   const restoredDerivedFilesOut = Array.isArray(run.txn?.restoredDerivedFiles)
     ? run.txn.restoredDerivedFiles
     : [];
@@ -146,6 +183,7 @@ export async function finalizeAndPersistTurn({
           toolProfile: effectiveToolProfile,
           draftSliceId: resolvedDraftSliceId,
           txnId: txnIdOut,
+          ...(txnStatusOut ? { txnStatus: txnStatusOut } : {}),
           ...(cleanParentTxnId ? { parentTxnId: cleanParentTxnId } : {}),
           changes: txnChanges,
           restoredDerivedFiles: restoredDerivedFilesOut,
@@ -180,6 +218,7 @@ export async function finalizeAndPersistTurn({
       toolProfile: effectiveToolProfile,
       draftSliceId: resolvedDraftSliceId,
       txnId: txnIdOut,
+      ...(txnStatusOut ? { txnStatus: txnStatusOut } : {}),
       ...(cleanParentTxnId ? { parentTxnId: cleanParentTxnId } : {}),
       changes: txnChanges,
       restoredDerivedFiles: restoredDerivedFilesOut,
@@ -198,7 +237,7 @@ export async function finalizeAndPersistTurn({
     if (targetIdx >= 0) doc.turns[targetIdx] = finalizedTurn;
     else doc.turns.push(finalizedTurn);
     if (!Array.isArray(doc.messages)) doc.messages = [];
-    if (cleanAssistant || stopReason === 'permission_denied') {
+    if (cleanAssistant || stopReason === 'permission_denied' || txnChanges.length > 0) {
       const hasAssistantForRun = doc.messages.some(m => m.role === 'assistant' && m.runId === runId);
       if (!hasAssistantForRun) {
         doc.messages.push({
@@ -210,6 +249,8 @@ export async function finalizeAndPersistTurn({
           runId,
           stopReason,
           ...(txnIdOut ? { txnId: txnIdOut } : {}),
+          ...(txnStatusOut ? { txnStatus: txnStatusOut } : {}),
+          ...(txnChanges.length > 0 ? { changes: txnChanges } : {}),
           ...(artifactDraft ? { artifactDraft } : {}),
           ...(permissionDenialsOut.length > 0 ? { permissionDenials: permissionDenialsOut } : {}),
           at: run.finishedAt,
@@ -217,6 +258,34 @@ export async function finalizeAndPersistTurn({
       }
     }
     await saveSessionToDisk(layout, doc);
+    // IDEA-0072：服务端自动登记真实完成的只读零写异构冷读轮次（严禁信任客户端伪传轮次）
+    if (
+      !run.aborted
+      && effectiveDispatchTier === 'think'
+      && effectiveToolProfile === 'readonly'
+      && txnChanges.length === 0
+      && Array.isArray(cleanReviewTargets)
+      && cleanReviewTargets.length > 0
+      && cleanAssistant
+    ) {
+      const parsedReceipt = extractStudioReviewReceiptBlock(cleanAssistant);
+      if (parsedReceipt && String(parsedReceipt.verdict || '').trim().toUpperCase() !== 'PASS') {
+        const curSnaps = await snapshotReviewTargetHashes(layout.rootReal, cleanReviewTargets).catch(() => []);
+        if (curSnaps.length > 0) {
+          await recordCompletedColdReviewRound({
+            repoReal: layout.rootReal,
+            targetSnapshots: curSnaps,
+            reviewerHostId: resolvedHostId,
+            reviewerModelId: doc.modelId || turnRecord?.modelId || null,
+            sessionReadOnlyVerified: true,
+            sessionZeroWriteVerified: true,
+            receiptPayload: parsedReceipt,
+            runtimeBaseDir,
+            homeDir,
+          }).catch(() => {});
+        }
+      }
+    }
   } catch {}
 
   if (run.status === 'running') {

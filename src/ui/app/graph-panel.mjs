@@ -660,6 +660,8 @@ export function renderGraphPanel() {
           cTxt.textContent = bottomMeta.length > maxCodeChars ? `${bottomMeta.slice(0, maxCodeChars - 1)}…` : bottomMeta;
           g.append(cTxt);
         }
+        const visibleNodeLabel = [...g.querySelectorAll('text')].map(textEl => textEl.textContent.trim()).filter(Boolean).join('，');
+        g.setAttribute('aria-label', visibleNodeLabel);
         const selectCurrentNode = () => {
           state.selectedUid = nd.uid;
           if (state.focusSubgraph) {
@@ -748,10 +750,14 @@ export function renderGraphPanel() {
     resizer.setAttribute('role', 'separator');
     resizer.setAttribute('aria-orientation', 'vertical');
     resizer.setAttribute('aria-label', '调整图谱画布与文档阅读器宽度比例');
+    resizer.setAttribute('aria-valuemin', '34');
+    resizer.setAttribute('aria-valuemax', '66');
+    resizer.setAttribute('aria-valuenow', String(savedPct));
     resizer.tabIndex = 0;
     const applySplitPct = nextPct => {
       const clamped = Math.max(34, Math.min(66, Math.round(nextPct * 10) / 10));
       split.style.setProperty('--graph-left-pct', `${clamped}%`);
+      resizer.setAttribute('aria-valuenow', String(clamped));
       try {
         if (typeof localStorage !== 'undefined') localStorage.setItem('studio.graph.splitPct', String(clamped));
       } catch {}

@@ -71,6 +71,7 @@ export async function selectRepo(repoId, { skipRender = false, refresh = false }
   if (selectRepoAbort) selectRepoAbort.abort();
   selectRepoAbort = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const signal = selectRepoAbort?.signal;
+  if (refresh) state.docCache?.clear?.();
   const prevRepoId = state.repoId;
   const isSameRepoSilentRefresh = Boolean(
     prevRepoId === repoId

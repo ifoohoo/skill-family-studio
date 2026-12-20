@@ -3,11 +3,14 @@
 // @scenario S-027
 
 import { defaultWriteLeaseManager } from '../execution-txn-manager.mjs';
+import { resolveStudioRuntimeLayout } from '../runtime-store.mjs';
 import { loadExecutionDriver, sanitizeSegment } from './environment.mjs';
 import {
   forkSessionRecord,
   getSessionRecord,
   listSessionRecords,
+  loadSessionFromDisk,
+  saveSessionToDisk,
 } from './session-registry-store.mjs';
 import {
   abortActiveRun,
@@ -149,6 +152,7 @@ export class WorkspaceSessionRegistry {
     homeDir = null,
     runtimeBaseDir = null,
     sessionId,
+    turnId = null,
     parentTxnId = null,
     toolProfile = 'code_and_test',
     message = '已获用户授权，请继续完成前序被拦截的执行步骤。',
@@ -171,6 +175,112 @@ export class WorkspaceSessionRegistry {
       throw Object.assign(new Error('权限中断续跑需要有效的 sessionId。'), { statusCode: 400 });
     }
     const allowedProfile = toolProfile === 'doc_edit' ? 'doc_edit' : 'code_and_test';
+
+    const layout = await resolveStudioRuntimeLayout({ workspaceRoot, homeDir, runtimeBaseDir });
+    const loaded = await loadSessionFromDisk(layout, safeSid, 'claude-code', { homeDir, runtimeBaseDir });
+    if (loaded.exists && loaded.session) {
+      const doc = loaded.session;
+      const explicitTurnId = turnId !== null && turnId !== undefined ? String(turnId).trim() : '';
+      const matchesTurn = (entry, wanted) => {
+        if (!entry || !wanted) return false;
+        if (entry.turnId !== undefined && entry.turnId !== null && String(entry.turnId) === wanted) return true;
+        if (entry.runId !== undefined && entry.runId !== null && String(entry.runId) === wanted) return true;
+        if (entry.id !== undefined && entry.id !== null && String(entry.id) === wanted) return true;
+        if (entry.turnIndex !== undefined && entry.turnIndex !== null && String(entry.turnIndex) === wanted) return true;
+        return false;
+      };
+
+      const turns = Array.isArray(doc.turns) ? doc.turns : [];
+      const messages = Array.isArray(doc.messages) ? doc.messages : [];
+      let targetTurnIdx = -1;
+      if (explicitTurnId) {
+        for (let i = turns.length - 1; i >= 0; i -= 1) {
+          if (matchesTurn(turns[i], explicitTurnId)) {
+            targetTurnIdx = i;
+            break;
+          }
+        }
+      } else {
+        for (let i = turns.length - 1; i >= 0; i -= 1) {
+          if (turns[i]?.stopReason === 'permission_denied') {
+            targetTurnIdx = i;
+            break;
+          }
+        }
+      }
+
+      const authorizedAt = new Date().toISOString();
+      let mutated = false;
+      let matchedTurn = null;
+
+      if (targetTurnIdx >= 0) {
+        const origTurn = turns[targetTurnIdx];
+        if (origTurn && origTurn.stopReason !== 'authorized_continued') {
+          matchedTurn = origTurn;
+          doc.turns[targetTurnIdx] = {
+            ...origTurn,
+            stopReason: 'authorized_continued',
+            previousStopReason: 'permission_denied',
+            authorizedAt,
+          };
+          mutated = true;
+        }
+      }
+
+      let matchedMsgCount = 0;
+      for (let i = messages.length - 1; i >= 0; i -= 1) {
+        const msg = messages[i];
+        if (!msg || typeof msg !== 'object') continue;
+        const isTargetMsg = matchedTurn
+          ? (
+              msg.role === 'assistant'
+              && (
+                (matchedTurn.runId && msg.runId === matchedTurn.runId)
+                || (matchedTurn.turnId && msg.turnId === matchedTurn.turnId)
+                || (matchedTurn.turnIndex !== undefined && matchedTurn.turnIndex !== null && msg.turnIndex === matchedTurn.turnIndex)
+                || (explicitTurnId && matchesTurn(msg, explicitTurnId))
+              )
+            )
+          : (
+              explicitTurnId
+                ? (msg.role === 'assistant' && matchesTurn(msg, explicitTurnId))
+                : (msg.stopReason === 'permission_denied')
+            );
+        if (isTargetMsg) {
+          if (msg.stopReason !== 'authorized_continued') {
+            doc.messages[i] = {
+              ...msg,
+              stopReason: 'authorized_continued',
+              previousStopReason: 'permission_denied',
+              authorizedAt,
+            };
+            mutated = true;
+          }
+          matchedMsgCount += 1;
+          if (!matchedTurn && !explicitTurnId) break;
+        }
+      }
+
+      if (matchedTurn && matchedMsgCount === 0) {
+        for (let i = messages.length - 1; i >= 0; i -= 1) {
+          if (messages[i]?.stopReason === 'permission_denied') {
+            doc.messages[i] = {
+              ...messages[i],
+              stopReason: 'authorized_continued',
+              previousStopReason: 'permission_denied',
+              authorizedAt,
+            };
+            mutated = true;
+            break;
+          }
+        }
+      }
+
+      if (mutated) {
+        await saveSessionToDisk(layout, doc);
+      }
+    }
+
     return await this.sendTurn({
       workspaceRoot,
       homeDir,

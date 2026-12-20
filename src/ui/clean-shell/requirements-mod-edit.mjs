@@ -7,6 +7,10 @@
 import { formatHumanStatus, humanizeDocumentBaseTitle } from '../../human-semantic-summary.mjs';
 import { createDom } from './shared-dom.mjs';
 import { refreshLedgerAfterArtifactWrite } from './requirements-mod-downstream.mjs';
+import {
+  renderBusinessRelationMultiPicker,
+  resolveRelationFieldMeta,
+} from './requirements-mod-relation-picker.mjs';
 
 const DISP_OPTIONS = Object.freeze([
   ['retained', '保留'],
@@ -398,29 +402,19 @@ export function renderDownstreamArtifactEditorCard(doc, ctx) {
   sumInp.addEventListener('input', () => { form.summary = sumInp.value; });
   card.append(makeField(mk, '一句话摘要（可选）', sumInp));
 
-  const REL_FIELD_LABELS = {
-    related_requirements: '关联需求',
-    related_features: '关联功能特性',
-    related_decisions: '关联架构决策',
-    related_specs: '关联实施规格',
-    related_scenarios: '关联验收场景',
-    related_designs: '关联设计文档',
-    related_stories: '关联用户故事',
-    related_user_stories: '关联用户故事',
-    related_domain_models: '关联领域模型',
-    related_contracts: '关联契约文档',
-  };
   const relFields = Array.isArray(loaded.relationFields) ? loaded.relationFields : [];
   if (relFields.length > 0) {
     const relGrid = mk('div', null, 'grid-2');
     for (const rf of relFields) {
-      const inp = mk('input', null, 'st-input');
-      inp.type = 'text';
-      inp.value = form.relations[rf] || '';
-      inp.placeholder = '多个编号以逗号分隔';
-      inp.setAttribute('data-testid', `artifact-edit-rel-${rf}`);
-      inp.addEventListener('input', () => { form.relations[rf] = inp.value; });
-      relGrid.append(makeField(mk, REL_FIELD_LABELS[rf] || `关联条目`, inp));
+      const meta = resolveRelationFieldMeta(rf, payload?.artifactMeta);
+      relGrid.append(renderBusinessRelationMultiPicker(doc, {
+        fieldName: rf,
+        label: meta.label,
+        valueText: form.relations[rf] || '',
+        candidates: meta.candidates,
+        writable,
+        onChange: nextVal => { form.relations[rf] = nextVal; },
+      }));
     }
     card.append(relGrid);
   }

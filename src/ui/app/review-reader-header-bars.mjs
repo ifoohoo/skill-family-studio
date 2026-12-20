@@ -30,11 +30,16 @@ import { GLOSSARY } from '../tooltips.mjs';
 import { createStatusBadgeNode } from '../tri-shell-state.mjs';
 import {
   appActions,
+  countRepoProgress,
   el,
   resolveStudioItemByPageId,
   state,
 } from './state-and-dom.mjs';
-import { showStudioToast } from './api-and-feedback.mjs';
+import {
+  apiJsonWithSilentCsrf,
+  showStudioToast,
+} from './api-and-feedback.mjs';
+import { renderStage2ReviewRunLiveStrip } from './review-run-banner.mjs';
 import {
   jumpToRepoAndItem,
   resolveCompanionItem,
@@ -143,12 +148,22 @@ export function buildReaderTopBars({
   if (!options.inModal && !options.inGraphInspector && state.writable && !item.isMachineContract) {
     const itemType = String(item.type || '').toLowerCase();
     if (['spec', 'requirement', 'decision', 'design'].includes(itemType) && typeof appActions.openAnchorCollaborationSession === 'function') {
+      const curRepoForGate = state.repos.find(r => r.id === state.repoId) || null;
+      const revProg = curRepoForGate ? countRepoProgress(curRepoForGate) : { hasUnreviewedBlocking: false, blockingCount: 0 };
+      const devBlockedByReview = Boolean(revProg.hasUnreviewedBlocking);
       const devBtn = el('button', '发起开发会话 ›', 'st-btn st-btn-xs');
       devBtn.type = 'button';
       devBtn.setAttribute('data-testid', 'reader-launch-dev-session-btn');
       devBtn.setAttribute('data-dispatch', 'exec');
-      devBtn.title = '打开锚定当前规格/需求的实时开发协作会话，预填结构化简报供确认后执行';
+      devBtn.disabled = devBlockedByReview;
+      devBtn.title = devBlockedByReview
+        ? `当前尚有 ${revProg.blockingCount || revProg.unresolvedAnnotations || 1} 项本轮内容未完成审阅签收，完成后方可进入开发`
+        : '打开锚定当前规格/需求的实时开发协作会话，预填结构化简报供确认后执行';
       devBtn.addEventListener('click', () => {
+        if (devBlockedByReview) {
+          showStudioToast('存在未审阅内容，完成本轮审阅签收后方可发起开发会话', { tone: 'warn' });
+          return;
+        }
         const code = item.code || item.uid || '';
         const relPath = item.path || '';
         const summaryTxt = item.summary ? `\n核心摘要：${item.summary}` : '';
@@ -191,7 +206,8 @@ export function buildReaderTopBars({
           appActions.renderActiveTab();
         });
       }
-      const cursorPill = el('span', `第 ${curNavIdx + 1} / ${navItems.length} 篇`, 'st-badge st-badge-zinc st-tabular');
+      const cursorPill = el('span', `全量制品第 ${curNavIdx + 1} / ${navItems.length} 篇`, 'st-badge st-badge-zinc st-tabular');
+      cursorPill.title = '这是全部入图制品的阅读位置，不等同于本轮人工签收进度';
       cursorPill.setAttribute('data-testid', 'reader-doc-cursor');
       const nextBtn = el('button', '下一篇 →', 'st-btn st-btn-xs');
       nextBtn.type = 'button';
@@ -210,20 +226,101 @@ export function buildReaderTopBars({
       rightBtns.append(navGroup);
     }
   }
-  const approveNextBtn = el('button', '通过并审下一项 →', 'st-btn st-btn-emerald');
+  const reworkEntryBtn = el('button', '本地返工清单', 'st-btn st-btn-xs');
+  reworkEntryBtn.type = 'button';
+  reworkEntryBtn.setAttribute('data-testid', 'reader-top-rework-btn');
+  reworkEntryBtn.title = '跳到本页的人工审阅结论与本地返工清单，查看退回项及处理入口';
+  reworkEntryBtn.addEventListener('click', () => {
+    const scope = container || document;
+    const pill = scope.querySelector('[data-testid="reader-local-rework-count"]');
+    if (!pill) return;
+    pill.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    pill.click();
+  });
+
+  const returnToAuthorBtn = el('button', '正式退回…', 'st-btn st-btn-xs');
+  returnToAuthorBtn.type = 'button';
+  returnToAuthorBtn.setAttribute('data-testid', 'reader-return-to-author-btn');
+  returnToAuthorBtn.title = '先写一条批注或修改原因，再将该篇标记为「需修改」并进入返工清单';
+  returnToAuthorBtn.disabled = !state.writable;
+
+  const approveNextBtn = el('button', '通过并审下一项 →', 'st-btn st-btn-xs st-btn-emerald');
   approveNextBtn.type = 'button';
   approveNextBtn.setAttribute('data-testid', 'reader-approve-next-btn');
   approveNextBtn.disabled = !state.writable;
 
-  rightBtns.append(approveNextBtn);
+  rightBtns.append(reworkEntryBtn, returnToAuthorBtn, approveNextBtn);
   actionBar.append(leftInfo, rightBtns);
   container.append(actionBar);
+
+  if (!options.inModal && !options.inGraphInspector) {
+    const liveStrip = renderStage2ReviewRunLiveStrip(document, {
+      run: state.activeReviewRunByRepo?.[state.repoId] || null,
+      repoId: state.repoId,
+      writable: Boolean(state.writable && !isColleagueViewer),
+      apiPost: (u, b) => apiJsonWithSilentCsrf(u, { method: 'POST', body: JSON.stringify(b) }),
+      onToast: showStudioToast,
+      onUpdated: nextRun => {
+        state.activeReviewRunByRepo = state.activeReviewRunByRepo || {};
+        state.activeReviewRunByRepo[state.repoId] = nextRun;
+        appActions.updateTopbarSummary?.();
+        onRemountReader?.(item, options);
+      },
+    });
+    if (liveStrip) container.append(liveStrip);
+  }
 
   if (item.independentReview) {
     const indStrip = renderDocumentIndependentReviewStrip(document, item.independentReview, {
       createBadge: createStatusBadgeNode,
     });
     if (indStrip) container.append(indStrip);
+  }
+
+  const activeRepo = Array.isArray(state.repos) ? state.repos.find(r => r && r.id === state.repoId) : null;
+  const repoTierNow = String(
+    activeRepo?.repoTier
+    || activeRepo?.tier
+    || activeRepo?.reviewSummary?.repoTier
+    || state.snap?.reviewSummary?.repoTier
+    || state.lifecycleByRepo?.[state.repoId]?.reviewSummary?.repoTier
+    || '',
+  ).trim().toLowerCase();
+  const isActiveHumanDoc = !item.isMachineContract && !item.isTestSpec
+    && item.reviewScope !== 'baseline' && item.reviewScope !== 'reference';
+  const revObj = item.independentReview;
+  const revMatched = Boolean(
+    revObj && revObj.isPassing !== false
+    && (String(revObj.status || '').toLowerCase() === 'matched' || String(revObj.hashStatus || '').toLowerCase() === 'matched')
+    && (!revObj.hashStatus || String(revObj.hashStatus).toLowerCase() === 'matched')
+    && String(revObj.verdict || revObj.decision || '').toUpperCase() === 'PASS'
+    && String(revObj.independenceStatus || '').toLowerCase() !== 'same_family_self_review'
+    && revObj.independent === true,
+  );
+  if (repoTierNow === 'support' && isActiveHumanDoc && !revMatched) {
+    const missStrip = el('div', null, 'st-contract-pair-bar st-ind-review-strip');
+    missStrip.setAttribute('data-testid', 'reader-missing-independent-review-strip');
+    const missLeft = el('div', null, 'st-graph-controls');
+    missLeft.append(
+      createStatusBadgeNode(document, '尚缺异构独立审阅收据', 'amber', { withDot: true }),
+      el('span', 'support 仓须同时满足人工通过与异构独立审阅 PASS 收据后方可解锁代码与测试', 'st-muted-xs'),
+    );
+    missStrip.append(missLeft);
+    const canLaunchCold = Boolean(state.writable && !state.readonly && !state.isReadOnlyConsumer && state.repoAccessRole !== 'colleague');
+    if (canLaunchCold) {
+      const goBtn = el('button', '前往发起冷读审阅', 'st-btn st-btn-xs');
+      goBtn.type = 'button';
+      goBtn.setAttribute('data-testid', 'reader-goto-cold-review-btn');
+      goBtn.addEventListener('click', () => {
+        const cleanDlg = ensureCleanShellState(state);
+        const rel = String(item.path || item.relPath || '').trim().replace(/\\/g, '/');
+        if (rel) cleanDlg.coldReviewTargetPath = rel;
+        cleanDlg.coldReviewFoldOpen = true;
+        appActions.switchCleanTab?.('dialogue');
+      });
+      missStrip.append(goBtn);
+    }
+    container.append(missStrip);
   }
 
   // 同源 Markdown <-> JSON 数据契约互跳条
@@ -370,5 +467,5 @@ export function buildReaderTopBars({
     container.append(bindBar);
   }
 
-  return { actionBar, approveNextBtn };
+  return { actionBar, approveNextBtn, returnToAuthorBtn };
 }

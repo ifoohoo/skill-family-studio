@@ -12,8 +12,23 @@
 
 import {
   areModuleExitAssertionsAllPassed,
+  computeActiveReviewGateState,
   renderCanonicalPageSummaryStrip,
 } from './shared-dom.mjs';
+import { ensureCleanShellState } from './state-and-tree.mjs';
+
+const REQUIREMENT_READER_TERM_REPLACEMENTS = [
+  ['ACP / DSH / 外挂宿主', '多宿主与外部执行器'],
+  ['ACP', '多宿主智能体对话'],
+  ['DSH', 'DeepSeek Harness'],
+  ['CSRF', '请求防伪校验'],
+  ['RBAC', '角色权限'],
+];
+export function humanizeRequirementReaderTitle(value) {
+  let text = String(value || '');
+  for (const [from, to] of REQUIREMENT_READER_TERM_REPLACEMENTS) text = text.split(from).join(to);
+  return text;
+}
 
 export const DISPOSITION_META = Object.freeze({
   retained: { label: '保留', tone: 'indigo' },
@@ -127,15 +142,8 @@ export function renderRequirementsSummaryStrip(doc, {
     });
   }
   if (rq.subView === 'review') {
-    const reviewHumanItems = Array.isArray(snap?.reviewItems) ? snap.reviewItems.filter(it => it && !it.isMachineContract) : [];
-    const repoDecPrefix2 = curRepoId ? `repo:${curRepoId}:` : '';
-    const decidedCnt2 = reviewHumanItems.filter(it => {
-      const tk = it.target || it.uid || '';
-      const qk = tk.startsWith('repo:') ? tk : `${repoDecPrefix2}${tk}`;
-      const st = state?.decisions?.[qk]?.status || state?.decisions?.[tk]?.status || 'pending';
-      return st === 'approved' || st === 'changes_requested' || st === 'deferred';
-    }).length;
-    const allReviewed2 = reviewHumanItems.length > 0 && decidedCnt2 >= reviewHumanItems.length;
+    const revGate = computeActiveReviewGateState(state, snap, curRepoId);
+    const allReviewed2 = !revGate.blocked && (revGate.activeTotal > 0 || revGate.baselineTotal > 0);
     renderCanonicalPageSummaryStrip(doc, {
       pageId: 'requirements',
       statusTone: allReviewed2 ? 'emerald' : 'indigo',
@@ -149,7 +157,7 @@ export function renderRequirementsSummaryStrip(doc, {
             onClick: () => opts.onOpenTab('orchestration'),
           }
         : {
-            label: '跳至下一篇待审 →',
+            label: revGate.blockingCount > 0 ? `跳至下一篇待审 (剩余 ${revGate.blockingCount} 篇) →` : '跳至下一篇待审 →',
             testId: 'req-review-next-pending-btn',
             onClick: () => {
               opts.onJumpNextPendingReview?.();
@@ -179,6 +187,7 @@ export function renderRequirementsSummaryStrip(doc, {
       'requirements',
       counts.retained > 0 && counts.verified === counts.retained,
     );
+  const hideNaturalChangePrimary = state?.uiPersona === 'colleague' || Boolean(state?.consumerLocked);
   const conclusionBase = `当前共收录 ${counts.total} 条需求（纳入范围 ${counts.retained} 条，其中已验证满足 ${counts.verified} 条 | 暂缓或合并 ${counts.deferred + counts.merged} 条）`;
   return renderCanonicalPageSummaryStrip(doc, {
     pageId: 'requirements',
@@ -193,6 +202,9 @@ export function renderRequirementsSummaryStrip(doc, {
           { label: '刷新', testId: 'req-refresh-btn', onClick: refreshLedger },
         ]
       : [
+          ...(!hideNaturalChangePrimary
+            ? [{ label: rq.createFormOpen ? '收起新增表单' : '＋ 新增需求', testId: 'req-create-open-btn', onClick: toggleCreateOpen }]
+            : []),
           { label: '刷新', testId: 'req-refresh-btn', onClick: refreshLedger },
         ],
     primaryAction: isUnconfRepo
@@ -206,10 +218,25 @@ export function renderRequirementsSummaryStrip(doc, {
             opts.onTriggerInitTrace?.();
           },
         }
-      : {
-          label: rq.createFormOpen ? '收起新增表单' : '＋ 新增需求',
-          testId: 'req-create-open-btn',
-          onClick: toggleCreateOpen,
-        },
+      : (hideNaturalChangePrimary
+          ? null
+          : {
+              label: '用大白话提出方案调整 →',
+              testId: 'req-natural-change-cta-btn',
+              disabled: !writable,
+              ...(!writable ? { title: '当前处于只读浏览模式（--readonly），无法发起对话调整方案' } : {}),
+              onClick: () => {
+                if (!writable || typeof opts.onOpenTab !== 'function') return;
+                const dlgState = ensureCleanShellState(state).dialogue;
+                if (typeof dlgState.composerText !== 'string') dlgState.composerText = '';
+                opts.onOpenTab('dialogue');
+                const focusComposer = () => {
+                  const input = doc.querySelector?.('[data-testid="clean-acp-composer-input"]');
+                  if (input && typeof input.focus === 'function') input.focus();
+                };
+                if (typeof requestAnimationFrame === 'function') requestAnimationFrame(focusComposer);
+                else focusComposer();
+              },
+            }),
   });
 }

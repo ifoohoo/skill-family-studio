@@ -115,7 +115,6 @@ export function shouldShowFirstRunOnboarding() {
   const isConfirmedEmptyWorkspace = Boolean(state._reposLoaded && Array.isArray(state.repos) && state.repos.length === 0);
   if (!hasReadySnap && !isConfirmedEmptyWorkspace) return false;
   if (!state.env && !state.envState) return false;
-  if (document.querySelector('[data-testid="clean-rail-initial-skeleton"]')) return false;
   const isEmbed = Boolean(
     state.navState?.isEmbed
     || (typeof location !== 'undefined' && new URLSearchParams(location.search || '').get('embed') === '1'),
@@ -415,10 +414,9 @@ function computeAutoSidebarCollapsed() {
   if (pref === 'expanded') return false;
   if (pref === 'collapsed') return true;
   if (state.persistedSidebarExplicit === true) return true;
-  if (!isCleanShellActive()) return Boolean(state.navState?.sidebarCollapsed);
-  if (shouldShowFirstRunOnboarding()) return false;
   const vw = typeof window !== 'undefined' && Number(window.innerWidth) > 0 ? Number(window.innerWidth) : 1440;
-  if (vw <= 960) return true;
+  if (vw <= 1023) return true;
+  if (!isCleanShellActive()) return Boolean(state.navState?.sidebarCollapsed);
   if (vw >= 1680) return false;
   if (!Array.isArray(state.repos) || state.repos.length === 0 || !state.repoId) return false;
   if (state.snap?.configStatus === 'unconfigured') return false;

@@ -1,0 +1,592 @@
+// @requirement REQ-STUDIO-029
+// @spec SPEC-STUDIO-ZERO-EXTERNAL-AGY-20261214
+// 零历史冷读异构独立审阅契约：审阅前后双端 SHA-256 锁、真实模型家族异构核验与 artifacts/reviews/*.review.json 原子归档。
+
+import { createHash } from 'node:crypto';
+import { lstat, mkdir, readFile, realpath } from 'node:fs/promises';
+import { isAbsolute, join, relative, resolve } from 'node:path';
+import { loadExecutionDriver } from '../stage-pipeline/environment.mjs';
+import { writeFileAtomic } from 'skill-family-harness-node';
+import {
+  defaultWriteLeaseManager,
+  readFileModelProvenance,
+} from '../execution-txn-manager.mjs';
+import {
+  evaluatePartialArchiveEligibility,
+  normalizeReviewRelPath,
+} from './review-partial-archive-rules.mjs';
+import {
+  buildVerifyOnlyReviewPrompt,
+  inspectColdReviewRoundStates,
+  recordCompletedColdReviewRound,
+  resetColdReviewRoundsForPaths,
+  validateVerifyOnlyClosure,
+} from './cold-review-rounds.mjs';
+
+const SLUG_RE = /^[a-z0-9][a-z0-9._-]{1,80}$/;
+const VALID_VERDICTS = new Set(['PASS', 'CONDITIONAL_PASS', 'REVISE', 'FAIL']);
+
+function makeArchiveErr(statusCode, code, message) {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  err.code = code;
+  return err;
+}
+
+function normalizeTargetRelPath(raw) {
+  const clean = String(raw || '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!clean || clean.includes('\0') || clean.startsWith('/') || clean.split('/').includes('..')) {
+    return null;
+  }
+  return clean;
+}
+
+async function computeContainedFileSha256(repoReal, relPath) {
+  const norm = normalizeTargetRelPath(relPath);
+  if (!norm) throw makeArchiveErr(400, 'INVALID_TARGET_PATH', `无效的审阅目标路径：${relPath}`);
+  const absRepo = await realpath(resolve(repoReal)).catch(() => resolve(repoReal));
+  const segs = norm.split('/').filter(Boolean);
+  let cur = absRepo;
+  for (const seg of segs) {
+    cur = join(cur, seg);
+    const st = await lstat(cur).catch(() => null);
+    if (!st) throw makeArchiveErr(404, 'REVIEW_TARGET_NOT_FOUND', `审阅目标文件不存在：${norm}`);
+    if (st.isSymbolicLink()) throw makeArchiveErr(403, 'SYMLINK_FORBIDDEN', `审阅目标路径禁止符号链接：${norm}`);
+  }
+  const finalReal = await realpath(cur);
+  const rel = relative(absRepo, finalReal);
+  if (rel.startsWith('..') || isAbsolute(rel)) {
+    throw makeArchiveErr(403, 'PATH_OUTSIDE_REPO', `审阅目标超出仓库边界：${norm}`);
+  }
+  const bytes = await readFile(finalReal);
+  return {
+    relPath: norm,
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+    bytes: bytes.length,
+  };
+}
+
+export async function snapshotReviewTargetHashes(repoReal, targetPaths = []) {
+  const list = (Array.isArray(targetPaths) ? targetPaths : [])
+    .map(normalizeTargetRelPath)
+    .filter(Boolean);
+  const unique = [...new Set(list)].slice(0, 20);
+  if (unique.length === 0) {
+    throw makeArchiveErr(400, 'EMPTY_REVIEW_TARGETS', '请至少指定 1 个仓内受审目标文件路径。');
+  }
+  const snapshots = [];
+  for (const p of unique) {
+    snapshots.push(await computeContainedFileSha256(repoReal, p));
+  }
+  return snapshots;
+}
+
+export function extractStudioReviewReceiptBlock(assistantText) {
+  const src = String(assistantText || '');
+  const matches = [...src.matchAll(/```studio-review-receipt\s*\n([\s\S]*?)```/gi)];
+  if (matches.length === 0) return null;
+  const rawJson = matches[matches.length - 1][1].trim();
+  try {
+    const parsed = JSON.parse(rawJson);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function buildColdReadReviewPrompt({
+  targetSnapshots = [],
+  reviewFocus = '',
+  roundStates = null,
+} = {}) {
+  if (roundStates?.batchReviewMode === 'verify_only') {
+    return buildVerifyOnlyReviewPrompt({ targetSnapshots, roundStates, reviewFocus });
+  }
+  const filesList = targetSnapshots.map(s => {
+    const st = roundStates?.statesByPath?.[s.relPath] || null;
+    const roundTag = st ? ` | 第 ${st.nextRound}/${st.maxFullColdReadRounds} 轮全量冷读` : '';
+    return `- ${s.relPath} (sha256:${s.sha256.slice(0, 16)}${roundTag})`;
+  }).join('\n');
+  const multiDocRule = targetSnapshots.length > 1
+    ? [
+      '批量逐文件裁决要求（防单篇微瑕拖累整批重审）：',
+      '1. fileVerdicts 必须 1:1 完整列出上述全部受审文件的精确相对路径、逐文件裁决与 blockingCount（P0+P1 数量）；',
+      '2. 凡跨文档不一致或相互冲突的 P0/P1 缺陷，必须在对应 finding 的 affectedPaths 中列出全部涉事文件相对路径，且涉事两侧的 fileVerdicts 均不得标为 PASS。',
+    ].join('\n')
+    : '';
+  return [
+    '你正在执行一次【零聊天历史冷读独立只读审阅】，严禁修改任何仓库文件或执行写命令。',
+    '受审目标文件（已锁定审阅起始快照摘要）：',
+    filesList,
+    '统一裁决标尺（严格遵守，禁止无 P0/P1 却给 CONDITIONAL_PASS）：',
+    '- PASS：P0 = 0 且 P1 = 0（允许附带非阻断的 P2 改进建议）；',
+    '- CONDITIONAL_PASS / REVISE：仅当存在至少 1 条直接造成契约冲突、逻辑错误或无法实施的实质阻断性 P1；',
+    '- FAIL：存在至少 1 条 P0 致命安全、数据或架构缺陷。',
+    ...(multiDocRule ? [multiDocRule] : []),
+    ...(reviewFocus ? [`本次重点关注：${String(reviewFocus).trim().slice(0, 600)}`] : []),
+    '请先输出清晰的中文独立审阅意见，并在回复最后严格附带一个 ```studio-review-receipt JSON 块：',
+    '```studio-review-receipt',
+    '{"verdict":"PASS|CONDITIONAL_PASS|REVISE|FAIL","summary":"一句话总体裁决","fileVerdicts":[{"path":"受审相对路径","verdict":"PASS|CONDITIONAL_PASS|REVISE|FAIL","blockingCount":0}],"findings":[{"severity":"P0|P1|P2","affectedPaths":["受审相对路径"],"location":"相对路径与章节","issue":"具体缺陷","recommendation":"精确修改建议"}]}',
+    '```',
+  ].join('\n\n');
+}
+
+export async function archiveIndependentReviewReceipt({
+  repoReal,
+  slug,
+  reviewerHostId,
+  reviewerModelId = null,
+  reviewerResolvedFamily = null,
+  reviewerResolvedLineage = null,
+  sessionReadOnlyVerified = false,
+  sessionZeroWriteVerified = false,
+  targetSnapshots = [],
+  receiptPayload = null,
+  hitlConfirmed = false,
+  partialPassedOnly = false,
+  expectedPassedPaths = null,
+  repoTier = null,
+  externalAuthorAttestation = null,
+  runtimeBaseDir = null,
+  homeDir = null,
+} = {}) {
+  if (hitlConfirmed !== true) {
+    throw makeArchiveErr(400, 'HITL_CONFIRMATION_REQUIRED', '归档独立审阅收据必须经人工显式确认（hitlConfirmed: true）。');
+  }
+  const cleanSlug = String(slug || '').trim().toLowerCase();
+  if (!SLUG_RE.test(cleanSlug)) {
+    throw makeArchiveErr(400, 'INVALID_REVIEW_SLUG', '审阅收据标识（slug）必须为小写英文、数字或连字符。');
+  }
+  if (!sessionReadOnlyVerified || !sessionZeroWriteVerified) {
+    throw makeArchiveErr(409, 'REVIEW_SESSION_NOT_READONLY', '仅允许从已核验零写盘的只读思考审阅会话归档正式收据。');
+  }
+  if (!Array.isArray(targetSnapshots) || targetSnapshots.length === 0) {
+    throw makeArchiveErr(400, 'MISSING_TARGET_SNAPSHOTS', '缺少审阅起始目标快照（targetSnapshots），无法校验防漂移双端哈希锁。');
+  }
+  if (!receiptPayload || typeof receiptPayload !== 'object') {
+    throw makeArchiveErr(400, 'MISSING_REVIEW_RECEIPT_PAYLOAD', '缺少结构化审阅结论载荷。');
+  }
+  const verdict = String(receiptPayload.verdict || '').trim().toUpperCase();
+  if (!VALID_VERDICTS.has(verdict)) {
+    throw makeArchiveErr(400, 'INVALID_REVIEW_VERDICT', `无效的审阅裁决 verdict："${verdict}"。`);
+  }
+
+  // 双端 SHA-256 锁核验：先对本批全量目标执行防漂移核验（TOCTOU）
+  const absRepo = await realpath(resolve(repoReal)).catch(() => resolve(repoReal));
+  const verifiedTargets = [];
+  for (const snap of targetSnapshots) {
+    const cur = await computeContainedFileSha256(absRepo, snap.relPath);
+    if (cur.sha256 !== snap.sha256) {
+      throw makeArchiveErr(
+        409,
+        'ARTIFACT_DRIFTED_SINCE_REVIEW',
+        `目标文件 "${cur.relPath}" 自审阅启动后已发生改动（哈希漂移），已拒止归档过期审阅结论，请重新发起冷读审阅。`,
+      );
+    }
+    verifiedTargets.push(cur);
+  }
+
+  // 服务端零信任派生本批每份目标的冷读轮次与模式（禁止混批 full_cold_read 与 verify_only）
+  const roundStates = await inspectColdReviewRoundStates({
+    repoReal: absRepo,
+    targetSnapshots: verifiedTargets,
+    runtimeBaseDir,
+    homeDir,
+  });
+  if (roundStates.mixedModes) {
+    throw makeArchiveErr(
+      409,
+      'MIXED_REVIEW_MODES_REQUIRE_SPLIT',
+      '当前批次混杂了全量冷读（第 1 至 3 轮）与定点复核（第 4 轮起）文档，必须拆分为同模式批次分别审阅与归档。',
+    );
+  }
+  const effectiveReviewMode = roundStates.batchReviewMode === 'verify_only' ? 'verify_only' : 'full_cold_read';
+
+  // 在未截断原始 findings 上执行 IDEA-0072 全量一致性与部分归档安全校验
+  const eligibility = evaluatePartialArchiveEligibility({
+    receiptPayload,
+    targetSnapshots: verifiedTargets,
+  });
+  let targetsForArchive = verifiedTargets;
+  let effectiveVerdict = verdict;
+  let partialArchiveMeta = null;
+
+  if (partialPassedOnly === true) {
+    if (!eligibility.canPartialArchive) {
+      throw makeArchiveErr(
+        409,
+        eligibility.partialErrorCode || 'PARTIAL_ARCHIVE_NOT_ELIGIBLE',
+        eligibility.partialErrorMessage || '当前审阅结果不满足干净子集部分归档条件。',
+      );
+    }
+    if (Array.isArray(expectedPassedPaths)) {
+      const expectedSorted = [...new Set(expectedPassedPaths.map(normalizeReviewRelPath).filter(Boolean))].sort();
+      const computedSorted = [...eligibility.passedPaths].sort();
+      if (
+        expectedSorted.length !== computedSorted.length
+        || expectedSorted.some((p, idx) => p !== computedSorted[idx])
+      ) {
+        throw makeArchiveErr(
+          409,
+          'PARTIAL_ARCHIVE_SET_MISMATCH',
+          '前端确认的已通过文档子集与服务端独立重算结果不一致，已拒止归档，请刷新页面后核对再试。',
+        );
+      }
+    }
+    const passedSet = new Set(eligibility.passedPaths);
+    targetsForArchive = verifiedTargets.filter(t => passedSet.has(t.relPath));
+    effectiveVerdict = 'PASS';
+    partialArchiveMeta = {
+      batchTargetCount: verifiedTargets.length,
+      archivedTargetCount: targetsForArchive.length,
+      deferredTargetCount: verifiedTargets.length - targetsForArchive.length,
+      originalBatchVerdict: verdict,
+    };
+  } else if (verdict === 'PASS' && eligibility.fullPassContradictionCode) {
+    throw makeArchiveErr(
+      409,
+      eligibility.fullPassContradictionCode,
+      eligibility.fullPassContradictionMessage || '审阅收据顶层 PASS 与逐文件裁决或阻断级 findings 自相矛盾，已拒止归档。',
+    );
+  }
+
+  let verifyOnlyContext = null;
+  if (effectiveReviewMode === 'verify_only') {
+    const archiveTargetStates = targetsForArchive
+      .map(t => roundStates.statesByPath[t.relPath])
+      .filter(Boolean);
+    const closure = validateVerifyOnlyClosure({
+      receiptPayload: partialPassedOnly ? { ...receiptPayload, verdict: 'PASS' } : receiptPayload,
+      targetStates: archiveTargetStates,
+    });
+    const firstState = archiveTargetStates[0] || null;
+    verifyOnlyContext = {
+      baselineRound: firstState?.baselineRound ?? 3,
+      baselineSha256: firstState?.baselineSha256 ?? null,
+      priorRoundsAudit: archiveTargetStates.length === 1
+        ? (firstState?.priorRoundsAudit || [])
+        : archiveTargetStates.map(s => ({
+          path: s.relPath,
+          baselineRound: s.baselineRound,
+          baselineSha256: s.baselineSha256,
+          rounds: s.priorRoundsAudit || [],
+        })),
+      priorFindingsResolution: closure.priorFindingsResolution,
+      newP0RegressionChecked: closure.newP0RegressionChecked,
+    };
+  }
+
+  // L2 写集真实模型谱系异构核验（彻底废除“仅不同 hostId 即放行”，并支持同家族跨谱系细分）
+  const driver = await loadExecutionDriver();
+  const inferLineageFn = typeof driver?.inferModelLineage === 'function'
+    ? driver.inferModelLineage
+    : (typeof driver?.inferModelFamily === 'function' ? driver.inferModelFamily : (() => null));
+  const isHeteroLineageFn = typeof driver?.isHeterogeneousModelLineage === 'function'
+    ? driver.isHeterogeneousModelLineage
+    : (typeof driver?.isHeterogeneousModelFamily === 'function'
+      ? driver.isHeterogeneousModelFamily
+      : ((rev, authors) => Boolean(rev && (!Array.isArray(authors) || !authors.includes(rev)))));
+  const normalizeLineage = raw => {
+    if (typeof raw !== 'string') return null;
+    const s = raw.trim().toLowerCase();
+    if (!s || s === 'unknown') return null;
+    return s;
+  };
+  const inferredRevLineage = normalizeLineage(inferLineageFn(reviewerHostId, reviewerModelId));
+  const explicitRevLineage = normalizeLineage(reviewerResolvedLineage);
+  const explicitRevFamily = normalizeLineage(reviewerResolvedFamily);
+  let revLineage = explicitRevLineage;
+  if (!revLineage) {
+    if (explicitRevFamily) {
+      if (explicitRevFamily.includes(':')) {
+        revLineage = explicitRevFamily;
+      } else if (inferredRevLineage && inferredRevLineage.includes(':') && inferredRevLineage.split(':')[0] === explicitRevFamily) {
+        revLineage = inferredRevLineage;
+      } else {
+        revLineage = explicitRevFamily;
+      }
+    } else {
+      revLineage = inferredRevLineage;
+    }
+  }
+  const revFamily = revLineage ? revLineage.split(':')[0] : null;
+  // 仅对实际落盘的目标子集计算 L2 作者模型溯源，防止被剔除文档的 AI 写记录污染干净子集的 support 仓门禁
+  const prov = await readFileModelProvenance({
+    rootReal: absRepo,
+    relPaths: targetsForArchive.map(t => t.relPath),
+    runtimeBaseDir,
+    homeDir,
+  });
+
+  const byFileEntries = (prov?.byFile && typeof prov.byFile === 'object' && !Array.isArray(prov.byFile))
+    ? Object.values(prov.byFile)
+    : [];
+  const authorLineageSet = new Set();
+  const byFileRepresentedFamilies = new Set();
+  if (Array.isArray(prov?.authorLineages)) {
+    for (const item of prov.authorLineages) {
+      const lin = normalizeLineage(item);
+      if (lin) {
+        authorLineageSet.add(lin);
+        byFileRepresentedFamilies.add(lin.split(':')[0]);
+      }
+    }
+  }
+  for (const rec of byFileEntries) {
+    if (!rec || typeof rec !== 'object') continue;
+    const explicitLin = normalizeLineage(rec.lastModelLineage);
+    const recHost = typeof rec.lastHostId === 'string' && rec.lastHostId.trim() ? rec.lastHostId.trim() : null;
+    const recModel = typeof rec.lastModelId === 'string' && rec.lastModelId.trim() ? rec.lastModelId.trim() : null;
+    const recFam = normalizeLineage(rec.lastModelFamily);
+    const derivedLin = explicitLin
+      || ((recHost || recModel) ? normalizeLineage(inferLineageFn(recHost, recModel)) : null)
+      || recFam;
+    if (derivedLin) {
+      authorLineageSet.add(derivedLin);
+      byFileRepresentedFamilies.add(derivedLin.split(':')[0]);
+    }
+    if (recFam) byFileRepresentedFamilies.add(recFam.split(':')[0]);
+  }
+  for (const famRaw of (Array.isArray(prov?.authorFamilies) ? prov.authorFamilies : [])) {
+    const fam = normalizeLineage(famRaw);
+    if (fam && !byFileRepresentedFamilies.has(fam.split(':')[0])) {
+      authorLineageSet.add(fam);
+    }
+  }
+  const observedAuthorModelLineages = [...authorLineageSet];
+  const observedAuthorModelFamilies = (Array.isArray(prov?.authorFamilies) && prov.authorFamilies.length > 0)
+    ? prov.authorFamilies
+    : [...new Set(observedAuthorModelLineages.map(l => l.split(':')[0]).filter(Boolean))];
+
+  const normalizedRepoTier = typeof repoTier === 'string' && repoTier.trim()
+    ? repoTier.trim().toLowerCase()
+    : null;
+  const redactPathText = s => String(s || '')
+    .replace(/\/Volumes\/[^/\n"']+(?:\/[^\s"']*)?|\/Users\/[^\s"']+/g, '<PATH>')
+    .trim();
+  const sanitizeAttestation = (att, resolvedExtFamily = null, resolvedExtLineage = null) => {
+    if (!att || typeof att !== 'object' || Array.isArray(att)) return null;
+    const mode = typeof att.mode === 'string' && att.mode.trim() ? att.mode.trim().toLowerCase() : null;
+    return {
+      mode,
+      hitlConfirmed: att.hitlConfirmed === true,
+      hostId: typeof att.hostId === 'string' && att.hostId.trim() ? redactPathText(att.hostId).slice(0, 64) : null,
+      modelId: typeof att.modelId === 'string' && att.modelId.trim() ? redactPathText(att.modelId).slice(0, 120) : null,
+      modelFamily: typeof att.modelFamily === 'string' && att.modelFamily.trim() ? redactPathText(att.modelFamily).toLowerCase().slice(0, 64) : null,
+      resolvedModelFamily: resolvedExtFamily || null,
+      resolvedModelLineage: resolvedExtLineage || null,
+      note: typeof att.note === 'string' && att.note.trim() ? redactPathText(att.note).slice(0, 300) : null,
+    };
+  };
+
+  // 若 L2 有写入溯源则严格校验谱系异构；若无 AI 写入记录且为 support 仓，严禁自动判为独立，必须提供人工外部作者声明
+  const hasAiAuthorHistory = observedAuthorModelLineages.length > 0 || observedAuthorModelFamilies.length > 0;
+  let independenceStatus = 'unknown_non_independent';
+  let independent = false;
+  let sanitizedAttestation = null;
+
+  if (hasAiAuthorHistory) {
+    if (revLineage) {
+      if (isHeteroLineageFn(revLineage, observedAuthorModelLineages)) {
+        independenceStatus = 'heterogeneous_verified';
+        independent = true;
+      } else {
+        independenceStatus = 'same_family_self_review';
+        independent = false;
+      }
+    }
+    if (externalAuthorAttestation && typeof externalAuthorAttestation === 'object' && !Array.isArray(externalAuthorAttestation)) {
+      sanitizedAttestation = sanitizeAttestation(externalAuthorAttestation, null, null);
+    }
+  } else if (normalizedRepoTier === 'support') {
+    if (!externalAuthorAttestation || typeof externalAuthorAttestation !== 'object' || Array.isArray(externalAuthorAttestation)) {
+      throw makeArchiveErr(
+        409,
+        'EXTERNAL_AUTHOR_ATTESTATION_REQUIRED',
+        'support 仓目标文件无 L2 模型写入溯源记录（model-provenance.json），必须提供人工外部作者声明（externalAuthorAttestation），严禁自动判为独立通过。',
+      );
+    }
+    const attMode = typeof externalAuthorAttestation.mode === 'string'
+      ? externalAuthorAttestation.mode.trim().toLowerCase()
+      : '';
+    if (attMode === 'human_only') {
+      if (hitlConfirmed !== true || externalAuthorAttestation.hitlConfirmed === false) {
+        throw makeArchiveErr(
+          409,
+          'EXTERNAL_AUTHOR_ATTESTATION_REQUIRED',
+          'support 仓纯人工撰写声明（mode: human_only）必须经人工显式确认（hitlConfirmed: true）。',
+        );
+      }
+      sanitizedAttestation = sanitizeAttestation(
+        { ...externalAuthorAttestation, hitlConfirmed: true },
+        null,
+        null,
+      );
+      independenceStatus = 'external_human_attested';
+      independent = Boolean(revLineage);
+    } else if (attMode === 'external_ai') {
+      const extHostId = typeof externalAuthorAttestation.hostId === 'string' && externalAuthorAttestation.hostId.trim()
+        ? externalAuthorAttestation.hostId.trim()
+        : null;
+      const extModelId = typeof externalAuthorAttestation.modelId === 'string' && externalAuthorAttestation.modelId.trim()
+        ? externalAuthorAttestation.modelId.trim()
+        : null;
+      const rawExtFamily = typeof externalAuthorAttestation.modelFamily === 'string' && externalAuthorAttestation.modelFamily.trim()
+        ? externalAuthorAttestation.modelFamily.trim().toLowerCase()
+        : null;
+      const inferredFromRaw = rawExtFamily ? normalizeLineage(inferLineageFn(null, rawExtFamily)) : null;
+      const inferredFromModel = extModelId ? normalizeLineage(inferLineageFn(extHostId, extModelId)) : null;
+      const inferredFromHost = (!extModelId && extHostId) ? normalizeLineage(inferLineageFn(extHostId, null)) : null;
+      const extLineage = extModelId
+        ? (inferredFromModel || inferredFromRaw)
+        : (inferredFromRaw || inferredFromHost);
+      const extFamily = extLineage ? extLineage.split(':')[0] : null;
+      sanitizedAttestation = sanitizeAttestation(externalAuthorAttestation, extFamily, extLineage);
+      if (!revLineage || !extLineage || !isHeteroLineageFn(revLineage, [extLineage])) {
+        independenceStatus = 'same_family_self_review';
+        independent = false;
+      } else {
+        independenceStatus = 'external_ai_heterogeneous_verified';
+        independent = true;
+      }
+    } else {
+      throw makeArchiveErr(
+        409,
+        'EXTERNAL_AUTHOR_ATTESTATION_REQUIRED',
+        'support 仓无 L2 溯源记录必须提供合法的人工外部作者声明（externalAuthorAttestation.mode 须为 human_only 或 external_ai）。',
+      );
+    }
+  } else {
+    if (externalAuthorAttestation && typeof externalAuthorAttestation === 'object' && !Array.isArray(externalAuthorAttestation)) {
+      sanitizedAttestation = sanitizeAttestation(externalAuthorAttestation, null, null);
+    }
+    if (revLineage) {
+      independenceStatus = 'cold_read_no_ai_author_history';
+      independent = true;
+    }
+  }
+
+  let findingsSource = Array.isArray(receiptPayload.findings) ? receiptPayload.findings : [];
+  if (partialPassedOnly === true) {
+    // 部分归档仅保留归属于已通过子集的 P2 建议，严禁残留未通过文档的阻断项或路径
+    const p2List = [];
+    const seenP2 = new Set();
+    for (const t of targetsForArchive) {
+      for (const f of (eligibility.p2FindingsByPath.get(t.relPath) || [])) {
+        if (!seenP2.has(f)) {
+          seenP2.add(f);
+          p2List.push(f);
+        }
+      }
+    }
+    findingsSource = p2List;
+  }
+  const findings = findingsSource
+    .slice(0, 60)
+    .map(f => ({
+      severity: ['P0', 'P1', 'P2'].includes(String(f?.severity || '').toUpperCase())
+        ? String(f.severity).toUpperCase()
+        : 'P2',
+      location: String(f?.location || '').trim().slice(0, 180),
+      issue: String(f?.issue || '').trim().slice(0, 500),
+      recommendation: String(f?.recommendation || '').trim().slice(0, 500),
+    }));
+
+  const archivedPathSet = new Set(targetsForArchive.map(t => t.relPath));
+  const archivedFileVerdicts = eligibility.normalizedFileVerdicts.length > 0
+    ? eligibility.normalizedFileVerdicts.filter(fv => archivedPathSet.has(fv.path))
+    : null;
+  const archiveColdReadRound = targetsForArchive.reduce(
+    (acc, t) => Math.max(acc, Number(roundStates.statesByPath[t.relPath]?.nextRound) || 1),
+    1,
+  );
+
+  const relOutPath = `artifacts/reviews/${cleanSlug}.review.json`;
+  const receiptDoc = {
+    schemaVersion: 1,
+    kind: 'skill-family-studio.independent-review-receipt',
+    slug: cleanSlug,
+    verdict: effectiveVerdict,
+    reviewMode: effectiveReviewMode,
+    coldReadRound: archiveColdReadRound,
+    summary: String(receiptPayload.summary || '').trim().slice(0, 600),
+    independent,
+    independenceStatus,
+    reviewer: {
+      hostId: String(reviewerHostId || 'unknown'),
+      modelId: reviewerModelId ? String(reviewerModelId) : null,
+      modelFamily: revFamily,
+      modelLineage: revLineage,
+    },
+    observedAuthorModelFamilies,
+    observedAuthorModelLineages,
+    authorProvenance: {
+      repoTier: normalizedRepoTier,
+      hasAiAuthorHistory,
+      observedAuthorModelFamilies,
+      observedAuthorModelLineages,
+      externalAuthorAttestation: sanitizedAttestation,
+    },
+    coldReadReadonly: true,
+    targets: targetsForArchive.map(t => ({
+      path: t.relPath,
+      sha256: t.sha256,
+      bytes: t.bytes,
+      coldReadRound: Number(roundStates.statesByPath[t.relPath]?.nextRound) || 1,
+    })),
+    ...(archivedFileVerdicts ? { fileVerdicts: archivedFileVerdicts } : {}),
+    ...(partialArchiveMeta ? { partialArchive: partialArchiveMeta } : {}),
+    ...(verifyOnlyContext ? { verifyOnlyContext } : {}),
+    findings,
+    archivedAt: new Date().toISOString(),
+  };
+
+  await defaultWriteLeaseManager.withWriteLease(
+    absRepo,
+    async () => {
+      await mkdir(join(absRepo, 'artifacts', 'reviews'), { recursive: true });
+      await writeFileAtomic(absRepo, relOutPath, `${JSON.stringify(receiptDoc, null, 2)}\n`);
+    },
+    { owner: 'reviews:archive-receipt' },
+  );
+
+  // 正式独立 PASS 归档收口后重置对应文件轮次周期；未通过归档或部分归档的剩余文件记录本轮冷读计数
+  if (independent && effectiveVerdict === 'PASS') {
+    await resetColdReviewRoundsForPaths({
+      repoReal: absRepo,
+      relPaths: targetsForArchive.map(t => t.relPath),
+      runtimeBaseDir,
+      homeDir,
+    }).catch(() => {});
+  }
+  const remainingTargets = partialPassedOnly
+    ? verifiedTargets.filter(t => !archivedPathSet.has(t.relPath))
+    : (effectiveVerdict !== 'PASS' ? verifiedTargets : []);
+  if (independent && remainingTargets.length > 0) {
+    await recordCompletedColdReviewRound({
+      repoReal: absRepo,
+      targetSnapshots: remainingTargets,
+      reviewerHostId,
+      reviewerModelId,
+      reviewerResolvedFamily: revFamily,
+      reviewerResolvedLineage: revLineage,
+      sessionReadOnlyVerified,
+      sessionZeroWriteVerified,
+      receiptPayload,
+      runtimeBaseDir,
+      homeDir,
+    }).catch(() => {});
+  }
+
+  return {
+    ok: true,
+    relPath: relOutPath,
+    independent,
+    independenceStatus,
+    reviewMode: effectiveReviewMode,
+    coldReadRound: archiveColdReadRound,
+    partialArchive: partialArchiveMeta,
+    receipt: receiptDoc,
+  };
+}

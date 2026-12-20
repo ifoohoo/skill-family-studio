@@ -62,6 +62,18 @@ export async function handleStaticAssetRequest(ctx, req, res, pathname) {
     res.end();
     return;
   }
+  const snapEntry = ctx?.uiBundleSnapshot?.entries?.get(pathname) || null;
+  if (snapEntry) {
+    const isVendor = pathname.startsWith('/assets/vendor/');
+    res.writeHead(200, {
+      'Content-Type': snapEntry.type,
+      'Cache-Control': isVendor ? 'public, max-age=3600' : 'no-cache',
+      'X-Content-Type-Options': 'nosniff',
+      ...(isVendor ? { 'Cross-Origin-Resource-Policy': 'same-origin' } : {}),
+    });
+    res.end(req.method === 'HEAD' ? undefined : snapEntry.bytes);
+    return;
+  }
   if (VENDOR_ASSET_MAP.has(pathname)) {
     const vendor = VENDOR_ASSET_MAP.get(pathname);
     if (!vendor.ok) {

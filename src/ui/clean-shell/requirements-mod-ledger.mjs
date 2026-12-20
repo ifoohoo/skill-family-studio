@@ -17,7 +17,8 @@ import {
   formatHumanStatus,
   humanizeDocumentBaseTitle,
 } from '../../human-semantic-summary.mjs';
-import { createDom } from './shared-dom.mjs';
+import { computeActiveReviewGateState, createDom } from './shared-dom.mjs';
+import { preserveScrollAndFocus } from '../dom-preserve.mjs';
 import {
   ensureCleanShellState,
   resolveReqTargetDisplay,
@@ -26,6 +27,7 @@ import {
   DISPOSITION_META,
   SATISFACTION_META,
   normalizeRequirementsPayload,
+  humanizeRequirementReaderTitle,
 } from './requirements-mod-shared.mjs';
 import { renderRequirementsCreateForm } from './requirements-mod-create-form.mjs';
 import {
@@ -42,6 +44,7 @@ import {
   resolveActiveStage2Drawer,
   setActiveStage2Drawer,
 } from './requirements-mod-drawer-host.mjs';
+import { renderLedgerAdvancedEditMenu } from './requirements-mod-relation-picker.mjs';
 
 export function renderRequirementsLedgerSection(doc, {
   state,
@@ -100,34 +103,22 @@ export function renderRequirementsLedgerSection(doc, {
   toolbar.append(leftTools);
 
   const activeDrawerKind = !isUnconfRepo ? resolveActiveStage2Drawer(rq) : null;
-  if (!isUnconfRepo && payload?.artifactMeta?.configured !== false) {
-    const rightTools = mk('div', null, 'st-graph-controls');
-    rightTools.append(
-      testBtn(
-        activeDrawerKind === 'create' ? '收起下游新建' : '＋ 新建下游制品',
-        'stage2-open-downstream-btn',
-        `st-btn st-btn-xs${activeDrawerKind === 'create' ? ' is-active' : ''}`,
-        () => {
-          setActiveStage2Drawer(rq, activeDrawerKind === 'create' ? null : 'create', 'stage2-open-downstream-btn');
-          rq.downstreamError = null;
-          remountRequirementsIfActive();
-        },
-        !writable,
-      ),
-      testBtn(
-        activeDrawerKind === 'edit' ? '收起制品编辑' : '编辑已有制品',
-        'stage2-open-artifact-edit-btn',
-        `st-btn st-btn-xs${activeDrawerKind === 'edit' ? ' is-active' : ''}`,
-        () => {
-          setActiveStage2Drawer(rq, activeDrawerKind === 'edit' ? null : 'edit', 'stage2-open-artifact-edit-btn');
-          rq.artifactEditSaveMsg = null;
-          remountRequirementsIfActive();
-        },
-        false,
-      ),
-    );
-    toolbar.append(rightTools);
-  }
+  const advEditMenu = renderLedgerAdvancedEditMenu(doc, {
+    state, rq, writable, isUnconfRepo, activeDrawerKind,
+    artifactMetaConfigured: payload?.artifactMeta?.configured !== false,
+    onToggleCreate: () => { rq.createFormOpen = !rq.createFormOpen; remountRequirementsIfActive(); },
+    onToggleDownstream: () => {
+      setActiveStage2Drawer(rq, activeDrawerKind === 'create' ? null : 'create', 'stage2-open-downstream-btn');
+      rq.downstreamError = null;
+      remountRequirementsIfActive();
+    },
+    onToggleEdit: () => {
+      setActiveStage2Drawer(rq, activeDrawerKind === 'edit' ? null : 'edit', 'stage2-open-artifact-edit-btn');
+      rq.artifactEditSaveMsg = null;
+      remountRequirementsIfActive();
+    },
+  });
+  if (advEditMenu) toolbar.append(advEditMenu);
 
   const downstreamCtx = {
     rq,
@@ -174,7 +165,7 @@ export function renderRequirementsLedgerSection(doc, {
   // 4-Column Ledger Table with IN-PLACE tbody refresh (never blurs #req-filter-input!)
   const tblCard = mk('div', null, 'st-card st-wb-panel-card');
   const tblWrap = mk('div', null, 'st-table-wrap');
-  const tbl = mk('table', null, 'st-table');
+  const tbl = mk('table', null, 'st-table st-req-ledger-table');
   tbl.setAttribute('data-testid', 'req-ledger-table');
   tbl.setAttribute('data-req-hydrated', Object.hasOwn(rq.dataByRepo, curRepoId) ? '1' : '0');
   const thead = mk('thead');
@@ -202,7 +193,8 @@ export function renderRequirementsLedgerSection(doc, {
   });
 
   const renderReqRowsInPlace = () => {
-    tbody.replaceChildren();
+    preserveScrollAndFocus(tbody, () => {
+      tbody.replaceChildren();
     const q = String(rq.filterQuery || '').trim().toLowerCase();
     const filtered = items.filter(it => {
       const disp = it.disposition || 'retained';
@@ -251,11 +243,11 @@ export function renderRequirementsLedgerSection(doc, {
     for (const req of filtered) {
       const reqId = req.id || req.reqId || '';
       const dReq = reqDisambigById.get(reqId);
-      const reqHumanTitle = dReq?.title
+      const reqHumanTitle = humanizeRequirementReaderTitle(dReq?.title
         || req.displayTitle
         || humanizeDocumentBaseTitle(req.path || req.sourcePath || '', req.title || '')
         || req.title
-        || '未命名需求';
+        || '未命名需求');
       const reqSourcePath = req.path || req.sourcePath || '';
       const isEditing = rq.editingDispositionId === reqId;
       const isDetailOpen = rq.expandedDetailId === reqId;
@@ -283,11 +275,11 @@ export function renderRequirementsLedgerSection(doc, {
 
       const tdTitle = mk('td');
       const tTop = mk('div', null, 'st-graph-controls');
+      let idBadge = null;
       if (reqId) {
-        const idBadge = badge(reqId, 'zinc', 'st-tabular st-req-id-badge');
+        idBadge = badge(reqId, 'zinc', 'st-tabular st-req-id-badge');
         idBadge.dataset.reqIdBadge = reqId;
         idBadge.setAttribute('data-testid', `req-id-badge-${reqId}`);
-        tTop.append(idBadge);
       }
       const titleBtn = mk('button', reqHumanTitle, 'st-row-title-btn st-primary-title');
       titleBtn.type = 'button';
@@ -327,6 +319,11 @@ export function renderRequirementsLedgerSection(doc, {
         renderReqRowsInPlace,
         remountRequirementsIfActive,
       }));
+      if (idBadge) {
+        const idLine = mk('div', null, 'st-muted-xs');
+        idLine.append(mk('span', '内部标识 '), idBadge);
+        tdTitle.append(idLine);
+      }
 
       const tdAlloc = mk('td');
       const allocRow = mk('div', null, 'real-repo-chip-row');
@@ -343,15 +340,16 @@ export function renderRequirementsLedgerSection(doc, {
       const visibleTargets = targetsExpanded ? resolvedTargetsList : resolvedTargetsList.slice(0, 2);
       for (const t of visibleTargets) {
         const targetObj = resolveReqTargetDisplay(t, snap);
-        const badgeLabel = targetObj.title === targetObj.typeLabel
-          ? targetObj.title
-          : `${targetObj.typeLabel}：${targetObj.title}`;
+        const targetTitleForReader = humanizeRequirementReaderTitle(targetObj.title);
+        const badgeLabel = targetTitleForReader === targetObj.typeLabel
+          ? targetTitleForReader
+          : `${targetObj.typeLabel}：${targetTitleForReader}`;
         const bEl = badge(badgeLabel, 'zinc');
         bEl.classList?.add?.('st-req-alloc-chip');
         if (targetObj.code) bEl.dataset.targetCode = targetObj.code;
         if (targetObj.uid) bEl.dataset.targetUid = targetObj.uid;
         bEl.title = formatEntityHoverTooltip({
-          title: targetObj.title,
+          title: targetTitleForReader,
           id: targetObj.code || targetObj.uid || '',
           path: targetObj.path || '',
         });
@@ -569,16 +567,16 @@ export function renderRequirementsLedgerSection(doc, {
               remountRequirementsIfActive();
             },
           );
+          const devGateBlocked = computeActiveReviewGateState(state, snap, curRepoId).blocked;
           const launchDevBtn = testBtn('发起开发会话 ›', 'req-detail-launch-dev-btn', 'st-btn st-btn-xs', () => {
+            if (devGateBlocked) { onToast?.('存在未审阅内容，请先完成本轮审阅签收', { tone: 'warn' }); return; }
             opts.onOpenAnchorSession?.({
-              anchor: reqAnchor,
-              dispatchTier: 'exec',
-              role: 'build',
-              title: `开发执行：${reqHumanTitle}`,
+              anchor: reqAnchor, dispatchTier: 'exec', role: 'build', title: `开发执行：${reqHumanTitle}`,
               prompt: `请基于需求「${reqHumanTitle}」（${reqId}${reqSourcePath ? `，文件：${reqSourcePath}` : ''}）及关联规格/设计推进代码实现与聚焦测试验证。先核对边界与最小改动面，再受控落盘并跑通聚焦测试。`,
               autoSend: false,
             });
-          }, !writable);
+          }, !writable || devGateBlocked);
+          if (devGateBlocked) launchDevBtn.title = '存在未审阅内容，完成本轮审阅签收后方可发起开发会话';
           launchDevBtn.setAttribute('data-dispatch', 'exec');
 
           detActs.append(discussBtn, reviseBtn, launchDevBtn, inlineEditBtn);
@@ -733,6 +731,7 @@ export function renderRequirementsLedgerSection(doc, {
         tbody.append(decTr);
       }
     }
+    }, { doc });
   };
 
   filterInp.addEventListener('input', () => {

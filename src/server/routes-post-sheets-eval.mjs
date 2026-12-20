@@ -360,6 +360,12 @@ export async function handlePostSheetsEvalRoutes(ctx, mut, req, res, url, pathna
         targetRecord = catalog.byId.get(catalog.primaryRepoId) || null;
       }
       const storageRoot = ctx.resolveStorageRootForRecord(targetRecord, Boolean(explicitRepo));
+      await ctx.assertReviewGateClear({
+        record: targetRecord,
+        repoReal: targetRecord?.realPath || ctx.activeRootReal,
+        storageRoot,
+        actionLabel: '重跑人工定标盲测',
+      });
       const draftCtx = await ctx.resolveActiveDraftContext({
         storageRoot,
         requestedTrack: mut.body.track || null,

@@ -33,6 +33,7 @@ export function createServerContextHelpers(ctx) {
     getSlicesBoardPayload: lifecycleHelpers.getSlicesBoardPayload,
     computeTargetLifecycleBundle: lifecycleHelpers.computeTargetLifecycleBundle,
     assertThreeTruthReleaseGate: lifecycleHelpers.assertThreeTruthReleaseGate,
+    assertReviewGateClear: lifecycleHelpers.assertReviewGateClear,
     resolveWorkbenchRepo: repoHelpers.resolveWorkbenchRepo,
   };
 }

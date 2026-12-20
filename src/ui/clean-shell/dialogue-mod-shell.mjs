@@ -14,7 +14,9 @@ import { preserveScrollAndFocus } from '../dom-preserve.mjs';
 import {
   areModuleExitAssertionsAllPassed,
   createDom,
+  hasValidSelectedRepo,
   renderCanonicalPageSummaryStrip,
+  renderEmptyNoRepoPlaceholder,
 } from './shared-dom.mjs';
 import {
   CLARIFY_DIM_META,
@@ -48,6 +50,10 @@ import {
   renderDialogueToolPills,
 } from './dialogue-mod-tool-drawers.mjs';
 import { renderDialogueStreamSection } from './dialogue-mod-stream.mjs';
+import {
+  renderColdReviewLauncherPanel,
+  renderCrossRepoInboxFold,
+} from './dialogue-review-and-compact.mjs';
 import { renderDialogueComposerAndClarify } from './dialogue-mod-composer.mjs';
 
 export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) {
@@ -72,6 +78,21 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
   const curRepoId = repoId || state.repoId || 'default';
   const curRepoName = repo?.displayName || repo?.name || snap?.repoName || '当前项目';
   const liveRef = { updaters: null };
+
+  const hasValidRepo = hasValidSelectedRepo(state, { repoId, repo, snap });
+  if (!hasValidRepo) {
+    preserveScrollAndFocus(host, () => {
+      opts.onBeforeReplace?.();
+      host.replaceChildren();
+      host.append(renderEmptyNoRepoPlaceholder(doc, {
+        pageId: 'dialogue',
+        writable,
+        isReadOnlyConsumer: Boolean(opts.isReadOnlyConsumer),
+      }));
+    }, { doc });
+    opts.onAfterModuleRender?.();
+    return;
+  }
 
   hydrateDialogueRepoData({
     doc,
@@ -171,55 +192,20 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
     const pageRoot = mk('div', null, 'st-wb-section-stack st-clean-page-stack');
     pageRoot.setAttribute('data-testid', 'clean-panel-dialogue');
 
-    const hasNoMountedRepos = Array.isArray(state?.repos) && state.repos.length === 0 && !snap?.repoId;
-    if (hasNoMountedRepos) {
-      renderCanonicalPageSummaryStrip(doc, {
-        pageId: 'dialogue',
-        statusTone: 'zinc',
-        exitAssertionsPassed: false,
-        conclusionText: '',
-        primaryAction: null,
-      });
-      const emptyWsCard = mk('section', null, 'st-card st-wb-panel-card');
-      emptyWsCard.setAttribute('data-testid', 'clean-empty-workspace-card');
-      emptyWsCard.append(
-        mk('h2', '当前未打开任何项目目录', 'st-wb-h3'),
-        mk('p', '工作台已恢复为空闲状态，原始磁盘文件保持零改动。你可以从模板新建项目，或以只读隔离方式打开本地已有文件夹。', 'st-muted-xs'),
-      );
-      if (writable) {
-        const emptyCtaRow = mk('div', null, 'st-graph-controls');
-        emptyCtaRow.append(
-          testBtn('＋ 新建项目', 'empty-workspace-new-project-btn', 'st-btn st-btn-install-cta', () => {
-            doc?.getElementById?.('newAssistantBtn')?.click?.();
-          }),
-          testBtn('导入既有目录', 'empty-workspace-import-dir-btn', 'st-btn', () => {
-            doc?.getElementById?.('sidebarImportDirBtn')?.click?.();
-          }),
-        );
-        emptyWsCard.append(emptyCtaRow);
-      }
-      pageRoot.append(emptyWsCard);
-      host.append(pageRoot);
-      return;
-    }
-
     const vwNow = typeof window !== 'undefined' && Number(window.innerWidth) > 0 ? Number(window.innerWidth) : 0;
-    const hostRectW = Number(host?.getBoundingClientRect?.()?.width) || 0;
-    const hostW = hostRectW > 0
-      ? hostRectW
-      : (vwNow > 0 ? vwNow - 308 : 1200);
     const isToolExclusive = Boolean(dlg.activeToolDrawer);
     const savedTreePref = readDialogueTreePref(dlg);
+    const autoExpandConfiguredTree = false;
     const initialTreeCollapsed = isToolExclusive
       ? true
       : (savedTreePref === 'collapsed'
         ? true
         : (savedTreePref === 'open'
             ? false
-            : (vwNow > 0 && vwNow < 1024 ? true : !(isUnconfigured || hostW >= 1200 || vwNow >= 1680))));
+            : (vwNow > 0 && vwNow < 1024 ? true : !(isUnconfigured || autoExpandConfiguredTree))));
 
     const reviewItemsHuman = Array.isArray(snap?.reviewItems)
-      ? snap.reviewItems.filter(it => it && !it.isMachineContract)
+      ? snap.reviewItems.filter(it => it && !it.isMachineContract && it.reviewScope !== 'reference' && it.reviewScope !== 'baseline' && !it.isTestSpec)
       : [];
     const totalHumanReviewDocs = reviewItemsHuman.length;
     const repoDecPrefix = curRepoId ? `repo:${curRepoId}:` : '';
@@ -227,13 +213,14 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
       const targetKey = it.target || it.uid || '';
       const qk = targetKey.startsWith('repo:') ? targetKey : `${repoDecPrefix}${targetKey}`;
       const stDec = state?.decisions?.[qk]?.status || state?.decisions?.[targetKey]?.status || 'pending';
-      return stDec === 'approved' || stDec === 'changes_requested' || stDec === 'deferred';
+      return stDec === 'approved' || stDec === 'deferred';
     }).length;
     const pendingReviewDocs = Math.max(0, totalHumanReviewDocs - decidedReviewDocs);
 
     const envForUnconf = resolveEnvData(opts, state, dlg);
     const hasOneClickInstallPrimary = Boolean(
-      !opts.isReadOnlyConsumer
+      writable
+      && !opts.isReadOnlyConsumer
       && envForUnconf?.preEntryReadiness
       && envForUnconf.preEntryReadiness.hasAvailableCli === false,
     );
@@ -263,6 +250,7 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
       };
       if (!isToolExclusive) {
         pageRoot.append(renderCanonicalPageSummaryStrip(doc, {
+          hostEl: host,
           pageId: 'dialogue',
           statusTone: 'amber',
           exitAssertionsPassed: false,
@@ -271,13 +259,14 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
             : (preferCodeBackfill
               ? '已识别为存量业务代码目录（原目录保持只读）：可先点「从存量代码反推补全」查看模块覆盖，或初始化项目画像建链。'
               : (copyBannerVisible
-                ? '原始文件夹保持只读零改动；可直接描述业务目标，或点右上角「从文档提取需求」试跑只读预演。'
-                : '当前为本地业务目录（原文件保持只读零改动），可直接描述业务目标，或点右上角「从文档提取需求」试跑只读预演。')),
+                ? '原始文件夹保持只读零改动；可直接描述业务目标，或使用「从文档提取需求」试跑只读预演。'
+                : '当前为本地业务目录（原文件保持只读零改动），可直接描述业务目标，或使用「从文档提取需求」试跑只读预演。')),
           metaBadges: [],
           ...(hasOneClickInstallPrimary ? { secondaryActions: [initActionObj], primaryAction: null } : { primaryAction: initActionObj }),
         }));
       } else {
         renderCanonicalPageSummaryStrip(doc, {
+          hostEl: host,
           pageId: 'dialogue',
           statusTone: 'indigo',
           exitAssertionsPassed: false,
@@ -346,6 +335,7 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
           : `当前为只读浏览模式（已确认 ${confirmedDims}/4 个维度），可查阅项目文件与方案文档并记录本地返工清单。`);
       if (!isToolExclusive) {
         pageRoot.append(renderCanonicalPageSummaryStrip(doc, {
+          hostEl: host,
           pageId: 'dialogue',
           statusTone: allFourConfirmed ? 'emerald' : 'indigo',
           exitAssertionsPassed: dlgExitPassed,
@@ -354,6 +344,7 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
         }));
       } else {
         renderCanonicalPageSummaryStrip(doc, {
+          hostEl: host,
           pageId: 'dialogue',
           statusTone: 'indigo',
           exitAssertionsPassed: false,
@@ -617,6 +608,26 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
     if (!showToolsInline) {
       foldBody.append(toolPills);
     }
+    const coldReviewPanel = renderColdReviewLauncherPanel(doc, {
+      state,
+      dlg,
+      opts,
+      curRepoId,
+      writable,
+      treeEntries,
+      apiPost,
+      onToast,
+      rerenderDialogue,
+    });
+    if (coldReviewPanel) foldBody.append(coldReviewPanel);
+    const inboxFold = renderCrossRepoInboxFold(doc, {
+      state,
+      curRepoId,
+      writable,
+      apiPost,
+      onToast,
+    });
+    if (inboxFold) foldBody.append(inboxFold);
     foldBody.append(mk(
       'div',
       `当前目录扫描文件 ${treeEntries.length} 份 | 会话草稿按工作区独立目录隔离保存`,
@@ -654,6 +665,7 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
         queueMicrotask(() => {
           void triggerSend(pending.prompt, {
             dispatchTier: pending.dispatchTier || 'think',
+            ...(pending.toolProfile ? { toolProfile: pending.toolProfile } : {}),
             role: pending.role,
             anchor: pending.anchor,
             title: pending.title,

@@ -85,9 +85,19 @@ function evaluateUnitIntegrationGate({ gate, evidence }) {
     if (rr && rr.verifiedIndirect === true) {
       usedRemoteIndirect = true;
       parts.push('Python 远端实测通过（提交一致，间接证据）');
-    } else if (rr && (rr.status === 'failed' || rr.staleReason)) {
+    } else if (rr && (rr.status === 'failed' || Number(rr.failed || 0) > 0)) {
       hasRework = true;
-      failReasons.push(rr.staleReason || '已导入的 Python 远端收据存在失败项或与当前工作树不匹配');
+      failReasons.push(rr.staleReason || `已导入的 Python 远端收据存在 ${Number(rr.failed || 0)} 项失败用例`);
+    } else if (rr && rr.status === 'passed') {
+      if (rr.coverageScope === 'partial' && rr.commitMatchesHead) {
+        // 与当前本机提交一致的局部 TDD 聚焦套件标为 pending（未达全覆盖，不误报返工）
+        hasPending = true;
+        failReasons.push(rr.staleReason || '已导入与当前提交一致的局部远端通过摘要，待补齐全量脚本覆盖与干净工作树后放行交付');
+      } else {
+        // 提交漂移、全量收据因后续改码变脏失效、或漏配 xunit1 导致零文件命中，一律点亮返工告警（与 Node 过期语义对称）
+        hasRework = true;
+        failReasons.push(rr.staleReason || '已导入的 Python 远端收据与当前代码状态不一致或缺少有效文件覆盖，请在远端重跑后重新导入');
+      }
     } else {
       hasPending = true;
       failReasons.push('Python 测试待远端工作站执行并导入绑定当前提交的收据');
@@ -414,14 +424,16 @@ export function applyProfileExitGatesToLifecycle({
 } = {}) {
   const ttg = baseResult?.threeTruthGate || {};
   const ttgD = ttg.details || {};
+  const reviewGateBlocked = Boolean(baseResult?.reviewGate?.blocked);
+  const reviewGateBlockingCount = Number(baseResult?.reviewGate?.blockingCount || 0);
   const mergedEvidence = {
-    truth1ReviewAndReturnsOk: Boolean(ttg.truth1ReviewAndReturnsOk),
+    truth1ReviewAndReturnsOk: Boolean(ttg.truth1ReviewAndReturnsOk) && !reviewGateBlocked,
     changesRequestedCount: Number(ttgD.changesRequestedCount || 0),
     unresolvedAnnotationsCount: Number(ttgD.unresolvedAnnotationsCount || 0),
     openReturnedSampleCount: Number(ttgD.openReturnedSampleCount || 0),
     pendingConfirmCount: Number(ttgD.pendingConfirmCount ?? ttg.pendingConfirmCount ?? 0),
-    hasUnreviewedDocs: Boolean(ttg.hasUnreviewedDocs),
-    unreviewedDocsCount: Number(ttg.unreviewedDocsCount || 0),
+    hasUnreviewedDocs: Boolean(ttg.hasUnreviewedDocs || reviewGateBlocked),
+    unreviewedDocsCount: Math.max(Number(ttg.unreviewedDocsCount || 0), reviewGateBlockingCount),
     truth2TestsOk: Boolean(ttg.truth2TestsOk),
     dirtySinceLastPassWithPriorPass: Boolean(ttgD.hasValidPassReceipt && ttgD.dirtySinceLastPass),
     ...evidence,
@@ -432,7 +444,7 @@ export function applyProfileExitGatesToLifecycle({
   );
   const evalRes = evaluateProfileExitGates({ profileContext, evidence: mergedEvidence });
   if (!evalRes) {
-    return {
+    const legacyResult = {
       ...baseResult,
       exitGatePolicy: 'skill-family-three-truth',
       stageLabels: {
@@ -440,6 +452,31 @@ export function applyProfileExitGatesToLifecycle({
         release: '试用与发布',
       },
       profileExitGates: null,
+    };
+    const threeTrack = mergedEvidence.threeTrackSummary;
+    if (!threeTrack?.uiBootstrapRequired) return legacyResult;
+    const checks = [
+      { id: 'e2e_visual', label: '真实交互、无障碍与实拍巡检', passed: threeTrack.track1?.passed === true && threeTrack.track1?.visualPassed === true, status: threeTrack.track1?.status, pendingReason: '待完成当前源码的全量测试、真实交互、无障碍与实拍巡检' },
+      { id: 'blindwalk', label: '零先验多模态体验核收', passed: threeTrack.track2?.status === 'passed', status: threeTrack.track2?.status, pendingReason: '待独立多模态宿主完成零先验体验核收' },
+      { id: 'visual_review', label: '视觉与无障碍多模态核收', passed: threeTrack.track3?.status === 'passed', status: threeTrack.track3?.status, pendingReason: '待独立多模态宿主完成视觉与无障碍核收' },
+    ];
+    const incomplete = checks.filter(check => !check.passed);
+    const uiBootstrapGate = { required: true, passed: incomplete.length === 0, checks };
+    if (incomplete.length === 0) return { ...legacyResult, uiBootstrapGate };
+    const hasRework = incomplete.some(check => ['failed', 'visual_stale', 'tests_dirty', 'stale', 'needs_fix'].includes(check.status));
+    const reason = `${incomplete[0].label}未完成：${['stale', 'visual_stale', 'tests_dirty'].includes(incomplete[0].status) ? '源码或截图已变化，旧证据已过期' : incomplete[0].pendingReason}`;
+    const gateStatus = hasRework ? 'rework' : 'pending';
+    const macroStages = (Array.isArray(baseResult.macroStages) ? baseResult.macroStages : []).map(stage => {
+      if (stage?.id === 'verify') return makeNode('verify', stage.label || '④ 测试与盲测', gateStatus, reason);
+      if (stage?.id === 'release') return makeNode('release', stage.label || '⑤ 试用与发布', 'pending', `UI 自举三轨核收未完成，共 ${incomplete.length} 项待闭环`);
+      return stage;
+    });
+    return {
+      ...legacyResult,
+      macroStages,
+      uiBootstrapGate,
+      reworkReasons: hasRework ? [reason, ...(baseResult.reworkReasons || [])] : (baseResult.reworkReasons || []),
+      threeTruthGate: { ...ttg, passed: false, canRelease: false },
     };
   }
 

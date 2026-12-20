@@ -44,6 +44,7 @@ export function deriveLifecycleAndSubpathTree({
   pendingConfirmItems = [],
   runtimeLlm = null, webUsabilityGate = null,
   profileContext = null, discoveredRuntimeKinds = [], remoteReceipt = null, alignmentHealthy = null, e2eReceipt = null,
+  threeTrackSummary = null,
 } = {}) {
   const wizardBySlice = uiState?.wizardBySlice && typeof uiState.wizardBySlice === 'object'
     ? uiState.wizardBySlice
@@ -120,12 +121,14 @@ export function deriveLifecycleAndSubpathTree({
   );
   const totalReviewCount = Number(reviewSummary?.total ?? 0);
   const approvedReviewCount = Number(reviewSummary?.approvedCount ?? reviewSummary?.approved ?? 0);
+  const deferredReviewCount = Number(reviewSummary?.deferredCount ?? 0);
+  // Carbon P0-2: 仍在工作区的 active 文档仅 approved 可放行（deferred 不消解阻断）
   const unreviewedDocsCount = Math.max(0, totalReviewCount - approvedReviewCount);
+  const hasScopedReviewSummary = reviewSummary?.activeTotal !== undefined;
   const hasUnreviewedDocs = Boolean(
     repoInfo?.hasArtifactGraph
     && totalReviewCount > 0
-    && approvedReviewCount === 0
-    && !hasLiveRelease,
+    && (hasScopedReviewSummary ? unreviewedDocsCount > 0 : (approvedReviewCount === 0 && !hasLiveRelease)),
   );
   const truth1ReviewAndReturnsOk = (
     changesRequestedCount === 0
@@ -300,6 +303,19 @@ export function deriveLifecycleAndSubpathTree({
   const pendingReviewCount = totalReviewCount > 0
     ? Math.max(Number(reviewSummary?.pendingCount ?? 0), Math.max(0, totalReviewCount - reviewedCount))
     : Number(reviewSummary?.pendingCount || 0);
+  const baselineReviewCount = Number(reviewSummary?.baselineCount || 0);
+  const referenceReviewCount = Number(reviewSummary?.referenceCount || 0);
+  const reviewGateBlocked = Boolean(
+    pendingReviewCount > 0
+    || Number(reviewSummary?.reviewingCount || 0) > 0
+    || changesRequestedCount > 0
+    || deferredReviewCount > 0
+    || unresolvedAnnotationsCount > 0,
+  );
+  const reviewGateBlockingCount = pendingReviewCount
+    + Number(reviewSummary?.reviewingCount || 0)
+    + changesRequestedCount
+    + deferredReviewCount;
 
   const explicitNodeCount = Array.isArray(repoInfo?.nodes)
     ? repoInfo.nodes.length
@@ -524,6 +540,21 @@ export function deriveLifecycleAndSubpathTree({
     activeTrack,
     activeSliceId,
     currentCompositeFingerprint: effectiveCompositeFp,
+    reviewGate: {
+      blocked: reviewGateBlocked,
+      activePendingCount: pendingReviewCount + Number(reviewSummary?.reviewingCount || 0),
+      activeTotalCount: totalReviewCount,
+      baselineCount: baselineReviewCount,
+      referenceCount: referenceReviewCount,
+      changesRequestedCount,
+      unresolvedAnnotationsCount,
+      blockingCount: reviewGateBlockingCount,
+      reason: reviewGateBlocked
+        ? `当前尚有 ${reviewGateBlockingCount || unresolvedAnnotationsCount} 项本轮内容未完成审阅签收，完成后方可进入下一步。`
+        : (baselineReviewCount > 0 && totalReviewCount === 0
+            ? `本轮无待审增量（存量历史基线 ${baselineReviewCount} 篇已定稿锁码）`
+            : '当前本轮方案审阅已全部签收'),
+    },
     macroStages,
     subpathTreesByModule,
     activeSubpathTree: subpathTreesByModule[validActiveModule],
@@ -569,7 +600,7 @@ export function deriveLifecycleAndSubpathTree({
       graphErrorCount, hasVersionLock: Boolean(repoInfo?.hasVersionLock), versionLockStatus: repoInfo?.versionLockStatus ?? null,
       hasLockDrift, lockIssuesCount: Number(repoInfo?.lockIssuesCount || 0), alignmentHealthy,
       latestTestFailed: Boolean(testStatus?.latestRun?.status === 'failed' || testStatus?.latestFailed),
-      discoveredRuntimeKinds, remoteReceipt, e2eReceipt,
+      discoveredRuntimeKinds, remoteReceipt, e2eReceipt, threeTrackSummary,
     },
   });
 }

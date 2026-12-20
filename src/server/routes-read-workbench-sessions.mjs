@@ -9,12 +9,13 @@
 
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { defaultWriteLeaseManager, listTransactions } from '../execution-txn-manager.mjs';
+import { defaultWriteLeaseManager, listTransactions, readTransactionFileDiff } from '../execution-txn-manager.mjs';
 import { cleanString } from '../review-state.mjs';
 import {
   assertSafePathWithinBase,
   listReturnSamples,
   readPendingConfirmStore,
+  readUiState,
 } from '../runtime-store.mjs';
 import { buildTaskSessionOrchestration } from '../task-session-binding.mjs';
 import { collectSessionFleet } from '../session-fleet.mjs';
@@ -275,9 +276,56 @@ export async function handleReadWorkbenchSessionRoutes(ctx, req, res, url, pathn
     return true;
   }
 
+  if (pathname === '/api/studio/txn/diff') {
+    await (async () => {
+      if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+      const uiStateCheck = await readUiState({
+        workspaceRoot: ctx.activeRootReal,
+        homeDir: ctx.effectiveHomeDir,
+        runtimeBaseDir: ctx.runtimeBaseDir,
+      }).catch(() => null);
+      if (uiStateCheck?.state?.consumerLockMode === 'locked_consumer') {
+        sendJson(res, 403, { ok: false, code: 'CONSUMER_LOCKED_READONLY', error: '当前工作区处于部门只读锁定模式（locked_consumer），禁止读取事务源码差异。' });
+        return;
+      }
+      const target = await ctx.resolveTargetRepoFromRequest({
+        queryRepo: url.searchParams.get('repo') ?? url.searchParams.get('repoId'),
+        fallbackPrimaryWhenOmitted: true,
+      });
+      if (target.notFoundRepo) {
+        sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundRepo}` });
+        return;
+      }
+      const extraSecrets = await ctx.getExtraSecrets();
+      const diffRes = await readTransactionFileDiff({
+        rootReal: target.storageRoot || ctx.activeRootReal,
+        txnId: url.searchParams.get('txnId') || '',
+        relPath: url.searchParams.get('path') || '',
+        runtimeBaseDir: ctx.runtimeBaseDir,
+        homeDir: ctx.effectiveHomeDir,
+      });
+      sendJson(res, 200, maskDeepStringsWithSecrets(diffRes, extraSecrets));
+      return;
+    })();
+    return true;
+  }
+
   if (pathname === '/api/studio/txns') {
     await (async () => {
       if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+      const uiLockCheck = await readUiState({
+        workspaceRoot: ctx.activeRootReal,
+        homeDir: ctx.effectiveHomeDir,
+        runtimeBaseDir: ctx.runtimeBaseDir,
+      }).catch(() => null);
+      if (uiLockCheck?.state?.consumerLockMode === 'locked_consumer') {
+        sendJson(res, 403, {
+          ok: false,
+          code: 'CONSUMER_LOCKED_READONLY',
+          error: '当前工作区处于 locked_consumer 只读锁定态，禁止读取写事务列表。',
+        });
+        return;
+      }
       const target = await ctx.resolveTargetRepoFromRequest({
         queryRepo: url.searchParams.get('repo') ?? url.searchParams.get('repoId'),
       });

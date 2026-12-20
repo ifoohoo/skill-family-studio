@@ -54,7 +54,7 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
   hLeft.append(
     mk('strong', '真实业务里程碑与智能体分工协作'),
     ...(!isOrchEmpty
-      ? [mk('div', '点击左侧开发任务可高亮右侧关联会话，点击右侧会话可反向高亮所属任务（再次点击取消高亮）。', 'st-muted-xs')]
+      ? [mk('div', '点击开发任务可高亮关联会话，点击会话可反向高亮所属任务（再次点击取消高亮）。', 'st-muted-xs')]
       : []),
   );
   topHead.append(hLeft);

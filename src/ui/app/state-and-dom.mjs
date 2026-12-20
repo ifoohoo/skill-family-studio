@@ -139,6 +139,8 @@ export const state = {
   navState: null,
   securityPopoverOpen: false,
   moduleDropdownOpen: false,
+  overflowMenuOpen: false,
+  healthPopoverOpen: false,
   baselineSlicesById: {},
   realOrchestration: null,
   realOrchestrationByRepo: {},
@@ -316,26 +318,126 @@ export function getTargetAnnotations(rawTarget, repoId = state.repoId) {
 export function getEffectiveStatus(rawTarget, repoId = state.repoId) {
   const q = qualifiedTarget(rawTarget, repoId);
   const dec = state.decisions[q];
-  const exp = dec?.status || 'pending';
+  let exp = dec?.status || 'pending';
+  if (exp === 'approved' && dec?.contentSha256 && state.snap && state.snap.repoId === repoId && Array.isArray(state.snap.reviewItems)) {
+    const item = state.snap.reviewItems.find(it => it && (it.target === rawTarget || it.uid === rawTarget));
+    if (item?.contentSha256 && dec.contentSha256 !== item.contentSha256) {
+      exp = 'pending';
+    }
+  }
   if (exp === 'approved' || exp === 'changes_requested' || exp === 'deferred') return exp;
   if (state.annotations.some(a => a.target === q && !a.resolved)) return 'reviewing';
   if (exp === 'reviewing') return 'reviewing';
   return 'pending';
 }
 
+function hasValidIndependentReceiptLocal(item, strictIndependent = false) {
+  const rev = item?.independentReview;
+  if (!rev || typeof rev !== 'object' || rev.isPassing === false) return false;
+  const statusToken = String(rev.status || '').trim().toLowerCase();
+  const hashStatusToken = String(rev.hashStatus || '').trim().toLowerCase();
+  const hashMatched = (statusToken === 'matched' || (!statusToken && hashStatusToken === 'matched'))
+    && (!hashStatusToken || hashStatusToken === 'matched');
+  if (!hashMatched || String(rev.verdict || '').trim().toUpperCase() !== 'PASS') return false;
+  if (String(rev.independenceStatus || '').trim().toLowerCase() === 'same_family_self_review') return false;
+  return strictIndependent ? rev.independent === true : rev.independent !== false;
+}
+
 export function countRepoProgress(repo) {
   const prefix = `repo:${repo.id}:`;
+  const rawTier = repo?.repoTier
+    || repo?.tier
+    || repo?.reviewSummary?.repoTier
+    || repo?.foundationAlignment?.repoTier
+    || state?.snap?.reviewSummary?.repoTier
+    || state?.lifecycleByRepo?.[repo.id]?.reviewSummary?.repoTier
+    || '';
+  const isSupportTier = String(rawTier).trim().toLowerCase() === 'support';
   let approved = 0, reviewing = 0, changes = 0, deferred = 0, unresolvedAnnotations = 0;
+  let activeTotal = 0, baselineTotal = 0, referenceTotal = 0, activePending = 0, missingIndependentReceiptCount = 0;
+
+  for (const a of state.annotations) {
+    if (a?.target?.startsWith(prefix) && !a.resolved) {
+      unresolvedAnnotations++;
+    }
+  }
+
+  const hasSnapItems = Boolean(state.snap && state.snap.repoId === repo.id && Array.isArray(state.snap.reviewItems));
+  if (hasSnapItems) {
+    const seen = new Set();
+    for (const item of state.snap.reviewItems) {
+      if (!item || typeof item !== 'object') continue;
+      if (item.isMachineContract || item.reviewScope === 'reference' || item.isTestSpec) {
+        referenceTotal++;
+        continue;
+      }
+      const raw = item.target || item.uid;
+      if (raw) seen.add(raw);
+      const q = qualifiedTarget(raw, repo.id);
+      const dec = state.decisions[q];
+      let s = getEffectiveStatus(raw, repo.id);
+      if (s === 'approved' && dec?.contentSha256 && item.contentSha256 && dec.contentSha256 !== item.contentSha256) {
+        s = state.annotations.some(a => a.target === q && !a.resolved) ? 'reviewing' : 'pending';
+      }
+      if (item.reviewScope === 'baseline') {
+        baselineTotal++;
+        if (s === 'changes_requested') changes++;
+        else if (s === 'reviewing') reviewing++;
+        continue;
+      }
+      activeTotal++;
+      if (isSupportTier) {
+        const hasStrictPass = hasValidIndependentReceiptLocal(item, true);
+        if (s === 'changes_requested') changes++;
+        else if (s === 'approved') {
+          if (hasStrictPass) approved++;
+          else {
+            activePending++;
+            missingIndependentReceiptCount++;
+          }
+        } else if (s === 'reviewing') reviewing++;
+        else if (s === 'deferred') deferred++;
+        else activePending++;
+      } else {
+        const hasMatchedPassReceipt = hasValidIndependentReceiptLocal(item, false);
+        if (s === 'changes_requested') changes++;
+        else if (s === 'approved' || (s === 'pending' && hasMatchedPassReceipt)) approved++;
+        else if (s === 'reviewing') reviewing++;
+        else if (s === 'deferred') deferred++;
+        else activePending++;
+      }
+    }
+    for (const k of Object.keys(state.decisions)) {
+      if (!k.startsWith(prefix)) continue;
+      const raw = k.slice(prefix.length);
+      if (seen.has(raw)) continue;
+      const s = getEffectiveStatus(raw, repo.id);
+      if (s === 'changes_requested') changes++;
+      else if (s === 'reviewing') reviewing++;
+    }
+    const blockingCount = activePending + reviewing + changes + deferred;
+    return {
+      approved,
+      reviewing,
+      changes,
+      deferred,
+      unresolvedAnnotations,
+      decided: approved + changes + deferred,
+      total: activeTotal,
+      activeTotal,
+      activePending,
+      missingIndependentReceiptCount,
+      baselineTotal,
+      referenceTotal,
+      blockingCount,
+      hasUnreviewedBlocking: blockingCount > 0 || unresolvedAnnotations > 0,
+    };
+  }
+
   const targets = new Set();
   for (const k of Object.keys(state.decisions)) if (k.startsWith(prefix)) targets.add(k.slice(prefix.length));
   for (const a of state.annotations) {
-    if (a?.target?.startsWith(prefix)) {
-      targets.add(a.target.slice(prefix.length));
-      if (!a.resolved) unresolvedAnnotations++;
-    }
-  }
-  if (state.snap && state.snap.repoId === repo.id) {
-    for (const item of state.snap.reviewItems || []) targets.add(item.target || item.uid);
+    if (a?.target?.startsWith(prefix)) targets.add(a.target.slice(prefix.length));
   }
   for (const raw of targets) {
     const s = getEffectiveStatus(raw, repo.id);
@@ -345,10 +447,25 @@ export function countRepoProgress(repo) {
     else if (s === 'deferred') deferred++;
   }
   const cached = state.repoCountsCache?.get(repo.id);
-  const total = state.snap?.repoId === repo.id
-    ? (state.snap.reviewItems?.length || repo.reviewableCount || targets.size)
-    : (cached?.reviewableCount ?? Math.max(repo.reviewableCount || 0, targets.size));
-  return { approved, reviewing, changes, deferred, unresolvedAnnotations, decided: approved + changes + deferred, total };
+  const total = cached?.reviewableCount ?? Math.max(repo.reviewableCount || 0, targets.size);
+  const decided = approved + changes + deferred;
+  const fallbackPending = Math.max(0, total - decided - reviewing);
+  const blockingCount = fallbackPending + reviewing + changes + deferred;
+  return {
+    approved,
+    reviewing,
+    changes,
+    deferred,
+    unresolvedAnnotations,
+    decided,
+    total,
+    activeTotal: total,
+    activePending: fallbackPending,
+    baselineTotal: 0,
+    referenceTotal: 0,
+    blockingCount,
+    hasUnreviewedBlocking: blockingCount > 0 || unresolvedAnnotations > 0,
+  };
 }
 
 export function formatDurationMs(ms) {

@@ -254,6 +254,9 @@ export function normalizeReturnSampleItem(rawItem) {
     summary: String(cleanTodo.summary ?? '').slice(0, 400),
     ...(typeof cleanTodo.oldCat === 'string' ? { oldCat: cleanTodo.oldCat.slice(0, 80) } : {}),
     ...(typeof cleanTodo.targetCat === 'string' ? { targetCat: cleanTodo.targetCat.slice(0, 80) } : {}),
+    ...(['clarify', 'design', 'build', 'verify'].includes(cleanTodo.targetStage)
+      ? { targetStage: cleanTodo.targetStage }
+      : {}),
     colleagueNote: String(cleanTodo.colleagueNote ?? '').slice(0, 1000),
     sourceSliceId: cleanTodo.sourceSliceId ? normalizeSliceId(cleanTodo.sourceSliceId) : 'primary-slice',
     source: cleanTodo.source === 'feedback_pack' ? 'feedback_pack' : 'local',
@@ -381,6 +384,26 @@ function sanitizeOptionalV8UiFields(src, rootStateOut) {
       dismissed: Boolean(rawOnb.dismissed),
       currentStepId: VALID_ONBOARDING_STEP_IDS.has(rawStep) ? rawStep : null,
     };
+  }
+  if (src.modelBindings && typeof src.modelBindings === 'object' && !Array.isArray(src.modelBindings)) {
+    const rawMb = stripSensitiveFieldsDeep(src.modelBindings);
+    const cleanSlot = slot => {
+      if (!slot || typeof slot !== 'object' || Array.isArray(slot)) return null;
+      const hostId = normalizeCanonicalHostIdSafe(slot.hostId, '');
+      const modelId = typeof slot.modelId === 'string' && slot.modelId.trim()
+        ? slot.modelId.trim().slice(0, 120)
+        : null;
+      if (!hostId && !modelId) return null;
+      return { hostId: hostId || 'auto', modelId };
+    };
+    const nextBindings = {};
+    for (const key of ['explore', 'exec', 'review']) {
+      const cleaned = cleanSlot(rawMb[key]);
+      if (cleaned) nextBindings[key] = cleaned;
+    }
+    if (Object.keys(nextBindings).length > 0) {
+      out.modelBindings = nextBindings;
+    }
   }
   return out;
 }

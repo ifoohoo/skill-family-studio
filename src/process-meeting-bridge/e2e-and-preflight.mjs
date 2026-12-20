@@ -14,6 +14,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { buildAugmentedToolEnv, locateStudioTool } from '../guided-workbench/tool-locator.mjs';
 import { buildStudioChildEnv } from '../runtime-store.mjs';
 import { PROCESS_BRIDGE_ERROR_CODES, makeBridgeError } from './governance.mjs';
 
@@ -267,14 +268,35 @@ export async function runL3ReleasePreflight({
   const hasReleaseConfig = existsSync(join(resolvedRepo, '.release-skill'))
     || existsSync(join(resolvedRepo, 'release.config.json'));
 
-  const binPath = resolve(String(releaseSkillBin || DEFAULT_RELEASE_SKILL_BIN));
-  if (!execRunner && !existsSync(binPath)) {
+  const located = !execRunner
+    ? locateStudioTool('release-skill', {
+        repoReal: resolvedRepo,
+        explicitPath: releaseSkillBin && releaseSkillBin !== DEFAULT_RELEASE_SKILL_BIN ? releaseSkillBin : null,
+      })
+    : { found: true, command: process.execPath, argsPrefix: [resolve(String(releaseSkillBin || DEFAULT_RELEASE_SKILL_BIN))] };
+  const binPath = located.resolvedPath || resolve(String(releaseSkillBin || DEFAULT_RELEASE_SKILL_BIN));
+  if (!execRunner && !located.found) {
     throw makeBridgeError(
       PROCESS_BRIDGE_ERROR_CODES.RELEASE_PREFLIGHT_FAILED,
-      `未找到 release-skill 执行入口：${binPath}`,
+      '未在项目依赖、PATH 或已安装多宿主插件目录中找到 release-skill 执行入口。',
       500,
     );
   }
+  const runReleaseSkill = async (subArgs) => {
+    if (execRunner) return runCmd(process.execPath, [binPath, ...subArgs]);
+    const res = await execFileAsync(located.command, [...located.argsPrefix, ...subArgs], {
+      cwd: resolvedRepo,
+      env: buildAugmentedToolEnv(buildStudioChildEnv(process.env)),
+      encoding: 'utf8',
+      timeout: 20000,
+    }).catch(err => {
+      if (typeof err?.code === 'number' && typeof err?.stdout === 'string' && err.stdout.trim()) {
+        return { exitCode: err.code, stdout: err.stdout, stderr: err.stderr || '' };
+      }
+      throw err;
+    });
+    return { exitCode: res.exitCode ?? 0, stdout: res.stdout || '', stderr: res.stderr || '' };
+  };
 
   let setupResult = null;
   let assessResult = null;
@@ -284,7 +306,7 @@ export async function runL3ReleasePreflight({
     if (answers) {
       setupArgs.push('--answers', typeof answers === 'string' ? answers : JSON.stringify(answers));
     }
-    const rawSetup = await runCmd(process.execPath, setupArgs);
+    const rawSetup = await runReleaseSkill(setupArgs.slice(1));
     try {
       setupResult = JSON.parse(rawSetup.stdout || '{}');
     } catch {
@@ -318,11 +340,11 @@ export async function runL3ReleasePreflight({
       if (answers) {
         writeArgs.push('--answers', typeof answers === 'string' ? answers : JSON.stringify(answers));
       }
-      const rawWrite = await runCmd(process.execPath, writeArgs);
+      const rawWrite = await runReleaseSkill(writeArgs.slice(1));
       setupResult = JSON.parse(rawWrite.stdout || '{}');
     }
   } else {
-    const rawAssess = await runCmd(process.execPath, [binPath, 'assess', '--root', resolvedRepo, '--offline', '--json']);
+    const rawAssess = await runReleaseSkill(['assess', '--root', resolvedRepo, '--offline', '--json']);
     try {
       assessResult = JSON.parse(rawAssess.stdout || '{}');
     } catch {

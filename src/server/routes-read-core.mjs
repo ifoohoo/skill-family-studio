@@ -526,7 +526,7 @@ if (pathname === '/api/studio/tests/status') {
           scriptStatuses: liveStatus.scriptStatuses,
           discoveredTestFilesDetailed: liveStatus.discoveredTestFilesDetailed,
           discoveredRuntimeKinds: liveStatus.discoveredRuntimeKinds,
-          remoteReceipt: liveStatus.remoteReceipt,
+          remoteReceipt: liveStatus.remoteReceipt, remoteGitState: liveStatus.remoteGitState || null,
           remoteRecommendedCommand: liveStatus.remoteRecommendedCommand,
           activeJobs: ctx.testRunner.listActiveJobs(record.id),
           testSuite: entry.publicSnapshot.testSuite,

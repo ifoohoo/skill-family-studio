@@ -21,6 +21,7 @@ import {
 import { inspectWebUsabilityStatus } from '../web-usability-bridge.mjs';
 import { exportSignoffAuditExcel } from '../sheet-guard.mjs';
 import { listUiPacks } from '../ui-packs-manager.mjs';
+import { inspectRepoDeliverySummary } from '../facets/delivery-summary.mjs';
 import {
   buildOrderedRemediationQueue,
   getWorkbenchProfilesPayload,
@@ -401,6 +402,39 @@ export async function handleReadWorkbenchCoreRoutes(ctx, req, res, url, pathname
         includeMeta: url.searchParams.get('includeMeta') !== '0',
       });
       sendJson(res, 200, maskDeepStringsWithSecrets(readOut, extraSecrets));
+      return;
+    })();
+    return true;
+  }
+
+  if (pathname === '/api/studio/delivery/summary') {
+    await (async () => {
+      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+      const uiStateCheck = await readUiState({
+        workspaceRoot: ctx.activeRootReal,
+        homeDir: ctx.effectiveHomeDir,
+        runtimeBaseDir: ctx.runtimeBaseDir,
+      }).catch(() => null);
+      if (uiStateCheck?.state?.consumerLockMode === 'locked_consumer') {
+        sendJson(res, 403, { ok: false, code: 'CONSUMER_LOCKED_READONLY', error: '当前工作区处于部门只读锁定模式（locked_consumer），禁止读取仓库交付变更明细。' });
+        return;
+      }
+      const target = await ctx.resolveTargetRepoFromRequest({
+        queryRepo: url.searchParams.get('repo') ?? url.searchParams.get('repoId'),
+        fallbackPrimaryWhenOmitted: true,
+      });
+      if (target.notFoundRepo) {
+        sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundRepo}` });
+        return;
+      }
+      const extraSecrets = await ctx.getExtraSecrets();
+      const summary = await inspectRepoDeliverySummary({
+        repoReal: target.targetRepoReal || ctx.activeRootReal,
+        storageRoot: target.storageRoot || ctx.activeRootReal,
+        homeDir: ctx.effectiveHomeDir,
+        runtimeBaseDir: ctx.runtimeBaseDir,
+      });
+      sendJson(res, 200, maskDeepStringsWithSecrets(summary, extraSecrets));
       return;
     })();
     return true;

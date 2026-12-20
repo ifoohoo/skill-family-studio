@@ -21,6 +21,7 @@ import {
   humanizeDocumentBaseTitle,
   stripLeadingMachineIdPrefix,
 } from '../../human-semantic-summary.mjs';
+import { buildE2eCaseFailureSnippet } from './tests-mod-bugfix.mjs';
 import {
   classifyRunItemOutcome,
   sanitizeRealInspectorCopy,
@@ -110,10 +111,10 @@ export function renderTestsPrimacyScriptsCard({
   const pHead = mk('div', null, 'st-focus-card-head');
   const pHeadLeft = mk('div', null, 'st-graph-controls');
   pHeadLeft.append(
-    mk('strong', `待跑验证脚本 (${testFiles.length} 个) 与历史收据摘要 (${effectiveRunItems.length} 条)`),
+    mk('strong', `本轮待跑验证脚本 (${testFiles.length} 个) 与历史已归档收据 (${effectiveRunItems.length} 条，仅作追溯)`),
     badge(
       normalizedSuite.summary.executedTotal > 0
-        ? `历史通过 ${normalizedSuite.summary.passedCount}/${normalizedSuite.summary.executedTotal}${normalizedSuite.summary.skippedCount > 0 ? ` | 跳过 ${normalizedSuite.summary.skippedCount}` : ''}`
+        ? `历史基线通过 ${normalizedSuite.summary.passedCount}/${normalizedSuite.summary.executedTotal}（非本轮）${normalizedSuite.summary.skippedCount > 0 ? ` | 跳过 ${normalizedSuite.summary.skippedCount}` : ''}`
         : (testFiles.every(f => f?.runtimeKind === 'python' || /\.py$/i.test(String(f?.path || f || '')))
           ? `已纳管 ${testFiles.length} 个远端脚本`
           : `${testFiles.length} 个脚本就绪`),
@@ -593,6 +594,8 @@ export function renderTestsE2eSpecsCard({
       }
       if (!isColleagueView) {
         const caseAnchor = { kind: 'test', uid: `test:${caseKey}`, code: caseKey, path: c.specPath || '', title: c.title };
+        const repoKeyNow = state?.repoId || '';
+        const failureSnippet = buildE2eCaseFailureSnippet(tsState?.lastParsedResultByRepo?.[repoKeyNow], c);
         const analyzeLabel = c.verMeta.kind === 'failed'
           ? '与智能体分析失败原因'
           : (c.verMeta.kind === 'unlinked' ? '与智能体分析覆盖缺口' : '与智能体核对覆盖边界');
@@ -603,7 +606,7 @@ export function renderTestsE2eSpecsCard({
             dispatchTier: 'think',
             role: 'clarify',
             title: `覆盖分析：${c.title}`,
-            prompt: `请分析「${c.title}」（来源：${c.specTitle || c.specPath || '验收规格'}，当前关联脚本：${c.linkedTestFiles.join('、') || '暂无'}）的验证覆盖边界与潜在失败根因，先只读诊断。`,
+            prompt: `请分析「${c.title}」（来源：${c.specTitle || c.specPath || '验收规格'}，当前关联脚本：${c.linkedTestFiles.join('、') || '暂无'}）的验证覆盖边界与潜在失败根因，先只读诊断。${failureSnippet}`,
             autoSend: true,
           });
         }, !writable);
@@ -618,9 +621,10 @@ export function renderTestsE2eSpecsCard({
           opts.onOpenAnchorSession?.({
             anchor: caseAnchor,
             dispatchTier: 'exec',
+            toolProfile: 'code_and_test',
             role: 'revise',
             title: `补写/完善验证：${c.title}`,
-            prompt: `请为「${c.title}」（来源：${c.specPath || '验收规格'}，关联脚本：${c.linkedTestFiles.join('、') || '待新建'}）补写或完善对应的自动化测试并运行验证。`,
+            prompt: `请为「${c.title}」（来源：${c.specPath || '验收规格'}，关联脚本：${c.linkedTestFiles.join('、') || '待新建'}）补写或完善对应的自动化测试并运行验证。${failureSnippet}`,
             autoSend: false,
           });
         }, !writable);

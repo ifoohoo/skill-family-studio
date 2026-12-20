@@ -9,9 +9,9 @@
 // 服务端上下文生命周期聚合与三真值发布门禁校验辅助函数。
 
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { listInteractiveRequirements } from '../requirements-manager.mjs';
-import { computeRepoCompositeFingerprint, getRepoLiveTestStatus } from '../test-suite-runner.mjs';
+import { computeRepoCompositeFingerprint, getRepoLiveTestStatus, probeThreeTrackSummary } from '../test-suite-runner.mjs';
 import { readStudioReviewStore } from '../review-state.mjs';
 import {
   resolveEffectiveRuntimeLlm,
@@ -23,7 +23,111 @@ import {
 import { evaluateWebUsabilityStageGate } from '../web-usability-bridge.mjs';
 import { isPureDocsExemptRepo, listEvalVaultCases, readBlindEvalReceipt } from '../blind-eval-runner.mjs';
 import { buildSlicesBoardPayload } from '../guided-workbench.mjs';
-import { buildRepoSlicedReviewSummary } from './http-security.mjs';
+import {
+  buildRepoSlicedReviewSummary,
+  buildScopedReviewStore,
+  evaluateReviewItemEffectiveStatus,
+  hasValidIndependentReviewReceipt,
+} from './http-security.mjs';
+
+function normalizeAnchorToken(raw) {
+  let s = String(raw || '').trim().replace(/\\/g, '/');
+  if (!s) return '';
+  if (s.startsWith('repo:')) {
+    const parts = s.split(':');
+    if (parts.length >= 3) s = parts.slice(2).join(':');
+  }
+  return s.replace(/^\.\//, '');
+}
+
+function hasIdeaMarker(raw) {
+  return String(raw || '').toUpperCase().includes('IDEA-');
+}
+
+function resolveSupportVerifiedCodeAnchor({ reviewItems, store, repoId, repoReal, anchor = null, mentions = [] }) {
+  const rawList = [];
+  if (anchor !== null && anchor !== undefined) rawList.push(anchor);
+  if (Array.isArray(mentions)) {
+    for (const m of mentions) {
+      if (m !== null && m !== undefined) rawList.push(m);
+    }
+  }
+  const candidates = [];
+  for (const entry of rawList) {
+    if (typeof entry === 'string') {
+      const v = entry.trim();
+      if (v) candidates.push({ raw: v, tokens: [v] });
+    } else if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+      const fields = [entry.id, entry.uid, entry.code, entry.target, entry.path, entry.relPath, entry.artifactId, entry.docId]
+        .filter(v => typeof v === 'string' && v.trim())
+        .map(v => v.trim());
+      if (fields.length > 0) candidates.push({ raw: fields[0], tokens: [...new Set(fields)] });
+    }
+  }
+  if (candidates.length === 0) return { ok: false, reason: 'missing_anchor', matchedItem: null, ideaOnly: false };
+
+  const { scopedStore, slicedDecisions } = buildScopedReviewStore({ store, repoId, repoReal });
+  const items = Array.isArray(reviewItems) ? reviewItems : [];
+  let sawIdeaCandidate = false;
+  let sawNonIdeaCandidate = false;
+  let sawUnverifiedMatched = null;
+
+  for (const cand of candidates) {
+    const hasIdea = cand.tokens.some(hasIdeaMarker);
+    const cleanTokens = cand.tokens.filter(t => !hasIdeaMarker(t)).map(normalizeAnchorToken).filter(Boolean);
+    if (hasIdea && cleanTokens.length === 0) {
+      sawIdeaCandidate = true;
+      continue;
+    }
+    if (cleanTokens.length === 0) continue;
+    sawNonIdeaCandidate = true;
+    const candSet = new Set(cleanTokens);
+
+    for (const item of items) {
+      if (!item || typeof item !== 'object') continue;
+      const itemType = String(item.type || item.typeKey || '').trim().toLowerCase();
+      const idFields = [item.id, item.uid, item.code, item.target, item.path, item.relPath];
+      if (itemType === 'idea' || idFields.some(hasIdeaMarker)) continue;
+
+      const itemTokens = new Set();
+      for (const f of idFields) {
+        const norm = normalizeAnchorToken(f);
+        if (!norm) continue;
+        itemTokens.add(norm);
+        if (norm.toLowerCase().endsWith('.md')) {
+          const stem = basename(norm).slice(0, -3);
+          if (stem) itemTokens.add(stem);
+        }
+      }
+      if (![...candSet].some(t => itemTokens.has(t))) continue;
+      if (itemType !== 'spec' && itemType !== 'design') {
+        sawUnverifiedMatched = item.id || item.uid || item.target || item.path || cand.raw;
+        continue;
+      }
+      const hasStrictReceipt = hasValidIndependentReviewReceipt(item, { strictIndependent: true });
+      const { eff } = evaluateReviewItemEffectiveStatus(item, repoId, scopedStore, slicedDecisions);
+      const isFinalizedBaseline = item.reviewScope === 'baseline'
+        && eff !== 'changes_requested' && eff !== 'reviewing' && eff !== 'deferred';
+      if (hasStrictReceipt && (eff === 'approved' || isFinalizedBaseline)) {
+        return {
+          ok: true,
+          reason: 'verified_anchor',
+          matchedItem: { id: item.id || item.uid || item.target || item.path || cand.raw, type: itemType, reviewScope: item.reviewScope || 'active' },
+          ideaOnly: false,
+        };
+      }
+      sawUnverifiedMatched = item.id || item.uid || item.target || item.path || cand.raw;
+    }
+  }
+
+  if (sawIdeaCandidate && !sawNonIdeaCandidate) {
+    return { ok: false, reason: 'idea_anchor_forbidden', matchedItem: null, ideaOnly: true };
+  }
+  if (sawUnverifiedMatched) {
+    return { ok: false, reason: 'anchor_not_verified_spec_or_design', matchedItem: sawUnverifiedMatched, ideaOnly: false };
+  }
+  return { ok: false, reason: 'anchor_not_found_in_review_items', matchedItem: null, ideaOnly: sawIdeaCandidate };
+}
 
 export function createLifecycleGateHelpers(
   ctx,
@@ -210,16 +314,25 @@ export function createLifecycleGateHelpers(
     const lockObj = resolvedEntry?.publicSnapshot?.versionLock || null;
     const lockIssuesCount = Number(lockObj?.issueCount || 0);
     const lockDrift = lockObj?.status === 'stale' ? Math.max(1, lockIssuesCount) : lockIssuesCount;
-    const entryHumanItemsCount = Array.isArray(resolvedEntry?.publicSnapshot?.reviewItems)
-      ? resolvedEntry.publicSnapshot.reviewItems.filter(i => !i.isMachineContract).length
+    const snapReviewItems = Array.isArray(resolvedEntry?.publicSnapshot?.reviewItems)
+      ? resolvedEntry.publicSnapshot.reviewItems
+      : null;
+    const entryHumanItemsCount = snapReviewItems
+      ? snapReviewItems.filter(i => !i.isMachineContract && i.reviewScope !== 'reference' && i.reviewScope !== 'baseline' && !i.isTestSpec).length
       : Number(record?.estimatedReviewableCount || 0);
 
+    const bundleRawTier = record?.repoTier || record?.tier || null;
+    const bundleEffectiveTier = typeof bundleRawTier === 'string' && bundleRawTier.trim()
+      ? bundleRawTier.trim().toLowerCase()
+      : null;
     const reviewSummary = buildRepoSlicedReviewSummary({
       store: revStore,
       repoId: record?.id || null,
       repoReal: resolvedRepoReal,
       uiState,
       totalReviewItems: entryHumanItemsCount,
+      reviewItems: snapReviewItems,
+      repoTier: bundleEffectiveTier,
     });
 
     const hasSkillInOverlay = Boolean(draftCtx.filesDir && existsSync(join(draftCtx.filesDir, 'skills')));
@@ -307,6 +420,12 @@ export function createLifecycleGateHelpers(
       : null;
 
     const profileContext = resolvedEntry?.publicSnapshot?.profileContext || null;
+    const threeTrackSummary = await probeThreeTrackSummary({
+      repoReal: resolvedRepoReal,
+      runtimeDir: ctx.activeLayout.runtimeDir,
+      profileContext,
+      liveStatus: testStatus,
+    }).catch(() => ({ eligible: false }));
     const discoveredFiles = Array.isArray(testStatus?.discoveredTestFilesDetailed)
       ? testStatus.discoveredTestFilesDetailed
       : (Array.isArray(resolvedEntry?.publicSnapshot?.testSuite?.testFiles)
@@ -340,6 +459,7 @@ export function createLifecycleGateHelpers(
       profileContext,
       discoveredRuntimeKinds,
       remoteReceipt,
+      threeTrackSummary,
     });
 
     return {
@@ -397,9 +517,159 @@ export function createLifecycleGateHelpers(
     return bundle;
   };
 
+  /**
+   * 轻量级跨阶段硬门禁（Carbon P1-1）：仅检查制品图谱的本轮活跃审阅范围，
+   * 不触发全量测试或指纹计算；若存在未审阅文档或未解决批注则抛 409 REVIEW_GATE_BLOCKED。
+   */
+  const assertReviewGateClear = async ({
+    record = null,
+    repoReal = null,
+    storageRoot = null,
+    repoTier = null,
+    toolProfile = null,
+    anchor = null,
+    mentions = [],
+    actionLabel = '进入下一步操作',
+  } = {}) => {
+    const cat = await ctx.getCatalog(false).catch(() => null);
+    const effectiveRecord = record || (cat?.primaryRepoId ? cat.byId.get(cat.primaryRepoId) : null) || null;
+    const rawTier = repoTier || effectiveRecord?.repoTier || effectiveRecord?.tier || 'solo';
+    const effectiveTier = typeof rawTier === 'string' && rawTier.trim() ? rawTier.trim().toLowerCase() : 'solo';
+    const normalizedToolProfile = typeof toolProfile === 'string' && toolProfile.trim() ? toolProfile.trim().toLowerCase() : null;
+    const resolvedRepoReal = repoReal || effectiveRecord?.realPath || ctx.activeRootReal;
+    const resolvedStorage = storageRoot || resolveStorageRootForRecord(effectiveRecord, Boolean(record));
+    const hasArtifactGraph = existsSync(join(resolvedRepoReal, 'artifact-graph.config.yaml'))
+      && effectiveRecord?.configStatus !== 'unconfigured';
+    if (!hasArtifactGraph) {
+      return {
+        blocked: false,
+        repoTier: effectiveTier,
+        blockingCount: 0,
+        unresolvedAnnotationsCount: 0,
+        activeTotal: 0,
+        baselineCount: 0,
+        referenceCount: 0,
+        skippedReason: 'no_artifact_graph',
+      };
+    }
+    const resolvedEntry = effectiveRecord
+      ? await ctx.getRepoEntry(effectiveRecord, false).catch(() => null)
+      : null;
+    const reviewItems = Array.isArray(resolvedEntry?.publicSnapshot?.reviewItems)
+      ? resolvedEntry.publicSnapshot.reviewItems
+      : null;
+    if (!reviewItems) {
+      return {
+        blocked: false,
+        repoTier: effectiveTier,
+        blockingCount: 0,
+        unresolvedAnnotationsCount: 0,
+        activeTotal: 0,
+        baselineCount: 0,
+        referenceCount: 0,
+        skippedReason: 'no_review_snapshot',
+      };
+    }
+    const useRootUiFallback = resolvedStorage !== ctx.activeRootReal
+      && !existsSync(join(resolvedStorage, '.skill-family-studio', 'ui-state.json'));
+    const [revStore, uiRead] = await Promise.all([
+      readStudioReviewStore(ctx.activeRoot, {
+        reviewsPath: ctx.reviewsPath,
+        homeDir: ctx.effectiveHomeDir,
+        runtimeBaseDir: ctx.runtimeBaseDir,
+        legacyFallbackRoot: cat ? ctx.getLegacyFallback(cat).legacyFallbackRoot : null,
+        defaultPrimaryRepoId: cat ? ctx.getLegacyFallback(cat).defaultPrimaryRepoId : null,
+      }).catch(() => ({ decisions: {}, annotations: [] })),
+      readUiState({
+        workspaceRoot: useRootUiFallback ? ctx.activeRootReal : resolvedStorage,
+        homeDir: ctx.effectiveHomeDir,
+        runtimeBaseDir: ctx.runtimeBaseDir,
+      }).catch(() => ({ state: null })),
+    ]);
+    const effectiveRepoId = effectiveRecord?.id || cat?.primaryRepoId || null;
+    const summary = buildRepoSlicedReviewSummary({
+      store: revStore,
+      repoId: effectiveRepoId,
+      repoReal: resolvedRepoReal,
+      uiState: uiRead?.state || null,
+      totalReviewItems: resolvedEntry?.publicSnapshot?.reviewableCount || reviewItems.length,
+      reviewItems,
+      repoTier: effectiveTier,
+    });
+    const reviewGate = {
+      blocked: Boolean(summary.hasUnreviewedBlocking),
+      repoTier: effectiveTier,
+      blockingCount: summary.unreviewedBlockingCount || 0,
+      unresolvedAnnotationsCount: summary.unresolvedAnnotationsCount || 0,
+      activeTotal: summary.activeTotal || 0,
+      approvedCount: summary.approvedCount || 0,
+      pendingCount: summary.pendingCount || 0,
+      reviewingCount: summary.reviewingCount || 0,
+      changesRequestedCount: summary.changesRequestedCount || 0,
+      deferredCount: summary.deferredCount || 0,
+      missingIndependentReceiptCount: summary.missingIndependentReceiptCount || 0,
+      missingIndependentReceiptPaths: Array.isArray(summary.missingIndependentReceiptPaths)
+        ? summary.missingIndependentReceiptPaths
+        : [],
+      baselineCount: summary.baselineCount || 0,
+      referenceCount: summary.referenceCount || 0,
+    };
+    if (reviewGate.blocked) {
+      const reasons = [];
+      if (reviewGate.missingIndependentReceiptCount > 0) {
+        reasons.push(`support 仓有 ${reviewGate.missingIndependentReceiptCount} 篇已人工签收文档缺少有效异构独立审阅收据（须 matched + PASS + independent: true）`);
+      }
+      const otherBlocking = Math.max(0, reviewGate.blockingCount - reviewGate.missingIndependentReceiptCount);
+      if (otherBlocking > 0) {
+        reasons.push(`本轮尚有 ${otherBlocking} 篇方案文档未完成审阅签收`);
+      }
+      if (reviewGate.unresolvedAnnotationsCount > 0) {
+        reasons.push(`尚有 ${reviewGate.unresolvedAnnotationsCount} 条未解决审阅批注`);
+      }
+      const detail = reasons.join('；') || '本轮方案文档尚未完成审阅签收';
+      throw Object.assign(
+        new Error(`前置审阅门禁阻断，禁止${actionLabel}：${detail}。请先前往「② 方案审阅」完成签收。`),
+        {
+          statusCode: 409,
+          code: 'REVIEW_GATE_BLOCKED',
+          blocked: true,
+          reasons,
+          reviewGate,
+        },
+      );
+    }
+    if (effectiveTier === 'support' && reviewGate.activeTotal === 0 && normalizedToolProfile === 'code_and_test') {
+      const anchorCheck = resolveSupportVerifiedCodeAnchor({
+        reviewItems,
+        store: revStore,
+        repoId: effectiveRepoId,
+        repoReal: resolvedRepoReal,
+        anchor,
+        mentions,
+      });
+      if (!anchorCheck.ok) {
+        const msg = anchorCheck.reason === 'idea_anchor_forbidden'
+          ? `support 仓禁止以 IDEA-* 收件箱条目充当改码锚点，禁止${actionLabel}。请先沉淀并过审正式 SPEC 或 design 制品（含有效异构独立审阅收据）后再执行 code_and_test。`
+          : anchorCheck.reason === 'anchor_not_verified_spec_or_design'
+            ? `support 仓当前锚点 "${anchorCheck.matchedItem}" 未满足已过审定稿 SPEC/design 条件（须双满足或已定稿基线带有效 matched + independent: true + PASS 独立收据），禁止${actionLabel}。`
+            : `support 仓当前无活跃审阅条目（activeTotal = 0），严禁裸跑 code_and_test 以${actionLabel}。请在 anchor 或 mentions 中显式指定已过审定稿的 SPEC 或 design 制品。`;
+        throw Object.assign(new Error(msg), {
+          statusCode: 409,
+          code: 'SUPPORT_CODE_ANCHOR_REQUIRED',
+          blocked: true,
+          anchorCheck,
+          reviewGate,
+        });
+      }
+      reviewGate.verifiedCodeAnchor = anchorCheck.matchedItem;
+    }
+    return reviewGate;
+  };
+
   return {
     getSlicesBoardPayload,
     computeTargetLifecycleBundle,
     assertThreeTruthReleaseGate,
+    assertReviewGateClear,
   };
 }

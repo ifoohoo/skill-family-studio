@@ -323,6 +323,7 @@ export function renderRuntimeScopeToolbar(targetHost, {
   scopeSwitch.append(bRepo, bAll);
 
   const srcSelect = el('select', null, 'st-select st-select-compact');
+  srcSelect.setAttribute('aria-label', '运行源范围筛选');
   srcSelect.style.width = 'auto';
   const optAll = el('option', `全部范围运行源 (${scopeBaseTargets.length})`);
   optAll.value = '__all__';

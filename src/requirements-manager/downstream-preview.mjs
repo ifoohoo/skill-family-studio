@@ -3,6 +3,7 @@
 // @scenario S-032
 // 仓库下游制品元数据探测与多制品草案预览（双向边对称推理 + 内存图谱预检）
 
+import { createHash } from 'node:crypto';
 import { mkdtemp, readdir, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
@@ -25,6 +26,12 @@ import {
   resolveReqExtraSecrets,
 } from './shared.mjs';
 import { updateMarkdownFrontmatterFields } from './markdown-codec.mjs';
+import {
+  MAX_ARTIFACT_CONTENT_CHARS,
+  buildUnifiedLineDiff,
+  buildUpdateAndDeprecatePlanItem,
+  issuePreviewToken,
+} from './draft-patch-engine.mjs';
 import {
   CREATABLE_TYPE_ORDER,
   allocateNextArtifactIdForType,
@@ -174,6 +181,7 @@ export async function buildMultiArtifactDraftPreview({
   extraSecrets = [],
   homeDir = null,
   runtimeBaseDir = null,
+  serverProvenanceBinding = null,
 } = {}) {
   if (!repoRecord?.realPath) {
     throw makeHttpError(400, '缺少有效的目标仓库记录。', 'INVALID_REPO');
@@ -214,10 +222,26 @@ export async function buildMultiArtifactDraftPreview({
 
   const defaultDesignDoc = (graph.nodes || []).find(n => n.type === 'design')?.code || null;
   const draftDescriptors = [];
+  const patchPlanFiles = [];
 
   for (let idx = 0; idx < rawItems.length; idx += 1) {
     const item = rawItems[idx];
     if (!item || typeof item !== 'object') continue;
+    const action = cleanString(item.action || 'create', 40).toLowerCase();
+    if (action === 'update' || action === 'deprecate') {
+      const planItem = buildUpdateAndDeprecatePlanItem({ schema, graph, contents, item, maskText });
+      patchPlanFiles.push(planItem);
+      continue;
+    }
+    if (action !== 'create') {
+      throw makeHttpError(400, `第 ${idx + 1} 项草案制品包含不支持的操作类型 "${action}"。`, 'UNSUPPORTED_DRAFT_ACTION');
+    }
+
+    const rawContent = String(item.content ?? item.body ?? '');
+    if (rawContent.length > MAX_ARTIFACT_CONTENT_CHARS) {
+      throw makeHttpError(400, '单篇制品正文超过 120000 字符上限，已拒绝静默截断。', 'CONTENT_TOO_LONG');
+    }
+
     const type = cleanString(item.type, 60).toLowerCase();
     const tc = schema.types?.[type];
     if (!tc || !Array.isArray(tc.paths) || !tc.paths.some(p => /\.md$/i.test(String(p)))) {
@@ -264,7 +288,7 @@ export async function buildMultiArtifactDraftPreview({
       title,
       status,
       summary: maskText(cleanString(item.summary, 1000)),
-      content: maskText(cleanString(item.content || item.body, 8000)),
+      content: maskText(cleanString(rawContent, MAX_ARTIFACT_CONTENT_CHARS)),
       acceptanceCriteria: Array.isArray(item.acceptanceCriteria)
         ? item.acceptanceCriteria.map(x => maskText(cleanString(x, 400))).filter(Boolean)
         : [],
@@ -279,7 +303,8 @@ export async function buildMultiArtifactDraftPreview({
     if (!clean) return null;
     if (/^\$\d+$/.test(clean)) {
       const idx = Number.parseInt(clean.slice(1), 10);
-      if (draftDescriptors[idx]) return { ...draftDescriptors[idx], isDraft: true };
+      const byIndex = draftDescriptors.find(d => d.index === idx) || draftDescriptors[idx];
+      if (byIndex) return { ...byIndex, isDraft: true };
     }
     const byAlias = draftDescriptors.find(d => d.alias === clean);
     if (byAlias) return { ...byAlias, isDraft: true };
@@ -427,9 +452,18 @@ export async function buildMultiArtifactDraftPreview({
       title: desc.title,
       status: desc.status,
       path: desc.relPath,
+      mustNotExist: true,
+      preSha256: null,
+      diffLines: buildUnifiedLineDiff('', markdown),
       relations: relationMap,
       markdown,
     });
+  }
+
+  for (const pf of patchPlanFiles) {
+    if (pf?.path) {
+      simulatedContents.set(pf.path, pf.markdown);
+    }
   }
 
   const patchedFiles = [];
@@ -441,6 +475,7 @@ export async function buildMultiArtifactDraftPreview({
       ensureBodyRelations: bodyList,
     }));
     if (updatedMd !== orig) {
+      const preSha256 = createHash('sha256').update(orig, 'utf8').digest('hex');
       simulatedContents.set(patch.path, updatedMd);
       patchedFiles.push({
         action: 'update_links',
@@ -449,6 +484,9 @@ export async function buildMultiArtifactDraftPreview({
         type: patch.type,
         title: patch.title,
         path: patch.path,
+        preSha256,
+        expectedTargetSha256: preSha256,
+        diffLines: buildUnifiedLineDiff(maskText(orig), updatedMd),
         addedRelations: patch.fields,
         markdown: updatedMd,
       });
@@ -473,19 +511,54 @@ export async function buildMultiArtifactDraftPreview({
     await rm(simTmp, { recursive: true, force: true }).catch(() => {});
   }
 
-  const touchedExistingIds = new Set(patchedFiles.map(p => p.id));
+  const touchedExistingIds = new Set([
+    ...patchedFiles.map(p => p.id),
+    ...patchPlanFiles.map(p => p.id),
+  ]);
   const touchedNodesIssues = previewIssues.filter(i => (
     newFiles.some(nf => i.node === nf.uid || i.path === nf.path)
+    || patchPlanFiles.some(pf => i.node === pf.uid || i.path === pf.path)
     || [...touchedExistingIds].some(eid => i.node?.endsWith(`:${eid}`))
   ));
+
+  const allFiles = [...newFiles, ...patchPlanFiles, ...patchedFiles];
+  const updatedCount = patchPlanFiles.filter(f => f.action === 'update').length;
+  const deprecatedCount = patchPlanFiles.filter(f => f.action === 'deprecate').length;
+  const danglingDownstream = [];
+  const seenDangling = new Set();
+  for (const pf of patchPlanFiles) {
+    if (!Array.isArray(pf.danglingDownstream)) continue;
+    for (const entry of pf.danglingDownstream) {
+      const key = typeof entry === 'string'
+        ? `${pf.uid || pf.id || ''}->${entry}`
+        : `${pf.uid || pf.id || ''}->${entry?.uid || entry?.id || entry?.path || JSON.stringify(entry)}`;
+      if (seenDangling.has(key)) continue;
+      seenDangling.add(key);
+      danglingDownstream.push(entry);
+    }
+  }
+
+  const issued = issuePreviewToken({
+    repoId: repoRecord.id,
+    overlayReal: overlayReal || null,
+    files: allFiles,
+    provenanceBinding: serverProvenanceBinding || null,
+    validationIssues: touchedNodesIssues,
+    totalGraphIssues: previewIssues.length,
+  });
 
   return {
     ok: true,
     configured: true,
     writtenToDraftOverlay: Boolean(overlayReal),
-    files: [...newFiles, ...patchedFiles],
+    previewToken: issued.token,
+    previewExpiresAtMs: issued.expiresAtMs,
+    files: allFiles,
     createdCount: newFiles.length,
+    updatedCount,
+    deprecatedCount,
     updatedLinksCount: patchedFiles.length,
+    danglingDownstream,
     validationIssues: touchedNodesIssues,
     totalGraphIssues: previewIssues.length,
   };

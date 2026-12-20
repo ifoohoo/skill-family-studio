@@ -310,18 +310,6 @@ export async function boot() {
   appActions.syncAutoSidebarState({
     showFirstCollapseToast: Boolean(!isDemoMode && !baseNav.isEmbed && state.snap?.configStatus !== 'unconfigured'),
   });
-  if (!window.__studioSidebarResizeBound) {
-    window.__studioSidebarResizeBound = true;
-    window.addEventListener('resize', () => {
-      if (appActions.getSidebarPref() === 'auto' && state.navState) {
-        const prev = Boolean(state.navState.sidebarCollapsed);
-        appActions.syncAutoSidebarState({ showFirstCollapseToast: false });
-        if (Boolean(state.navState.sidebarCollapsed) !== prev) {
-          appActions.renderV8Sidebar();
-        }
-      }
-    });
-  }
   appActions.updateTopbarSummary();
 
   state.tab = normalizeUiTab(initialTab);

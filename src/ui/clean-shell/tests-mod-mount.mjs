@@ -13,8 +13,12 @@
 import { preserveScrollAndFocus } from '../dom-preserve.mjs';
 import {
   areModuleExitAssertionsAllPassed,
+  computeActiveReviewGateState,
   createDom,
+  hasValidSelectedRepo,
   renderCanonicalPageSummaryStrip,
+  renderEmptyNoRepoPlaceholder,
+  renderReviewGateBlockerBanner,
 } from './shared-dom.mjs';
 import { ensureCleanShellState } from './state-and-tree.mjs';
 import { renderBlindEvalCard } from './dialogue-clarify-eval-cards.mjs';
@@ -34,6 +38,7 @@ import {
   renderTestsSampleTrialSection,
 } from './tests-mod-cards.mjs';
 import { renderTestsDiagnosticsFold } from './tests-mod-diagnostics.mjs';
+import { renderIsolatedBlindwalkCard } from './tests-isolated-blindwalk.mjs';
 import {
   renderProfileConfigInvalidCard,
   renderProfileExitGatesCard,
@@ -57,6 +62,19 @@ export function mountCleanTestsModule(host, opts = {}) {
     onLoadStb,
   } = opts;
   const { mk, badge, testBtn } = createDom(doc);
+  if (!hasValidSelectedRepo(state, { repoId, repo: opts.repo, snap })) {
+    preserveScrollAndFocus(host, () => {
+      opts.onBeforeReplace?.();
+      host.replaceChildren();
+      host.append(renderEmptyNoRepoPlaceholder(doc, {
+        pageId: 'tests',
+        writable,
+        isReadOnlyConsumer: Boolean(opts.isReadOnlyConsumer),
+      }));
+    }, { doc });
+    opts.onAfterModuleRender?.();
+    return;
+  }
   const cleanState = ensureCleanShellState(state);
   const tsState = cleanState.tests;
   const curRepoId = repoId || state.repoId || 'default';
@@ -132,6 +150,11 @@ export function mountCleanTestsModule(host, opts = {}) {
     statusQueryTrack,
   });
 
+  const testsReviewGate = computeActiveReviewGateState(state, snap, curRepoId);
+  const reviewGateBlocked = Boolean(testsReviewGate.blocked && !opts.isReadOnlyConsumer);
+  const reviewGateCount = testsReviewGate.blockingCount || testsReviewGate.unresolvedAnnotations || 0;
+  const effectiveTestWritable = Boolean(writable && !reviewGateBlocked);
+
   const { startTestRun, renderExecToolbarAndConsole } = createTestsRunnerController({
     doc,
     mk,
@@ -145,6 +168,8 @@ export function mountCleanTestsModule(host, opts = {}) {
     statusKey,
     testFiles,
     writable,
+    reviewGateBlocked,
+    reviewGateCount,
     apiPost,
     onToast,
     onRefreshRepo,
@@ -174,6 +199,15 @@ export function mountCleanTestsModule(host, opts = {}) {
         secondaryActions: [],
       }));
       const primaryCanvas = mk('div', null, 'st-wb-section-stack st-page-primary-canvas');
+      if (reviewGateBlocked) {
+        const tGateBanner = renderReviewGateBlockerBanner(doc, testsReviewGate, {
+          onGoReview: () => {
+            cleanState.requirements.subView = 'review';
+            opts.onOpenTab?.('requirements');
+          },
+        });
+        if (tGateBanner) primaryCanvas.append(tGateBanner);
+      }
       primaryCanvas.append(renderProfileConfigInvalidCard({
         mk,
         badge,
@@ -201,13 +235,35 @@ export function mountCleanTestsModule(host, opts = {}) {
         ? `${effectiveGateMeta.label} | ${testFiles.length > 0 ? `已扫描到 ${testFiles.length} 个测试脚本；初始化项目配置后即可按领域画像开展门禁核收。` : '请先前往 ① 构想与对话完成项目画像初始化。'}`
         : `${effectiveGateMeta.label} | ${testsMetricsSentence}`);
 
+    const isColleagueViewer = Boolean(
+      state.navState?.entryRole === 'colleague'
+      || state.navState?.previewRole === 'colleague'
+      || state.navState?.consumerLockMode === 'locked_consumer',
+    );
+    const canDispatchAuthor = Boolean(writable && !isColleagueViewer);
+    const testsSecondaryActions = (canDispatchAuthor && typeof opts.onOpenReworkDialog === 'function')
+      ? [{
+          label: '效果不理想？退回改需求/设计',
+          testId: 'tests-return-to-design-btn',
+          onClick: () => {
+            const reasonHint = effectiveGateMeta.tone === 'emerald'
+              ? '当前测试已通过但实际效果未达预期，请回溯调整需求范围或设计方案。'
+              : '当前验证阶段存在未通过门禁或失败项，需回溯核对并修订需求或设计方案。';
+            opts.onOpenReworkDialog({
+              defaultStage: 'design',
+              defaultReason: reasonHint,
+            });
+          },
+        }]
+      : [];
+
     const summaryStrip = renderCanonicalPageSummaryStrip(doc, {
       pageId: 'tests',
       statusTone: effectiveGateMeta.tone,
       exitAssertionsPassed: !isInitialStatusSyncing && effectiveGateMeta.tone === 'emerald' && areModuleExitAssertionsAllPassed(state, snap, opts, 'tests', true),
       conclusionText: effectiveConclusionText,
       metaBadges: summaryMeta,
-      secondaryActions: [],
+      secondaryActions: testsSecondaryActions,
     });
     if (isInitialStatusSyncing) {
       summaryStrip.setAttribute('data-tests-status-syncing', '1');
@@ -218,11 +274,6 @@ export function mountCleanTestsModule(host, opts = {}) {
     const showE2eSpecsFacet = !isProfileMode || verifyFacets.has('e2e-specs');
     const showBlindEvalFacet = !isProfileMode;
     const showWebUsabilityFacet = !isProfileMode || verifyFacets.has('web-usability');
-    const isColleagueViewer = Boolean(
-      state.navState?.entryRole === 'colleague'
-      || state.navState?.previewRole === 'colleague'
-      || state.navState?.consumerLockMode === 'locked_consumer',
-    );
     const threeTrackSummary = statusPayload?.threeTrackSummary || null;
     const isThreeTrackEligible = Boolean(
       !isColleagueViewer
@@ -240,7 +291,7 @@ export function mountCleanTestsModule(host, opts = {}) {
       wuPanelElForThreeTrack = renderWebUsabilityPanel(doc, {
         stageId: 'build_test_and_verify',
         curRepoId,
-        writable,
+        writable: effectiveTestWritable,
         state,
         apiJson,
         apiPost,
@@ -266,7 +317,7 @@ export function mountCleanTestsModule(host, opts = {}) {
             testBtn,
             tsState,
             curRepoId,
-            writable,
+            writable: effectiveTestWritable,
             testFiles,
             isHydrating: isInitialStatusSyncing,
             isFullSuiteValidPass,
@@ -335,8 +386,9 @@ export function mountCleanTestsModule(host, opts = {}) {
               remountTestsIfActive();
             }
           },
-          tsState.receiptSyncBusy,
+          tsState.receiptSyncBusy || reviewGateBlocked,
         );
+        if (reviewGateBlocked) syncBtn.title = `存在 ${reviewGateCount} 项未审阅内容，请先前往阶段②审阅并完成签收后再同步测试收据摘要`;
         syncBar.append(syncBtn);
       }
       root.append(syncBar);
@@ -348,7 +400,7 @@ export function mountCleanTestsModule(host, opts = {}) {
         mk,
         state,
         tsState,
-        writable,
+        writable: effectiveTestWritable,
         opts,
         onLoadTrials,
         onToast,
@@ -357,6 +409,15 @@ export function mountCleanTestsModule(host, opts = {}) {
     }
 
     const primaryCanvas = mk('div', null, 'st-wb-section-stack st-page-primary-canvas');
+    if (reviewGateBlocked) {
+      const tGateBanner = renderReviewGateBlockerBanner(doc, testsReviewGate, {
+        onGoReview: () => {
+          cleanState.requirements.subView = 'review';
+          opts.onOpenTab?.('requirements');
+        },
+      });
+      if (tGateBanner) primaryCanvas.append(tGateBanner);
+    }
 
     if (isProfileMode && exitGatePolicy === 'profile-exit-gates') {
       primaryCanvas.append(renderProfileExitGatesCard({
@@ -384,7 +445,7 @@ export function mountCleanTestsModule(host, opts = {}) {
         effectiveRunItems,
         isFullSuiteValidPass,
         hasHistoricalSftPassOnly,
-        writable,
+        writable: effectiveTestWritable,
         startTestRun,
       }));
     }
@@ -397,10 +458,15 @@ export function mountCleanTestsModule(host, opts = {}) {
         tsState,
         statusPayload,
         curRepoId,
+        curRepoName: snap?.projectName || snap?.repoName || curRepoId,
         writable,
+        reviewGateBlocked,
+        reviewGateCount,
+        canDispatch: canDispatchAuthor && !reviewGateBlocked,
         apiPost,
         onToast,
         onRefreshRepo,
+        onOpenAnchorSession: opts.onOpenAnchorSession,
         fetchTestsStatus,
         remountTestsIfActive,
       }));
@@ -418,7 +484,7 @@ export function mountCleanTestsModule(host, opts = {}) {
         normalizedSuite,
         isFullSuiteValidPass,
         hasHistoricalSftPassOnly,
-        writable,
+        writable: effectiveTestWritable,
         onOpenArtifactDoc,
         startTestRun,
         opts,
@@ -433,7 +499,7 @@ export function mountCleanTestsModule(host, opts = {}) {
         dlg: cleanState.dialogue,
         opts,
         curRepoId,
-        writable,
+        writable: effectiveTestWritable,
         apiJson,
         apiPost,
         onToast,
@@ -464,7 +530,7 @@ export function mountCleanTestsModule(host, opts = {}) {
       const wuTestsPanel = renderWebUsabilityPanel(doc, {
         stageId: 'build_test_and_verify',
         curRepoId,
-        writable,
+        writable: effectiveTestWritable,
         state,
         apiJson,
         apiPost,
@@ -491,13 +557,26 @@ export function mountCleanTestsModule(host, opts = {}) {
         testFiles,
         effectiveRunItems,
         specLinksRow,
-        writable,
+        writable: effectiveTestWritable,
         startTestRun,
         onOpenExecutionDrawer,
         onLoadStb,
         remountTestsIfActive,
       }));
     }
+    const isolatedCard = renderIsolatedBlindwalkCard(doc, {
+      state,
+      tsState,
+      curRepoId,
+      writable,
+      reviewGateBlocked,
+      reviewGateCount,
+      apiPost,
+      onToast,
+      onRefreshRepo,
+      remountTestsIfActive,
+    });
+    if (isolatedCard) root.append(isolatedCard);
 
     host.append(root);
   }, { doc });

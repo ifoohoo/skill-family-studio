@@ -72,10 +72,10 @@ export function renderProfilesQaView(doc, state, opts) {
     cfgBadge.title = (pData.projectCheck.declaredSpecs || []).join(' + ');
   }
   qHead.append(
-    mk('h3', pData.projectCheck?.configured ? '调整项目画像、启用类型与自定义领域包' : '两步选定项目形态与阶段范围', 'st-wb-h3'),
+    mk('h3', pData.projectCheck?.configured ? '调整项目画像、启用类型与自定义领域包' : '选择项目类型和需要的能力', 'st-wb-h3'),
     cfgBadge,
   );
-  qCard.append(qHead, mk('p', '回答下方 2 个问题（或直接挂载仓库内自定义领域画像包），系统将自动组合生成匹配当前项目的目录规范、阶段清单与验收门禁。', 'st-muted-xs'));
+  qCard.append(qHead, mk('p', '选一个最接近的类型即可，之后还能回来调整；系统会自动生成适合这类项目的步骤与检查清单。', 'st-muted-xs'));
 
   const sig = pData.stackSignals || opts?.snap?.profileContext?.stackSignals || null;
   const customCandidates = Array.isArray(pData.customPackCandidates) ? pData.customPackCandidates : [];
@@ -248,11 +248,11 @@ export function renderProfilesQaView(doc, state, opts) {
   if (comp?.composed) {
     const cCard = mk('div', null, 'st-card st-wb-panel-card');
     const cHead = mk('div', null, 'st-wb-card-head');
-    const cTitle = mk('h3', `组合结果：${humanizeProfileSpecList(comp.specs)}`, 'st-wb-h3');
+    const cTitle = mk('h3', `将使用的项目类型：${humanizeProfileSpecList(comp.specs)}`, 'st-wb-h3');
     cTitle.title = (comp.specs || []).join(' + ');
     cHead.append(
       cTitle,
-      createStatusBadgeNode(doc, comp.composed.completeness?.complete ? '维度配置完备' : '维度存在缺口', comp.composed.completeness?.complete ? 'emerald' : 'amber', { withDot: true }),
+      createStatusBadgeNode(doc, comp.composed.completeness?.complete ? '配置齐全' : '还有缺口', comp.composed.completeness?.complete ? 'emerald' : 'amber', { withDot: true }),
     );
     cCard.append(cHead);
 

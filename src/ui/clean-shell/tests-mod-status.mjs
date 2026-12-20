@@ -184,19 +184,27 @@ export function deriveTestsStatusModel({
     statusPayload?.threeTrackSummary?.eligible
     && statusPayload?.threeTrackSummary?.track1?.visualStale,
   );
+  const hasRemotePassed = Boolean(isPythonOnlySuite && remoteReceipt && remoteReceipt.status === 'passed' && Number(remoteReceipt.failed || 0) === 0);
+  const hasRemoteFailed = Boolean(isPythonOnlySuite && remoteReceipt && (remoteReceipt.status === 'failed' || Number(remoteReceipt.failed || 0) > 0));
   const gateMeta = isDirtyAfterSuitePass
     ? { label: '代码变更后待重跑实测', tone: 'amber' }
     : (lastFailed
       ? { label: '最近实测存在失败', tone: 'rose' }
-      : (isFullSuiteValidPass && hasVisualSignoffStale
-        ? { label: '单测已过（版面巡检待重跑）', tone: 'amber' }
-        : (isFullSuiteValidPass
-          ? { label: '最新整套测试已通过', tone: 'emerald' }
-          : (hasHistoricalSftPassOnly
-            ? { label: '已有历史实测收据（本机待复验）', tone: 'indigo' }
-            : (hasPassed
-              ? { label: isSmokeAvailable ? '部分单测已过（整套冒烟待跑）' : '单脚本已过（需跑全量解锁发布）', tone: 'amber' }
-              : { label: '尚未在本机试跑', tone: 'zinc' })))));
+      : (hasRemoteFailed
+        ? { label: '远端实测存在失败项', tone: 'rose' }
+        : (isPythonOnlySuite && remoteReceipt?.verifiedIndirect
+          ? { label: '远端实测通过（间接证据）', tone: 'indigo' }
+          : (hasRemotePassed
+            ? { label: '已导入远端测试收据（待对齐提交或全量覆盖）', tone: 'amber' }
+            : (isFullSuiteValidPass && hasVisualSignoffStale
+              ? { label: '单测已过（版面巡检待重跑）', tone: 'amber' }
+              : (isFullSuiteValidPass
+                ? { label: '最新整套测试已通过', tone: 'emerald' }
+                : (hasHistoricalSftPassOnly
+                  ? { label: '已有历史实测收据（本机待复验）', tone: 'indigo' }
+                  : (hasPassed
+                    ? { label: isSmokeAvailable ? '部分单测已过（整套冒烟待跑）' : '单脚本已过（需跑全量解锁发布）', tone: 'amber' }
+                    : { label: '尚未在本机试跑', tone: 'zinc' }))))))));
 
   const elapsedSecNow = tsState.runStatus === 'running' && tsState.startedAtMs
     ? Math.max(0, Math.floor((Date.now() - tsState.startedAtMs) / 1000))
@@ -232,13 +240,15 @@ export function deriveTestsStatusModel({
       : `端到端用例 ${normalizedSuite.summary.e2eCaseCount} 条（冒烟 ${normalizedSuite.summary.smokeCaseCount} 条）`)
     : '';
   const testsMetricsSentence = normalizedSuite.summary.executedTotal > 0
-    ? `${!hasLocalPass ? '历史归档收据通过' : '实测通过'} ${normalizedSuite.summary.passedCount} / ${normalizedSuite.summary.executedTotal}${specCoverageClause ? ` | ${specCoverageClause}` : ''}。`
+    ? `${!hasLocalPass ? '历史归档收据通过（非本轮结论）' : '本轮实测通过'} ${normalizedSuite.summary.passedCount} / ${normalizedSuite.summary.executedTotal}${specCoverageClause ? ` | ${specCoverageClause}` : ''}。`
     : (runtimeFallbackReceipt && runtimeFallbackReceipt.status
       ? `实测脚本通过 ${runtimeFallbackReceipt.status === 'passed' ? Math.max(testFiles.length, 1) : 0} / ${Math.max(testFiles.length, 1)}${specCoverageClause ? ` | ${specCoverageClause}` : `（共 ${Math.max(testFiles.length, 1)} 个验证脚本已核收）`}。`
       : (isPythonOnlySuite
         ? (remoteReceipt?.verifiedIndirect
           ? `远端实测通过 ${remoteReceipt.passed} 项（覆盖全部 ${testFiles.length} 个 Python 脚本，提交一致，间接证据）${specCoverageClause ? ` | ${specCoverageClause}` : ''}。`
-          : `已发现 ${testFiles.length} 个 Python 测试脚本（待远端工作站执行并导入收据）${specCoverageClause ? ` | ${specCoverageClause}` : ''}。`)
+          : (remoteReceipt
+            ? `已导入远端测试收据：通过 ${remoteReceipt.passed ?? 0} / 失败 ${remoteReceipt.failed ?? 0}（覆盖 ${remoteReceipt.matchedPythonCount ?? 0} / ${testFiles.length} 个脚本${remoteReceipt.staleReason ? `；${remoteReceipt.staleReason}` : ''}）${specCoverageClause ? ` | ${specCoverageClause}` : ''}。`
+            : `已发现 ${testFiles.length} 个 Python 测试脚本（待远端工作站执行并导入收据）${specCoverageClause ? ` | ${specCoverageClause}` : ''}。`))
         : `${testFiles.length > 0 ? `共 ${testFiles.length} 个验证脚本待首次运行` : '尚未配置测试脚本'}${specCoverageClause ? ` | ${specCoverageClause}` : ''}。`));
 
   return {

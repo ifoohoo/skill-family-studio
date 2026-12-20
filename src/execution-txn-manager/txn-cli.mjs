@@ -1,0 +1,276 @@
+// @requirement REQ-STUDIO-019
+// @feature STU022
+// @scenario S-027
+
+/**
+ * 共享事务回滚三表收口编排器 + 人类原生终端 CLI（skill-family-studio txn list / txn rollback）：
+ * - 统一执行 discardTransaction (严格 CAS) + clearPendingConfirmForTxn + revertReviewRevisionToChangesRequested；
+ * - CLI rollback 前检查 locked_consumer、活跃本地守护进程 /api/studio/txn/status 写租约避让及 .agents/ 路径红线；
+ * - 严禁触碰 .agents/** 或修改急救锁文件。
+ */
+
+import { lstat, readFile, realpath } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
+import { join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import {
+  readStudioReviewStore,
+  revertReviewRevisionToChangesRequested,
+  writeStudioReviewStore,
+} from '../review-state.mjs';
+import {
+  assertSafePathWithinBase,
+  clearPendingConfirmForTxn,
+  readUiState,
+  resolveStudioRuntimeLayout,
+} from '../runtime-store.mjs';
+import { discardTransaction, listTransactions, readTransactionRecord } from './transaction.mjs';
+
+export async function discardTransactionAndCleanup({
+  rootReal,
+  activeRoot = rootReal,
+  reviewsPath = undefined,
+  homeDir = undefined,
+  runtimeBaseDir = null,
+  txnId,
+  paths = null,
+  includeUnattributed = false,
+  repoId = null,
+  legacyFallbackRoot = null,
+  defaultPrimaryRepoId = null,
+  enqueueWrite = async (fn) => fn(),
+} = {}) {
+  const discardRes = await discardTransaction({
+    rootReal,
+    runtimeBaseDir,
+    homeDir,
+    txnId,
+    paths,
+    includeUnattributed: Boolean(includeUnattributed),
+  });
+
+  let pendingConfirmCount = null;
+  let revertedReviewTargets = [];
+
+  if (discardRes.ok) {
+    const cleared = await clearPendingConfirmForTxn({
+      workspaceRoot: rootReal,
+      homeDir,
+      runtimeBaseDir,
+      txnId,
+      paths,
+      reason: 'discarded',
+    }).catch(() => null);
+    if (cleared) pendingConfirmCount = cleared.pendingConfirmCount;
+
+    await enqueueWrite(async () => {
+      const revStore = await readStudioReviewStore(activeRoot, {
+        reviewsPath,
+        homeDir,
+        runtimeBaseDir,
+        legacyFallbackRoot,
+        defaultPrimaryRepoId,
+      });
+      const reverted = revertReviewRevisionToChangesRequested(revStore, {
+        repoId,
+        targets: Array.isArray(cleared?.item?.reviewTargets) ? cleared.item.reviewTargets : [],
+        txnId,
+      });
+      if (reverted.revertedTargets.length > 0) {
+        revertedReviewTargets = reverted.revertedTargets;
+        await writeStudioReviewStore(activeRoot, revStore, {
+          reviewsPath,
+          homeDir,
+          runtimeBaseDir,
+        });
+      }
+    }).catch(() => {});
+  }
+
+  return {
+    ...discardRes,
+    ...(pendingConfirmCount !== null ? { pendingConfirmCount } : {}),
+    ...(revertedReviewTargets.length > 0 ? { revertedReviewTargets } : {}),
+  };
+}
+
+function queryLocalTxnStatus(port, timeoutMs = 1500) {
+  return new Promise((resolveReq) => {
+    const req = httpRequest(
+      {
+        hostname: '127.0.0.1',
+        port,
+        path: '/api/studio/txn/status',
+        method: 'GET',
+        headers: { 'X-Studio-Request': '1' },
+        timeout: timeoutMs,
+      },
+      (res) => {
+        let raw = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => { raw += chunk; });
+        res.on('end', () => {
+          try {
+            resolveReq(JSON.parse(raw));
+          } catch {
+            resolveReq(null);
+          }
+        });
+      },
+    );
+    req.on('error', () => resolveReq(null));
+    req.on('timeout', () => {
+      req.destroy();
+      resolveReq(null);
+    });
+    req.end();
+  });
+}
+
+async function detectLiveDaemonWriteLeaseBusy(layout) {
+  const ports = new Set();
+  for (const filePath of [layout.daemonLockFile, layout.daemonIndexFile]) {
+    if (!filePath) continue;
+    try {
+      const parsed = JSON.parse(await readFile(filePath, 'utf8'));
+      if (Number.isInteger(parsed?.port) && parsed.port > 0) ports.add(parsed.port);
+      if (parsed?.daemons && typeof parsed.daemons === 'object') {
+        for (const item of Object.values(parsed.daemons)) {
+          if (item?.rootDigest === layout.rootDigest && Number.isInteger(item?.port) && item.port > 0) {
+            ports.add(item.port);
+          }
+        }
+      }
+    } catch {
+      // 无活跃守护进程记录时跳过
+    }
+  }
+  for (const port of ports) {
+    const status = await queryLocalTxnStatus(port);
+    if (status?.ok && status?.lease?.busy === true) {
+      return { busy: true, port, lease: status.lease };
+    }
+  }
+  return { busy: false, port: null, lease: null };
+}
+
+async function assertTxnRollbackPathsSafe(rootReal, txnRecord) {
+  const changes = Array.isArray(txnRecord?.changes) ? txnRecord.changes : [];
+  for (const ch of changes) {
+    const rel = String(ch?.relPath || '').replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!rel || rel.split('/').includes('..') || rel === '.agents' || rel.startsWith('.agents/')) {
+      const err = new Error(`检测到受禁或越界回滚路径 "${rel}"，已拒绝执行 CLI 回滚。`);
+      err.code = 'FORBIDDEN_ROLLBACK_PATH';
+      throw err;
+    }
+    const targetAbs = await assertSafePathWithinBase(rootReal, join(rootReal, rel));
+    try {
+      const st = await lstat(targetAbs);
+      if (st.isSymbolicLink()) {
+        const err = new Error(`检测到符号链接目标路径 "${rel}"，已拒绝执行 CLI 回滚。`);
+        err.code = 'SYMLINK_FORBIDDEN_IN_ROLLBACK';
+        throw err;
+      }
+    } catch (statErr) {
+      if (statErr?.code !== 'ENOENT') throw statErr;
+    }
+  }
+}
+
+export async function runTxnCliCommand(rawArgs = [], { env = process.env } = {}) {
+  const action = String(rawArgs[0] || '').trim().toLowerCase();
+  if (!action || action === '--help' || action === '-h') {
+    process.stdout.write(`用法（人类原生终端受控自救命令）：
+  skill-family-studio txn list [--root <dir>] [--limit <n>] [--json]
+  skill-family-studio txn rollback --root <dir> --txn <txnId> [--include-unattributed] [--json]
+`);
+    return { ok: true, help: true };
+  }
+
+  const { values } = parseArgs({
+    args: rawArgs.slice(1),
+    options: {
+      root: { type: 'string', default: '.' },
+      txn: { type: 'string' },
+      limit: { type: 'string', default: '20' },
+      'home-dir': { type: 'string' },
+      'runtime-base-dir': { type: 'string' },
+      'include-unattributed': { type: 'boolean', default: false },
+      json: { type: 'boolean', default: false },
+    },
+    allowPositionals: false,
+  });
+
+  const rootReal = await realpath(resolve(values.root || '.'));
+  const homeDir = values['home-dir'] || env?.HOME || undefined;
+  const runtimeBaseDir = values['runtime-base-dir'] || env?.SKILL_FAMILY_STUDIO_RUNTIME_DIR || null;
+
+  if (action === 'list') {
+    const limit = Math.max(1, Math.min(100, Number(values.limit) || 20));
+    const txns = await listTransactions({ rootReal, homeDir, runtimeBaseDir, limit });
+    const out = { ok: true, rootReal, count: txns.length, txns };
+    if (values.json) {
+      process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
+    } else if (txns.length === 0) {
+      process.stdout.write(`工作区 ${rootReal} 暂无仓外事务记录。\n`);
+    } else {
+      for (const tx of txns) {
+        process.stdout.write(`${tx.txnId}  [${tx.status}${tx.timeoutKind ? `/${tx.timeoutKind}` : ''}]  ${tx.createdAt || ''}  变更 ${Array.isArray(tx.changes) ? tx.changes.length : 0} 项\n`);
+      }
+    }
+    return out;
+  }
+
+  if (action === 'rollback') {
+    const txnId = String(values.txn || '').trim();
+    if (!txnId) {
+      throw new Error('txn rollback 必须指定 --txn <txnId>。');
+    }
+    const uiRes = await readUiState({ workspaceRoot: rootReal, homeDir, runtimeBaseDir }).catch(() => null);
+    if (uiRes?.state?.consumerLockMode === 'locked_consumer') {
+      const out = { ok: false, code: 'CONSUMER_LOCKED_READONLY', error: '当前工作区处于 locked_consumer 只读锁定态，禁止执行 txn rollback。' };
+      process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
+      process.exitCode = 2;
+      return out;
+    }
+
+    const layout = resolveStudioRuntimeLayout(rootReal, { homeDir, runtimeBaseDir });
+    const busyInfo = await detectLiveDaemonWriteLeaseBusy(layout);
+    if (busyInfo.busy) {
+      const out = {
+        ok: false,
+        code: 'WRITE_LEASE_BUSY',
+        port: busyInfo.port,
+        error: `检测到本机端口 ${busyInfo.port} 的 Studio 服务正持有该仓活跃写租约，请先中止运行中任务或停止服务后再回滚。`,
+      };
+      process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
+      process.exitCode = 2;
+      return out;
+    }
+
+    const txnRecord = await readTransactionRecord({ rootReal, homeDir, runtimeBaseDir, txnId });
+    if (!txnRecord) {
+      const out = { ok: false, code: 'TXN_NOT_FOUND', error: `未找到事务记录：${txnId}` };
+      process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
+      process.exitCode = 2;
+      return out;
+    }
+    await assertTxnRollbackPathsSafe(rootReal, txnRecord);
+
+    const res = await discardTransactionAndCleanup({
+      rootReal,
+      activeRoot: rootReal,
+      homeDir,
+      runtimeBaseDir,
+      txnId,
+      includeUnattributed: Boolean(values['include-unattributed']),
+    });
+    if (!res.ok) {
+      process.exitCode = 2;
+    }
+    process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
+    return res;
+  }
+
+  throw new Error(`未知 txn 子命令 "${action}"，仅支持 list 或 rollback。`);
+}

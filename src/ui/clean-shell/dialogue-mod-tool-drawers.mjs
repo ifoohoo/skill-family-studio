@@ -383,6 +383,7 @@ export function renderInlineSheetGuardCard(doc, cleanState, treeEntries, repoId,
   const row = mk('div', null, 'st-graph-controls');
   if (sheets.length > 0) {
     const sel = mk('select', null, 'st-select');
+    sel.setAttribute('aria-label', '选择待扫描的工作区表格文件');
     sel.style.maxWidth = '320px';
     for (const s of sheets) {
       const opt = mk('option', s.relPath);

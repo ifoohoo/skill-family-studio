@@ -66,6 +66,129 @@ export function isCleanReadOnlyConsumer() {
   );
 }
 
+export function isReversibleColleaguePreview() {
+  const nav = state.navState;
+  if (!nav) return false;
+  return Boolean(
+    nav.previewRole === 'colleague'
+    && nav.entryRole !== 'colleague'
+    && nav.consumerLockMode !== 'locked_consumer',
+  );
+}
+
+const CONSUMER_ZERO_DOM_SELECTORS = Object.freeze([
+  '#studioEnvPillBtn',
+  '.st-env-pill-wrap',
+  '#sidebarCollapsedEnvBtn',
+  '#st-env-popover',
+  '#uiPacksQuickBtn',
+  '#uiPacksDrawerBackdrop',
+  '#st-menu-devmode-btn',
+  '#st-menu-repo-meta-btn',
+  '#st-menu-export-report-btn',
+  '#st-menu-onboarding-btn',
+  '.st-topbar-overflow-sep',
+  '#cleanTabLifecycleBtn',
+  '#studioModuleTabBar',
+  '#newAssistantBtn',
+  '#sidebarImportDirBtn',
+  '#st-wizard-repo-btn',
+  '#st-add-repo-btn',
+  '.st-topbar-health-wrap',
+  '.st-security-badge-wrap',
+  '#st-progress-pair',
+  '#st-exec-drawer-toggle',
+  '#st-exec-drawer',
+  '#studioModeToggleBtn',
+  '#st-export-backdrop',
+  '#workspaceCopyBanner',
+  '#firstRunOnboardingBar',
+  '#cleanCollabRail',
+  '#mobileChatDock',
+  '#mobileChatDrawerBackdrop',
+  '#devModeReturnBar',
+  '#modelOnboardingCard',
+  '#cascadeReverifyBanner',
+  '#sandboxDegradedBanner',
+]);
+
+const consumerZeroDomStash = new Map();
+
+export function getConsumerZeroDomStashSize(doc = typeof document !== 'undefined' ? document : null) {
+  if (!doc) return 0;
+  return consumerZeroDomStash.get(doc)?.size || 0;
+}
+
+function queryGuardTargets(doc, selector) {
+  if (!doc) return [];
+  if (typeof doc.querySelectorAll === 'function') {
+    return [...doc.querySelectorAll(selector)];
+  }
+  if (selector.startsWith('#') && typeof doc.getElementById === 'function') {
+    const found = doc.getElementById(selector.slice(1));
+    return found ? [found] : [];
+  }
+  return [];
+}
+
+export function syncConsumerZeroDomGuard(doc = typeof document !== 'undefined' ? document : null) {
+  if (!doc) return;
+  const roConsumer = isCleanReadOnlyConsumer();
+  if (doc.documentElement?.dataset) {
+    doc.documentElement.dataset.consumerView = roConsumer ? '1' : '0';
+  }
+  if (!roConsumer) {
+    const stashMap = consumerZeroDomStash.get(doc);
+    if (stashMap && stashMap.size > 0) {
+      const entries = [...stashMap.values()];
+      for (let i = entries.length - 1; i >= 0; i -= 1) {
+        const { parent, nextSibling, node } = entries[i];
+        if (!parent || !node) continue;
+        if (nextSibling && nextSibling.parentNode === parent && typeof parent.insertBefore === 'function') {
+          parent.insertBefore(node, nextSibling);
+        } else if (typeof parent.appendChild === 'function') {
+          parent.appendChild(node);
+        } else if (typeof parent.append === 'function') {
+          parent.append(node);
+        }
+      }
+    }
+    consumerZeroDomStash.delete(doc);
+    return;
+  }
+
+  state.envPopoverOpen = false;
+  state.healthPopoverOpen = false;
+  if (state.v8) state.v8.uiPacksDrawerOpen = false;
+
+  const reversible = isReversibleColleaguePreview();
+  let stashMap = null;
+  if (reversible) {
+    stashMap = consumerZeroDomStash.get(doc);
+    if (!stashMap) {
+      stashMap = new Map();
+      consumerZeroDomStash.set(doc, stashMap);
+    }
+  } else {
+    consumerZeroDomStash.delete(doc);
+  }
+
+  for (const selector of CONSUMER_ZERO_DOM_SELECTORS) {
+    for (const node of queryGuardTargets(doc, selector)) {
+      const parent = node?.parentNode || null;
+      const nextSibling = node?.nextSibling || null;
+      if (reversible && stashMap && parent && !stashMap.has(node)) {
+        stashMap.set(node, { parent, nextSibling, node });
+      }
+      if (typeof node?.remove === 'function') {
+        node.remove();
+      } else if (parent && typeof parent.removeChild === 'function') {
+        parent.removeChild(node);
+      }
+    }
+  }
+}
+
 if (typeof document !== 'undefined') {
   document.documentElement.dataset.demo = isDemoMode ? '1' : '0';
   const isEmbedQs = typeof location !== 'undefined' && new URLSearchParams(location.search || '').get('embed') === '1';

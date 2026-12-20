@@ -25,6 +25,10 @@ import {
   hydrateSessionTurnsFromPayload,
 } from '../clean-shell-modules-ui.mjs';
 import {
+  activateSessionBucket,
+  setSessionDraftText,
+} from '../clean-shell/dialogue-mod-composer-keys.mjs';
+import {
   appActions,
   state,
 } from './state-and-dom.mjs';
@@ -32,6 +36,36 @@ import {
   apiJson,
   showStudioToast,
 } from './api-and-feedback.mjs';
+
+const IN_PLACE_COLLAB_TABS = new Set(['requirements', 'graph', 'orchestration', 'tests', 'release']);
+
+function isNarrowCollabViewport() {
+  if (typeof window === 'undefined') return false;
+  if (typeof window.matchMedia === 'function') {
+    try { return window.matchMedia('(max-width: 1023px)').matches; } catch {}
+  }
+  return Number(window.innerWidth) > 0 && Number(window.innerWidth) <= 1023;
+}
+
+function presentSessionInActiveStage() {
+  const curTab = state.cleanTab || 'dialogue';
+  if (IN_PLACE_COLLAB_TABS.has(curTab)) {
+    if (isNarrowCollabViewport()) {
+      appActions.openMobileChatDrawer?.();
+    } else if (state.collabRailCollapsed || (typeof document !== 'undefined' && document.getElementById('cleanCollabRail')?.classList?.contains('is-collapsed'))) {
+      appActions.toggleCollabRailCollapsed?.(false);
+    } else {
+      let storedCollapsed = false;
+      try { storedCollapsed = typeof localStorage !== 'undefined' && localStorage.getItem('studio.collabRail.collapsed') === '1'; } catch {}
+      if (storedCollapsed) appActions.toggleCollabRailCollapsed?.(false);
+      else appActions.renderCleanCollabRail?.();
+    }
+    notifySidebarRefresh();
+    return;
+  }
+  appActions.switchCleanTab('dialogue', { skipScrollReset: true });
+  notifySidebarRefresh();
+}
 
 let sidebarRefreshHook = null;
 
@@ -132,16 +166,14 @@ export async function openStudioSessionById(sessionObjOrId) {
   if (fetched?.session) fullSess = fetched.session;
   else if (fetched?.sessionId) fullSess = fetched;
 
-  dlg.activeSessionId = sid;
-  dlg.activeSessionByRepo[repoId] = sid;
-  dlg.activeSessionMetaByRepo = dlg.activeSessionMetaByRepo || {};
-  dlg.activeSessionMetaByRepo[repoId] = fullSess || { sessionId: sid };
-  if (fullSess) {
-    dlg.turnsByRepo[repoId] = hydrateSessionTurnsFromPayload(fullSess);
-  }
+  const nextMeta = fullSess || { sessionId: sid };
+  const hydratedTurns = fullSess ? hydrateSessionTurnsFromPayload(fullSess) : undefined;
+  activateSessionBucket(dlg, repoId, sid, {
+    turns: hydratedTurns,
+    meta: nextMeta,
+  });
   if (appActions.isCleanShellActive()) {
-    appActions.switchCleanTab('dialogue', { skipScrollReset: true });
-    notifySidebarRefresh();
+    presentSessionInActiveStage();
   }
 }
 
@@ -169,48 +201,78 @@ export async function openAnchorCollaborationSession(spec = {}) {
     matchedSession = existingList.find(s => s?.anchor?.uid === anchorUid) || null;
   }
 
+  const explicitToolProfile = spec.toolProfile === 'code_and_test' || spec.toolProfile === 'doc_edit'
+    ? spec.toolProfile
+    : null;
+
   dlg.activeSessionMetaByRepo = dlg.activeSessionMetaByRepo || {};
-  if (matchedSession?.sessionId) {
-    dlg.activeSessionId = matchedSession.sessionId;
-    dlg.activeSessionByRepo[repoId] = matchedSession.sessionId;
-    dlg.activeSessionMetaByRepo[repoId] = matchedSession;
-    dlg.turnsByRepo[repoId] = hydrateSessionTurnsFromPayload(matchedSession);
+  const targetSid = matchedSession?.sessionId || null;
+  if (targetSid) {
+    const nextMeta = {
+      ...matchedSession,
+      ...(explicitToolProfile ? { toolProfile: explicitToolProfile } : {}),
+    };
+    activateSessionBucket(dlg, repoId, targetSid, {
+      turns: hydrateSessionTurnsFromPayload(matchedSession),
+      meta: nextMeta,
+    });
   } else {
-    dlg.activeSessionId = null;
-    dlg.activeSessionByRepo[repoId] = null;
-    dlg.turnsByRepo[repoId] = [];
-    dlg.activeSessionMetaByRepo[repoId] = {
+    const nextMeta = {
       sessionId: null,
       title: spec.title || anchor?.title || '新建协作会话',
       anchor,
       role: spec.role || (spec.dispatchTier === 'exec' ? 'revise' : 'clarify'),
       hostId: spec.hostId || state.env?.preferredHostId || 'auto',
+      ...(explicitToolProfile ? { toolProfile: explicitToolProfile } : {}),
     };
+    activateSessionBucket(dlg, repoId, null, {
+      turns: [],
+      meta: nextMeta,
+      resetDraft: true,
+    });
   }
 
   dlg.pendingAnchorDispatch = {
     repoId,
     anchor,
     dispatchTier: spec.dispatchTier || 'think',
+    toolProfile: explicitToolProfile,
     role: spec.role || (spec.dispatchTier === 'exec' ? 'revise' : 'clarify'),
+    hostId: spec.hostId || null,
     title: spec.title || anchor?.title || '',
     prompt: String(spec.prompt || ''),
     reviewTargets: Array.isArray(spec.reviewTargets) ? spec.reviewTargets : [],
     autoSend: Boolean(spec.autoSend && spec.prompt),
   };
   if (spec.prompt && !spec.autoSend) {
-    dlg.composerText = String(spec.prompt);
+    setSessionDraftText(dlg, repoId, targetSid, String(spec.prompt));
+    if ((spec.dispatchTier || 'think') === 'exec') {
+      dlg.pendingExecPrefill = {
+        repoId,
+        toolProfile: explicitToolProfile || 'code_and_test',
+        role: spec.role || 'build',
+        anchor,
+        title: spec.title || anchor?.title || '',
+      };
+    } else {
+      dlg.pendingExecPrefill = null;
+    }
+  } else {
+    dlg.pendingExecPrefill = null;
   }
 
   const isEmbed = Boolean(
     state.navState?.isEmbed
     || (typeof location !== 'undefined' && new URLSearchParams(location.search || '').get('embed') === '1'),
   );
-  if (!appActions.isCleanShellActive() && !isEmbed) {
+  const wasCleanActive = Boolean(appActions.isCleanShellActive());
+  if (!wasCleanActive && !isEmbed) {
     state.shellModeOverride = 'clean';
   }
   if (appActions.isCleanShellActive()) {
-    appActions.switchCleanTab('dialogue', { skipScrollReset: true });
-    notifySidebarRefresh();
+    if (!wasCleanActive) {
+      appActions.renderTriView?.();
+    }
+    presentSessionInActiveStage();
   }
 }

@@ -1,0 +1,595 @@
+// @requirement REQ-STUDIO-029
+// @spec SPEC-STUDIO-ZERO-EXTERNAL-AGY-20261214
+// 独立路由模块：模型目录懒探测、零历史冷读异构审阅归档、物理隔离盲测/可用性归档与跨仓收件箱直录。
+
+import { loadExecutionDriver } from '../stage-pipeline/environment.mjs';
+import { addCrossRepoInboxIdea } from '../guided-workbench/cross-repo-inbox.mjs';
+import {
+  prepareIsolatedUsabilityWorkspace,
+  recordIsolatedUsabilityRun,
+} from '../guided-workbench/isolated-blindwalk.mjs';
+import {
+  archiveIndependentReviewReceipt,
+  buildColdReadReviewPrompt,
+  extractStudioReviewReceiptBlock,
+  snapshotReviewTargetHashes,
+} from '../review-state/review-archive.mjs';
+import { inspectColdReviewRoundStates } from '../review-state/cold-review-rounds.mjs';
+import {
+  archiveCompletedReviewRun,
+  cancelReviewRun,
+  getActiveReviewRun,
+  recoverInterruptedReviewRuns,
+  startReviewRun,
+} from '../review-state/review-runs.mjs';
+import { readFileModelProvenance } from '../execution-txn-manager.mjs';
+import { readUiState } from '../runtime-store.mjs';
+import { maskDeepStringsWithSecrets, sendJson } from './http-security.mjs';
+
+const recoveredRoots = new Set();
+const recoveringPromises = new Map();
+
+async function ensureRecoveredForRoot(ctx, repoReal) {
+  const key = `${ctx.runtimeBaseDir || ''}::${repoReal}`;
+  if (recoveredRoots.has(key)) return;
+  let pending = recoveringPromises.get(key);
+  if (!pending) {
+    pending = recoverInterruptedReviewRuns({
+      rootReal: repoReal,
+      runtimeBaseDir: ctx.runtimeBaseDir,
+      homeDir: ctx.effectiveHomeDir,
+    }).catch(() => {}).finally(() => {
+      recoveredRoots.add(key);
+      recoveringPromises.delete(key);
+    });
+    recoveringPromises.set(key, pending);
+  }
+  await pending;
+}
+
+function resolveTargetRecord(target, fallbackRootReal) {
+  const rec = target.targetRecord || target.record || null;
+  const rootReal = target.targetRepoReal || rec?.rootReal || rec?.path || fallbackRootReal;
+  return {
+    ...(rec || {}),
+    rootReal,
+    tier: rec?.tier || rec?.repoTier || null,
+  };
+}
+
+function broadcastReviewRunUpdated(ctx, repoId, run) {
+  if (typeof ctx.broadcast !== 'function') return;
+  ctx.broadcast('review-run-updated', {
+    repoId: repoId || run?.repoId || null,
+    run,
+    at: new Date().toISOString(),
+  });
+}
+
+function invalidateRepoCache(ctx, repoReal) {
+  if (typeof ctx.invalidateRepoCache === 'function') {
+    ctx.invalidateRepoCache(repoReal);
+  } else if (ctx.repoCache && typeof ctx.repoCache.clear === 'function') {
+    ctx.repoCache.clear();
+  } else if (ctx.repoCache && typeof ctx.repoCache === 'object') {
+    for (const k of Object.keys(ctx.repoCache)) delete ctx.repoCache[k];
+  }
+}
+
+async function getSafeExtraSecrets(ctx) {
+  return typeof ctx.getExtraSecrets === 'function' ? await ctx.getExtraSecrets().catch(() => []) : [];
+}
+
+async function sendMaskedRunError(ctx, mut, res, err) {
+  const statusCode = Number.isInteger(err?.statusCode) && err.statusCode >= 400 && err.statusCode < 600
+    ? err.statusCode
+    : 500;
+  const extraSecrets = await getSafeExtraSecrets(ctx);
+  const masked = maskDeepStringsWithSecrets({
+    ok: false,
+    code: err?.code || 'REVIEW_RUN_ERROR',
+    error: err?.message || '受管独立审阅任务执行失败。',
+  }, extraSecrets);
+  sendJson(res, statusCode, { ...masked, ...mut.issueNextCsrfFields() });
+}
+
+export async function handleReadReviewsAndModelsRoutes(ctx, req, res, url, pathname, reqMethod) {
+  if (pathname === '/api/studio/env/models') {
+    await (async () => {
+      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+      const uiStateCheck = await readUiState({
+        workspaceRoot: ctx.activeRootReal,
+        homeDir: ctx.effectiveHomeDir,
+        runtimeBaseDir: ctx.runtimeBaseDir,
+      }).catch(() => null);
+      if (uiStateCheck?.state?.consumerLockMode === 'locked_consumer') {
+        sendJson(res, 403, { ok: false, code: 'CONSUMER_LOCKED_READONLY', error: '只读锁定消费态（locked_consumer）禁止探测受管模型目录。' });
+        return;
+      }
+      const hostId = String(url.searchParams.get('hostId') || 'antigravity').trim();
+      const forceRefresh = url.searchParams.get('refresh') === '1';
+      const driver = await loadExecutionDriver();
+      const out = typeof driver?.listHostModels === 'function'
+        ? await driver.listHostModels(hostId, { forceRefresh, env: process.env })
+        : { ok: true, hostId, models: [], degraded: true, note: '当前驱动不支持模型目录探测' };
+      sendJson(res, out.ok ? 200 : 400, out);
+    })();
+    return true;
+  }
+
+  if (pathname === '/api/studio/reviews/runs/active') {
+    await (async () => {
+      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+      const uiStateCheck = await readUiState({
+        workspaceRoot: ctx.activeRootReal,
+        homeDir: ctx.effectiveHomeDir,
+        runtimeBaseDir: ctx.runtimeBaseDir,
+      }).catch(() => null);
+      if (uiStateCheck?.state?.consumerLockMode === 'locked_consumer') {
+        sendJson(res, 403, { ok: false, code: 'CONSUMER_LOCKED_READONLY', error: '只读锁定消费态（locked_consumer）禁止访问受管独立审阅运行态。' });
+        return;
+      }
+      const target = await ctx.resolveTargetRepoFromRequest({
+        queryRepo: url.searchParams.get('repo') ?? url.searchParams.get('repoId'),
+        bodyRepo: null,
+      });
+      if (target.notFoundRepo) {
+        sendJson(res, 404, { ok: false, error: `未找到指定仓库：${target.notFoundRepo}` });
+        return;
+      }
+      const repoRecord = resolveTargetRecord(target, ctx.activeRootReal);
+      const repoId = repoRecord.id || null;
+      await ensureRecoveredForRoot(ctx, repoRecord.rootReal);
+      const run = await getActiveReviewRun({
+        rootReal: repoRecord.rootReal,
+        repoId,
+        runtimeBaseDir: ctx.runtimeBaseDir,
+        homeDir: ctx.effectiveHomeDir,
+      });
+      const extraSecrets = await getSafeExtraSecrets(ctx);
+      const maskedRun = run ? maskDeepStringsWithSecrets(run, extraSecrets) : null;
+      sendJson(res, 200, { ok: true, repoId: repoId || maskedRun?.repoId || null, run: maskedRun });
+    })();
+    return true;
+  }
+  if (pathname === '/api/studio/reviews/round-states') {
+    await (async () => {
+      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+      const uiStateCheck = await readUiState({
+        workspaceRoot: ctx.activeRootReal,
+        homeDir: ctx.effectiveHomeDir,
+        runtimeBaseDir: ctx.runtimeBaseDir,
+      }).catch(() => null);
+      if (uiStateCheck?.state?.consumerLockMode === 'locked_consumer') {
+        sendJson(res, 403, { ok: false, code: 'CONSUMER_LOCKED_READONLY', error: '只读锁定消费态（locked_consumer）禁止查询冷读轮次账本。' });
+        return;
+      }
+      const target = await ctx.resolveTargetRepoFromRequest({
+        queryRepo: url.searchParams.get('repo') ?? url.searchParams.get('repoId'),
+        bodyRepo: null,
+      });
+      if (target.notFoundRepo) {
+        sendJson(res, 404, { ok: false, error: `未找到指定仓库：${target.notFoundRepo}` });
+        return;
+      }
+      const targetRepoReal = target.targetRepoReal || ctx.activeRootReal;
+      const rawPaths = url.searchParams.getAll('path').flatMap(v => String(v || '').split(',')).map(s => s.trim()).filter(Boolean);
+      if (rawPaths.length === 0) {
+        sendJson(res, 200, { ok: true, mixedModes: false, batchReviewMode: 'full_cold_read', statesByPath: {}, orderedStates: [] });
+        return;
+      }
+      try {
+        const snapshots = await snapshotReviewTargetHashes(targetRepoReal, rawPaths);
+        const roundStates = await inspectColdReviewRoundStates({
+          repoReal: targetRepoReal,
+          targetSnapshots: snapshots,
+          runtimeBaseDir: ctx.runtimeBaseDir,
+          homeDir: ctx.effectiveHomeDir,
+        });
+        sendJson(res, 200, { ok: true, ...roundStates });
+      } catch (err) {
+        const status = Number.isInteger(err?.statusCode) ? err.statusCode : 400;
+        sendJson(res, status, { ok: false, code: err?.code || 'ROUND_STATES_FAILED', error: err?.message || '查询冷读轮次失败' });
+      }
+    })();
+    return true;
+  }
+
+  return false;
+}
+
+export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, pathname, reqMethod) {
+  if (pathname === '/api/studio/reviews/start-cold-review') {
+    await (async () => {
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (!mut.requireV1Csrf()) return;
+      if (await mut.rejectIfConsumerLocked('发起零历史冷读独立审阅')) return;
+      const target = await ctx.resolveTargetRepoFromRequest({
+        queryRepo: url.searchParams.get('repo') ?? url.searchParams.get('repoId'),
+        bodyRepo: mut.body.repo ?? mut.body.repoId,
+      });
+      if (target.notFoundRepo) {
+        sendJson(res, 404, { ok: false, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+        return;
+      }
+      const targetRepoReal = target.targetRepoReal || ctx.activeRootReal;
+      const snapshots = await snapshotReviewTargetHashes(targetRepoReal, mut.body.targetPaths || []);
+      const roundStates = await inspectColdReviewRoundStates({
+        repoReal: targetRepoReal,
+        targetSnapshots: snapshots,
+        runtimeBaseDir: ctx.runtimeBaseDir,
+        homeDir: ctx.effectiveHomeDir,
+      });
+      if (roundStates.mixedModes) {
+        sendJson(res, 409, {
+          ok: false,
+          code: 'MIXED_REVIEW_MODES_REQUIRE_SPLIT',
+          error: '当前选中文档混杂了全量冷读（第 1 至 3 轮）与定点复核（第 4 轮起），请拆分为同模式批次分别发起。',
+          roundStates,
+          ...mut.issueNextCsrfFields(),
+        });
+        return;
+      }
+      const provenance = await readFileModelProvenance({
+        rootReal: targetRepoReal,
+        relPaths: snapshots.map(s => s.relPath),
+        runtimeBaseDir: ctx.runtimeBaseDir,
+        homeDir: ctx.effectiveHomeDir,
+      });
+      const prompt = buildColdReadReviewPrompt({
+        targetSnapshots: snapshots,
+        reviewFocus: mut.body.reviewFocus || '',
+        roundStates,
+      });
+      sendJson(res, 200, {
+        ok: true,
+        coldReadReadonly: true,
+        reviewMode: roundStates.batchReviewMode,
+        coldReadRound: roundStates.batchColdReadRound,
+        roundStates,
+        targetSnapshots: snapshots,
+        observedAuthorModelFamilies: provenance.authorFamilies,
+        prompt,
+        ...mut.issueNextCsrfFields(),
+      });
+    })();
+    return true;
+  }
+
+  if (pathname === '/api/studio/reviews/archive-receipt') {
+    await (async () => {
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (!mut.requireV1Csrf()) return;
+      if (await mut.rejectIfConsumerLocked('归档独立审阅收据')) return;
+      const target = await ctx.resolveTargetRepoFromRequest({
+        queryRepo: url.searchParams.get('repo') ?? url.searchParams.get('repoId'),
+        bodyRepo: mut.body.repo ?? mut.body.repoId,
+      });
+      if (target.notFoundRepo) {
+        sendJson(res, 404, { ok: false, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+        return;
+      }
+      const receiptPayload = mut.body.receiptPayload
+        || (typeof mut.body.assistantText === 'string' ? extractStudioReviewReceiptBlock(mut.body.assistantText) : null);
+      const targetRepoReal = target.targetRepoReal || ctx.activeRootReal;
+      const repoRecord = resolveTargetRecord(target, ctx.activeRootReal);
+      const out = await archiveIndependentReviewReceipt({
+        repoReal: targetRepoReal,
+        slug: mut.body.slug,
+        reviewerHostId: mut.body.reviewerHostId || 'unknown',
+        reviewerModelId: mut.body.reviewerModelId || null,
+        reviewerResolvedFamily: mut.body.reviewerResolvedFamily || null,
+        reviewerResolvedLineage: mut.body.reviewerResolvedLineage || null,
+        sessionReadOnlyVerified: mut.body.sessionReadOnlyVerified === true,
+        sessionZeroWriteVerified: mut.body.sessionZeroWriteVerified === true,
+        targetSnapshots: mut.body.targetSnapshots || [],
+        receiptPayload,
+        hitlConfirmed: mut.body.hitlConfirmed === true,
+        partialPassedOnly: mut.body.partialPassedOnly === true,
+        expectedPassedPaths: Array.isArray(mut.body.expectedPassedPaths) ? mut.body.expectedPassedPaths : null,
+        repoTier: target.targetRecord?.repoTier || target.targetRecord?.tier || mut.body.repoTier || null,
+        externalAuthorAttestation: mut.body.externalAuthorAttestation || null,
+        runtimeBaseDir: ctx.runtimeBaseDir,
+        homeDir: ctx.effectiveHomeDir,
+      });
+      invalidateRepoCache(ctx, targetRepoReal);
+      if (typeof ctx.broadcast === 'function') {
+        ctx.broadcast('catalog-change', {
+          repoId: repoRecord.id || null,
+          path: out?.relPath || null,
+          at: new Date().toISOString(),
+        });
+      }
+      sendJson(res, 200, { ...out, ...mut.issueNextCsrfFields() });
+    })();
+    return true;
+  }
+
+  if (pathname === '/api/studio/blindwalk/start-isolated') {
+    await (async () => {
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (!mut.requireV1Csrf()) return;
+      if (await mut.rejectIfConsumerLocked('制备物理隔离盲测或文档可用性工作区')) return;
+      const target = await ctx.resolveTargetRepoFromRequest({
+        queryRepo: url.searchParams.get('repo') ?? url.searchParams.get('repoId'),
+        bodyRepo: mut.body.repo ?? mut.body.repoId,
+      });
+      if (target.notFoundRepo) {
+        sendJson(res, 404, { ok: false, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+        return;
+      }
+      await ctx.assertReviewGateClear({
+        record: target.targetRecord,
+        repoReal: target.targetRepoReal,
+        storageRoot: target.storageRoot,
+        actionLabel: '启动物理隔离体验或文档盲测',
+      });
+      const prepared = await prepareIsolatedUsabilityWorkspace({
+        repoReal: target.targetRepoReal || ctx.activeRootReal,
+        mode: mut.body.mode || 'blindwalk_zero_prior',
+        previewUrl: mut.body.previewUrl || mut.body.targetUrl || '',
+        taskBrief: mut.body.taskBrief || '',
+      });
+      const extraSecrets = await ctx.getExtraSecrets();
+      const maskedPrepared = maskDeepStringsWithSecrets(prepared, extraSecrets);
+      sendJson(res, 200, {
+        ...maskedPrepared,
+        isolatedWorkDir: prepared.isolatedWorkDir,
+        addDirs: prepared.addDirs,
+        ...mut.issueNextCsrfFields(),
+      });
+    })();
+    return true;
+  }
+
+  if (pathname === '/api/studio/blindwalk/record-run') {
+    await (async () => {
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (!mut.requireV1Csrf()) return;
+      if (await mut.rejectIfConsumerLocked('登记隔离盲测或文档可用性运行收据')) return;
+      const target = await ctx.resolveTargetRepoFromRequest({
+        queryRepo: url.searchParams.get('repo') ?? url.searchParams.get('repoId'),
+        bodyRepo: mut.body.repo ?? mut.body.repoId,
+      });
+      if (target.notFoundRepo) {
+        sendJson(res, 404, { ok: false, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+        return;
+      }
+      await ctx.assertReviewGateClear({
+        record: target.targetRecord,
+        repoReal: target.targetRepoReal,
+        storageRoot: target.storageRoot,
+        actionLabel: '登记隔离盲测运行收据',
+      });
+      const out = await recordIsolatedUsabilityRun({
+        repoReal: target.targetRepoReal || ctx.activeRootReal,
+        mode: mut.body.mode || 'blindwalk_zero_prior',
+        verdict: mut.body.verdict || 'PASS',
+        p0Count: mut.body.p0Count ?? mut.body.openFindingsCount ?? 0,
+        p1Count: mut.body.p1Count || 0,
+        summary: mut.body.summary || '',
+        skillMdSha256: mut.body.skillMdSha256 || null,
+        uiSourceDigest: mut.body.uiSourceDigest || null,
+        guideSha256: mut.body.guideSha256 || null,
+        hitlConfirmed: mut.body.hitlConfirmed === true,
+      });
+      sendJson(res, 200, { ...out, ...mut.issueNextCsrfFields() });
+    })();
+    return true;
+  }
+
+  if (pathname === '/api/studio/inbox/add') {
+    await (async () => {
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (!mut.requireV1Csrf()) return;
+      if (await mut.rejectIfConsumerLocked('向关联仓跨仓登记收件箱条目')) return;
+      const target = await ctx.resolveTargetRepoFromRequest({
+        queryRepo: url.searchParams.get('targetRepo') ?? url.searchParams.get('repo'),
+        bodyRepo: mut.body.targetRepoId ?? mut.body.targetRepo ?? mut.body.repo ?? mut.body.repoId,
+      });
+      if (target.notFoundRepo) {
+        sendJson(res, 404, { ok: false, error: `未找到目标关联仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+        return;
+      }
+      const extraSecrets = await ctx.getExtraSecrets();
+      const out = await addCrossRepoInboxIdea({
+        targetRepoReal: target.targetRepoReal || ctx.activeRootReal,
+        allowedRoots: [ctx.activeRootReal, target.targetRepoReal, ...(ctx.allowedRoots || [])].filter(Boolean),
+        title: mut.body.title || '',
+        body: mut.body.body || mut.body.description || '',
+        sourceRepoId: mut.body.sourceRepoId || '',
+        kind: mut.body.kind || 'bug',
+        extraSecrets,
+        homeDir: ctx.effectiveHomeDir,
+        runtimeBaseDir: ctx.runtimeBaseDir,
+      });
+      sendJson(res, 200, { ...out, ...mut.issueNextCsrfFields() });
+    })();
+    return true;
+  }
+
+  if (pathname === '/api/studio/reviews/runs/start') {
+    await (async () => {
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (!mut.requireV1Csrf()) return;
+      if (await mut.rejectIfConsumerLocked('启动受管独立审阅任务')) return;
+      const target = await ctx.resolveTargetRepoFromRequest({
+        queryRepo: url.searchParams.get('repo') ?? url.searchParams.get('repoId'),
+        bodyRepo: mut.body.repo ?? mut.body.repoId,
+      });
+      if (target.notFoundRepo) {
+        sendJson(res, 404, { ok: false, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+        return;
+      }
+      const repoRecord = resolveTargetRecord(target, ctx.activeRootReal);
+      const broadcastRepoId = repoRecord.id || null;
+      try {
+        await ensureRecoveredForRoot(ctx, repoRecord.rootReal);
+        const run = await startReviewRun({
+          repoRecord,
+          targetPaths: Array.isArray(mut.body.targetPaths) ? mut.body.targetPaths : [],
+          reviewerHostId: mut.body.reviewerHostId,
+          reviewerModelId: mut.body.reviewerModelId || null,
+          selectionPolicy: mut.body.selectionPolicy || 'auto_policy',
+          reviewFallbacks: Array.isArray(mut.body.reviewFallbacks) ? mut.body.reviewFallbacks : [],
+          reviewFocus: mut.body.reviewFocus || '',
+          slug: mut.body.slug || null,
+          externalAuthorAttestation: mut.body.externalAuthorAttestation || null,
+          hitlConfirmed: mut.body.hitlConfirmed === true,
+          sandboxMockFault: mut.body.sandboxMockFault ?? null,
+          runtimeBaseDir: ctx.runtimeBaseDir,
+          homeDir: ctx.effectiveHomeDir,
+          onUpdate: nextRun => broadcastReviewRunUpdated(ctx, broadcastRepoId, nextRun),
+        });
+        const extraSecrets = await getSafeExtraSecrets(ctx);
+        sendJson(res, 200, {
+          ok: true,
+          run: maskDeepStringsWithSecrets(run, extraSecrets),
+          ...mut.issueNextCsrfFields(),
+        });
+      } catch (err) {
+        await sendMaskedRunError(ctx, mut, res, err);
+      }
+    })();
+    return true;
+  }
+
+  if (pathname === '/api/studio/reviews/runs/cancel') {
+    await (async () => {
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (!mut.requireV1Csrf()) return;
+      if (await mut.rejectIfConsumerLocked('取消受管独立审阅任务')) return;
+      const target = await ctx.resolveTargetRepoFromRequest({
+        queryRepo: url.searchParams.get('repo') ?? url.searchParams.get('repoId'),
+        bodyRepo: mut.body.repo ?? mut.body.repoId,
+      });
+      if (target.notFoundRepo) {
+        sendJson(res, 404, { ok: false, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+        return;
+      }
+      const runId = String(mut.body.runId || '').trim();
+      if (!runId) {
+        sendJson(res, 400, { ok: false, code: 'MISSING_RUN_ID', error: '缺少要取消的审阅任务编号（runId）。', ...mut.issueNextCsrfFields() });
+        return;
+      }
+      const repoRecord = resolveTargetRecord(target, ctx.activeRootReal);
+      const broadcastRepoId = repoRecord.id || null;
+      try {
+        const run = await cancelReviewRun({
+          rootReal: repoRecord.rootReal,
+          runId,
+          runtimeBaseDir: ctx.runtimeBaseDir,
+          homeDir: ctx.effectiveHomeDir,
+          onUpdate: nextRun => broadcastReviewRunUpdated(ctx, broadcastRepoId, nextRun),
+        });
+        const extraSecrets = await getSafeExtraSecrets(ctx);
+        sendJson(res, 200, {
+          ok: true,
+          run: maskDeepStringsWithSecrets(run, extraSecrets),
+          ...mut.issueNextCsrfFields(),
+        });
+      } catch (err) {
+        await sendMaskedRunError(ctx, mut, res, err);
+      }
+    })();
+    return true;
+  }
+
+  if (pathname === '/api/studio/reviews/runs/archive') {
+    await (async () => {
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (!mut.requireV1Csrf()) return;
+      if (await mut.rejectIfConsumerLocked('归档受管独立审阅结果')) return;
+      const target = await ctx.resolveTargetRepoFromRequest({
+        queryRepo: url.searchParams.get('repo') ?? url.searchParams.get('repoId'),
+        bodyRepo: mut.body.repo ?? mut.body.repoId,
+      });
+      if (target.notFoundRepo) {
+        sendJson(res, 404, { ok: false, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+        return;
+      }
+      const runId = String(mut.body.runId || '').trim();
+      if (!runId) {
+        sendJson(res, 400, { ok: false, code: 'MISSING_RUN_ID', error: '缺少要归档的审阅任务编号（runId）。', ...mut.issueNextCsrfFields() });
+        return;
+      }
+      const repoRecord = resolveTargetRecord(target, ctx.activeRootReal);
+      const broadcastRepoId = repoRecord.id || null;
+      try {
+        const result = await archiveCompletedReviewRun({
+          repoRecord,
+          runId,
+          slug: mut.body.slug || null,
+          hitlConfirmed: typeof mut.body.hitlConfirmed === 'boolean' ? mut.body.hitlConfirmed : true,
+          partialPassedOnly: mut.body.partialPassedOnly === true,
+          expectedPassedPaths: Array.isArray(mut.body.expectedPassedPaths) ? mut.body.expectedPassedPaths : null,
+          externalAuthorAttestation: mut.body.externalAuthorAttestation ?? null,
+          repoTier: repoRecord.tier || null,
+          runtimeBaseDir: ctx.runtimeBaseDir,
+          homeDir: ctx.effectiveHomeDir,
+        });
+        invalidateRepoCache(ctx, repoRecord.rootReal);
+        const effectiveRepoId = broadcastRepoId || result?.run?.repoId || null;
+        broadcastReviewRunUpdated(ctx, effectiveRepoId, result.run);
+        if (typeof ctx.broadcast === 'function') {
+          ctx.broadcast('catalog-change', {
+            repoId: effectiveRepoId,
+            path: result?.relPath || null,
+            at: new Date().toISOString(),
+          });
+        }
+        const extraSecrets = await getSafeExtraSecrets(ctx);
+        const maskedResult = maskDeepStringsWithSecrets(result, extraSecrets);
+        sendJson(res, 200, { ok: true, ...maskedResult, ...mut.issueNextCsrfFields() });
+      } catch (err) {
+        await sendMaskedRunError(ctx, mut, res, err);
+      }
+    })();
+    return true;
+  }
+
+  if (pathname === '/api/studio/reviews/round-states') {
+    await (async () => {
+      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+      const uiStateCheck = await readUiState({
+        workspaceRoot: ctx.activeRootReal,
+        homeDir: ctx.effectiveHomeDir,
+        runtimeBaseDir: ctx.runtimeBaseDir,
+      }).catch(() => null);
+      if (uiStateCheck?.state?.consumerLockMode === 'locked_consumer') {
+        sendJson(res, 403, { ok: false, code: 'CONSUMER_LOCKED_READONLY', error: '只读锁定消费态（locked_consumer）禁止查询冷读轮次账本。' });
+        return;
+      }
+      const target = await ctx.resolveTargetRepoFromRequest({
+        queryRepo: url.searchParams.get('repo') ?? url.searchParams.get('repoId'),
+        bodyRepo: null,
+      });
+      if (target.notFoundRepo) {
+        sendJson(res, 404, { ok: false, error: `未找到指定仓库：${target.notFoundRepo}` });
+        return;
+      }
+      const targetRepoReal = target.targetRepoReal || ctx.activeRootReal;
+      const rawPaths = url.searchParams.getAll('path').flatMap(v => String(v || '').split(',')).map(s => s.trim()).filter(Boolean);
+      if (rawPaths.length === 0) {
+        sendJson(res, 200, { ok: true, mixedModes: false, batchReviewMode: 'full_cold_read', statesByPath: {}, orderedStates: [] });
+        return;
+      }
+      try {
+        const snapshots = await snapshotReviewTargetHashes(targetRepoReal, rawPaths);
+        const roundStates = await inspectColdReviewRoundStates({
+          repoReal: targetRepoReal,
+          targetSnapshots: snapshots,
+          runtimeBaseDir: ctx.runtimeBaseDir,
+          homeDir: ctx.effectiveHomeDir,
+        });
+        sendJson(res, 200, { ok: true, ...roundStates });
+      } catch (err) {
+        const status = Number.isInteger(err?.statusCode) ? err.statusCode : 400;
+        sendJson(res, status, { ok: false, code: err?.code || 'ROUND_STATES_FAILED', error: err?.message || '查询冷读轮次失败' });
+      }
+    })();
+    return true;
+  }
+
+  return false;
+}

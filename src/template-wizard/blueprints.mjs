@@ -5,10 +5,10 @@
 export const HUB_STARTER_BLUEPRINT_TEMPLATES = Object.freeze([
   Object.freeze({
     id: 'triage-validate-review-hitl',
-    title: '分诊路由 + 受限写集执行 + 异构独立复核 + HITL 门禁',
-    badge: 'Hub 标准四节点蓝图',
-    recommendedFor: '含业务规则校验与受控外部落盘的领域技能族（如成本建模、架构生成）',
-    summary: '只读分诊协调器委派受限写集执行节点，经异构模型只读独立复核把关后，通过 plan_approve_digest 人工门禁守护外部写副作用。',
+    title: '自动校验 + 独立复核 + 人工确认',
+    badge: '推荐',
+    recommendedFor: '需要先校验业务规则、写回结果前要由人确认的技能族',
+    summary: '先判断该走哪条规则，再校验并由另一模型独立复核；真正写回结果前会停下来请您确认。',
     hasBlueprint: true,
     buildBlueprint(projectId, projectName) {
       return {
@@ -18,7 +18,7 @@ export const HUB_STARTER_BLUEPRINT_TEMPLATES = Object.freeze([
         skillFamilyId: projectId,
         version: '0.1.0',
         title: `${projectName} — 分诊校验与独立复核编排蓝图`,
-        summary: '只读分诊协调器委派受限写集执行节点，经异构模型只读独立复核把关后，通过 plan_approve_digest 人工门禁守护外部写副作用。',
+        summary: '先判断该走哪条规则，再校验并由另一模型独立复核；真正写回结果前会停下来请您确认。',
         entryNodeId: 'n-triage-coordinator',
         terminalNodeIds: ['n-independent-reviewer', 'n-controlled-apply'],
         toolContracts: [
@@ -222,10 +222,10 @@ export const HUB_STARTER_BLUEPRINT_TEMPLATES = Object.freeze([
   }),
   Object.freeze({
     id: 'deterministic-audit-gate',
-    title: '只读合规扫描 + 单向专业结论独立复核',
-    badge: 'Hub 只读门禁蓝图',
-    recommendedFor: '只读审计、防伪造对账与门禁核验类技能族',
-    summary: '全程严守零外部写入与无网沙箱边界，由确定性扫描节点产出结构化报告并交由复核节点签发单向 professional-conclusion。',
+    title: '只读审查：只检查、不改文件',
+    badge: '只读审计',
+    recommendedFor: '只做合规扫描、对账或只读检查的技能族',
+    summary: '在不能联网、不能改文件的环境里生成检查报告，再由另一个模型复核并给出结论。',
     hasBlueprint: true,
     buildBlueprint(projectId, projectName) {
       return {
@@ -235,7 +235,7 @@ export const HUB_STARTER_BLUEPRINT_TEMPLATES = Object.freeze([
         skillFamilyId: projectId,
         version: '0.1.0',
         title: `${projectName} — 只读合规扫描与单向结论蓝图`,
-        summary: '全程严守零外部写入与无网沙箱边界，由确定性扫描节点产出结构化报告并交由复核节点签发单向 professional-conclusion。',
+        summary: '在不能联网、不能改文件的环境里生成检查报告，再由另一个模型复核并给出结论。',
         entryNodeId: 'n-scan-worker',
         terminalNodeIds: ['n-conclusion-reviewer'],
         toolContracts: [
@@ -348,10 +348,10 @@ export const HUB_STARTER_BLUEPRINT_TEMPLATES = Object.freeze([
   }),
   Object.freeze({
     id: 'foundation-minimal-skeleton',
-    title: '纯 Foundation 最小合规骨架（无预设编排蓝图）',
-    badge: 'Foundation 原生骨架',
-    recommendedFor: '单会话轻量工具技能族或自定义编排起步项目',
-    summary: '直接调用 Foundation 官方脚手架生成闭世界工程骨架与技能入口，不预置多节点编排蓝图。',
+    title: '最小起步：只生成项目骨架',
+    badge: '最简',
+    recommendedFor: '单会话轻量工具或稍后自己搭建流程',
+    summary: '只生成基础项目文件和技能入口，不预设自动化流程，适合先跑通最小闭环。',
     hasBlueprint: false,
     buildBlueprint() {
       return null;

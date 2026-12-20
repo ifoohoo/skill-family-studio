@@ -215,11 +215,13 @@ if (pathname === '/api/studio/wizard/preview') {
             parentDir: mut.body.parentDir,
             projectId: mut.body.projectId,
             projectName: mut.body.projectName,
+            templateKind: mut.body.templateKind || null,
             templateId: mut.body.templateId,
             profileId: mut.body.profileId,
             licensingProfile: mut.body.licensingProfile,
             licensingVariant: mut.body.licensingVariant,
             seedArtifactGraph: mut.body.seedArtifactGraph !== false,
+            initGitRepo: mut.body.initGitRepo !== false,
             allowedRoots: ctx.allowedRoots,
           });
           sendJson(res, 200, preview);

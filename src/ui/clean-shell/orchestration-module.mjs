@@ -14,8 +14,12 @@ import { renderRealOrchestrationSubTab } from '../overview-ui.mjs';
 import { normalizeRequirementsPayload } from './requirements-mod-shared.mjs';
 import {
   areModuleExitAssertionsAllPassed,
+  computeActiveReviewGateState,
   createDom,
+  hasValidSelectedRepo,
   renderCanonicalPageSummaryStrip,
+  renderEmptyNoRepoPlaceholder,
+  renderReviewGateBlockerBanner,
 } from './shared-dom.mjs';
 import { ensureCleanShellState } from './state-and-tree.mjs';
 
@@ -162,6 +166,34 @@ function renderRequirementTaskPickerCard(doc, {
   });
   actRow.append(submitDialogueBtn);
 
+  if (writable && typeof onOpenAnchorSession === 'function') {
+    const implBtn = testBtn('直接启动实现会话', 'orch-launch-impl-session-btn', 'st-btn st-btn-xs', () => {
+      const picked = selectedReqs.length > 0 ? selectedReqs : [displayItems[0]];
+      const lead = picked[0];
+      orchState.derivePickerOpen = false;
+      void onOpenAnchorSession({
+        anchor: lead
+          ? {
+              kind: 'requirement',
+              uid: lead.uid || `requirement:${lead.id}`,
+              code: lead.id,
+              path: lead.sourcePath || '',
+              title: lead.title || lead.id,
+            }
+          : { kind: 'stage', uid: 'stage:orchestration', title: '开发与任务' },
+        dispatchTier: 'exec',
+        toolProfile: 'code_and_test',
+        role: 'build',
+        title: lead ? `实现需求：${lead.title || lead.id}` : `开发实现：${curRepoName}`,
+        repoId: curRepoId,
+        prompt: `${buildDeriveTasksPrompt(curRepoName, picked)}\n\n请按上述需求落实具体代码与测试改动，并在改动完成后运行对应验证以便在事务确认卡中审阅 Diff。`,
+        autoSend: false,
+      });
+    });
+    implBtn.setAttribute('data-dispatch', 'exec');
+    actRow.append(implBtn);
+  }
+
   if (selectedReqs.length === 1 && typeof onOpenAnchorSession === 'function') {
     const onlyReq = selectedReqs[0];
     actRow.append(testBtn(`为 ${onlyReq.id} 开启专项会话`, 'orch-derive-anchor-session-btn', 'st-btn st-btn-xs', () => {
@@ -217,6 +249,19 @@ export function mountCleanOrchestrationModule(host, opts = {}) {
     mountExistingRuntimePanel,
   } = opts;
   const { mk, testBtn } = createDom(doc);
+  if (!hasValidSelectedRepo(state, { repoId, repo, snap })) {
+    preserveScrollAndFocus(host, () => {
+      opts.onBeforeReplace?.();
+      host.replaceChildren();
+      host.append(renderEmptyNoRepoPlaceholder(doc, {
+        pageId: 'orchestration',
+        writable,
+        isReadOnlyConsumer: Boolean(opts.isReadOnlyConsumer),
+      }));
+    }, { doc });
+    opts.onAfterModuleRender?.();
+    return;
+  }
   const cleanState = ensureCleanShellState(state);
   const orchState = cleanState.orchestration;
   const curRepoId = repoId || state?.repoId || 'default';
@@ -288,6 +333,16 @@ export function mountCleanOrchestrationModule(host, opts = {}) {
 
     // Tier 2: 主工作区
     const primaryCanvas = mk('div', null, 'st-wb-section-stack st-page-primary-canvas');
+    const reviewGate = computeActiveReviewGateState(state, snap, curRepoId);
+    if (reviewGate.blocked) {
+      const gateBanner = renderReviewGateBlockerBanner(doc, reviewGate, {
+        onGoReview: () => {
+          cleanState.requirements.subView = 'review';
+          onOpenTab?.('requirements');
+        },
+      });
+      if (gateBanner) primaryCanvas.append(gateBanner);
+    }
 
     const subNav = mk('div', null, 'st-card st-clean-subnav');
     const pills = mk('div', null, 'st-segmented-control');
@@ -325,7 +380,7 @@ export function mountCleanOrchestrationModule(host, opts = {}) {
       return;
     }
 
-    if (orchState.derivePickerOpen) {
+    if (orchState.derivePickerOpen && !reviewGate.blocked) {
       primaryCanvas.append(renderRequirementTaskPickerCard(doc, {
         mk,
         testBtn,
@@ -348,6 +403,10 @@ export function mountCleanOrchestrationModule(host, opts = {}) {
       state.realOrchestration,
       {
         onCreateTasksFromRequirements: () => {
+          if (reviewGate.blocked) {
+            onToast?.(`前置审阅门禁阻断：本轮尚有 ${reviewGate.blockingCount || reviewGate.unresolvedAnnotations} 项内容未完成审阅，请先前往阶段②审阅并完成签收。`, { tone: 'warn' });
+            return;
+          }
           orchState.derivePickerOpen = !orchState.derivePickerOpen;
           if (orchState.derivePickerOpen) {
             triggerLoadRepoRequirements(false);

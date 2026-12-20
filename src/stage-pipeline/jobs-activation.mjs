@@ -102,6 +102,8 @@ export async function activateSkillToHosts({
 
 async function verifyStage3ThreeTruthGate({
   repoReal,
+  repoId = null,
+  reviewsPath = null,
   homeDir = null,
   runtimeBaseDir = null,
   sliceId = null,
@@ -112,14 +114,16 @@ async function verifyStage3ThreeTruthGate({
   const track = draftFilesOverlayDir ? 'draft' : 'release';
   const normSliceId = sliceId ? normalizeSliceId(sliceId) : 'primary-slice';
   const effectiveSliceForQuery = draftFilesOverlayDir ? normSliceId : sliceId;
+  const effectiveRepoId = repoId || meta?.slug || null;
   const reasons = [];
 
   const [store, uiRead, compositeFp] = await Promise.all([
-    readStudioReviewStore(repoReal, { homeDir, runtimeBaseDir }).catch(() => ({ decisions: {}, annotations: [] })),
+    readStudioReviewStore(repoReal, { reviewsPath: reviewsPath || undefined, homeDir, runtimeBaseDir }).catch(() => ({ decisions: {}, annotations: [] })),
     readUiState({ workspaceRoot: repoReal, homeDir, runtimeBaseDir }).catch(() => null),
     computeRepoCompositeFingerprint({
       repoRoot: repoReal,
-      repoId: meta?.slug || null,
+      repoId: effectiveRepoId,
+      reviewsPath: reviewsPath || layout.reviewsFile,
       homeDir,
       runtimeBaseDir,
       runtimeDir: layout.runtimeDir,
@@ -130,7 +134,7 @@ async function verifyStage3ThreeTruthGate({
   ]);
 
   // 真值 1：零未决审阅驳回、零未解决批注、零未关闭 #RET 退回单
-  const matchRepoIds = new Set([meta?.slug, layout.rootDigest, basename(repoReal)].filter(Boolean));
+  const matchRepoIds = new Set([effectiveRepoId, meta?.slug, layout.rootDigest, basename(repoReal)].filter(Boolean));
   let changesRequestedCount = 0;
   const checkedTargets = new Set();
   for (const k of Object.keys(store?.decisions || {})) {
@@ -286,6 +290,8 @@ export async function runActivateOrPublishPipeline(
   job,
   {
     repoReal,
+    repoId = null,
+    reviewsPath = null,
     homeDir,
     runtimeBaseDir = null,
     hostTargetsRoot,
@@ -309,6 +315,8 @@ export async function runActivateOrPublishPipeline(
   }
   await verifyStage3ThreeTruthGate({
     repoReal: canonicalRepo,
+    repoId,
+    reviewsPath,
     homeDir,
     runtimeBaseDir,
     sliceId: job.sliceId,

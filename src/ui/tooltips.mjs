@@ -402,7 +402,7 @@ function positionTooltip(box, trigger, doc = document) {
       top = Math.max(12, (Number(rect.top) || 12) + Math.round(((Number(rect.height) || 32) - bh) / 2));
     }
   } else if (isCleanNavTab) {
-    // 一级页签即时提示严禁覆盖下方二级子页签栏 (#studioStage2SubBar)，优先上移或靠右侧安全区避让
+    // 一级页签即时提示严禁覆盖下方主画布顶区，优先上移或靠右侧安全区避让
     const aboveTop = (Number(rect.top) || 0) - bh - 6;
     if (aboveTop >= 4) {
       top = aboveTop;
@@ -597,7 +597,7 @@ export function initTooltipManager(doc = document) {
       closeGlobalTooltip(doc);
       return;
     }
-    const clickedNavTab = ev.target?.closest?.('.st-clean-tab, #studioModuleTabBar button, #studioStage2SubBar button');
+    const clickedNavTab = ev.target?.closest?.('.st-clean-tab, #studioModuleTabBar button, .st-stage2-inline-subtabs button');
     if (clickedNavTab) {
       suppressInstantUntil = Date.now() + 600;
       closeGlobalTooltip(doc);
@@ -617,7 +617,7 @@ export function initTooltipManager(doc = document) {
       closeGlobalTooltip(doc);
       return;
     }
-    const clickedNavTab = ev.target?.closest?.('.st-clean-tab, #studioModuleTabBar button, #studioStage2SubBar button');
+    const clickedNavTab = ev.target?.closest?.('.st-clean-tab, #studioModuleTabBar button, .st-stage2-inline-subtabs button');
     if (clickedNavTab) {
       suppressInstantUntil = Date.now() + 600;
       closeGlobalTooltip(doc);

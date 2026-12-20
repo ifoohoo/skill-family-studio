@@ -12,6 +12,7 @@
 
 import { formatEntityHoverTooltip } from '../../human-semantic-summary.mjs';
 import { applyOptimisticRuntimeLlmToLifecycleProgress } from './release-runtime-llm-helpers.mjs';
+import { getReleaseSkillpackState } from './state-tree-core.mjs';
 
 export function renderReleaseSkillpackCard({
   mk,
@@ -172,6 +173,17 @@ export function renderReleaseSkillpackCard({
   }
   packCard.append(llmDeclBox);
 
+  const relSlug = (
+    String(repo?.name || curRepoId || 'studio-skillpack')
+      .replace(/[^a-zA-Z0-9._-]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'studio-skillpack'
+  ).slice(0, 40);
+  const defaultRepoVersion = String(repo?.version || state?.snap?.version || '1.0.0').replace(/^v/i, '') || '1.0.0';
+  const spState = getReleaseSkillpackState(relState, curRepoId, {
+    defaultPackId: relSlug,
+    defaultVersion: defaultRepoVersion,
+  });
+
   const pRow = mk('div', null, 'st-graph-controls st-clean-skillpack-row');
   const packIdField = mk('label', null, 'st-clean-inline-field');
   packIdField.style.flex = '1 1 260px';
@@ -179,24 +191,20 @@ export function renderReleaseSkillpackCard({
   const packIdInp = mk('input', null, 'st-input');
   packIdInp.style.width = '100%';
   packIdInp.placeholder = '例如 studio-skillpack';
-  packIdInp.value = relState.packId || '';
+  packIdInp.value = spState.packId || '';
   packIdInp.disabled = !writable;
-  packIdInp.addEventListener('input', () => { relState.packId = packIdInp.value; });
+  packIdInp.addEventListener('input', () => { spState.packId = packIdInp.value; });
   packIdField.append(mk('span', '分享包名称', 'st-clean-field-lbl'), packIdInp);
 
   const verField = mk('label', null, 'st-clean-inline-field');
   const verInp = mk('input', null, 'st-input');
   verInp.style.maxWidth = '110px';
-  const defaultRepoVersion = String(repo?.version || state.snap?.version || '1.0.0').replace(/^v/i, '') || '1.0.0';
-  if (!relState.packVersionUserEdited && (!relState.packVersion || relState.packVersion === '1.0.0') && defaultRepoVersion !== '1.0.0') {
-    relState.packVersion = defaultRepoVersion;
-  }
   verInp.placeholder = defaultRepoVersion;
-  verInp.value = relState.packVersion || defaultRepoVersion;
+  verInp.value = spState.packVersion || defaultRepoVersion;
   verInp.disabled = !writable;
   verInp.addEventListener('input', () => {
-    relState.packVersionUserEdited = true;
-    relState.packVersion = verInp.value;
+    spState.packVersionUserEdited = true;
+    spState.packVersion = verInp.value;
   });
   verField.append(mk('span', '版本号', 'st-clean-field-lbl'), verInp);
 
@@ -215,12 +223,12 @@ export function renderReleaseSkillpackCard({
     try {
       const res = await apiPost('/api/studio/skillpack/export', {
         repo: curRepoId,
-        packId: relState.packId || 'studio-skillpack',
-        version: relState.packVersion || '1.0.0',
+        packId: spState.packId || relSlug || 'studio-skillpack',
+        version: spState.packVersion || defaultRepoVersion || '1.0.0',
         runtimeLlm: selectedRuntimeLlm,
         lockedRules: relState.lockRules,
       });
-      relState.skillpackResult = res;
+      spState.skillpackResult = res;
       onToast?.(`已生成干净 .skillpack (${res?.bytes ?? 0} 字节 | SHA-256 ${String(res?.packDigestSha256 || '').slice(0, 12)})`, { tone: 'emerald' });
     } catch (err) {
       onToast?.(err?.message || '导出 .skillpack 失败', { tone: 'warn' });
@@ -244,10 +252,10 @@ export function renderReleaseSkillpackCard({
       try {
         const res = await apiPost('/api/studio/skillpack/sync-hosts', {
           repo: curRepoId,
-          slug: relState.packId || undefined,
+          slug: spState.packId || undefined,
           runtimeLlm: selectedRuntimeLlm,
         });
-        relState.syncResult = res;
+        spState.syncResult = res;
         onToast?.('已同步当前技能包至本机可用智能体客户端目录', { tone: 'emerald' });
       } catch (err) {
         onToast?.(err?.message || '同步本机客户端失败', { tone: 'warn' });
@@ -263,8 +271,8 @@ export function renderReleaseSkillpackCard({
   }
   packCard.append(pRow);
 
-  if (relState.skillpackResult?.ok) {
-    const r = relState.skillpackResult;
+  if (spState.skillpackResult?.ok) {
+    const r = spState.skillpackResult;
     const verNorm = String(r.version || '1.0.0').replace(/^v/i, '');
     const kbApprox = Math.max(1, Math.round((Number(r.bytes) || 0) / 1024));
     const resBox = mk('div', null, 'st-wb-subcard');
@@ -294,8 +302,8 @@ export function renderReleaseSkillpackCard({
     }
     packCard.append(resBox);
   }
-  if (relState.syncResult) {
-    packCard.append(mk('div', `本机同步回执：${relState.syncResult.summary || JSON.stringify(relState.syncResult.syncedHosts || '已完成')}`, 'st-muted-xs'));
+  if (spState.syncResult) {
+    packCard.append(mk('div', `本机同步回执：${spState.syncResult.summary || JSON.stringify(spState.syncResult.syncedHosts || '已完成')}`, 'st-muted-xs'));
   }
 
   return packCard;

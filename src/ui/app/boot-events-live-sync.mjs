@@ -157,6 +157,31 @@ export function setupStudioLiveSync() {
             }, 200);
           }
         },
+        'review-run-updated': ev => {
+          let payload = null;
+          try {
+            const raw = ev && typeof ev === 'object' && 'data' in ev ? ev.data : ev;
+            payload = typeof raw === 'string' ? JSON.parse(raw) : (raw && typeof raw === 'object' ? raw : null);
+          } catch {
+            payload = null;
+          }
+          const repoId = payload?.repoId;
+          if (!repoId) return;
+          state.activeReviewRunByRepo = state.activeReviewRunByRepo || {};
+          state.activeReviewRunByRepo[repoId] = payload.run || null;
+          if (repoId === state.repoId) {
+            appActions.updateTopbarSummary?.();
+            const inClean = Boolean(appActions.isCleanShellActive?.());
+            const inReviewView = inClean ? state.cleanTab === 'requirements' : state.tab === 'review';
+            if (inReviewView) {
+              if (typeof appActions.renderActiveTab === 'function') {
+                appActions.renderActiveTab();
+              } else if (inClean) {
+                appActions.scheduleCleanSseRefresh?.({ refresh: false });
+              }
+            }
+          }
+        },
       },
       onReconnecting: () => { state.rtSseStatus = 'reconnecting'; },
       onReconnected: () => { state.rtSseStatus = 'connected'; },
@@ -174,7 +199,7 @@ function setupRuntimeFreshnessMonitor() {
 
   const updateRestartBtnLabel = info => {
     const narrow = window.innerWidth < 1440;
-    restartBtn.textContent = narrow ? '加载新版' : '有新版 | 重启';
+    restartBtn.textContent = narrow ? '重启新版' : '有新版 | 重启';
     const changedCnt = Number(info?.changedCount || 0);
     restartBtn.title = `检测到工作台源码已更新（${changedCnt} 个文件变化），点击安全释放端口并平滑重启加载最新版`;
   };

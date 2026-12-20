@@ -14,8 +14,12 @@ import { describeDocumentIdentity, humanizeDocumentBaseTitle } from '../../human
 import { preserveScrollAndFocus } from '../dom-preserve.mjs';
 import {
   areModuleExitAssertionsAllPassed,
+  computeActiveReviewGateState,
   createDom,
+  hasValidSelectedRepo,
   renderCanonicalPageSummaryStrip,
+  renderEmptyNoRepoPlaceholder,
+  renderStage2InlineSubTabs,
 } from './shared-dom.mjs';
 import { ensureCleanShellState } from './state-and-tree.mjs';
 
@@ -37,6 +41,19 @@ export function mountCleanGraphModule(host, opts = {}) {
     mountExistingGraphPanel,
   } = opts;
   const { mk, badge, testBtn } = createDom(doc);
+  if (!hasValidSelectedRepo(state, { repoId, repo, snap })) {
+    preserveScrollAndFocus(host, () => {
+      opts.onBeforeReplace?.();
+      host.replaceChildren();
+      host.append(renderEmptyNoRepoPlaceholder(doc, {
+        pageId: 'graph',
+        writable,
+        isReadOnlyConsumer: Boolean(opts.isReadOnlyConsumer),
+      }));
+    }, { doc });
+    opts.onAfterModuleRender?.();
+    return;
+  }
   const curRepoId = repoId || state?.repoId || 'default';
   const resolveLatestSnap = () => (
     state?.snap && (!repoId || !state.snap.repoId || state.snap.repoId === curRepoId)
@@ -58,6 +75,26 @@ export function mountCleanGraphModule(host, opts = {}) {
     host.replaceChildren();
     const wrap = mk('div', null, 'st-wb-section-stack st-clean-page-stack');
     wrap.setAttribute('data-testid', 'clean-panel-graph');
+    const mountStage2Header = stripEl => {
+      const revGate = computeActiveReviewGateState(state, activeSnap, curRepoId);
+      const revDecided = (revGate.activeApproved || 0) + (revGate.changesCount || 0) + (revGate.activeDeferred || 0);
+      const inlineSubTabs = renderStage2InlineSubTabs(doc, {
+        activeTab: 'graph',
+        activeSubView: cleanState?.requirements?.subView || 'ledger',
+        reviewDecided: revDecided,
+        reviewTotal: revGate.activeTotal || 0,
+        onSwitchTab: nextTab => {
+          if (nextTab && nextTab !== 'graph') onOpenTab?.(nextTab);
+        },
+        onSwitchSubView: svKey => {
+          if (svKey && cleanState?.requirements) cleanState.requirements.subView = svKey;
+        },
+      });
+      const s1Header = mk('div', null, 'st-stage2-s1-header');
+      if (stripEl) s1Header.append(stripEl);
+      s1Header.append(inlineSubTabs);
+      wrap.append(s1Header);
+    };
 
     if (activeSnap?.configStatus === 'unconfigured') {
       const ov = activeSnap?.unconfiguredOverview || {};
@@ -68,7 +105,7 @@ export function mountCleanGraphModule(host, opts = {}) {
       const totalFiles = Number(ov.totalFiles ?? (scripts.length + spreadsheets.length + htmlReports.length + docs.length)) || 0;
 
       // Tier 1: 一键默认初始化 CTA（严守用户需求：unconfigured 不隐藏图谱而是直接引导一键建链）
-      wrap.append(renderCanonicalPageSummaryStrip(doc, {
+      mountStage2Header(renderCanonicalPageSummaryStrip(doc, {
         pageId: 'graph',
         statusTone: 'amber',
         exitAssertionsPassed: false,
@@ -84,6 +121,7 @@ export function mountCleanGraphModule(host, opts = {}) {
           label: graphState.initBusy ? '初始化生成中…' : '一键生成默认追溯配置',
           testId: 'clean-graph-oneclick-init-btn',
           disabled: graphState.initBusy || !writable,
+          ...(!writable ? { title: '当前处于只读浏览模式（--readonly），无法初始化追溯配置' } : {}),
           onClick: async () => {
             if (graphState.initBusy || typeof apiPost !== 'function') return;
             graphState.initBusy = true;
@@ -229,7 +267,7 @@ export function mountCleanGraphModule(host, opts = {}) {
       : '尚未生成追溯锁';
 
     if (activeSnap && Array.isArray(activeSnap.nodes) && nodeCount === 0 && archifyCount === 0) {
-      wrap.append(renderCanonicalPageSummaryStrip(doc, {
+      mountStage2Header(renderCanonicalPageSummaryStrip(doc, {
         pageId: 'graph',
         statusTone: 'indigo',
         exitAssertionsPassed: false,
@@ -314,13 +352,13 @@ export function mountCleanGraphModule(host, opts = {}) {
     const canonicalEdgeCount = canonicalGraphInfo.canonicalEdges.length;
 
     // Tier 1: 已建链图谱内联副标题与标签栏操作（全页唯一实心主按钮）
-    wrap.append(renderCanonicalPageSummaryStrip(doc, {
+    mountStage2Header(renderCanonicalPageSummaryStrip(doc, {
       pageId: 'graph',
       statusTone: (lockStale || hasTopologyGap) ? 'amber' : (nodeCount > 0 ? 'emerald' : 'zinc'),
       exitAssertionsPassed: !lockStale && !hasTopologyGap && nodeCount > 0 && areModuleExitAssertionsAllPassed(state, activeSnap, opts, 'graph', true),
       conclusionText: hasTopologyGap
         ? `「${curRepoName}」依赖图谱共包含 ${nodeCount} 个制品节点与 ${canonicalEdgeCount} 条上下游关联，发现 ${isolatedCount} 个无上下游连线的孤立节点（${lockLabel}）；请先拆解并补齐追溯边。`
-        : `「${curRepoName}」依赖图谱共包含 ${nodeCount} 个制品节点与 ${canonicalEdgeCount} 条上下游关联（${lockLabel}）；点击任意节点可对照右侧正文审阅。`,
+        : `「${curRepoName}」依赖图谱共包含 ${nodeCount} 个制品节点与 ${canonicalEdgeCount} 条上下游关联（${lockLabel}）；点击任意节点可打开正文对照审阅。`,
       secondaryActions: typeof onStartGuidedReview === 'function'
         ? [{ label: '刷新图谱分析', testId: 'clean-graph-refresh-btn', onClick: () => { void onRefreshRepo?.(); } }]
         : [],

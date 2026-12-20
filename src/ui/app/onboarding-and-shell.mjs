@@ -20,13 +20,16 @@
 // @design design-studio-ui-architecture
 
 export {
+  getConsumerZeroDomStashSize,
   getRealPublishedTools,
   getSidebarPref,
   hydrateCleanExploreSession,
   isCleanReadOnlyConsumer,
   isCleanShellActive,
+  isReversibleColleaguePreview,
   resolveCleanTabFromUrl,
   setSidebarPref,
+  syncConsumerZeroDomGuard,
   syncDevModeReturnBar,
   syncPinnedSamplesFromEvalVault,
 } from './onboarding-shell-mode.mjs';

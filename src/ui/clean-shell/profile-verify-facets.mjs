@@ -4,6 +4,8 @@
 // @design design-studio-ui-architecture
 // 方案 D 阶段 ④ 核收切面渲染器（Profile Pack 门禁清单 + 远端测试收据内联导入卡，零服务端导入，严禁使用 U+00B7）
 
+import { renderRemoteFailedCasesDetails } from './tests-mod-bugfix.mjs';
+
 function toneForGateStatus(status) {
   if (status === 'completed') return 'emerald';
   if (status === 'verified_indirect') return 'indigo';
@@ -128,10 +130,15 @@ export function renderRemoteReceiptImportCard({
   tsState,
   statusPayload,
   curRepoId,
+  curRepoName = '',
   writable,
+  reviewGateBlocked = false,
+  reviewGateCount = 0,
+  canDispatch = false,
   apiPost,
   onToast,
   onRefreshRepo,
+  onOpenAnchorSession = null,
   fetchTestsStatus,
   remountTestsIfActive,
 }) {
@@ -141,16 +148,28 @@ export function renderRemoteReceiptImportCard({
 
   const head = mk('div', null, 'st-focus-card-head');
   const headLeft = mk('div', null, 'st-graph-controls');
+  const isRemotePassed = remoteSummary && remoteSummary.status === 'passed' && Number(remoteSummary.failed || 0) === 0;
+  const isRemoteFailed = remoteSummary && (remoteSummary.status === 'failed' || Number(remoteSummary.failed || 0) > 0);
+  const remoteBadgeLabel = remoteSummary?.verifiedIndirect
+    ? '远端实测通过（提交一致，间接证据）'
+    : (isRemoteFailed
+      ? '远端实测存在失败项'
+      : (isRemotePassed
+        ? (remoteSummary.coverageScope === 'partial'
+          ? '已导入远端局部通过收据（仅供参考，待全量核验）'
+          : '已导入远端通过摘要（待对齐干净提交）')
+        : '待导入远端收据'));
+  const remoteBadgeTone = remoteSummary?.verifiedIndirect
+    ? 'indigo'
+    : (isRemoteFailed ? 'rose' : (remoteSummary ? 'amber' : 'zinc'));
   headLeft.append(
     mk('strong', '远端环境测试与收据核验（本机不直接运行非 Node 脚本）'),
-    badge(
-      remoteSummary?.verifiedIndirect
-        ? '远端实测通过（提交一致，间接证据）'
-        : (remoteSummary ? '已导入远端摘要（非当前干净提交全覆盖）' : '待导入远端收据'),
-      remoteSummary?.verifiedIndirect ? 'indigo' : (remoteSummary ? 'amber' : 'zinc'),
-      { withDot: true },
-    ),
+    badge(remoteBadgeLabel, remoteBadgeTone, { withDot: true }),
   );
+  const importLocked = !writable || reviewGateBlocked;
+  const importLockTip = reviewGateBlocked
+    ? `本轮尚有 ${reviewGateCount || '待审'} 项方案未审阅签收，请先前往阶段 ② 完成审阅后再导入远端测试收据`
+    : '当前处于只读浏览模式，无法导入远端测试收据';
   const toggleBtn = testBtn(
     tsState.remoteImportOpen ? '收起导入面板' : '导入远端测试收据',
     'tests-toggle-remote-import-btn',
@@ -160,8 +179,11 @@ export function renderRemoteReceiptImportCard({
       tsState.remoteImportError = null;
       remountTestsIfActive();
     },
-    !writable,
+    importLocked,
   );
+  toggleBtn.title = !importLocked
+    ? '展开或收起远端测试收据导入面板'
+    : importLockTip;
   head.append(headLeft, toggleBtn);
   card.append(head);
 
@@ -184,18 +206,75 @@ export function renderRemoteReceiptImportCard({
   card.append(cmdRow);
 
   if (remoteSummary) {
+    const matchedCnt = Number(remoteSummary.matchedPythonCount ?? 0);
+    const totalPyCnt = Number(remoteSummary.discoveredPythonCount ?? 0);
+    const shaStateTxt = remoteSummary.commitMatchesHead ? '与本机提交一致' : '与本机提交不一致';
+    const treeStateTxt = remoteSummary.trackedTreeClean ? '工作树干净' : '存在未提交改动';
     const metaParts = [
       `来源主机：${remoteSummary.originHost || '未填'}`,
-      `自报提交：${remoteSummary.commitSha ? String(remoteSummary.commitSha).slice(0, 12) : '未填'}`,
-      `通过 ${remoteSummary.passed ?? 0} / 失败 ${remoteSummary.failed ?? 0} / 跳过 ${remoteSummary.skipped ?? 0}`,
+      `提交核对：${shaStateTxt}`,
+      `本机态：${treeStateTxt}`,
+      `用例：通过 ${remoteSummary.passed ?? 0} / 失败 ${remoteSummary.failed ?? 0} / 跳过 ${remoteSummary.skipped ?? 0}`,
+      ...(totalPyCnt > 0 ? [`脚本覆盖：${matchedCnt}/${totalPyCnt}`] : []),
     ];
-    if (remoteSummary.staleReason) metaParts.push(`说明：${remoteSummary.staleReason}`);
     card.append(mk('div', metaParts.join(' | '), 'st-muted-xs st-tabular'));
+    if (remoteSummary.staleReason) {
+      const reasonTone = (isRemoteFailed || !remoteSummary.commitMatchesHead || remoteSummary.coverageScope === 'none')
+        ? 'is-danger'
+        : 'is-info';
+      card.append(mk('div', `核验说明：${remoteSummary.staleReason}`, `st-notice-banner ${reasonTone}`));
+    }
+    const matchedFiles = Array.isArray(remoteSummary.matchedFiles) ? remoteSummary.matchedFiles : [];
+    const missingFiles = Array.isArray(remoteSummary.missingFiles) ? remoteSummary.missingFiles : [];
+    const hasCoverageDetails = totalPyCnt > 0 && (matchedFiles.length > 0 || missingFiles.length > 0) && !remoteSummary.coversAllPythonFiles;
+    const hasShaDiag = Boolean(remoteSummary.commitSha || remoteSummary.localHeadSha);
+    if (hasCoverageDetails || hasShaDiag) {
+      const covDet = mk('details', null, 'st-page-diagnostics-fold');
+      covDet.setAttribute('data-testid', 'remote-receipt-coverage-details');
+      covDet.setAttribute('data-preserve-key', 'remote-receipt-coverage-details');
+      const detTitle = totalPyCnt > 0
+        ? `查看远端收据核验与覆盖明细（已命中 ${matchedCnt}/${totalPyCnt} 个 Python 脚本）`
+        : '查看远端收据提交核验明细';
+      covDet.append(mk('summary', detTitle));
+      const covBody = mk('div', null, 'st-page-diagnostics-body');
+      if (hasShaDiag) {
+        const repShort = remoteSummary.commitSha ? String(remoteSummary.commitSha).slice(0, 12) : '未填';
+        const headShort = remoteSummary.localHeadSha ? String(remoteSummary.localHeadSha).slice(0, 12) : '无';
+        covBody.append(mk('div', `远端自报提交：${repShort} | 本机当前提交：${headShort}（${shaStateTxt}）`, 'st-muted-xs st-tabular'));
+      }
+      if (matchedFiles.length > 0) {
+        covBody.append(mk('div', `已覆盖脚本（${matchedCnt} 个）：${matchedFiles.join('，')}${matchedCnt > matchedFiles.length ? ' 等' : ''}`, 'st-muted-xs st-tabular'));
+      }
+      if (missingFiles.length > 0) {
+        covBody.append(mk('div', `待补全脚本（${totalPyCnt - matchedCnt} 个）：${missingFiles.join('，')}${totalPyCnt - matchedCnt > missingFiles.length ? ' 等' : ''}`, 'st-muted-xs st-tabular'));
+      }
+      covDet.append(covBody);
+      card.append(covDet);
+    }
+    const failedDetailsEl = renderRemoteFailedCasesDetails({
+      mk,
+      badge,
+      testBtn,
+      remoteSummary,
+      curRepoId,
+      curRepoName: curRepoName || curRepoId,
+      canDispatch: Boolean(writable && canDispatch),
+      onOpenAnchorSession,
+    });
+    if (failedDetailsEl) card.append(failedDetailsEl);
   }
 
-  if (tsState.remoteImportOpen) {
+  if (tsState.remoteImportOpen && !importLocked) {
     const formBox = mk('div', null, 'st-wb-subcard st-focus-stack');
     formBox.setAttribute('data-testid', 'tests-remote-import-form');
+
+    const localGit = statusPayload?.remoteGitState || null;
+    if (localGit?.isGitRepo) {
+      const hintTxt = localGit.trackedTreeClean
+        ? '本机已跟踪工作树干净；请如实填写远端工作站实际执行的 Commit SHA（将由服务端与本机提交独立核对）。'
+        : '本机工作树存在未提交改动；请如实填写远端执行时的 Commit SHA（局部 TDD 仅供参考，正式交付需提交并保持干净工作树）。';
+      formBox.append(mk('div', hintTxt, 'st-muted-xs'));
+    }
 
     const rowMeta = mk('div', null, 'grid-2');
     const hostLbl = mk('label', null, 'st-field');
@@ -238,7 +317,7 @@ export function renderRemoteReceiptImportCard({
     const rawTa = mk('textarea', null, 'st-textarea');
     rawTa.rows = 4;
     rawTa.value = tsState.remoteImportPayload || '';
-    rawTa.placeholder = '粘贴 JUnit XML 或 sft-runs.json 原文…';
+    rawTa.placeholder = '粘贴或导入记录后自动识别格式…';
     rawTa.setAttribute('data-testid', 'remote-import-payload-input');
     rawTa.addEventListener('input', () => { tsState.remoteImportPayload = rawTa.value; });
     rawLbl.append(rawTa);
@@ -284,7 +363,7 @@ export function renderRemoteReceiptImportCard({
             remountTestsIfActive();
           }
         },
-        !writable || Boolean(tsState.remoteImportBusy),
+        importLocked || Boolean(tsState.remoteImportBusy),
       ),
     );
 
@@ -300,6 +379,8 @@ export function renderRemoteOnlyExecToolbar({
   testFilesCount,
   isRunning = false,
   writable = true,
+  reviewGateBlocked = false,
+  reviewGateCount = 0,
   onJumpToRemoteImport,
 }) {
   const execBar = mk('div', null, 'st-card st-tests-exec-toolbar is-remote-only');
@@ -321,16 +402,19 @@ export function renderRemoteOnlyExecToolbar({
     disBtn.title = remoteReason;
     execBarBtns.append(disBtn);
   }
+  const jumpLocked = isRunning || !writable || reviewGateBlocked;
   const importJumpBtn = testBtn(
     '前往导入远端测试收据',
     'tests-jump-remote-import-btn',
     'st-btn st-btn-xs st-btn-install-cta',
     () => onJumpToRemoteImport?.(),
-    isRunning || !writable,
+    jumpLocked,
   );
-  importJumpBtn.title = writable
+  importJumpBtn.title = !jumpLocked
     ? '展开并定位到下方远端测试收据导入面板'
-    : '当前处于只读浏览模式，无法导入远端测试收据';
+    : (reviewGateBlocked
+      ? `本轮尚有 ${reviewGateCount || '待审'} 项方案未审阅签收，请先前往阶段 ② 完成审阅后再导入远端测试收据`
+      : '当前处于只读浏览模式，无法导入远端测试收据');
   execBarBtns.append(importJumpBtn);
   execBar.append(execBarLeft, execBarBtns);
 

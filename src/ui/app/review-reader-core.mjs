@@ -143,18 +143,25 @@ export async function jumpToRepoAndItem(targetRepoId, targetUidOrCode, nextTab =
 export function findNextPendingHumanItem(currentUid = state.selectedUid) {
   const list = state.snap?.reviewItems ?? [];
   if (!list.length) return { item: null, allCompleted: false };
-  const humanOnly = list.filter(i => !i.isMachineContract);
+  const activeHuman = list.filter(
+    i => i && !i.isMachineContract && i.reviewScope !== 'reference' && i.reviewScope !== 'baseline' && !i.isTestSpec,
+  );
+  const hasBaseline = list.some(i => i?.reviewScope === 'baseline');
+  if (activeHuman.length === 0 && hasBaseline) {
+    return { item: null, allCompleted: true };
+  }
+  const humanOnly = activeHuman.length > 0 ? activeHuman : list.filter(i => !i.isMachineContract);
   const pool = humanOnly.length > 0 ? humanOnly : list;
   const idx = currentUid ? pool.findIndex(i => i.uid === currentUid) : -1;
   const ordered = idx >= 0 ? [...pool.slice(idx + 1), ...pool.slice(0, idx + 1)] : pool;
   for (const item of ordered) {
     if (item.uid === currentUid && pool.length > 1) continue;
     const eff = getEffectiveStatus(item.target || item.uid);
-    if (eff === 'pending' || eff === 'reviewing') return { item, allCompleted: false };
+    if (eff === 'pending' || eff === 'reviewing' || eff === 'changes_requested') return { item, allCompleted: false };
   }
   const curItem = pool.find(i => i.uid === currentUid);
   const curEff = curItem ? getEffectiveStatus(curItem.target || curItem.uid) : null;
-  if (curItem && (curEff === 'pending' || curEff === 'reviewing')) {
+  if (curItem && (curEff === 'pending' || curEff === 'reviewing' || curEff === 'changes_requested')) {
     return { item: curItem, allCompleted: false };
   }
   return { item: null, allCompleted: true };
@@ -234,6 +241,7 @@ export async function submitDecision(rawTarget, status, note, andAdvance = false
     }
     appActions.updateTopbarSummary();
     appActions.syncCleanModuleTabs?.();
+    appActions.refreshCleanRequirementsSummaryStrip?.();
     appActions.renderActiveTab();
     restoreReviewScroll(scrollSnap);
 
@@ -266,6 +274,7 @@ export async function submitDecision(rawTarget, status, note, andAdvance = false
           state.decisions = fresh.decisions || {};
           appActions.updateTopbarSummary();
           appActions.syncCleanModuleTabs?.();
+          appActions.refreshCleanRequirementsSummaryStrip?.();
           appActions.renderActiveTab();
         },
       });
@@ -300,6 +309,7 @@ export async function mutateAnnotation(payload, { silentRender = false } = {}) {
     });
     appActions.updateTopbarSummary();
     appActions.syncCleanModuleTabs?.();
+    appActions.refreshCleanRequirementsSummaryStrip?.();
     if (!silentRender) {
       appActions.renderActiveTab();
       restoreReviewScroll(scrollSnap);

@@ -38,7 +38,7 @@ import {
 } from './api-and-feedback.mjs';
 
 export function bindStudioBootDomEvents() {
-  document.getElementById('st-theme-btn').addEventListener('click', () => {
+  const toggleTheme = () => {
     const nxt = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
     document.documentElement.dataset.theme = nxt;
     localStorage.setItem('st-theme', nxt);
@@ -50,8 +50,14 @@ export function bindStudioBootDomEvents() {
         frame.src = u.toString();
       } catch {}
     }
+    appActions.syncTopbarOverflowMenu?.();
+  };
+  document.getElementById('st-theme-btn')?.addEventListener('click', toggleTheme);
+  document.getElementById('st-menu-theme-btn')?.addEventListener('click', () => {
+    toggleTheme();
+    appActions.closeTopbarOverflowMenu?.();
   });
-  document.getElementById('st-progress-capsule').addEventListener('click', appActions.openExportDrawer);
+  document.getElementById('st-progress-capsule')?.addEventListener('click', appActions.openExportDrawer);
   document.getElementById('st-exec-drawer-toggle')?.addEventListener('click', () => {
     if (state.execDrawerOpen) {
       state.execDrawerOpen = false;
@@ -62,14 +68,14 @@ export function bindStudioBootDomEvents() {
   });
 
   const exportBackdrop = document.getElementById('st-export-backdrop');
-  document.getElementById('st-export-close').addEventListener('click', () => { exportBackdrop.hidden = true; });
-  exportBackdrop.addEventListener('click', ev => { if (ev.target === exportBackdrop) exportBackdrop.hidden = true; });
+  document.getElementById('st-export-close')?.addEventListener('click', () => { if (exportBackdrop) exportBackdrop.hidden = true; });
+  exportBackdrop?.addEventListener('click', ev => { if (ev.target === exportBackdrop) exportBackdrop.hidden = true; });
 
   const copyMdBtn = document.getElementById('st-copy-md-btn');
-  copyMdBtn.addEventListener('click', async () => {
+  copyMdBtn?.addEventListener('click', async () => {
     const orig = '一键复制 Markdown 验收单';
     try {
-      await navigator.clipboard?.writeText(document.getElementById('st-export-preview').textContent || '');
+      await navigator.clipboard?.writeText(document.getElementById('st-export-preview')?.textContent || '');
       copyMdBtn.textContent = '✓ 已复制';
       setTimeout(() => { copyMdBtn.textContent = orig; }, 1500);
     } catch {
@@ -80,15 +86,118 @@ export function bindStudioBootDomEvents() {
 
   const trig = document.getElementById('st-repo-trigger');
   const pop = document.getElementById('st-repo-popover');
-  trig.addEventListener('click', ev => {
+  trig?.addEventListener('click', ev => {
     ev.stopPropagation();
+    if (!pop) return;
     const nextOpen = pop.hidden;
+    appActions.closeTopbarHealthPopover?.();
+    appActions.closeTopbarOverflowMenu?.();
     pop.hidden = !nextOpen;
     trig.setAttribute('aria-expanded', String(nextOpen));
-    if (nextOpen) { appActions.renderRepoPopover(); document.getElementById('st-repo-search').focus(); }
+    if (nextOpen) { appActions.renderRepoPopover(); document.getElementById('st-repo-search')?.focus(); }
   });
-  document.getElementById('st-repo-search').addEventListener('input', appActions.renderRepoPopover);
+  document.getElementById('st-repo-search')?.addEventListener('input', appActions.renderRepoPopover);
+
+  document.getElementById('st-topbar-health-btn')?.addEventListener('click', ev => {
+    ev.stopPropagation();
+    const nextOpen = !state.healthPopoverOpen;
+    closeRepoPopover();
+    appActions.closeEnvPopover?.();
+    appActions.closeSecurityPopover?.();
+    appActions.closeModuleDropdown?.();
+    appActions.closeTopbarOverflowMenu?.();
+    state.healthPopoverOpen = nextOpen;
+    appActions.renderTopbarHealthLight?.();
+  });
+
+  document.getElementById('st-topbar-overflow-btn')?.addEventListener('click', ev => {
+    ev.stopPropagation();
+    const nextOpen = !state.overflowMenuOpen;
+    closeRepoPopover();
+    appActions.closeEnvPopover?.();
+    appActions.closeSecurityPopover?.();
+    appActions.closeModuleDropdown?.();
+    appActions.closeTopbarHealthPopover?.();
+    state.overflowMenuOpen = nextOpen;
+    appActions.syncTopbarOverflowMenu?.();
+  });
+
+  document.getElementById('st-menu-onboarding-btn')?.addEventListener('click', () => {
+    appActions.closeTopbarOverflowMenu?.();
+    appActions.startReplayOnboarding?.();
+  });
+
+  const toggleManualGuide = () => {
+    closeRepoPopover();
+    appActions.closeEnvPopover?.();
+    appActions.closeSecurityPopover?.();
+    appActions.closeModuleDropdown?.();
+    appActions.closeTopbarHealthPopover?.();
+    appActions.closeTopbarOverflowMenu?.();
+    if (appActions.isCleanShellActive()) {
+      if (state.cleanTab === 'guide') {
+        const backTab = appActions.isCleanReadOnlyConsumer()
+          ? 'release'
+          : (state.lastNonGuideCleanTab && state.lastNonGuideCleanTab !== 'guide' ? state.lastNonGuideCleanTab : 'dialogue');
+        appActions.switchCleanTab(backTab);
+      } else {
+        appActions.switchCleanTab('guide');
+      }
+      return;
+    }
+    if (state.tab === 'guide') {
+      appActions.switchTab(state.lastNonGuideLegacyTab && state.lastNonGuideLegacyTab !== 'guide' ? state.lastNonGuideLegacyTab : 'graph');
+    } else {
+      appActions.switchTab('guide');
+    }
+  };
+  document.getElementById('st-menu-guide-btn')?.addEventListener('click', toggleManualGuide);
+
+  document.getElementById('st-menu-export-report-btn')?.addEventListener('click', () => {
+    appActions.closeTopbarOverflowMenu?.();
+    appActions.openExportDrawer?.();
+  });
+  document.getElementById('st-menu-repo-meta-btn')?.addEventListener('click', () => {
+    appActions.closeTopbarOverflowMenu?.();
+    const cur = state.repos.find(r => r.id === state.repoId);
+    if (cur) appActions.openRepoMetaModal?.(cur);
+  });
+  document.getElementById('st-menu-devmode-btn')?.addEventListener('click', () => {
+    appActions.closeTopbarOverflowMenu?.();
+    appActions.toggleUiMode?.();
+  });
+
+  const syncModuleTabBarFades = () => {
+    const bar = document.getElementById('studioModuleTabBar');
+    if (!bar) return;
+    const maxScroll = Math.max(0, bar.scrollWidth - bar.clientWidth);
+    bar.classList.toggle('fade-left', maxScroll > 2 && bar.scrollLeft > 2);
+    bar.classList.toggle('fade-right', maxScroll > 2 && bar.scrollLeft < maxScroll - 2);
+  };
+  const moduleTabBarEl = document.getElementById('studioModuleTabBar');
+  if (moduleTabBarEl) {
+    moduleTabBarEl.addEventListener('scroll', syncModuleTabBarFades, { passive: true });
+    window.addEventListener('resize', syncModuleTabBarFades, { passive: true });
+    syncModuleTabBarFades();
+  }
+  if (typeof window !== 'undefined' && !window.__studioSidebarResizeBound) {
+    window.__studioSidebarResizeBound = true;
+    let lastNarrow1023 = Number(window.innerWidth) > 0 && Number(window.innerWidth) <= 1023;
+    window.addEventListener('resize', () => {
+      const curNarrow1023 = Number(window.innerWidth) > 0 && Number(window.innerWidth) <= 1023;
+      const crossed1023 = curNarrow1023 !== lastNarrow1023;
+      lastNarrow1023 = curNarrow1023;
+      if (appActions.getSidebarPref?.() === 'auto' && state.navState) {
+        const prev = Boolean(state.navState.sidebarCollapsed);
+        appActions.syncAutoSidebarState?.({ showFirstCollapseToast: false });
+        if (crossed1023 || Boolean(state.navState.sidebarCollapsed) !== prev) {
+          appActions.renderV8Sidebar?.();
+        }
+      }
+    }, { passive: true });
+  }
   document.getElementById('st-wizard-repo-btn')?.addEventListener('click', () => {
+    if (!state.writable || appActions.isCleanReadOnlyConsumer?.()) return;
     closeRepoPopover();
     openTemplateWizardModal({
       writable: state.writable,
@@ -115,28 +224,7 @@ export function bindStudioBootDomEvents() {
     if (b.id === 'st-manual-btn') return;
     b.addEventListener('click', () => appActions.switchTab(b.dataset.tab));
   });
-  document.getElementById('st-manual-btn')?.addEventListener('click', () => {
-    closeRepoPopover();
-    appActions.closeEnvPopover();
-    appActions.closeSecurityPopover();
-    appActions.closeModuleDropdown();
-    if (appActions.isCleanShellActive()) {
-      if (state.cleanTab === 'guide') {
-        const backTab = appActions.isCleanReadOnlyConsumer()
-          ? 'release'
-          : (state.lastNonGuideCleanTab && state.lastNonGuideCleanTab !== 'guide' ? state.lastNonGuideCleanTab : 'dialogue');
-        appActions.switchCleanTab(backTab);
-      } else {
-        appActions.switchCleanTab('guide');
-      }
-      return;
-    }
-    if (state.tab === 'guide') {
-      appActions.switchTab(state.lastNonGuideLegacyTab && state.lastNonGuideLegacyTab !== 'guide' ? state.lastNonGuideLegacyTab : 'graph');
-    } else {
-      appActions.switchTab('guide');
-    }
-  });
+  document.getElementById('st-manual-btn')?.addEventListener('click', toggleManualGuide);
   document.getElementById('devModeReturnBtn')?.addEventListener('click', () => {
     appActions.applyShellMode('clean');
   });
@@ -172,7 +260,7 @@ export function bindStudioBootDomEvents() {
   if (repoLockBadgeEl && !repoLockBadgeEl.__initTraceBound) {
     repoLockBadgeEl.__initTraceBound = true;
     const onActivateInitTrace = () => {
-      if (state.snap?.configStatus === 'unconfigured' && !appActions.isCleanReadOnlyConsumer()) {
+      if (state.writable && state.snap?.configStatus === 'unconfigured' && !appActions.isCleanReadOnlyConsumer()) {
         appActions.triggerInitTraceConfigGuide();
       }
     };
@@ -232,8 +320,12 @@ export function bindStudioBootDomEvents() {
     });
   }
   document.getElementById('studioModeToggleBtn')?.addEventListener('click', appActions.toggleUiMode);
-  window.addEventListener('studio:toggle-ui-mode', () => appActions.toggleUiMode());
+  window.addEventListener('studio:toggle-ui-mode', () => {
+    if (appActions.isCleanReadOnlyConsumer?.()) return;
+    appActions.toggleUiMode();
+  });
   window.addEventListener('studio:open-env-drawer', () => {
+    if (appActions.isCleanReadOnlyConsumer?.()) return;
     if (!state.envPopoverOpen) appActions.toggleEnvPopover();
   });
   if (!window.__studioOpenAnchorSessionBound) {
@@ -248,16 +340,18 @@ export function bindStudioBootDomEvents() {
   // 点击空白处收起浮层；Escape 按优先级依次关闭浮层/全屏模式
   document.addEventListener('pointerdown', ev => {
     const railProjBtn = document.getElementById('railProjectsBtn');
-    if (!pop.hidden && !pop.contains(ev.target) && !trig.contains(ev.target) && (!railProjBtn || !railProjBtn.contains(ev.target))) {
+    if (pop && trig && !pop.hidden && !pop.contains(ev.target) && !trig.contains(ev.target) && (!railProjBtn || !railProjBtn.contains(ev.target))) {
       closeRepoPopover();
     }
-    const rightRailEl = document.getElementById('cleanRightProgressRail');
-    if (rightRailEl?.classList.contains('is-rail-popover-open') && !rightRailEl.contains(ev.target)) {
-      rightRailEl.classList.remove('is-rail-popover-open');
-      const slimBtn = rightRailEl.querySelector('.st-rail-slim-trigger');
-      if (slimBtn) slimBtn.setAttribute('aria-expanded', 'false');
-      const arrowEl = rightRailEl.querySelector('.st-rail-slim-arrow');
-      if (arrowEl) arrowEl.textContent = '◂';
+    const healthPop = document.getElementById('st-topbar-health-popover');
+    const healthBtn = document.getElementById('st-topbar-health-btn');
+    if (state.healthPopoverOpen && healthPop && !healthPop.contains(ev.target) && (!healthBtn || !healthBtn.contains(ev.target))) {
+      appActions.closeTopbarHealthPopover?.();
+    }
+    const overflowMenu = document.getElementById('st-topbar-overflow-menu');
+    const overflowBtn = document.getElementById('st-topbar-overflow-btn');
+    if (state.overflowMenuOpen && overflowMenu && !overflowMenu.contains(ev.target) && (!overflowBtn || !overflowBtn.contains(ev.target))) {
+      appActions.closeTopbarOverflowMenu?.();
     }
     if (
       state.envPopoverOpen
@@ -293,11 +387,13 @@ export function bindStudioBootDomEvents() {
     }
     if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && !ev.shiftKey && ev.key === ',') {
       ev.preventDefault();
+      if (appActions.isCleanReadOnlyConsumer?.()) return;
       appActions.toggleEnvPopover();
       return;
     }
     if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === 'e') {
       ev.preventDefault();
+      if (appActions.isCleanReadOnlyConsumer?.()) return;
       appActions.toggleUiMode();
       return;
     }
@@ -343,9 +439,16 @@ export function bindStudioBootDomEvents() {
       return;
     }
     if (ev.key !== 'Escape') return;
+    const mobileChatBackdrop = document.getElementById('mobileChatDrawerBackdrop');
+    if (mobileChatBackdrop && !mobileChatBackdrop.hidden) {
+      appActions.closeMobileChatDrawer?.();
+      return;
+    }
     const guideLightbox = document.getElementById('st-guide-shot-lightbox');
     if (guideLightbox) { guideLightbox.remove(); return; }
     if (isTooltipOpen(document)) { closeGlobalTooltip(document); return; }
+    if (state.overflowMenuOpen) { appActions.closeTopbarOverflowMenu?.(); return; }
+    if (state.healthPopoverOpen) { appActions.closeTopbarHealthPopover?.(); return; }
     if (state.envPopoverOpen) { appActions.closeEnvPopover(); return; }
     if (state.securityPopoverOpen) { appActions.closeSecurityPopover(); return; }
     if (state.moduleDropdownOpen) { appActions.closeModuleDropdown(); return; }
@@ -353,7 +456,7 @@ export function bindStudioBootDomEvents() {
     if (state.v8?.uiPacksDrawerOpen) {
       state.v8.uiPacksDrawerOpen = false;
       appActions.renderUiPacksDrawer();
-      if (appActions.isCleanShellActive()) appActions.renderCleanRightProgressRail();
+      if (appActions.isCleanShellActive()) appActions.renderCleanCollabRail?.();
       return;
     }
     if (state.execDrawerOpen) {
@@ -413,8 +516,8 @@ export function bindStudioBootDomEvents() {
         return;
       }
     }
-    if (!exportBackdrop.hidden) { exportBackdrop.hidden = true; return; }
-    if (!pop.hidden) { closeRepoPopover(); return; }
+    if (exportBackdrop && !exportBackdrop.hidden) { exportBackdrop.hidden = true; return; }
+    if (pop && !pop.hidden) { closeRepoPopover(); return; }
     if (state.fullscreenGraph) {
       state.fullscreenGraph = false;
       const split = document.querySelector('#st-panel-graph .st-graph-split');
