@@ -139,7 +139,7 @@ export function renderClarifyHealthBar(doc, {
       : String(srvDim.status || lpNode?.status || (srvDim.confirmed || lpNode?.confirmed ? 'completed' : 'pending')).toLowerCase();
     const st = ['completed', 'proposed', 'rework', 'pending'].includes(rawSt) ? rawSt : 'pending';
     const stTone = (st === 'completed' || inferredBaselineConfirmed) ? 'emerald' : (st === 'proposed' ? 'indigo' : (st === 'rework' ? 'amber' : 'zinc'));
-    const stLabel = st === 'completed' ? '已确认' : (st === 'proposed' ? '待拍板' : (st === 'rework' ? '需复核' : (inferredBaselineConfirmed ? '已有基线' : '待澄清')));
+    const stLabel = st === 'completed' ? '已确认' : (st === 'proposed' ? '待确认' : (st === 'rework' ? '需复核' : (inferredBaselineConfirmed ? '已有基线' : '待澄清')));
     const summaryText = String(srvDim.conclusion || srvDim.summary || lpNode?.conclusion || '').trim();
 
     const pill = mk('div', null, `st-clarify-pill is-${st}${dlg.focusedClarifyDimId === meta.id ? ' is-focused' : ''}`);
@@ -244,7 +244,7 @@ export function renderClarifyHealthBar(doc, {
     barWrap.append(qBox);
   }
 
-  // 四维就绪后展示人话拍板卡（保留 lockedUserEdits 红线数值防篡改锁 + 确认生成初版制品/样例试跑）
+  // 四维就绪后展示边界确认卡（保留 lockedUserEdits 红线数值防篡改锁 + 确认生成初版制品/样例试跑）
   const lockedEdits = clarifyStateObj?.state?.lockedUserEdits || draft?.lockedUserEdits || {};
   const c4Dim = readClarifyDimensionEntry(rawDims, CLARIFY_DIM_META[3]) || {};
   const redlineText = String(lockedEdits['redlines[0]']?.lockedText || c4Dim.conclusion || '').trim();

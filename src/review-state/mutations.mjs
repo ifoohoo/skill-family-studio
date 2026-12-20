@@ -133,8 +133,8 @@ export function applyDecisionMutation(
       ? (body.lastCommittedTxnId ? { lastCommittedTxnId: cleanString(body.lastCommittedTxnId, 120) } : {})
       : (prev.lastCommittedTxnId ? { lastCommittedTxnId: prev.lastCommittedTxnId } : {})),
     ...(body.contentSha256 !== undefined
-      ? (body.contentSha256 && nextStatus === 'approved' ? { contentSha256: cleanString(body.contentSha256, 80) } : {})
-      : (nextStatus === 'approved' && prev.contentSha256 ? { contentSha256: prev.contentSha256 } : {})),
+      ? (body.contentSha256 && nextStatus !== 'pending' ? { contentSha256: cleanString(body.contentSha256, 80) } : {})
+      : (nextStatus !== 'pending' && prev.contentSha256 ? { contentSha256: prev.contentSha256 } : {})),
     updatedAt: now,
   };
   if (

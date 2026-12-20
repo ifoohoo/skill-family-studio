@@ -247,7 +247,7 @@ export function renderDownstreamArtifactEditorCard(doc, ctx) {
 
   const hdr = mk('div', null, 'st-focus-card-head');
   hdr.append(
-    mk('h3', '编辑已有下游与受管制品（正文 / 状态 / 关联边）', 'st-wb-h3'),
+    mk('h3', '编辑已有下游与受管制品（正文、状态、关联边）', 'st-wb-h3'),
     badge(writable ? '受控写盘 + 内存图谱校验 + 自动刷新版本锁' : '只读浏览模式', writable ? 'indigo' : 'amber'),
   );
   card.append(hdr);

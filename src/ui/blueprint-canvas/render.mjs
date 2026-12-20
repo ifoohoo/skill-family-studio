@@ -40,8 +40,8 @@ export function renderBlueprintCanvasSubView(doc, state, { onStateChange = () =>
   const presetSelect = mk('select', null, 'st-input');
   presetSelect.dataset.role = 'bp-preset-select';
   for (const [presetId, presetLabel] of [
-    ['triage-validate-review-hitl', '四节点业务闭环（分诊 → 校验 → 异构独立复核 → HITL 落盘）'],
-    ['deterministic-audit-gate', '双节点只读合规审计（静态扫描 → 单向专业结论复核）'],
+    ['triage-validate-review-hitl', '四节点业务流（分诊、校验、异构独立复核与 HITL 落盘）'],
+    ['deterministic-audit-gate', '双节点只读合规审计（静态扫描与单向专业结论复核）'],
   ]) {
     const opt = mk('option', presetLabel);
     opt.value = presetId;

@@ -193,7 +193,7 @@ export function renderRolloutMatrixSubView(doc, data, state, callbacks = {}) {
   addKpi(
     '已验证单元格',
     `${summary.verifiedCells ?? 0}/${summary.applicableCells ?? 0}`,
-    `矩阵闭环达成率 ${summary.completionPercent ?? 0}%`,
+    `矩阵完成率 ${summary.completionPercent ?? 0}%`,
     (summary.completionPercent ?? 0) === 100 ? 'emerald' : 'indigo',
   );
   addKpi(
@@ -350,7 +350,7 @@ export function renderRolloutMatrixSubView(doc, data, state, callbacks = {}) {
   for (const [sk, sl] of [
     ['all', '全部'],
     ['gaps', '仅看存在缺口'],
-    ['verified', '仅看全绿闭环'],
+    ['verified', '仅看全部通过'],
   ]) {
     const b = mk('button', sl, `st-btn st-btn-xs${state.lcRolloutStatus === sk ? ' is-active' : ''}`);
     b.type = 'button';

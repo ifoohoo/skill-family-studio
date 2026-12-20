@@ -240,7 +240,7 @@ export function openRepoMetaModal(repo) {
   };
   const fTitle = mkField('显示名称（自定义覆写）', repo.hasCustomMeta ? repo.displayName : '', `默认：${repo.originalName || repo.name}`);
   const fGroup = mkField('所属分组标签', repo.hasCustomMeta ? repo.groupLabel : '', `默认：${repo.originalGroupLabel || repo.groupLabel}`);
-  const fDesc = mkField('项目一句话说明', repo.description || '', repo.originalDescription || '填写中文项目定位或职责说明…');
+  const fDesc = mkField('项目简介', repo.description || '', repo.originalDescription || '填写中文项目定位或职责说明…');
   const errEl = el('div', '', 'st-guard-error');
   errEl.hidden = true;
 

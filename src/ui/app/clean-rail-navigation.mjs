@@ -446,7 +446,7 @@ export function navigateToSubpathTarget(moduleId, nodeId) {
       if (gateCard) {
         spotlightElement(gateCard, { focusTarget: focusTarget || undefined });
       }
-      showStudioToast('已定位至发布准出核验区，请确认审阅清零、实测全绿与独立盲测通过。', { tone: 'indigo' });
+      showStudioToast('已定位至发布准出核验区，请确认审阅清零、全部通过与独立盲测通过。', { tone: 'indigo' });
       return;
     }
   }

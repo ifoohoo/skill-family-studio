@@ -105,7 +105,7 @@ function renderSheetGuardModals(doc, slice, state, opts) {
     const modal = mk('div', null, 'st-card st-v1-modal-card');
     modal.append(
       badge('公网模型涉密提醒', 'rose'),
-      mk('h3', '检测到金额/账号/底价等敏感列，已拦截原件发往外部公网模型', 'st-focus-h3'),
+      mk('h3', '检测到金额、账号、底价等敏感列，已拦截原件发往外部公网模型', 'st-focus-h3'),
       mk('p', '系统已按原表结构生成保留计算勾稽关系的仿真替身数字表，真实原件仅留在您的本机保险箱：', 'st-muted-xs'),
       (() => {
         const box = mk('div', null, 'st-focus-subpanel');
@@ -159,7 +159,7 @@ function renderSheetGuardModals(doc, slice, state, opts) {
     const modal = mk('div', null, 'st-card st-v1-modal-card');
     modal.append(
       mk('h3', '无损切换能力形态', 'st-focus-h3'),
-      mk('p', '您的历史对话材料与「已人工锁定措辞」红线将 100% 保留，仅切换最贴合目标的交付载体：', 'st-muted-xs'),
+      mk('p', '历史对话材料与「已人工锁定措辞」红线将完整保留，仅切换最贴合目标的交付载体：', 'st-muted-xs'),
     );
     const listWrap = mk('div', null, 'st-modal-kind-list');
     for (const kind of ARTIFACT_KINDS) {

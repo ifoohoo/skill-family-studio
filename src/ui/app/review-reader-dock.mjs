@@ -99,10 +99,24 @@ export function buildReaderDock({
 
   const quickStatusRow = el('div', null, 'st-graph-toolbar');
   const statusGroup = el('div', null, 'st-graph-controls');
+  const curNote = curDec?.note || '';
+  const isNoteStale = Boolean(
+    curNote
+    && (
+      (curDec?.contentSha256 && item?.contentSha256 && curDec.contentSha256 !== item.contentSha256)
+      || (curDec?.status === 'approved' && eff !== 'approved')
+      || (curDec?.lastCommittedTxnId && eff !== 'approved')
+    )
+  );
+  const noteBaseline = isNoteStale ? '' : curNote;
+  const staleNoteHintEl = isNoteStale
+    ? el('div', `上一版备注（内容已变更，请重新核对）：${curNote}`, 'st-muted-xs')
+    : null;
+  if (staleNoteHintEl) staleNoteHintEl.setAttribute('data-testid', 'review-stale-note-hint');
   const noteInput = el('input', null, 'st-input');
   noteInput.style.maxWidth = '320px';
   noteInput.placeholder = '审阅结论备注（可选）';
-  noteInput.value = savedDraft?.note !== undefined ? savedDraft.note : (curDec.note || '');
+  noteInput.value = isNoteStale ? '' : (savedDraft?.note !== undefined ? savedDraft.note : curNote);
   noteInput.disabled = !state.writable;
 
   const annBox = el('div', null, 'st-ann-box');
@@ -118,7 +132,7 @@ export function buildReaderDock({
     if (!draftKey) return;
     const annVal = annInput.value;
     const noteVal = noteInput.value;
-    const noteModified = noteVal !== (curDec.note || '');
+    const noteModified = noteVal !== noteBaseline;
     if (annVal.trim() || pendingAnchorId || noteModified) {
       state.drafts.set(draftKey, {
         ann: annVal,
@@ -233,7 +247,7 @@ export function buildReaderDock({
   const reworkInlinePanel = el('div', null, 'st-reader-rework-inline-list');
   reworkInlinePanel.hidden = state.writable ? true : openReturnsForDock.length === 0;
   if (openReturnsForDock.length === 0) {
-    reworkInlinePanel.append(el('div', '当前项目暂无未闭环的本地返工单。', 'st-muted-xs'));
+    reworkInlinePanel.append(el('div', '当前项目暂无未处理的本地返工单。', 'st-muted-xs'));
   } else {
     for (const ret of openReturnsForDock) {
       const rId = String(ret.returnId || ret.id || 'RET');
@@ -343,11 +357,16 @@ export function buildReaderDock({
       'st-muted-xs',
     );
     signoffHint.setAttribute('data-testid', 'reader-signoff-scope-hint');
-    manualSignoffGroup.append(statusGroup, signoffHint, noteInput);
+    manualSignoffGroup.append(
+      statusGroup,
+      signoffHint,
+      ...(staleNoteHintEl ? [staleNoteHintEl] : []),
+      noteInput,
+    );
   } else {
     const roLockNotice = el('div', '当前为只读浏览模式，已锁定签收与批注写入。', 'st-notice-banner is-info');
     roLockNotice.setAttribute('data-testid', 'reader-readonly-lock-notice');
-    manualSignoffGroup.append(roLockNotice);
+    manualSignoffGroup.append(roLockNotice, ...(staleNoteHintEl ? [staleNoteHintEl] : []));
   }
 
   const suppressDuplicateGraphReworkBtn = isEmbeddedInGraph && appActions.isCleanShellActive();
@@ -432,7 +451,7 @@ export function buildReaderDock({
           toolProfile: 'doc_edit',
           role: 'build',
           title: `表达润色：${itemHumanTitle}`,
-          prompt: `请按 shuorenhua / humanize-rewrite 口径对「${itemHumanTitle}」（文件：${relPath}）进行中文表达润色，去除翻译腔与 AI 腔，使行文自然清晰。\n硬边界约束：必须 100% 保留全部业务事实、技术术语、编号、代码片段、命令与路径，不删改合同字段，完成后展示 Diff 供确认。`,
+          prompt: `请按 shuorenhua / humanize-rewrite 口径对「${itemHumanTitle}」（文件：${relPath}）进行中文表达润色，去除翻译腔与 AI 腔，使行文自然清晰。\n硬边界约束：必须完整保留全部业务事实、技术术语、编号、代码片段、命令与路径，不删改合同字段，完成后展示 Diff 供确认。`,
           autoSend: false,
         });
       });

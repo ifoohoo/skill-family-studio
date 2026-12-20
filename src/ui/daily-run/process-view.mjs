@@ -31,7 +31,7 @@ export function renderProcessSubView(doc, state, navState, extra, opts) {
   const info = mk('div');
   info.append(
     mk('strong', '部门流程与会议包回传台'),
-    mk('div', '原始制度文件保持一字未改；缺失明确依据的环节标记为待拍板确认项，绝不擅自脑补连线。', 'st-muted-xs'),
+    mk('div', '原始制度文件保持一字未改；缺失明确依据的环节标记为待确认项，绝不擅自脑补连线。', 'st-muted-xs'),
   );
   const btns = mk('div', null, 'st-focus-title-row');
   btns.append(
@@ -46,7 +46,7 @@ export function renderProcessSubView(doc, state, navState, extra, opts) {
         },
         () => ({ ok: true }),
       );
-      opts.onToast?.('已导出单文件离线评审会议包（版本 2.2.0），可直接投屏讨论拍板', { tone: 'emerald' });
+      opts.onToast?.('已导出单文件离线评审会议包（版本 2.2.0），可直接投屏讨论确认', { tone: 'emerald' });
     }),
     testBtn('导入会议终审定稿版', 'process-import-meeting-package-btn', 'st-btn st-btn-emerald st-btn-xs', () => {
       extra.activeModal = 'meeting_import';
@@ -69,8 +69,8 @@ export function renderProcessSubView(doc, state, navState, extra, opts) {
   const gapsCard = mk('div', null, 'st-card st-focus-card');
   const gapsHead = mk('div', null, 'st-focus-card-head');
   gapsHead.append(
-    mk('strong', '待拍板确认项清单'),
-    badge(unresolvedCount > 0 ? `${unresolvedCount} 处待拍板` : '全部已拍板闭合', unresolvedCount > 0 ? 'amber' : 'emerald'),
+    mk('strong', '待确认项清单'),
+    badge(unresolvedCount > 0 ? `${unresolvedCount} 处待确认` : '全部已确认', unresolvedCount > 0 ? 'amber' : 'emerald'),
   );
   gapsCard.append(gapsHead);
   for (const g of extra.processGaps) {
@@ -78,7 +78,7 @@ export function renderProcessSubView(doc, state, navState, extra, opts) {
     const itemHead = mk('div', null, 'st-focus-card-head');
     itemHead.append(
       mk('strong', `${g.codeLabel}：${g.title}`),
-      badge(g.resolved ? '会议终审定稿版已拍板' : '待拍板确认项', g.resolved ? 'emerald' : 'amber'),
+      badge(g.resolved ? '会议终审定稿版已确认' : '待确认项', g.resolved ? 'emerald' : 'amber'),
     );
     item.append(itemHead, mk('div', `原文依据：${g.source}`, 'st-muted-xs'));
     gapsCard.append(item);

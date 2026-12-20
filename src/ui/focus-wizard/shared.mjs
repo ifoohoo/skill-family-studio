@@ -16,7 +16,7 @@ import { createStatusBadgeNode } from '../tri-shell-state.mjs';
 export const FOCUS_WIZARD_STEPS = Object.freeze([
   { id: 'chat', num: '①', label: '1. 试做与选表' },
   { id: 'steps', num: '②', label: '2. 提炼与暂停' },
-  { id: 'decision', num: '③', label: '3. 人话拍板' },
+  { id: 'decision', num: '③', label: '3. 边界确认' },
   { id: 'verify', num: '④', label: '4. 人工盲测' },
   { id: 'activate', num: '⑤', label: '5. 启用与分享' },
 ]);
@@ -25,7 +25,7 @@ export const FOCUS_THEATER_TILES = Object.freeze([
   { id: 'draft', title: '理解诉求与初稿', desc: '梳理规则口径与业务约束' },
   { id: 'deterministic', title: '核对常识与硬检', desc: '核查结构与字段完整度' },
   { id: 'review', title: '专家把关独立复核', desc: '只读冷读检查遗漏边界' },
-  { id: 'ready', title: '准备就绪', desc: '整理为人话拍板清单' },
+  { id: 'ready', title: '准备就绪', desc: '整理为边界确认清单' },
 ]);
 
 export const EXAMPLE_BUBBLES = Object.freeze([

@@ -416,7 +416,7 @@ export function renderVerifyAndActivateStep(doc, view, slice, opts) {
       card.append(okBanner);
     } else if (view.focusStep === 'verify') {
       const foot = mk('div', null, 'st-focus-cta-bar');
-      const backBtn = mk('button', '← 回看人话拍板', 'st-btn');
+      const backBtn = mk('button', '← 回看边界确认', 'st-btn');
       backBtn.type = 'button';
       backBtn.addEventListener('click', () => {
         view.focusStep = 'decision';

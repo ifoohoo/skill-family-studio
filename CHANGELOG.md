@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.1
+
+- **修复 `pytest xunit1 + unittest.subTest` 远端收据误杀并补强 XML 防截断校验（`IDEA-0084`）**：`remote-receipts.mjs` 补强末尾闭合与非自闭合 `<testsuite>`/`<testcase>` 开闭数严格一致拦截（`400 TRUNCATED_JUNIT_XML`）及 `declaredSkipped` 计数校验，在结构完整且 `0 < total < declaredTests` 时安全放行 `subTest` 计数膨胀并输出 `subtestDelta` 与 `JUNIT_SUBTEST_COUNT_DELTA` 提示（`passed` 仍只计实测 `<testcase>`）。
+- **修复失鲜审阅备注、摘要 API 过时批准与导收据后私改源码防线（`IDEA-0085`）**：所有非 `pending` 结论绑定 `contentSha256`，文档真实失鲜时清空备注框并只读提示上一版备注；`summary` API 与 `collectStudioSnapshot` 剔除哈希漂移的过时批准并单列 `staleApproved`；远端收据补齐 `tests`/`__tests__`/`scenes`/`apps` 指纹扫描与 `git status --porcelain -uall` 脏树检测，导入后改码或新增未跟踪源码立即降级失鲜。
+- **变更 `e2e_test` 阶段②增量跳转与 `check-gates` 守护进程鲜度提示（`IDEA-0086`）**：已改动 `e2e_test` 保持 `reference` 不扩大阻断分母，在 `active` 待审列表旁新增轻量跳转按钮；`check-gates` 在 300ms 超时内探活同仓运行中守护进程并附非阻断 `runtimeFreshness` 提示（离线/超时静默，不改退出码）。
+- **全站 Studio GUI 文案与按钮按自然工程风格重写（`IDEA-0087`）**：清理面向人类主界面的战报词、绝对化用语、江湖词与第二人称说教腔，精简顶栏与操作区偏长按钮为直陈「动作+对象」，将面向普通用户的裸露缩写转为自然中文并保留技术诊断面板精确术语，同步更新两份 `USER-GUIDE.md` 并新增全站文风反回潮守卫单测。
+
 ## 0.14.0
 
 - **Python 字节码与虚拟环境缓存噪音过滤（`IDEA-0082`）**：在 `execution-txn-manager`（`write-lease.mjs` / `snapshot.mjs` / `draft-worktree.mjs`）与 `skill-family-execution-driver@0.3.3`（`workspace-diff.mjs`）统一跳过 `__pycache__`、`.pytest_cache`、`.mypy_cache`、`.ruff_cache`、`.venv`、`venv` 与 `.pyc`/`.pyo` 瞬态字节码缓存，避免污染事务变更列表与 `pending_confirm`，同时严格保留 `.py` 等源码与 L2 `doc_edit` 越权还原防线。

@@ -151,7 +151,7 @@ export function computeReleaseGateContext({
   const gateMissingReasons = [];
   if (gateUnresolvedAnns > 0) gateMissingReasons.push(`存在 ${gateUnresolvedAnns} 条未解决审阅批注`);
   if (gateChangesReq > 0) gateMissingReasons.push(`存在 ${gateChangesReq} 项「需修改」审阅结论`);
-  if (gateOpenReturns > 0) gateMissingReasons.push(`存在 ${gateOpenReturns} 张未闭环同事退回单`);
+  if (gateOpenReturns > 0) gateMissingReasons.push(`存在 ${gateOpenReturns} 张未处理同事退回单`);
   if (gatePendingConfirm > 0) gateMissingReasons.push(`存在 ${gatePendingConfirm} 项待确认修订`);
   if (gateHasUnreviewedDocs && gateUnresolvedAnns === 0 && gateChangesReq === 0 && gateOpenReturns === 0 && gatePendingConfirm === 0) {
     gateMissingReasons.push(`尚有 ${gateUnreviewedCount} 篇文档待审阅（未完成首次人工审阅）`);

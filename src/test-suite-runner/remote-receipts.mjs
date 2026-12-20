@@ -9,6 +9,7 @@ import { mkdir, realpath, rename, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { computePathDigest } from '../runtime-store.mjs';
+import { computeSourceFingerprint } from './fingerprint.mjs';
 import { makeHttpError, readJsonSafeNoFollow } from './shared.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -107,6 +108,55 @@ export function parseRemoteReceiptPayload({ format = 'junit_xml', content = '' }
     if (/<!(?:DOCTYPE|ENTITY)\b/i.test(raw)) {
       throw makeHttpError(400, '安全守卫拒绝包含 DOCTYPE 或 ENTITY 声明的 XML 载荷。', 'UNSAFE_XML_DTD');
     }
+    const trimmedEnd = raw.trimEnd();
+    if (!/(?:<\/testsuite>|<\/testsuites>)$/i.test(trimmedEnd)) {
+      throw makeHttpError(400, 'JUnit XML 未以闭合 </testsuite> 或 </testsuites> 结尾，疑似内容被截断。', 'TRUNCATED_JUNIT_XML');
+    }
+    const countTagMatches = (re) => {
+      re.lastIndex = 0;
+      let count = 0;
+      while (re.exec(raw) !== null) count += 1;
+      return count;
+    };
+    const countOpenNonSelfClosing = (tagName) => {
+      const re = new RegExp(`<${tagName}\\b((?:[^>"'/]|"[^"]*"|'[^']*')*)(\\/?)>`, 'gi');
+      let count = 0;
+      let match;
+      while ((match = re.exec(raw)) !== null) {
+        if (match[2] !== '/') count += 1;
+      }
+      return count;
+    };
+    const countCloseTag = (tagName) => countTagMatches(new RegExp(`</${tagName}\\s*>`, 'gi'));
+    const openSuiteCount = countOpenNonSelfClosing('testsuite');
+    const closeSuiteCount = countCloseTag('testsuite');
+    if (openSuiteCount !== closeSuiteCount) {
+      throw makeHttpError(
+        400,
+        `JUnit XML <testsuite> 开标签数（${openSuiteCount}）与闭合标签数（${closeSuiteCount}）不一致，疑似内容被截断。`,
+        'TRUNCATED_JUNIT_XML',
+      );
+    }
+    const openSuitesRootCount = countOpenNonSelfClosing('testsuites');
+    if (openSuitesRootCount > 0) {
+      const closeSuitesRootCount = countCloseTag('testsuites');
+      if (openSuitesRootCount !== closeSuitesRootCount || !/<\/testsuites>$/i.test(trimmedEnd)) {
+        throw makeHttpError(
+          400,
+          `JUnit XML <testsuites> 开闭标签数量不一致（${openSuitesRootCount}/${closeSuitesRootCount}）或未以 </testsuites> 结尾，疑似内容被截断。`,
+          'TRUNCATED_JUNIT_XML',
+        );
+      }
+    }
+    const openTestcaseCount = countOpenNonSelfClosing('testcase');
+    const closeTestcaseCount = countCloseTag('testcase');
+    if (openTestcaseCount !== closeTestcaseCount) {
+      throw makeHttpError(
+        400,
+        `JUnit XML <testcase> 开标签数（${openTestcaseCount}）与闭合标签数（${closeTestcaseCount}）不一致，疑似内容被截断。`,
+        'TRUNCATED_JUNIT_XML',
+      );
+    }
     const coveredSet = new Set();
     const failedCases = [];
     let failedCasesTruncated = false;
@@ -134,8 +184,11 @@ export function parseRemoteReceiptPayload({ format = 'junit_xml', content = '' }
     }
     let declaredTests = 0;
     let declaredFailures = 0;
+    let declaredErrors = 0;
+    let declaredSkipped = 0;
     let hasDeclaredTests = false;
     let hasDeclaredFailures = false;
+    let hasDeclaredSkipped = false;
     for (const suite of suites) {
       const testsAttr = extractXmlAttr(suite.attrs, 'tests');
       if (testsAttr !== '') {
@@ -150,7 +203,12 @@ export function parseRemoteReceiptPayload({ format = 'junit_xml', content = '' }
       const errorsAttr = extractXmlAttr(suite.attrs, 'errors');
       if (errorsAttr !== '') {
         hasDeclaredFailures = true;
-        declaredFailures += Number(errorsAttr) || 0;
+        declaredErrors += Number(errorsAttr) || 0;
+      }
+      const skippedAttr = extractXmlAttr(suite.attrs, 'skipped');
+      if (skippedAttr !== '') {
+        hasDeclaredSkipped = true;
+        declaredSkipped += Number(skippedAttr) || 0;
       }
     }
 
@@ -186,6 +244,7 @@ export function parseRemoteReceiptPayload({ format = 'junit_xml', content = '' }
       }
     }
 
+    const subtestInflation = Boolean(hasDeclaredTests && declaredTests > 0 && total > 0 && total < declaredTests);
     if (hasDeclaredTests && declaredTests > 0 && total === 0) {
       throw makeHttpError(
         400,
@@ -193,17 +252,31 @@ export function parseRemoteReceiptPayload({ format = 'junit_xml', content = '' }
         'JUNIT_COUNT_MISMATCH',
       );
     }
-    if (hasDeclaredTests && total > 0 && total !== declaredTests) {
+    if (hasDeclaredTests && total > declaredTests) {
       throw makeHttpError(
         400,
-        `JUnit XML 声明用例数（${declaredTests}）与实际解析条数（${total}）不一致，疑似内容被截断。`,
+        `JUnit XML 实际解析条数（${total}）高于声明用例数（${declaredTests}），疑似内容异常。`,
         'JUNIT_COUNT_MISMATCH',
       );
     }
-    if (hasDeclaredFailures && declaredFailures > failed) {
+    if (hasDeclaredFailures && (declaredFailures + declaredErrors) > failed) {
       throw makeHttpError(
         400,
-        `JUnit XML 声明失败/错误数（${declaredFailures}）高于实际解析数（${failed}），拒绝放行。`,
+        `JUnit XML 声明失败/错误数（${declaredFailures + declaredErrors}）高于实际解析数（${failed}），拒绝放行。`,
+        'JUNIT_COUNT_MISMATCH',
+      );
+    }
+    if (hasDeclaredSkipped && declaredSkipped > skipped) {
+      throw makeHttpError(
+        400,
+        `JUnit XML 声明跳过数（${declaredSkipped}）高于实际解析数（${skipped}），拒绝放行。`,
+        'JUNIT_COUNT_MISMATCH',
+      );
+    }
+    if ((declaredFailures + declaredErrors + declaredSkipped) > total) {
+      throw makeHttpError(
+        400,
+        `JUnit XML 声明失败/错误/跳过合计（${declaredFailures + declaredErrors + declaredSkipped}）高于实际解析条数（${total}），拒绝放行。`,
         'JUNIT_COUNT_MISMATCH',
       );
     }
@@ -221,6 +294,7 @@ export function parseRemoteReceiptPayload({ format = 'junit_xml', content = '' }
 
     const passed = Math.max(0, total - failed - skipped);
     const status = (total > 0 && failed === 0) ? 'passed' : 'failed';
+    const subtestDelta = subtestInflation ? Math.max(0, declaredTests - total) : 0;
     return {
       format: 'junit_xml',
       total,
@@ -228,6 +302,9 @@ export function parseRemoteReceiptPayload({ format = 'junit_xml', content = '' }
       failed,
       skipped,
       status,
+      declaredTests: hasDeclaredTests ? declaredTests : total,
+      subtestDelta,
+      warnings: subtestDelta > 0 ? ['JUNIT_SUBTEST_COUNT_DELTA'] : [],
       coveredFiles: [...coveredSet].sort((a, b) => a.localeCompare(b)),
       failedCases,
       failedCasesTruncated,
@@ -312,6 +389,9 @@ export function parseRemoteReceiptPayload({ format = 'junit_xml', content = '' }
       failed,
       skipped,
       status: isPassed ? 'passed' : 'failed',
+      declaredTests: total,
+      subtestDelta: 0,
+      warnings: [],
       coveredFiles: [...coveredSet].sort((a, b) => a.localeCompare(b)),
       failedCases,
       failedCasesTruncated,
@@ -319,6 +399,37 @@ export function parseRemoteReceiptPayload({ format = 'junit_xml', content = '' }
   }
 
   throw makeHttpError(400, `不支持的远端收据格式 "${format}"，仅支持 junit_xml 或 sft_json。`, 'UNSUPPORTED_REMOTE_FORMAT');
+}
+
+const IGNORED_WORKTREE_TEMP_SEGMENTS = new Set([
+  '.runs',
+  '.artifact-inbox',
+  '.skill-family-studio',
+  '.artifacts',
+  '__pycache__',
+  '.pytest_cache',
+  '.mypy_cache',
+  '.ruff_cache',
+  '.venv',
+  'venv',
+]);
+
+function isIgnoredWorktreeStatusPath(rawPath) {
+  const clean = String(rawPath || '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!clean) return true;
+  if (/\.(?:pyc|pyo)$/i.test(clean)) return true;
+  return clean.split('/').some(seg => IGNORED_WORKTREE_TEMP_SEGMENTS.has(seg));
+}
+
+function hasMeaningfulWorktreeChanges(porcelainText) {
+  const lines = String(porcelainText || '').split(/\r?\n/).filter(line => line.length > 0);
+  for (const line of lines) {
+    let pathPart = line.length >= 4 ? line.slice(3).trim() : '';
+    if (pathPart.includes(' -> ')) pathPart = pathPart.split(' -> ').pop().trim();
+    if (pathPart.startsWith('"') && pathPart.endsWith('"')) pathPart = pathPart.slice(1, -1);
+    if (!isIgnoredWorktreeStatusPath(pathPart)) return true;
+  }
+  return false;
 }
 
 export async function inspectRepoGitHeadAndCleanState(repoReal) {
@@ -332,7 +443,7 @@ export async function inspectRepoGitHeadAndCleanState(repoReal) {
     );
     const topReal = await realpath(resolve(String(topOut || '').trim())).catch(() => '');
     if (!topReal || topReal !== absRepo) {
-      return { isGitRepo: false, headSha: null, trackedTreeClean: false };
+      return { isGitRepo: false, headSha: null, trackedTreeClean: false, worktreeClean: false };
     }
     const { stdout: headOut } = await execFileAsync(
       'git',
@@ -342,13 +453,18 @@ export async function inspectRepoGitHeadAndCleanState(repoReal) {
     const headSha = String(headOut || '').trim().toLowerCase();
     const { stdout: statusOut } = await execFileAsync(
       'git',
-      ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=no'],
+      ['--no-optional-locks', 'status', '--porcelain', '-uall'],
       { cwd: absRepo, env: gitEnv, timeout: 3000 },
     );
-    const trackedTreeClean = String(statusOut || '').trim().length === 0;
-    return { isGitRepo: Boolean(headSha), headSha: headSha || null, trackedTreeClean };
+    const trackedTreeClean = !hasMeaningfulWorktreeChanges(statusOut);
+    return {
+      isGitRepo: Boolean(headSha),
+      headSha: headSha || null,
+      trackedTreeClean,
+      worktreeClean: trackedTreeClean,
+    };
   } catch {
-    return { isGitRepo: false, headSha: null, trackedTreeClean: false };
+    return { isGitRepo: false, headSha: null, trackedTreeClean: false, worktreeClean: false };
   }
 }
 
@@ -383,6 +499,19 @@ export async function evaluateRemoteReceiptBinding({
   const commitMatchesHead = commitMatchesGitHead(storedReceipt.commitSha, git.headSha);
   const trackedTreeClean = Boolean(git.isGitRepo && git.trackedTreeClean);
   const passed = storedReceipt.status === 'passed' && Number(storedReceipt.failed || 0) === 0;
+  const hasStoredSourceFingerprint = typeof storedReceipt.sourceFingerprint === 'string'
+    && storedReceipt.sourceFingerprint.trim() !== '';
+  let currentSourceFingerprint = null;
+  let fingerprintHashMatches = false;
+  if (hasStoredSourceFingerprint) {
+    currentSourceFingerprint = await computeSourceFingerprint(repoReal).catch(() => null);
+    fingerprintHashMatches = Boolean(
+      currentSourceFingerprint && currentSourceFingerprint === storedReceipt.sourceFingerprint,
+    );
+  }
+  const sourceFingerprintMatches = hasStoredSourceFingerprint
+    ? Boolean(fingerprintHashMatches && trackedTreeClean)
+    : null;
 
   const staleReasons = [];
   if (!passed) {
@@ -395,7 +524,10 @@ export async function evaluateRemoteReceiptBinding({
         staleReasons.push('导入者自报提交与本机当前提交不一致，请同步最新代码后在远端重跑并重新导入');
       }
       if (!trackedTreeClean) {
-        staleReasons.push('本机存在未提交的已跟踪文件改动（TDD 期间可暂作参考，最终交付需提交并保持干净工作树）');
+        staleReasons.push('本机存在未提交的已跟踪文件改动或未跟踪源码/测试文件（TDD 期间可暂作参考，最终交付需提交并保持干净工作树）');
+      }
+      if (hasStoredSourceFingerprint && !fingerprintHashMatches) {
+        staleReasons.push('远端测试收据导入后本机源码或测试文件已发生变化（源码指纹失配），请在远端重跑并重新导入');
       }
     }
     if (pyList.length === 0) {
@@ -409,7 +541,10 @@ export async function evaluateRemoteReceiptBinding({
     }
   }
 
-  const verifiedIndirect = Boolean(passed && commitMatchesHead && trackedTreeClean && coversAllPythonFiles);
+  const fingerprintOk = !hasStoredSourceFingerprint || sourceFingerprintMatches === true;
+  const verifiedIndirect = Boolean(
+    passed && commitMatchesHead && trackedTreeClean && coversAllPythonFiles && fingerprintOk,
+  );
   const staleReason = verifiedIndirect ? null : (staleReasons.join('；') || null);
   const coverageScope = coversAllPythonFiles ? 'full' : (matchedPythonFiles.length > 0 ? 'partial' : 'none');
 
@@ -420,6 +555,10 @@ export async function evaluateRemoteReceiptBinding({
     commitSha: storedReceipt.commitSha || '',
     localHeadSha: git.headSha,
     trackedTreeClean,
+    worktreeClean: trackedTreeClean,
+    sourceFingerprint: storedReceipt.sourceFingerprint || null,
+    currentSourceFingerprint,
+    sourceFingerprintMatches,
     commitMatchesHead,
     coversAllPythonFiles,
     coverageScope,
@@ -435,6 +574,9 @@ export async function evaluateRemoteReceiptBinding({
     passed: Number(storedReceipt.passed || 0),
     failed: Number(storedReceipt.failed || 0),
     skipped: Number(storedReceipt.skipped || 0),
+    declaredTests: Number(storedReceipt.declaredTests ?? storedReceipt.total ?? 0),
+    subtestDelta: Number(storedReceipt.subtestDelta ?? 0),
+    warnings: Array.isArray(storedReceipt.warnings) ? storedReceipt.warnings : [],
     failedCases: Array.isArray(storedReceipt.failedCases) ? storedReceipt.failedCases.slice(0, MAX_REMOTE_FAILED_CASES) : [],
     failedCasesTruncated: Boolean(storedReceipt.failedCasesTruncated),
     verifiedIndirect,
@@ -465,6 +607,8 @@ export async function saveRemoteTestReceipt({
     throw makeHttpError(500, '缺少工作台运行目录，无法保存远端测试收据。', 'RUNTIME_DIR_MISSING');
   }
   const parsed = parseRemoteReceiptPayload({ format, content });
+  const { normRepoReal, remoteDir, filePath } = await resolveRemoteReceiptPath(repoReal, runtimeDir);
+  const sourceFingerprint = await computeSourceFingerprint(normRepoReal).catch(() => null);
   const stored = {
     schemaVersion: 1,
     provenance: 'remote',
@@ -478,12 +622,15 @@ export async function saveRemoteTestReceipt({
     passed: parsed.passed,
     failed: parsed.failed,
     skipped: parsed.skipped,
+    declaredTests: Number(parsed.declaredTests ?? parsed.total ?? 0),
+    subtestDelta: Number(parsed.subtestDelta ?? 0),
+    warnings: Array.isArray(parsed.warnings) ? parsed.warnings : [],
+    sourceFingerprint: sourceFingerprint || null,
     coveredFiles: parsed.coveredFiles,
     failedCases: parsed.failedCases || [],
     failedCasesTruncated: Boolean(parsed.failedCasesTruncated),
   };
 
-  const { normRepoReal, remoteDir, filePath } = await resolveRemoteReceiptPath(repoReal, runtimeDir);
   await mkdir(remoteDir, { recursive: true });
   const tmpFile = `${filePath}.${process.pid}.${Date.now()}.tmp`;
   await writeFile(tmpFile, `${JSON.stringify(stored, null, 2)}\n`, 'utf8');

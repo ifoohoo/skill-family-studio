@@ -73,7 +73,7 @@ export function bindStudioBootDomEvents() {
 
   const copyMdBtn = document.getElementById('st-copy-md-btn');
   copyMdBtn?.addEventListener('click', async () => {
-    const orig = '一键复制 Markdown 验收单';
+    const orig = '复制 Markdown 验收单';
     try {
       await navigator.clipboard?.writeText(document.getElementById('st-export-preview')?.textContent || '');
       copyMdBtn.textContent = '✓ 已复制';

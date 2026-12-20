@@ -581,7 +581,7 @@ export function computeEnvRailWarning() {
     ? Boolean(pre.hasAvailableCli)
     : hosts.some(h => h && h.available);
   if (!hasAvail) {
-    return '未检测到可用的本机智能体 CLI，请安装并登录 Claude Code、Codex、Kimi Code 或 DeepSeek Harness 后点击重新检测。';
+    return '未检测到可用的本机执行引擎，请安装并登录 Claude Code、Codex、Kimi Code 或 DeepSeek Harness 后点击重新检测。';
   }
   return null;
 }

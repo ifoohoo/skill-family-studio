@@ -19,7 +19,7 @@ const TYPE_OPTIONS = Object.freeze([
   ['scenario', '验收场景'],
   ['decision', '架构决策'],
   ['design', '架构设计'],
-  ['cli_contract', 'CLI 契约'],
+  ['cli_contract', '命令行契约'],
   ['data_contract', '数据契约'],
   ['agent_skill', '技能规格'],
   ['skill_test_plan', '测试方案'],
@@ -149,7 +149,7 @@ export function buildFallbackDraftFromPrompt(userPrompt = '') {
         title: `${cleanTitle}核心能力实现`,
         status: 'active',
         summary: `承接核心业务诉求并实现稳定校验能力`,
-        content: `1. 承接需求实现主要能力闭环。\n2. 补齐边界异常处理并支持自动验证。`,
+        content: `1. 承接需求，完成主要能力实现。\n2. 补齐边界异常处理并支持自动验证。`,
         links: { requirements: ['$0'] },
       },
       {
@@ -199,7 +199,7 @@ export function renderPlanRestrictedRecoveryCard(doc, {
   const msgSpan = mk(
     'span',
     writable
-      ? '该轮次停留在只读计划模式而未能直接操作仓库；您可以一键切换受控执行重试，或直接将当前构想转成多制品草案后拍板落盘。'
+      ? '该轮次停留在只读计划模式而未能直接操作仓库；可一键切换受控执行重试，或将当前构想转成多制品草案后确认落盘。'
       : '当前工作台为只读模式，该轮次触发只读边界；可先生成多制品草案复制转交。',
   );
   const actRow = mk('div', null, 'st-graph-controls');

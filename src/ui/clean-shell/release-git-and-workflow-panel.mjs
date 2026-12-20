@@ -96,7 +96,7 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
   const fold = mk('details', null, 'st-card st-page-diagnostics-fold');
   fold.setAttribute('data-testid', 'release-git-and-workflow-fold');
   fold.setAttribute('data-preserve-key', 'release-git-and-workflow-fold');
-  fold.append(mk('summary', '受控 Git 交付（分支 / 提交 / 推送）与 release-skill 公开发布编排'));
+  fold.append(mk('summary', '受控 Git 交付（分支、提交、推送）与 release-skill 公开发布编排'));
   fold.addEventListener('toggle', () => {
     if (fold.open && !gw.summary && !gw._loadingInit) {
       gw._loadingInit = true;
@@ -122,7 +122,7 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
   gitCard.append(gitHead);
 
   if (gw.summary && !gw.summary.hasGit) {
-    gitCard.append(mk('div', '当前仓库尚未初始化 Git 版本库，暂不可执行分支/提交/推送操作。', 'st-muted-xs'));
+    gitCard.append(mk('div', '当前仓库尚未初始化 Git 版本库，暂不可执行分支、提交、推送操作。', 'st-muted-xs'));
   } else {
     // 分支切换/新建
     const brRow = mk('div', null, 'st-graph-controls');
@@ -230,7 +230,7 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
     const msgInp = mk('input', null, 'st-input');
     msgInp.type = 'text';
     msgInp.setAttribute('data-testid', 'release-git-commit-message');
-    msgInp.placeholder = '输入本次 Git 提交说明（例：feat(studio): 完成全生命周期自举闭环）';
+    msgInp.placeholder = '输入本次 Git 提交说明（例：feat(studio): 完成全生命周期自举流程）';
     msgInp.value = gw.commitMessage || '';
     msgInp.addEventListener('input', () => { gw.commitMessage = msgInp.value; });
 

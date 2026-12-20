@@ -167,7 +167,7 @@ export function renderCatalogSubView(doc, data, state, callbacks) {
   const capCard = mk('div', null, 'st-card st-guide-section');
   capCard.append(
     mk('h3', `二、八阶段 × 四横切平面全谱系能力清单 (${capList.length} 项)`, 'st-lc-sec-title'),
-    mk('p', '严格区分「机器探针实测」与「架构声明」，杜绝将未配置自动探针的人工架构盘点伪装成机器验证结论：', 'st-muted-xs'),
+    mk('p', '严格区分「机器探针实测」与「架构声明」，避免将未配置自动探针的人工架构盘点伪装成机器验证结论：', 'st-muted-xs'),
   );
 
   const filterBar = mk('div', null, 'st-lc-cap-filters');

@@ -34,7 +34,7 @@ export const SKIP_FINGERPRINT_DIRS = new Set([
 ]);
 
 export const SMALL_HASH_MAX_BYTES = 512 * 1024;
-export const SOURCE_ROOT_DIRS = ['src', 'test', 'artifacts', 'skills', 'scripts', 'artifact-profiles'];
+export const SOURCE_ROOT_DIRS = ['src', 'test', 'tests', '__tests__', 'scenes', 'apps', 'artifacts', 'skills', 'scripts', 'artifact-profiles'];
 export const SOURCE_ROOT_FILES = ['artifact-graph.config.yaml', 'package.json', 'agent-methods.yaml'];
 
 export function makeHttpError(statusCode, message, code = null) {

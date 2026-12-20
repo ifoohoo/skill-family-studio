@@ -669,7 +669,7 @@ if (pathname === '/api/studio/summary') {
             exactReviewCountsByRepo.set(rid, items.length);
             for (const it of items) {
               const qt = qualifyRepoTargetId(rid, it.target || it.uid);
-              itemMetaByTarget.set(qt, { title: it.title || '', summary: it.summary || '', typeLabel: it.typeLabel || '' });
+              itemMetaByTarget.set(qt, { title: it.title || '', summary: it.summary || '', typeLabel: it.typeLabel || '', contentSha256: it.contentSha256 || null });
             }
           } catch {}
         }

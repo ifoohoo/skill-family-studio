@@ -60,7 +60,7 @@ export function renderDialogueComposerAndClarify(doc, {
   compTa.setAttribute('data-clean-composer', 'clean-dialogue-composer-input');
   compTa.setAttribute('data-preserve-focus', 'clean-acp-composer');
   compTa.placeholder = writable
-    ? '用大白话描述你的新想法或想调整的地方，也可以输入 @ 引用项目资料…'
+    ? '用大白话描述新想法或想调整的地方，也可输入 @ 引用项目资料…'
     : '当前处于只读浏览模式（--readonly），仅可浏览项目资料与记录本地返工清单';
   compTa.disabled = !writable;
   compTa.value = getSessionDraftText(dlg, curRepoId, activeSidAtRender);
@@ -456,7 +456,7 @@ export function renderDialogueComposerAndClarify(doc, {
       if (!fromOverride && !String(getSessionDraftText(dlg, curRepoId, targetSid) || '').trim()) {
         setSessionDraftText(dlg, curRepoId, targetSid, safePrompt);
       }
-      assistantTurn.text = `发送对话失败（已为你保留输入草稿）：${err?.message || '请确认本机 CLI 与后端服务状态'}`;
+      assistantTurn.text = `发送对话失败（已保留输入草稿）：${err?.message || '请确认本机执行引擎与服务状态'}`;
       onToast?.(assistantTurn.text, { tone: 'error' });
       if (isActiveErr) rerenderDialogue();
     }
@@ -656,8 +656,8 @@ export function renderDialogueComposerAndClarify(doc, {
       'span',
       writable
         ? (activePrefill
-          ? '已为你准备好改码指令，核对后请点右侧「受控改码」内的执行按钮启动'
-          : '直接输入你的想法，按 Enter 分析并生成方案预览；Shift+Enter 换行，输入 @ 可引用项目文件')
+          ? '已准备好改码指令，核对后请点右侧「受控改码」内的执行按钮启动'
+          : '直接输入想法，按 Enter 分析并生成方案预览；Shift+Enter 换行，输入 @ 可引用项目文件')
         : '当前为只读浏览模式（--readonly），对话发送已禁用；可前往 ② 方案设计逐篇查阅并记录本地返工清单',
       'st-composer-legend',
     ),

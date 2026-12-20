@@ -41,7 +41,7 @@ export function renderCustomizePipelineModal(doc, navState, extra, opts) {
   const modal = mk('div', null, 'st-card st-v1-modal-card');
   modal.append(
     mk('h3', '自定义增减环节（四维底线硬锁保护）', 'st-focus-h3'),
-    mk('p', '您可以自由开关可选扩展环节；但选表防泄密、人话拍板、人工盲测与脱敏导出四条底线覆盖四大完备维度，缺一不可。', 'st-muted-xs'),
+    mk('p', '您可以自由开关可选扩展环节；但选表防泄密、边界确认、人工盲测与脱敏导出四条底线覆盖四大完备维度，缺一不可。', 'st-muted-xs'),
   );
 
   const listWrap = mk('div', null, 'st-sheet-list');

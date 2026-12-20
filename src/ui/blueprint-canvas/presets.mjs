@@ -146,7 +146,7 @@ export const CANVAS_STARTER_PRESETS = Object.freeze({
         role: 'reviewer',
         decisionAuthority: 'final_veto',
         title: '异构模型认知独立复核员',
-        responsibility: '在全新只读上下文与异构模型家族下核验业务语义与证据闭环。',
+        responsibility: '在全新只读上下文与异构模型家族下核验业务语义与证据是否一致。',
         modelTier: 'flagship_reasoning',
         allowedHosts: ['claude-code', 'codex'],
         sideEffectCeiling: 'read_only',

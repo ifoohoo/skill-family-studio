@@ -325,7 +325,7 @@ export function renderStepsStep(doc, view, slice, opts) {
   });
   foot.append(backBtn, nextBtn);
   if (navState && !isLockedConsumer) {
-    const goDecisionBtn = mk('button', '进入第 3 步：人话拍板 →', 'st-btn');
+    const goDecisionBtn = mk('button', '进入第 3 步：边界确认 →', 'st-btn');
     goDecisionBtn.type = 'button';
     goDecisionBtn.addEventListener('click', () => {
       if (slice) slice.focusStep = 'decision';

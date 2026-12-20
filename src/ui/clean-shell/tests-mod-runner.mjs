@@ -414,7 +414,7 @@ export function createTestsRunnerController({
     }
 
     try {
-      if (typeof apiPost !== 'function') throw new Error('测试运行 API 未挂载');
+      if (typeof apiPost !== 'function') throw new Error('测试运行服务未挂载');
       const started = await apiPost('/api/studio/tests/run', {
         repo: curRepoId,
         mode,

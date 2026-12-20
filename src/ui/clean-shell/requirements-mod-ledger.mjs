@@ -539,7 +539,7 @@ export function renderRequirementsLedgerSection(doc, {
               dispatchTier: 'think',
               role: 'clarify',
               title: `需求探讨：${reqHumanTitle}`,
-              prompt: `请基于该需求正文与现有设计/契约制品，精炼评估需求「${reqHumanTitle}」的影响面与需要新增或联动的下游制品（如 US / Feature / Scenario / Decision / 契约），先只读分析并在末尾给出 studio-artifact-draft 草案供确认落盘。`,
+              prompt: `请基于该需求正文与现有设计/契约制品，精炼评估需求「${reqHumanTitle}」的影响面与需要新增或联动的下游制品（如 US、Feature、Scenario、Decision、契约），先只读分析并在末尾给出 studio-artifact-draft 草案供确认落盘。`,
               autoSend: true,
             });
           });

@@ -18,7 +18,7 @@ export const GLOSSARY = Object.freeze({
   },
   'role:standalone': {
     title: '单项目仓',
-    meaning: '独立维护“需求 / 故事 → 详设 → 代码与测试锁”全链路的仓库，无需额外全局配置。',
+    meaning: '独立维护从需求与故事、详设到代码与测试锁全链路的仓库，无需额外全局配置。',
     rule: '默认支持直接审阅与单仓代码锁覆盖率体检。',
   },
   versionLock: {
@@ -42,7 +42,7 @@ export const GLOSSARY = Object.freeze({
   'layer:product': { title: '第 2 层 | 产品与故事', meaning: '用户故事（US）、生命周期讲解（LC）与功能特性（PRD Feature），说明“谁在什么情境下要做什么”。' },
   'layer:domain': { title: '第 3 层 | 领域与决策', meaning: '领域模型、术语表、业务专题与关键架构决策记录（ADR），明确概念口径与设计取舍。' },
   'layer:architecture': { title: '第 4 层 | 架构与契约', meaning: '系统总体架构、模块职责边界以及接口/数据/状态机契约。' },
-  'layer:scenarios': { title: '第 5 层 | 场景剧本', meaning: '采用“前提条件 → 触发动作 → 预期结果”描述的可直接验收场景剧本。' },
+  'layer:scenarios': { title: '第 5 层 | 场景剧本', meaning: '采用“前提条件、触发动作与预期结果”描述的可直接验收场景剧本。' },
   'layer:verification': { title: '第 6 层 | 测试与验证', meaning: '测试规划、黄金用例以及追溯到源码和自动化测试文件的验证记录。' },
   subgraphOnly: { title: '仅看上下游关联子图', meaning: '临时过滤掉与当前选中节点无直接/两跳依赖关系的节点，专注核对一条需求链路。' },
   'edge:implements': { title: '代码实现边 (implements)', meaning: '表示源码或 SKILL.md 入口文件通过追溯注解认领并实现了某个设计特性或场景。' },
@@ -59,7 +59,7 @@ export const GLOSSARY = Object.freeze({
   'sat:traceability_locked': {
     title: '追溯双锁齐备 (traceability_locked)',
     meaning: '下游目标文件存在、上下游双向摘要一致，且 traceability-version-lock.json 中 implements 代码锁与非空 verifies 验证锁均完整且版本已对齐；但当前尚未检测到全量通过的测试运行收据。',
-    rule: '诚实边界：表示静态代码/测试追溯链已齐备，尚不等于“运行态实测已全部通过”，跑通发布测试或 sft 收据后将自动晋升为「已验证满足」。',
+    rule: '诚实边界：表示静态代码/测试追溯链已齐备，不代表“运行态实测已全部通过”，跑通发布测试或 sft 收据后将自动晋升为「已验证满足」。',
   },
   'sat:partially_allocated': {
     title: '部分覆盖 (partially_allocated)',
@@ -97,7 +97,7 @@ export const GLOSSARY = Object.freeze({
   // 逐篇阅读与状态
   'catGroup:primary1': { title: '第 1 顺位：先看诉求（用户故事）', meaning: '建议优先阅读：理解业务痛点、角色诉求与差异承接背景，建立完整上下文。' },
   'catGroup:primary2': { title: '第 2 顺位：核对边界（需求与场景）', meaning: '理解诉求后核对需求总纲的范围边界与可验证的场景剧本动作期望。' },
-  'catGroup:primary': { title: '首要阅读分组', meaning: '面向产品与需求审阅者的核心阅读顺序：用户故事（懂诉求）→ 需求总纲与场景剧本（核边界）。' },
+  'catGroup:primary': { title: '首要阅读分组', meaning: '面向产品与需求审阅者的核心阅读顺序：先读用户故事（懂诉求），再读需求总纲与场景剧本（核边界）。' },
   'catGroup:supporting': { title: '备查依据分组', meaning: '领域模型、架构设计、规格说明与测试追溯文档，可在理解诉求后按需对照查阅。' },
   'catGroup:contracts': { title: '附：机器契约 (.json/.yaml)', meaning: '供脚本、状态机检查与自动化门禁读取的数据文件，已与人读 Markdown 分离，「跳至下一项待审条目 →」会自动跳过它们。' },
   'docFmt:markdown': { title: 'Markdown 阅读稿', meaning: '面向人类读者的自然中文说明文档，支持章节锚点批注与内嵌流程图。' },
@@ -110,7 +110,7 @@ export const GLOSSARY = Object.freeze({
 
   // 运行监控
   'rt:scope': { title: '监控范围切换', meaning: '「聚焦当前项目」只展示顶栏当前所选仓库及沙箱来源；「全工作区监控源聚合」汇总所有已发现仓库中的活跃任务与锁告警。' },
-  'rt:view:tasks': { title: '任务推进树', meaning: '默认首屏：把波次 → 阶段/父任务 → 子步骤及 blockedBy 前置依赖收成可折叠树，顶部直接亮出当前执行焦点。' },
+  'rt:view:tasks': { title: '任务推进树', meaning: '默认首屏：把波次、阶段与父任务、子步骤及 blockedBy 前置依赖收成可折叠树，顶部直接亮出当前执行焦点。' },
   'rt:view:fleet': { title: '智能体会话编队', meaning: '汇总本机真实多智能体日志或沙箱演练编队，左侧展示父子会话树，右上画跨会话委派/回报泳道，下方检查每次委派简报。' },
   'rt:view:stb': { title: '会话轨迹防伪核验', meaning: '呈现执行驱动封存的多会话轨迹包、40% 上下文膨胀水位，以及由独立审计驱动的疑似伪造完成硬闸红牌。' },
   'rt:view:trial': { title: '最小样例试跑', meaning: '在禁网临时沙箱目录对预设样例或本地技能运行最小输入，实时查看文件写集差分、工具退出码并自动封存轨迹对账。' },
@@ -157,12 +157,12 @@ export const GLOSSARY = Object.freeze({
   },
   'repo:provenance': {
     title: '项目名称与说明的真实来源',
-    meaning: '工作台按「自定义覆写 (.studio-workspace.json / workspace-projects.json) → .studio-workspace.json 标题 → package.json#description → README.md 首段」自动聚合项目身份，可随时点击查看来源或覆写更名。',
+    meaning: '工作台按“自定义覆写（.studio-workspace.json 或 workspace-projects.json）、.studio-workspace.json 标题、package.json#description，再到 README.md 首段”的优先顺序自动聚合项目身份，可随时点击查看来源或覆写更名。',
   },
 
   // Studio v1.0.0 三态壳层与工作台引导词条
   'v1:triShell': {
-    title: '三态固定主视图（日常运行 / 规则向导 / 全局总览）',
+    title: '三态固定主视图（日常运行、规则向导与全局总览）',
     meaning: '无论项目处于探索试做还是批量上线阶段，顶栏中区永远固定在三个槽位，不会在操作途中突然跳变。',
     rule: '总览视图点击卡片仅改变总览浏览焦点，不会打断规则向导里正在修改的模块与草稿。',
   },
@@ -192,7 +192,7 @@ export const GLOSSARY = Object.freeze({
     rule: '填表口令尝试导出全表会触发无权操作拦截（仅管理员可导出全表）。',
   },
   'v8:dualTrack': {
-    title: '同一资产双轨演进（线上正式版 / 迭代工作台）',
+    title: '同一资产双轨演进（线上正式版与迭代工作台）',
     meaning: '对已发布给同事使用的技能或工具开启下一版本修订时，系统会在隔离草稿中编辑与回归验证，确保线上正式版运行不受影响。',
     rule: '先跑通回归验证绿灯，才解锁发布确认按钮。',
   },

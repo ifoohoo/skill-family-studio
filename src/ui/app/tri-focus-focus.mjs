@@ -154,7 +154,7 @@ async function handleFocusChat({ message, sampleText }) {
     if (activeSlice && !String(activeSlice.chatInput || '').trim()) {
       activeSlice.chatInput = message;
     }
-    showStudioToast(`试做对话失败（已保留你的输入草稿）：${state.focusError}`, { tone: 'error' });
+    showStudioToast(`试做对话失败（已保留输入草稿）：${state.focusError}`, { tone: 'error' });
   } finally {
     state.focusChatBusy = false;
     renderFocusView();

@@ -4,6 +4,7 @@
 // @scenario S-027
 
 import { execFileSync } from 'node:child_process';
+import { request as httpRequest } from 'node:http';
 import { lstat, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
@@ -190,8 +191,78 @@ function failGate(code, error, extras = {}) {
     blocked: true, blockingCount: 1, activeTotal: 0,
     humanPendingCount: 0, missingIndependentReceiptCount: 0,
     unreviewedPaths: [], missingIndependentReceiptPaths: [], mockedReceiptPaths: [],
+    runtimeFreshness: null,
     ...extras,
   };
+}
+
+const RUNTIME_FRESHNESS_PROBE_TIMEOUT_MS = 300;
+
+function probeLocalHealthPort(port, timeoutMs) {
+  return new Promise(resolveProbe => {
+    let settled = false;
+    let timer = null;
+    const done = (value) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolveProbe(value);
+    };
+    const req = httpRequest(
+      { host: '127.0.0.1', port, path: '/api/health', method: 'GET', timeout: timeoutMs },
+      (res) => {
+        const chunks = [];
+        res.on('data', chunk => chunks.push(chunk));
+        res.on('end', () => {
+          try {
+            const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            done(res.statusCode === 200 && parsed && typeof parsed === 'object' ? parsed : null);
+          } catch {
+            done(null);
+          }
+        });
+        res.on('error', () => done(null));
+      },
+    );
+    req.on('error', () => done(null));
+    req.on('timeout', () => {
+      try { req.destroy(); } catch {}
+      done(null);
+    });
+    timer = setTimeout(() => {
+      try { req.destroy(); } catch {}
+      done(null);
+    }, timeoutMs);
+    req.end();
+  });
+}
+
+export async function probeRuntimeFreshness(layout, { timeoutMs = RUNTIME_FRESHNESS_PROBE_TIMEOUT_MS } = {}) {
+  const indexFile = layout?.daemonIndexFile;
+  if (!indexFile) return null;
+  try {
+    const st = await lstat(indexFile).catch(() => null);
+    if (!st || st.isSymbolicLink() || !st.isFile()) return null;
+    const idx = JSON.parse(await readFile(indexFile, 'utf8'));
+    if (!idx || typeof idx !== 'object') return null;
+    const rootDigest = layout?.rootDigest ? String(layout.rootDigest) : '';
+    if (!rootDigest || String(idx.rootDigest || '') !== rootDigest) return null;
+    const port = Number(idx.port);
+    if (!Number.isInteger(port) || port <= 0 || port > 65535) return null;
+    const boundedTimeout = Math.max(50, Math.min(RUNTIME_FRESHNESS_PROBE_TIMEOUT_MS, Number(timeoutMs) || RUNTIME_FRESHNESS_PROBE_TIMEOUT_MS));
+    const health = await probeLocalHealthPort(port, boundedTimeout);
+    if (!health || health.ok !== true) return null;
+    if (String(health.rootDigest || '') !== rootDigest) return null;
+    const freshness = health.runtimeFreshness;
+    if (!freshness || freshness.stale !== true) return null;
+    return {
+      stale: true,
+      changedCount: Number(freshness.changedCount || 0),
+      hint: '检测到运行中的工作台源码已更新，请重启本地工作台守护进程以加载最新代码。',
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function runCheckGates({
@@ -222,6 +293,7 @@ export async function runCheckGates({
   }
 
   const layout = await resolveStudioRuntimeLayout({ workspaceRoot: rootAbs, homeDir: normalizedHomeDir, runtimeBaseDir });
+  const runtimeFreshness = await probeRuntimeFreshness(layout).catch(() => null);
   const emptyScanDir = await mkdtemp(join(tmpdir(), 'studio-check-gates-'));
   let inspected;
   try {
@@ -295,6 +367,7 @@ export async function runCheckGates({
     activeTotal: summary.activeTotal, humanPendingCount,
     missingIndependentReceiptCount: summary.missingIndependentReceiptCount,
     unreviewedPaths, missingIndependentReceiptPaths, mockedReceiptPaths, summary,
+    runtimeFreshness,
   };
 
   if (mockedReceiptPaths.length > 0) {

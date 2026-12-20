@@ -224,7 +224,8 @@ if (pathname === '/api/studio/annotations' || pathname === '/api/studio/decision
             ...(typeof mut.body.dispositionIntent === 'string' ? { dispositionIntent: maskSensitiveLiterals(mut.body.dispositionIntent, { extraSecrets, endpointTier: effectiveTier }) } : {}),
           };
           const effectiveRepoId = checkRepo || catalog.primaryRepoId || 'workspace';
-          if (pathname === '/api/studio/decisions' && sanitizedBody.status === 'approved' && !sanitizedBody.contentSha256) {
+          const decisionStatus = cleanString(sanitizedBody.status, 40);
+          if (pathname === '/api/studio/decisions' && decisionStatus && decisionStatus !== 'pending' && !sanitizedBody.contentSha256) {
             const targetRec = catalog.byId.get(effectiveRepoId) || null;
             if (targetRec) {
               const entry = await ctx.getRepoEntry(targetRec, false).catch(() => null);

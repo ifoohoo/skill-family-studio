@@ -216,6 +216,10 @@ export function renderReviewPanel() {
     state.reviewScopeFilterByRepo[scopeRepoKey] = prog.activeTotal > 0 ? 'active' : 'all';
   }
   const activeScopeFilter = hasScopedBaseline ? (state.reviewScopeFilterByRepo[scopeRepoKey] || 'active') : 'all';
+  const changedTestSpecCount = Math.max(0, Number(
+    state.snap?.reviewScopeSummary?.changedTestSpecCount
+    ?? (state.snap.reviewItems || []).filter(it => it && it.isTestSpec && it.isChangedInRound).length,
+  ) || 0);
   if (hasScopedBaseline) {
     const scopeSel = el('select', null, 'st-select');
     scopeSel.setAttribute('aria-label', '审阅范围过滤');
@@ -240,6 +244,32 @@ export function renderReviewPanel() {
     const scopeHintEl = el('div', scopeHintTxt, 'st-muted-xs st-tabular');
     scopeHintEl.setAttribute('data-testid', 'review-incremental-scope-hint');
     sidebar.append(scopeHintEl);
+    if (activeScopeFilter === 'active' && changedTestSpecCount > 0) {
+      const changedSpecsBtn = el(
+        'button',
+        `另有 ${changedTestSpecCount} 条已变更测试规格`,
+        'st-btn st-btn-xs st-btn-ghost',
+      );
+      changedSpecsBtn.type = 'button';
+      changedSpecsBtn.setAttribute('data-testid', 'review-changed-test-specs-btn');
+      changedSpecsBtn.style.borderStyle = 'none';
+      changedSpecsBtn.title = '切到全部存量视图并定位首条本轮已变更的测试规格';
+      changedSpecsBtn.addEventListener('click', () => {
+        state.reviewScopeFilterByRepo[scopeRepoKey] = 'all';
+        state.reviewStatusFilter = 'all';
+        state.reviewQuery = '';
+        const firstChangedSpec = (state.snap.reviewItems || [])
+          .find(it => it && it.isTestSpec && it.isChangedInRound);
+        if (firstChangedSpec) {
+          state._reviewUserSelected = true;
+          state.selectedUid = firstChangedSpec.uid;
+          state.activeDocumentId = firstChangedSpec.uid;
+          state.selectedAnchor = null;
+        }
+        renderReviewPanel();
+      });
+      sidebar.append(changedSpecsBtn);
+    }
   }
 
   const statusSel = el('select', null, 'st-select');

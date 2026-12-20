@@ -340,7 +340,7 @@ export function renderRequirementsCreateForm(doc, {
         mRow.append(
           mk('strong', `${mHumanTitle}${pctStr}`, 'st-primary-title'),
           ...(cmp.triggerAndRoleHint ? [mk('div', cmp.triggerAndRoleHint, 'st-muted-xs')] : []),
-          mk('div', `角色/触发/结果差异：${diffText}`, 'st-muted-xs'),
+          mk('div', `角色、触发、结果差异：${diffText}`, 'st-muted-xs'),
         );
         dBox.append(mRow);
       }

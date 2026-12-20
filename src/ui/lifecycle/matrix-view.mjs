@@ -413,9 +413,9 @@ export function renderMatrixSubView(doc, data, state, callbacks) {
   planesBox.append(planesStack);
   matrixCard.append(planesBox);
 
-  // 3 条显式受控回流闭环呼出卡（FB-1..FB-3）
+  // 3 条显式受控回流流程呼出卡（FB-1..FB-3）
   const fbSection = mk('div', null, 'st-lc-planes-section');
-  fbSection.append(mk('div', '显式受控回流闭环（防黑箱死循环护栏）', 'st-lc-subhead'));
+  fbSection.append(mk('div', '显式受控回流流程（防黑箱死循环护栏）', 'st-lc-subhead'));
   const fbGrid = mk('div', null, 'st-lc-feedback-grid');
   for (const fb of data.feedbackLoops || []) {
     const card = mk('div', null, 'st-lc-feedback-card');

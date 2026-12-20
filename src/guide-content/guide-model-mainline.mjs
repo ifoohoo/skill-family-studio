@@ -24,7 +24,7 @@ export const STUDIO_GUIDE_MAINLINE_CHAPTERS = [
         title: '1. 桌面入口装机、本机智能体引擎与受控一键安装',
         points: [
           '控制台本体与文件存储运行在本机回环端口，自身不存储也不要求填写外部 API Key；智能体对话与改稿推理经由你本机已订阅并登录的命令行智能体连接对应模型服务（也支持配置公司内网私密模型端点）。',
-          '**安装或升级桌面快捷入口**：推荐先全局安装（`npm install -g skill-family-studio`），再运行 `skill-family-studio install-app --json` 在 macOS、Windows 或 Linux 系统应用目录注册独立应用；若需同时在桌面生成快捷方式，请显式传入 `--desktop-shortcut`（`skill-family-studio install-app --desktop-shortcut --json`）。临时体验也可使用 `npx`。后续卸载（`uninstall-app`）仅移除快捷壳，不会删除你的项目文件与智能体工作流扩展。',
+          '**安装或升级桌面快捷入口**：推荐先全局安装（`npm install -g skill-family-studio`），再运行 `skill-family-studio install-app --json` 在 macOS、Windows 或 Linux 系统应用目录注册独立应用；若需同时在桌面生成快捷方式，请显式传入 `--desktop-shortcut`（`skill-family-studio install-app --desktop-shortcut --json`）。临时体验也可使用 `npx`。后续卸载（`uninstall-app`）仅移除快捷壳，不会删除项目文件与智能体工作流扩展。',
           '**两步就绪检查与可选扩展安装**：当前受支持的四类可驱动智能体为 **Claude Code（`claude`）**、**Codex（`codex`）**、**Kimi Code（`kimi`）** 与 **DeepSeek 助手（`dsh`）**。启动时工作台仅做零网络本地探查，核查本机智能体是否已连通，以及可选推荐工作流扩展是否齐备（缺推荐扩展不阻断本地对话与测试）。',
           '若尚未安装本机智能体或需要按需补装推荐扩展，工作台会先在界面展示完整的拟安装清单与目标目录，**只有你主动确认后才会从官方白名单源执行安装并自动复检**，未确认前不发起任何网络请求。',
           '**五步主线新手引导**：首次新建或导入未初始化目录时，顶栏下方会自动出现不遮挡正文的新手引导条，依次带你认识「① 构想与对话 → ② 方案设计 → ③ 开发与任务 → ④ 测试与验证 → ⑤ 试用与发布」五步主线；已有完整基线的成熟项目默认隐藏引导条，随时可在顶栏右上角「更多 ▾」菜单的「新手引导」中按需重播。',
@@ -54,11 +54,11 @@ export const STUDIO_GUIDE_MAINLINE_CHAPTERS = [
         ],
       },
       {
-        title: '2. `grill-me` 动态单题追问、只读四维体检条与人话拍板卡',
+        title: '2. `grill-me` 动态单题追问、只读四维体检条与边界确认卡',
         points: [
           '彻底告别过去需要手工填完 4 格静态输入框的表单流程。进入澄清后，智能体会按 `grill-me` 节奏每次只追问 1 个关键缺口，并给出可直接点选的快捷选项。',
           '对话输入区下方与右侧体检栏同步呈现只读四维体检状态，对应 **工具定位与范围**、**参考资料与依据**、**完成标准与收益**、**操作步骤与红线**。智能体每轮只能给出待确认提议，不能替你宣布已确认；你修改了前面范围时，依赖它的后续维度会自动标为待复核。',
-          '四维收敛后在人话拍板卡上签字放行，才进入初版制品生成；你亲手改过的关键金额、天数或口径数值会自动加上 `lockedUserEdits` 红线锁，防止后续轮次被模型悄悄改回。',
+          '四维收敛后在边界确认卡上签字放行，才进入初版制品生成；亲手改过的关键金额、天数或口径数值会自动加上 `lockedUserEdits` 红线锁，防止后续轮次被模型悄悄改回。',
         ],
       },
       {
@@ -182,7 +182,7 @@ export const STUDIO_GUIDE_MAINLINE_CHAPTERS = [
         ],
       },
       {
-        title: '3. 业务同事纯净运行台与 `#RET` 异常退回队列闭环',
+        title: '3. 业务同事纯净运行台与 `#RET` 异常退回队列流程',
         points: [
           '分享给业务同事或以只读消费角色打开时，界面物理隔离为纯净的日常运行台：执行引擎切换、可续聊会话列表、工作流派发与开发术语全部隐藏，编辑与越权发布控件彻底禁用。',
           '业务同事只需核对结果并签字放行；遇到错判或特例时提交退回说明，系统将其作为 `#RET` 样本写入多条退回队列（支持同机直推与离线包回传，多条退回单依次排队不互相覆盖）。',
@@ -195,7 +195,7 @@ export const STUDIO_GUIDE_MAINLINE_CHAPTERS = [
 
 export const STUDIO_GUIDE_CONVERSATIONAL_START = {
   title: '一、零门槛开启：直接对智能体说一句话即可',
-  intro: '除了直接双击打开工作台，你也不需要记住启动参数或手写配置文件。在正在工作的项目目录里，直接对你的编程智能体（如 Antigravity / Claude Code / Codex / Kimi Code / DeepSeek Harness）说出意图即可：',
+  intro: '除了直接双击打开工作台，也无需记住启动参数或手写配置文件。在正在工作的项目目录里，直接对编程智能体（如 Antigravity / Claude Code / Codex / Kimi Code / DeepSeek Harness）说出意图即可：',
   samplePrompts: [
     { intent: '想看全盘结构或开始审阅', say: '“打开工作台，带我看下这个项目的设计。”' },
     { intent: '想核对需求拆分与实现对齐', say: '“打开逐项审阅，帮我核对需求进展和代码锁有没有漂移。”' },

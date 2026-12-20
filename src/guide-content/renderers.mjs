@@ -42,7 +42,7 @@ export function renderUserGuideMarkdown() {
     '',
     m.conversationalStart.intro,
     '',
-    '| 你的目的 | 对智能体说的一句话示例 |',
+    '| 想做什么 | 对智能体说的一句话示例 |',
     '| --- | --- |',
     ...m.conversationalStart.samplePrompts.map(s => `| ${s.intent} | ${s.say} |`),
     '',
@@ -82,7 +82,7 @@ export function renderUserGuideMarkdown() {
     '',
   );
 
-  lines.push('## 按你的角色选一条操作路线', '');
+  lines.push('## 按角色选一条操作路线', '');
   for (const r of m.roleRoutes) {
     lines.push(`### ${r.roleTitle}`, '', `> ${r.when}`, '');
     for (const s of r.steps) {
@@ -137,7 +137,7 @@ export function renderUserGuideMarkdown() {
     '',
     '### 3. 常用操作防呆与快捷键速查',
     '',
-    '| 快捷键 / 触发行为 | 精确结果与防呆保护 |',
+    '| 快捷键与触发行为 | 精确结果与防呆保护 |',
     '| --- | --- |',
     ...m.shortcutsAndGuards.map(row => `| \`${row.key}\` | ${row.desc} |`),
     '',
@@ -149,7 +149,7 @@ export function renderUserGuideMarkdown() {
   }
   lines.push(
     '<details>',
-    '<summary>附录：脚本自动化 CLI 与 `.studio-workspace.json` 配置参考（日常由智能体代劳，按需展开）</summary>',
+    '<summary>附录：脚本自动化命令行与 `.studio-workspace.json` 配置参考（日常由智能体代劳，按需展开）</summary>',
     '',
     '```bash',
     '# 一键在本机系统应用目录安装跨平台桌面应用入口（加 --desktop-shortcut 同时在桌面生成快捷方式）',
@@ -206,7 +206,7 @@ export const STUDIO_V1_TRI_SHELL_GUIDE = Object.freeze({
     {
       id: 'wizard',
       name: '规则向导',
-      desc: '按五步把关构建可复用能力：1. 用 `@真实文件` 隔离试做与零字节选表防泄密（公网敏感列启用仿真替身数字）→ 2. 通过 `grill-me` 动态单题追问收敛四维体检条 → 3. 人话拍板并锁定手改红线数值（`lockedUserEdits`）→ 4. 单源 `eval-vault` 无小抄人工盲测与纠偏 → 5. 三真值门禁与 `runtimeLlm` 校验通过后正式发布。',
+      desc: '按五步把关构建可复用能力：1. 用 `@真实文件` 隔离试做与零字节选表防泄密（公网敏感列启用仿真替身数字）；2. 通过 `grill-me` 动态单题追问收敛四维体检条；3. 完成边界确认并锁定手改红线数值（`lockedUserEdits`）；4. 单源 `eval-vault` 无小抄人工盲测与纠偏；5. 三真值门禁与 `runtimeLlm` 校验通过后正式发布。',
     },
     {
       id: 'overview',

@@ -390,7 +390,7 @@ export function renderSopReversePreviewCard(doc, state, opts, { scannedFiles, se
     writeBox.setAttribute('data-testid', 'sop-write-confirm-step');
     writeBox.append(
       mk('strong', '第二步：确认将核对后的候选需求草稿写入项目草稿目录'),
-      mk('div', '说明：原始文档保持只读不修改；确认后将保留你的行内微调与勾选剔除结果，仅在项目草稿子目录（artifacts/user-stories/）中新建候选文件。', 'st-muted-xs'),
+      mk('div', '说明：原始文档保持只读不修改；确认后将保留行内微调与勾选剔除结果，仅在项目草稿子目录（artifacts/user-stories/）中新建候选文件。', 'st-muted-xs'),
     );
     const chkWrap = mk('label', null, 'st-wb-check-label');
     const chk = mk('input');

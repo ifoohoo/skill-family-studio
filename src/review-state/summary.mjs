@@ -105,6 +105,7 @@ export function buildStudioReviewSummary(store, { repos = [], generatedAt = new 
 
   const counts = {
     approved: 0,
+    staleApproved: 0,
     reviewing: 0,
     changesRequested: 0,
     deferred: 0,
@@ -133,19 +134,29 @@ export function buildStudioReviewSummary(store, { repos = [], generatedAt = new 
   };
 
   for (const qTarget of [...allTargets].sort()) {
-    const eff = computeEffectiveReviewStatus(qTarget, store);
     const dec = Object.hasOwn(store?.decisions ?? {}, qTarget) ? store.decisions[qTarget] : null;
-    if (eff === 'pending' && !dec?.note && !dec?.dispositionIntent) continue;
+    const { repoId, rawTarget } = splitQualifiedTargetId(qTarget);
+    const itemMeta = itemMetaByTarget instanceof Map
+      ? (itemMetaByTarget.get(qTarget) || itemMetaByTarget.get(rawTarget) || null)
+      : (itemMetaByTarget && typeof itemMetaByTarget === 'object' ? (itemMetaByTarget[qTarget] || itemMetaByTarget[rawTarget] || null) : null);
+    const isStaleApproved = Boolean(
+      dec?.status === 'approved'
+      && dec?.contentSha256
+      && itemMeta?.contentSha256
+      && dec.contentSha256 !== itemMeta.contentSha256,
+    );
+    let eff = computeEffectiveReviewStatus(qTarget, store);
+    if (isStaleApproved) {
+      eff = countUnresolvedAnnotationsForTarget(store, qTarget) > 0 ? 'reviewing' : 'pending';
+    }
+    if (!isStaleApproved && eff === 'pending' && !dec?.note && !dec?.dispositionIntent) continue;
     counts.totalTouched += 1;
+    if (isStaleApproved) counts.staleApproved += 1;
     if (eff === 'approved') counts.approved += 1;
     else if (eff === 'reviewing') counts.reviewing += 1;
     else if (eff === 'changes_requested') counts.changesRequested += 1;
     else if (eff === 'deferred') counts.deferred += 1;
 
-    const { repoId, rawTarget } = splitQualifiedTargetId(qTarget);
-    const itemMeta = itemMetaByTarget instanceof Map
-      ? (itemMetaByTarget.get(qTarget) || itemMetaByTarget.get(rawTarget) || null)
-      : (itemMetaByTarget && typeof itemMetaByTarget === 'object' ? (itemMetaByTarget[qTarget] || itemMetaByTarget[rawTarget] || null) : null);
     ensureBucket(repoId).items.push({
       target: qTarget,
       rawTarget,

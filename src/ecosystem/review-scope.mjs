@@ -129,6 +129,7 @@ export async function annotateReviewItemsScope({
   let activeCount = 0;
   let baselineCount = 0;
   let referenceCount = 0;
+  let changedTestSpecCount = 0;
 
   const annotated = (Array.isArray(reviewItems) ? reviewItems : []).map(item => {
     const normPath = normalizeRelPath(item?.path || '');
@@ -138,20 +139,23 @@ export async function annotateReviewItemsScope({
     const contentSha256 = typeof rawContent === 'string' ? sha256Text(rawContent) : (item?.contentSha256 || null);
     const isTestSpec = isTestSpecReviewItem(item);
     const isMachineContract = Boolean(item?.isMachineContract);
+    const isDirty = Boolean(normPath && dirtyPaths.has(normPath));
+    const isCommittedUnmerged = Boolean(normPath && committedSinceBasePaths.has(normPath));
+    const isChangedInRound = Boolean(isDirty || isCommittedUnmerged);
 
     if (isMachineContract || isTestSpec) {
       referenceCount += 1;
+      if (isTestSpec && isChangedInRound) changedTestSpecCount += 1;
       return {
         ...item,
         ...(contentSha256 ? { contentSha256 } : {}),
         isTestSpec,
         reviewScope: 'reference',
         baselineApproved: false,
+        isChangedInRound: isTestSpec ? isChangedInRound : false,
       };
     }
 
-    const isDirty = Boolean(normPath && dirtyPaths.has(normPath));
-    const isCommittedUnmerged = Boolean(normPath && committedSinceBasePaths.has(normPath));
     const isDraftStatus = DRAFT_STATUS_RE.test(String(item?.status || '').trim());
     const isDispositionExempt = EXEMPT_DISPOSITION_RE.test(String(item?.disposition || '').trim());
     const indStatus = String(item?.independentReview?.status || '').trim().toLowerCase();
@@ -225,6 +229,7 @@ export async function annotateReviewItemsScope({
       activeCount,
       baselineCount,
       referenceCount,
+      changedTestSpecCount,
       totalAllCount: annotated.length,
     },
   };

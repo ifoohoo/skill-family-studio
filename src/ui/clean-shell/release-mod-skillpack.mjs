@@ -56,7 +56,7 @@ export function renderReleaseSkillpackCard({
   const llmDeclHead = mk('div', null, 'st-focus-card-head');
   llmDeclHead.append(
     mk('strong', '运行期是否依赖大模型（必填）'),
-    badge(selectedRuntimeLlm === 'required' ? '需本机 CLI 承载' : '零模型依赖', selectedRuntimeLlm === 'required' ? 'amber' : 'emerald'),
+    badge(selectedRuntimeLlm === 'required' ? '需要本机执行引擎' : '零模型依赖', selectedRuntimeLlm === 'required' ? 'amber' : 'emerald'),
   );
   llmDeclBox.append(llmDeclHead);
   const llmOptionsRow = mk('div', null, 'st-graph-controls');
@@ -145,7 +145,7 @@ export function renderReleaseSkillpackCard({
       void persistRuntimeLlmChoice('required');
     }
   });
-  reqLbl.append(reqRadio, mk('span', '需模型推理工具（由本机受支持 CLI 承载）'));
+  reqLbl.append(reqRadio, mk('span', '需模型推理工具（由本机受支持执行引擎承载）'));
 
   llmOptionsRow.append(noneLbl, reqLbl);
   llmDeclBox.append(llmOptionsRow);
@@ -167,7 +167,7 @@ export function renderReleaseSkillpackCard({
     const cliGuide = mk('div', null, 'st-notice-banner is-warn');
     cliGuide.setAttribute('data-testid', 'release-runtime-llm-cli-guidance');
     cliGuide.append(
-      mk('span', '当前本机尚未检测到可用的受支持智能体 CLI；运行或分发需模型推理的工具时，请安装并登录 Claude Code（claude）、Codex（codex）、Kimi Code（kimi）或 DeepSeek Harness（dsh）之一。'),
+      mk('span', '当前本机尚未检测到可用的受支持执行引擎；运行或分发需模型推理的工具时，请安装并登录 Claude Code（claude）、Codex（codex）、Kimi Code（kimi）或 DeepSeek Harness（dsh）之一。'),
     );
     llmDeclBox.append(cliGuide);
   }
@@ -229,7 +229,7 @@ export function renderReleaseSkillpackCard({
         lockedRules: relState.lockRules,
       });
       spState.skillpackResult = res;
-      onToast?.(`已生成干净 .skillpack (${res?.bytes ?? 0} 字节 | SHA-256 ${String(res?.packDigestSha256 || '').slice(0, 12)})`, { tone: 'emerald' });
+      onToast?.(`已生成干净 .skillpack (${res?.bytes ?? 0} 字节 | 文件内容摘要 ${String(res?.packDigestSha256 || '').slice(0, 12)})`, { tone: 'emerald' });
     } catch (err) {
       onToast?.(err?.message || '导出 .skillpack 失败', { tone: 'warn' });
     } finally {
@@ -280,7 +280,7 @@ export function renderReleaseSkillpackCard({
     if (r.packDigestSha256) resBox.dataset.packDigest = r.packDigestSha256;
     resBox.title = formatEntityHoverTooltip({
       title: r.packId || '干净分享包',
-      id: r.packDigestSha256 ? `SHA-256: ${r.packDigestSha256}` : '',
+      id: r.packDigestSha256 ? `文件内容摘要: ${r.packDigestSha256}` : '',
       extra: `${r.bytes || 0} 字节`,
     });
     resBox.append(
@@ -290,7 +290,7 @@ export function renderReleaseSkillpackCard({
       const digestFold = mk('details', null, 'st-inline-files-fold');
       digestFold.append(
         mk('summary', '查看校验摘要明细'),
-        mk('div', `包标识：${r.packId || 'skillpack'} | SHA-256：${r.packDigestSha256}`, 'st-muted-xs st-tabular'),
+        mk('div', `包标识：${r.packId || 'skillpack'} | 文件内容摘要：${r.packDigestSha256}`, 'st-muted-xs st-tabular'),
       );
       resBox.append(digestFold);
     }

@@ -127,7 +127,7 @@ export function mountLifecyclePanel(host, {
     addKpi(
       '生命周期主干拓扑',
       `${kpi.phasesCount ?? 8} 大生命周期阶段 × ${kpi.planesCount ?? 4} 横切平面`,
-      `含 ${kpi.feedbackLoopsCount ?? 3} 条受控回流闭环`,
+      `含 ${kpi.feedbackLoopsCount ?? 3} 条受控回流流程`,
       'purple',
     );
     addKpi(

@@ -5,7 +5,7 @@
 // @scenario S-027
 
 /**
- * 单窗闭环引导向导主面板装配器，统一调度四大业务入口子视图。
+ * 单窗操作向导主面板装配器，统一调度四大业务入口子视图。
  */
 
 import { preserveScrollAndFocus } from '../dom-preserve.mjs';
@@ -35,8 +35,8 @@ export function mountGuidedWorkbenchPanel(host, opts = {}) {
     const hLeft = mk('div');
     const hTitleRow = mk('div', null, 'st-graph-controls');
     hTitleRow.append(
-      badge('单窗闭环向导', 'indigo'),
-      mk('h2', '零经验引导向导（单窗闭环）', 'st-wb-hero-title'),
+      badge('单窗操作向导', 'indigo'),
+      mk('h2', '零经验引导向导（单窗操作）', 'st-wb-hero-title'),
     );
     hLeft.append(
       hTitleRow,

@@ -67,7 +67,7 @@ export function requestUnregisterRepo(targetRepoId, repoLabel, { allowEmpty = fa
   const modal = el('div', null, 'st-card st-modal st-exit-copy-confirm-modal');
   modal.setAttribute('role', 'dialog');
   modal.setAttribute('aria-modal', 'true');
-  modal.setAttribute('aria-label', '确认移出目录并清理工作副本');
+  modal.setAttribute('aria-label', '确认移出目录并清理副本');
 
   const head = el('div', null, 'st-focus-card-head');
   const closeBtn = el('button', '×', 'st-btn st-btn-xs');
@@ -81,7 +81,7 @@ export function requestUnregisterRepo(targetRepoId, repoLabel, { allowEmpty = fa
   closeBtn.addEventListener('click', closeModal);
   document.addEventListener('keydown', onEsc);
   backdrop.addEventListener('click', ev => { if (ev.target === backdrop) closeModal(); });
-  head.append(el('strong', '确认移出目录并清理工作副本？'), closeBtn);
+  head.append(el('strong', '确认移出目录并清理副本？'), closeBtn);
 
   const desc = el('p', `当前目录「${repoLabel}」存在尚未写入的只读预演结果。移出后将立即释放工作台状态：`, 'st-muted-xs');
   const scopeGrid = el('div', null, 'st-exit-copy-scope-grid');
@@ -93,7 +93,7 @@ export function requestUnregisterRepo(targetRepoId, repoLabel, { allowEmpty = fa
   const safeBox = el('div', null, 'st-exit-copy-scope-box is-safe');
   safeBox.append(
     el('strong', '保持零改动的范围'),
-    el('div', '磁盘原始文件夹与全部源文档 100% 保持原样，绝不修改或删除', 'st-muted-xs'),
+    el('div', '磁盘原始文件夹与全部源文档保持原样，绝不修改或删除', 'st-muted-xs'),
   );
   scopeGrid.append(clearBox, safeBox);
 

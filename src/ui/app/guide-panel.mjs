@@ -70,7 +70,7 @@ function renderGuideFallbackCard(visualSec) {
   const card = el('div', null, 'st-reading-step');
   card.setAttribute('data-testid', 'guide-text-fallback-card');
   card.append(
-    el('p', '按照顶部五个阶段从左到右推进即可完成闭环；常规阶段右侧常驻准出体检单，逐篇文档审阅页改由内嵌右栏承载签收与退回，操作手册页收起右栏以留出宽敞阅读区。', 'st-muted-xs'),
+    el('p', '按照顶部五个阶段从左到右推进即可完成完整流程；常规阶段右侧常驻准出体检单，逐篇文档审阅页改由内嵌右栏承载签收与退回，操作手册页收起右栏以留出宽敞阅读区。', 'st-muted-xs'),
   );
   const grid = el('div', null, 'st-guide-visual-grid');
   for (const step of [
@@ -290,7 +290,7 @@ export function renderGuidePanel() {
     const howList = el('ol', null, 'st-guide-onboarding-list');
     for (const [lead, body] of [
       ['如何开始使用：', '作者发布正式版本后，主页面会自动显示可运行的日常工具；按页面提示放入待检查的文件或录入内容，点击运行即可查看结果。'],
-      ['发现结果不准确怎么办：', '在结果列表里可直接标记不符项并填写原因，一键导出脱敏反馈交回作者修正；你的原始敏感数据不会外泄。'],
+      ['发现结果不准确怎么办：', '在结果列表里可直接标记不符项并填写原因，一键导出脱敏反馈交回作者修正；原始敏感数据不会外泄。'],
       ['提示「等待作者发布正式版」怎么办：', '说明制作人还在完成测试与盲测把关；你可以通知制作人完成后点击页面上的「刷新检查发布状态」按钮，无需自己配置任何环境。'],
     ]) {
       const li = el('li');
@@ -303,7 +303,7 @@ export function renderGuidePanel() {
     const safeCard = el('section', null, 'st-card st-guide-section');
     safeCard.append(
       el('h2', '只读安全保护说明', ''),
-      el('p', '工作台已自动隐藏所有研发、需求修改和发布配置入口，左侧仅保留侧栏展开按钮与浅色 / 深色外观切换。你无需安装任何插件或工具，随时点击顶部「返回使用工作台」或按 Esc 即可回到日常运行界面。', 'st-muted-xs'),
+      el('p', '工作台已自动隐藏所有研发、需求修改和发布配置入口，左侧仅保留侧栏展开按钮与浅色、深色外观切换。无需安装任何插件或工具，随时点击顶部「返回使用工作台」或按 Esc 即可回到日常运行界面。', 'st-muted-xs'),
     );
     host.append(safeCard);
     return;
@@ -320,8 +320,8 @@ export function renderGuidePanel() {
   subP.style.margin = '0 0 10px 0';
   const obList = el('ul', null, 'st-guide-onboarding-list');
   for (const [lead, body] of [
-    ['左栏（新建 / 导入 / 项目 / 引擎 / 外观 / 组件）：', '管理已有项目、新建或导入本地目录；左下角独立提供「引擎」（查看本机智能体连通状态与隐私脱敏档位）、「外观」（浅色/深色主题切换）与「组件」（界面扩展能力开关）入口。'],
-    ['顶栏（五步主线与独立二级栏）：', '固定按 ① 构想与对话 → ② 方案设计（二级栏并列：需求清单 / 逐篇文档审阅 / 拆分进度 / 制品图谱） → ③ 开发与任务 → ④ 测试与验证 → ⑤ 试用与发布 依次推进。'],
+    ['左栏（新建、导入、项目、引擎、外观与组件）：', '管理已有项目、新建或导入本地目录；左下角独立提供「引擎」（查看本机智能体连通状态与隐私脱敏档位）、「外观」（浅色与深色主题切换）与「组件」（界面扩展能力开关）入口。'],
+    ['顶栏（五步主线与独立二级栏）：', '固定按 ① 构想与对话、② 方案设计（二级栏并列：需求清单、逐篇文档审阅、拆分进度与制品图谱）、③ 开发与任务、④ 测试与验证、⑤ 试用与发布依次推进。'],
     ['中区（当前阶段主画布）：', '① 实时对话与从文档提取需求预演；② 需求清单、三栏逐篇文档审阅（左目录 + 中正文 + 右签收退回）、拆分进度与制品图谱；③ 任务清单与会话进度；④ 运行自动化测试与查看用例；⑤ 发布准出核验与离线试用分享。'],
     ['右栏（动态进度与人工返工退回单）：', '在常规阶段展示当前待办体检单与人工返工退回提醒；在逐篇文档审阅页改由内嵌右栏承载签收与「本地返工清单」，操作手册页收起右栏以留出宽敞阅读区。'],
   ]) {
@@ -400,7 +400,7 @@ export function renderGuidePanel() {
     const tbl = el('table', null, 'st-prose-table');
     const th = el('thead');
     const htr = el('tr');
-    htr.append(el('th', '你的目的'), el('th', '对智能体说的一句话示例'));
+    htr.append(el('th', '想做什么'), el('th', '对智能体说的一句话示例'));
     th.append(htr);
     const tb = el('tbody');
     for (const sp of cs.samplePrompts || []) {
@@ -585,7 +585,7 @@ export function renderGuidePanel() {
     const scTbl = el('table', null, 'st-prose-table st-guide-shortcuts-table');
     const scHead = el('thead');
     const scHr = el('tr');
-    scHr.append(el('th', '快捷键 / 触发行为'), el('th', '精确结果与防呆保护'));
+    scHr.append(el('th', '快捷键与触发行为'), el('th', '精确结果与防呆保护'));
     scHead.append(scHr);
     const scBody = el('tbody');
     for (const row of g.shortcutsAndGuards) {
@@ -613,16 +613,16 @@ export function renderGuidePanel() {
       fCard.append(fBox);
     }
     const cliDet = el('details', null, 'st-details-box');
-    cliDet.append(elRich('summary', '附录：脚本自动化 CLI 与 `.studio-workspace.json` 配置参考（日常由智能体代劳，按需展开）'));
+    cliDet.append(elRich('summary', '附录：脚本自动化命令行与 `.studio-workspace.json` 配置参考（日常由智能体代劳，按需展开）'));
     const cliBody = el('div', null, 'st-details-body');
   const cliLines = [
-    '# 只读探测当前仓库角色（单仓 / 高阶仓 / 子技能项目）与推荐启动参数',
+    '# 只读探测当前仓库角色（单仓、高阶仓或子技能项目）与推荐启动参数',
     'npx skill-family-studio inspect-setup --root /absolute/project/path --json',
     '# 按单仓或关联套组安全生成 .studio-workspace.json',
     'npx skill-family-studio init-workspace --root /absolute/project/path --mode related',
     '# 幂等守护启动或复用单端口控制台（未收录当前仓时自动隔离分配空闲端口）',
     'npx skill-family-studio ensure --root /absolute/project/path --port 57630',
-    '# 离线导出设计态、双向对齐与运行态快照 / 核验本地 Node 与离线资产',
+    '# 离线导出设计态、双向对齐与运行态快照，并核验本地 Node 与离线资产',
     'npx skill-family-studio snapshot --root /absolute/project/path && npx skill-family-studio doctor --root /absolute/project/path',
   ].join('\n');
   const wsExample = JSON.stringify({

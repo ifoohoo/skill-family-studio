@@ -181,7 +181,7 @@ export function renderProjectContextChrome() {
     if (showStart) {
       const m = /^v(\d+)\.(\d+)$/i.exec(asset?.publishedVersion || 'v2.1');
       const nextVer = m ? `v${m[1]}.${Number(m[2]) + 1}` : 'v2.2';
-      startIterBtn.textContent = `继续迭代 (开启 ${nextVer} 草稿) ->`;
+      startIterBtn.textContent = `继续迭代（${nextVer} 草稿）`;
     }
   }
   if (trackSw) {
@@ -407,7 +407,7 @@ export function renderHomeIntentLauncher(host) {
     leftTools.append(loadCodeBtn);
   }
 
-  // TC-013 硬门禁：挂入代码规范后严格隐藏报价表样例按钮且 launcher 内零「表格/空值/敏感列/Excel」文本
+  // TC-013 严格门禁：挂入代码规范后严格隐藏报价表样例按钮且 launcher 内零「表格/空值/敏感列/Excel」文本
   if (!isCodeSpec) {
     const loadQuoteBtn = el('button', '挂载含敏感列报价表样例', 'pill-btn');
     loadQuoteBtn.type = 'button';

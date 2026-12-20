@@ -92,14 +92,14 @@ export const DEFAULT_WEBAPP_RECORDS = Object.freeze([
 export const DEFAULT_PROCESS_GAPS = Object.freeze([
   {
     id: 'gap-1',
-    codeLabel: '待拍板确认项 01',
+    codeLabel: '待确认项 01',
     title: '“紧急采购金额超过 5 万元”由分管副总还是 CEO 最终批复？',
     source: '原采购管理办法第 4.2 条仅写明“报高层审批”，缺明确职务署名。',
     resolved: false,
   },
   {
     id: 'gap-2',
-    codeLabel: '待拍板确认项 02',
+    codeLabel: '待确认项 02',
     title: '“财务复核后加盖电子合同章”是否允许授权区域总监代签？',
     source: '原付款流程附表未标注异地分支机构兜底规则。',
     resolved: false,

@@ -52,7 +52,7 @@
         <span class="badge badge-green sidebar-collapsible" id="launcherOfflinePrivacyPill" data-testid="launcher-offline-privacy-pill">原始文件仅留本机，外发公网前自动脱敏</span>
         <span class="badge badge-green sidebar-collapsible hidden" id="colleaguePrivacyPill" data-testid="colleague-privacy-pill">同事已发布只读工具（安全保护中）</span>
         <div class="st-env-pill-wrap sidebar-rail-keep" style="width:100%;">
-          <button type="button" id="studioEnvPillBtn" class="st-env-pill sidebar-icon-target" style="width:100%;justify-content:space-between;" data-testid="env-pill-btn" aria-label="运行环境与智能体引擎热切换 (⌘,)" aria-expanded="false" aria-controls="st-env-popover" title="运行环境与智能体引擎热切换 (⌘,)">执行引擎：检测中…  切换 ▾</button>
+          <button type="button" id="studioEnvPillBtn" class="st-env-pill sidebar-icon-target" style="width:100%;justify-content:space-between;" data-testid="env-pill-btn" aria-label="运行环境与智能体引擎热切换 (⌘,)" aria-expanded="false" aria-controls="st-env-popover" title="运行环境与智能体引擎热切换 (⌘,)">引擎：检测中… ▾</button>
         </div>
         <div class="sidebar-footer-tools sidebar-rail-keep">
           <button type="button" id="uiPacksQuickBtn" class="pill-btn sidebar-icon-target" data-testid="ui-packs-drawer-btn" aria-label="扩展组件管理" title="按需管理代码块、图谱公式与大数据表格扩展组件">
@@ -187,7 +187,7 @@
             <button type="button" class="track-seg" id="trackTabPublishedBtn" data-testid="track-tab-published">线上正式版</button>
             <button type="button" class="track-seg draft active" id="trackTabDraftBtn" data-testid="track-tab-draft">迭代工作台</button>
           </div>
-          <button type="button" class="pill-btn primary hidden" id="startNextIterationBtn" data-testid="start-next-iteration-btn">继续迭代 (开启新草稿) -&gt;</button>
+          <button type="button" class="pill-btn primary hidden" id="startNextIterationBtn" data-testid="start-next-iteration-btn">继续迭代（新草稿）</button>
           <button type="button" class="pill-btn hidden" id="discardIterationDraftBtn" data-testid="discard-iteration-draft-btn">放弃草稿</button>
         </div>
 
@@ -219,7 +219,7 @@
           <div>
             <strong>尚未连接 AI 模型（30 秒即可接入）</strong>：您仍可先浏览规则说明或导入同事的锁定包；如需自动试跑，请导入部门内网配置小文件。
           </div>
-          <button type="button" id="modelConfigDropzone" class="st-btn st-btn-xs" data-testid="model-config-dropzone">拖入或点击接入 IT 配置小文件</button>
+          <button type="button" id="modelConfigDropzone" class="st-btn st-btn-xs" data-testid="model-config-dropzone">拖入或选择配置文件</button>
         </div>
         <div id="cascadeReverifyBanner" class="st-notice-banner is-warn" data-testid="cascade-reverify-banner" hidden>
           <span id="cascadeReverifyText">上游口径已变动，以下关联模块需要重新核对。</span>
@@ -232,7 +232,7 @@
         <section id="firstRunOnboardingBar" class="st-onboarding-bar" data-testid="first-run-onboarding-card" aria-label="首次使用六站引导" hidden></section>
         <div id="workspaceCopyBanner" class="st-notice-banner is-info st-copy-isolation-slim" data-testid="workspace-copy-isolation-banner" hidden>
           <span>独立工作副本隔离中：原始文件夹保持只读零改动。</span>
-          <button type="button" id="workspaceCopyExitBtn" class="st-btn st-btn-xs" data-testid="workspace-copy-exit-btn" title="仅从工作台移出当前目录并清理临时工作副本，绝不改动或删除磁盘原文件">移出目录并清理工作副本</button>
+          <button type="button" id="workspaceCopyExitBtn" class="st-btn st-btn-xs" data-testid="workspace-copy-exit-btn" title="仅从工作台移出当前目录并清理临时工作副本，绝不改动或删除磁盘原文件">移出目录并清理副本</button>
           <span class="st-badge st-badge-emerald">原文件只读</span>
         </div>
 
@@ -330,7 +330,7 @@
         </div>
         <p class="st-muted-xs" style="margin:0;">顶栏进度胶囊显示当前项目进度；下方导出内容汇总当前工作区全部受管项目的结论与待解决批注，不修改受审仓库受 Git 跟踪的文件。</p>
         <div style="display:flex;flex-wrap:wrap;gap:8px;">
-          <button type="button" id="st-copy-md-btn" class="st-btn st-btn-primary">一键复制 Markdown 验收单</button>
+          <button type="button" id="st-copy-md-btn" class="st-btn st-btn-primary">复制 Markdown 验收单</button>
           <a id="st-dl-md-link" href="/api/studio/summary?format=markdown" download="studio-review-summary.md" class="st-btn">下载 Markdown 验收单</a>
           <a id="st-dl-json-link" href="/api/studio/summary" download="studio-review-summary.json" class="st-btn">下载 JSON 台账</a>
         </div>

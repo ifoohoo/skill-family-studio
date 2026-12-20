@@ -16,14 +16,14 @@ export const STUDIO_MANUAL_CHAPTERS = Object.freeze([
     chapterBadge: '第 1 步',
     chapterTitle: '第 1 步：构想与对话',
     tabLabel: '① 构想与对话',
-    summary: '用 @真实文件 或纯意图发起试做，经由 grill-me 动态单题追问与人话拍板理清边界，并在左栏持续管理可续聊会话。',
+    summary: '用 @真实文件 或纯意图发起试做，经由 grill-me 动态单题追问完成边界确认，同时在左栏持续管理可续聊会话。',
   },
   {
     chapterId: 'step-2',
     chapterBadge: '第 2 步',
     chapterTitle: '第 2 步：方案设计',
     tabLabel: '② 方案设计',
-    summary: '顶部二级栏并列「需求清单」「逐篇文档审阅」「拆分进度」「制品图谱」四张视图，通过三栏审阅、人工退回与可选智能体修订在本地闭环定稿。',
+    summary: '顶部二级栏并列「需求清单」「逐篇文档审阅」「拆分进度」「制品图谱」四张视图，通过三栏审阅、人工退回与可选智能体修订在本地完成定稿。',
   },
   {
     chapterId: 'step-3',
@@ -44,7 +44,7 @@ export const STUDIO_MANUAL_CHAPTERS = Object.freeze([
     chapterBadge: '第 5 步',
     chapterTitle: '第 5 步：试用与发布',
     tabLabel: '⑤ 试用与发布',
-    summary: '在 v1 线上稳跑与 v2 固定路径草稿双轨间平滑演进，显式声明 runtimeLlm 边界，并通过纯净运行台与 #RET 退回队列形成闭环。',
+    summary: '在 v1 线上稳跑与 v2 固定路径草稿双轨间平滑演进，显式声明 runtimeLlm 边界，并通过纯净运行台与 #RET 退回队列串起完整流程。',
   },
   {
     chapterId: 'colleague',

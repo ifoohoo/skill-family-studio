@@ -33,7 +33,7 @@ export const STUDIO_GUIDE_ROLE_ROUTES = [
       {
         step: 4,
         title: '点击「③ 导出验收结论」或顶栏菜单导出报告完成交付',
-        detail: '审阅完成后，打开顶栏右上角「更多 ▾」菜单点击「导出阶段报告」（或在开发者手工模式下点击「审阅进度：」旁的「③ 导出验收结论」）拉起导出抽屉。抽屉内支持「一键复制 Markdown 验收单」、「下载 Markdown 验收单」与「下载 JSON 台账」，完成后点「关闭」或按 Escape 退出。',
+        detail: '审阅完成后，打开顶栏右上角「更多 ▾」菜单点击「导出阶段报告」（或在开发者手工模式下点击「审阅进度：」旁的「③ 导出验收结论」）拉起导出抽屉。抽屉内支持「复制 Markdown 验收单」、「下载 Markdown 验收单」与「下载 JSON 台账」，完成后点「关闭」或按 Escape 退出。',
         actionId: 'open-export-drawer',
         actionLabel: '打开验收单导出抽屉 →',
       },
@@ -173,7 +173,7 @@ export const STUDIO_GUIDE_PER_PAGE_ANATOMY = [
     actionLabel: '前往试用与发布 →',
     areas: [
       '受控发布准出核验：集中汇总审阅签收、全量自动化测试与隐私脱敏状态，未齐备前锁定正式版本启用与客户端同步。',
-      '离线试用分享包：可随时预检导出脱敏后的离线分享包；待准出核验全绿后即可批准上线并同步到本机客户端。',
+      '离线试用分享包：可随时预检导出脱敏后的离线分享包；待准出核验全部通过后即可批准上线并同步到本机客户端。',
     ],
   },
 ];
@@ -276,7 +276,7 @@ export const STUDIO_GUIDE_SHORTCUTS_AND_GUARDS = [
 export const STUDIO_GUIDE_FAQ = [
   {
     q: '为什么工作台里没有填写 API Key 的入口？没有装命令行智能体怎么办？',
-    a: 'Skill Family Studio 定位为纯本地跨智能体编排器，不托管也不存储你的 API Key，所有推理都复用你本机已安装并登录的受支持智能体（Claude Code、Codex、Kimi Code、DeepSeek Harness）。如果本机暂时没有可用智能体，首次打开或点击左下角执行引擎都会给出清晰的安装与登录引导，装好任意 1 个即可开始使用。',
+    a: 'Skill Family Studio 定位为纯本地跨智能体编排器，不托管也不存储 API Key，所有推理都复用本机已安装并登录的受支持智能体（Claude Code、Codex、Kimi Code、DeepSeek Harness）。如果本机暂时没有可用智能体，首次打开或点击左下角执行引擎都会给出清晰的安装与登录引导，装好任意 1 个即可开始使用。',
   },
   {
     q: '同一项目里同时触发改稿、保存需求或放弃修订，会不会把文件写乱？',

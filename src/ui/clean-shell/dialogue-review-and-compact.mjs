@@ -609,7 +609,7 @@ export function renderReviewReceiptArchiveCard(doc, {
             isError: true,
             needsAttestation: false,
             message: code === 'ARTIFACT_DRIFTED_SINCE_REVIEW'
-              ? '目标文件在审阅期间发生改动（SHA-256 漂移），已拒止归档，请重新发起冷读审阅。'
+              ? '目标文件在审阅期间发生改动（文件内容已变动），已拒止归档，请重新发起冷读审阅。'
               : (err?.message || '归档审阅收据失败'),
           };
         }

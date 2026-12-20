@@ -49,6 +49,7 @@ export function renderTestsSampleTrialSection({
   if (tsState.trialError) {
     const errBanner = mk('div', tsState.trialError, 'st-notice-banner is-warn');
     errBanner.setAttribute('data-testid', 'tests-trial-error-banner');
+    if (tsState.trialErrorDetail) errBanner.title = `错误码：${tsState.trialErrorDetail}`;
     trialWrap.append(errBanner);
   }
   const trialHost = mk('div');
@@ -61,6 +62,7 @@ export function renderTestsSampleTrialSection({
       if (typeof opts.onRunTrial !== 'function' || tsState.trialRunning) return;
       tsState.trialRunning = true;
       tsState.trialError = null;
+      tsState.trialErrorDetail = '';
       remountTestsIfActive();
       try {
         const res = await opts.onRunTrial({ ...spec, hitlConfirmed: true }, triggerBtn);
@@ -72,9 +74,13 @@ export function renderTestsSampleTrialSection({
         onToast?.('最小样例沙箱试跑已完成', { tone: 'emerald' });
       } catch (err) {
         const { status, code } = extractErrorCodeAndStatus(err);
-        tsState.trialError = (status === 503 || code === 'NO_AVAILABLE_HOST')
-          ? '当前未检测到可用的本机智能体 CLI（503 NO_AVAILABLE_HOST），请先安装并登录受支持的本机 CLI（Claude Code、Codex、Kimi Code 或 DeepSeek Harness）后再启动试跑。'
+        const noAvailableHost = status === 503 || code === 'NO_AVAILABLE_HOST';
+        tsState.trialError = noAvailableHost
+          ? '当前未检测到可用的本机执行引擎，请先安装并登录 Claude Code、Codex、Kimi Code 或 DeepSeek Harness 后再启动试跑。'
           : (err?.message || '最小样例试跑失败');
+        tsState.trialErrorDetail = noAvailableHost
+          ? `HTTP ${status || 503}${code ? ` ${code}` : ''}`
+          : '';
         onToast?.(tsState.trialError, { tone: 'warn' });
       } finally {
         tsState.trialRunning = false;

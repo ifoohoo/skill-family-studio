@@ -57,7 +57,7 @@ export function createIndependentReviewPill(doc, indRev, { createBadge }) {
   const parts = [
     `AI 独立审阅收据：${indRev.fileName || indRev.reviewFile || 'review.json'}`,
     `审阅结论：${formatPlainDecision(indRev.decision) || '-'}`,
-    `文件哈希状态：${indRev.hashStatus === 'matched' ? 'SHA-256 一致' : (indRev.hashStatus === 'drifted' ? '摘要已变更待复核' : '未通过')}`,
+    `文件内容摘要：${indRev.hashStatus === 'matched' ? '一致' : (indRev.hashStatus === 'drifted' ? '已变动待复核' : '未通过')}`,
     plainReviewer ? `审阅主体：${plainReviewer}` : '',
     '说明：AI 独立审阅不能替代人工签收',
   ].filter(Boolean);

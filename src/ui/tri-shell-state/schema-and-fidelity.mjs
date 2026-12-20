@@ -35,7 +35,7 @@ export const ARTIFACT_KIND_LABELS = Object.freeze({
 export const V1_WIZARD_STEPS = Object.freeze([
   { id: 'chat', key: 'chat', num: '①', label: '1. 试做与选表' },
   { id: 'steps', key: 'steps', num: '②', label: '2. 提炼与暂停' },
-  { id: 'decision', key: 'decision', num: '③', label: '3. 人话拍板' },
+  { id: 'decision', key: 'decision', num: '③', label: '3. 边界确认' },
   { id: 'verify', key: 'verify', num: '④', label: '4. 人工盲测' },
   { id: 'activate', key: 'activate', num: '⑤', label: '5. 启用与分享' },
 ]);
@@ -73,8 +73,8 @@ export const DEFAULT_PIPELINE_NODES = Object.freeze([
   }),
   Object.freeze({
     id: 'human_decision_gate',
-    name: '盲区人话拍板与红线锁定门禁',
-    label: '盲区人话拍板与红线锁定门禁',
+    name: '盲区边界确认与红线锁定',
+    label: '盲区边界确认与红线锁定',
     removable: false,
     enabled: true,
     dim: 'value',
@@ -109,8 +109,8 @@ export const DEFAULT_PIPELINE_NODES = Object.freeze([
   }),
   Object.freeze({
     id: 'humanize_expression',
-    name: '拍板后自然中文表达润色',
-    label: '拍板后自然中文表达润色',
+    name: '确认后自然中文表达润色',
+    label: '确认后自然中文表达润色',
     removable: true,
     enabled: false,
     dim: 'methodology',
@@ -259,7 +259,7 @@ const NEGATION_TOKENS = Object.freeze([
 ]);
 
 /**
- * 校验拍板后润色文本是否保持了全部数值、金额、比较符与关键否定词字面一致。
+ * 校验确认后润色文本是否保持了全部数值、金额、比较符与关键否定词字面一致。
  */
 export function checkLiteralFidelity(originalText, candidateText) {
   const orig = String(originalText ?? '');
@@ -344,7 +344,7 @@ export const FIRST_RUN_ONBOARDING_STEPS = Object.freeze([
     targetTab: 'orchestration',
     title: '③ 开发与任务：追踪开发推进与多会话协作',
     layoutSummary: '顶部切换「任务与会话拓扑」和「运行日志与锁排障」；拓扑视图左侧列规格任务清单，右侧实时展示多宿主智能体会话进度。',
-    actionTip: '方案拍板开工后，来这里核对规格任务与智能体会话的归属关系及独立复核进度；遇到卡住可直接切到「运行日志与锁排障」排障。',
+    actionTip: '方案确认开工后，来这里核对规格任务与智能体会话的归属关系及独立复核进度；遇到卡住可直接切到「运行日志与锁排障」排障。',
     primarySelector: '[data-testid="orch-subview-topology"]',
     highlightSelectors: Object.freeze([
       '[data-testid="orch-subview-topology"]',
@@ -375,7 +375,7 @@ export const FIRST_RUN_ONBOARDING_STEPS = Object.freeze([
     targetTab: 'release',
     title: '⑤ 试用与发布：收口交付，看顶栏流程健康灯',
     layoutSummary: '中央自上而下依次为发布状态（上线后开启双轨与反馈回收）、离线分发打包、底部正式发布门禁；流程健康与返工提醒改看顶栏流程健康灯，点开可展开未完成项，右侧是当前阶段协作对话。',
-    actionTip: '实测全绿后即可在下方批准正式版或打包给同事试用。关掉引导后忘了下一步点哪，点顶栏流程健康灯展开未完成条目，可直达对应页面。',
+    actionTip: '实测全部通过后即可在下方批准正式版或打包给同事试用。关掉引导后忘了下一步点哪，点顶栏流程健康灯展开未完成条目，可直达对应页面。',
     primarySelector: '[data-testid="clean-collab-rail"]',
     highlightSelectors: Object.freeze([
       '[data-testid="clean-dual-track-card"]',

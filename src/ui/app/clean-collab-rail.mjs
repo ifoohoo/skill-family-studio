@@ -285,7 +285,7 @@ async function sendCollabMessage(dlg, curRepoId, rawPrompt, sendExtra = {}, { fr
     liveBucket.streamingActive = false;
     dlg.streamingActive = false;
     assistantTurn.isStreaming = false;
-    assistantTurn.text = started?.reply || started?.message || '已收到你的追问。';
+    assistantTurn.text = started?.reply || started?.message || '已收到追问。';
     void appActions.loadStudioSessionsForRepo?.(curRepoId, { force: true });
     renderCleanCollabRail();
   } catch (err) {

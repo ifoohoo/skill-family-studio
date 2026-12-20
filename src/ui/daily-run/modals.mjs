@@ -354,7 +354,7 @@ export function renderDailyModals(doc, state, navState, extra, opts) {
       );
       for (const g of extra.processGaps) g.resolved = true;
       extra.activeModal = 'none';
-      opts.onToast?.('已核验会议终审定稿版：全部待拍板确认项已闭合，四件套已更新至第 2 轮修订稿', { tone: 'emerald' });
+      opts.onToast?.('已核验会议终审定稿版：全部待确认项已确认，四件套已更新至第 2 轮修订稿', { tone: 'emerald' });
       opts.onStateChange?.();
     });
     btnList.append(tryUnfinalized, tryFinal);

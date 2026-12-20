@@ -286,7 +286,7 @@ export function getReleaseSkillpackState(relState, repoId, { defaultPackId = '',
 
 export const CLARIFY_DIM_META = Object.freeze([
   { id: 'C1', legacyId: 'D1', title: '工具定位与范围', desc: '做什么、输入什么与产出什么' },
-  { id: 'C2', legacyId: 'D2', title: '参考资料与依据', desc: '制度文件、业务样例或人工拍板出处' },
+  { id: 'C2', legacyId: 'D2', title: '参考资料与依据', desc: '制度文件、业务样例或人工确认出处' },
   { id: 'C3', legacyId: 'D3', title: '完成标准与收益', desc: '受益对象、省工范围与业务价值' },
   { id: 'C4', legacyId: 'D4', title: '操作步骤与红线', desc: '关键处理步骤、例外处置与错例拦截验收' },
 ]);
@@ -320,11 +320,11 @@ export function normalizeClarifyDimKey(rawId) {
 }
 
 export const SUPPORTED_CLI_POOL = Object.freeze([
-  { id: 'antigravity', short: 'Antigravity', installHint: '安装 Antigravity CLI (agy) 并完成登录' },
-  { id: 'claude-code', short: 'Claude Code', installHint: '安装 Claude Code CLI 并执行 claude login 完成登录' },
-  { id: 'codex', short: 'Codex', installHint: '安装 Codex CLI 并执行 codex login 完成登录' },
-  { id: 'kimi-code', short: 'Kimi Code', installHint: '安装 Kimi Code CLI 并完成终端登录' },
-  { id: 'deepseek-harness', short: 'DeepSeek 助手', installHint: '安装 DeepSeek (dsh) CLI 并配置本地凭据' },
+  { id: 'antigravity', short: 'Antigravity', installHint: '安装 Antigravity 命令行工具 (agy) 并完成登录' },
+  { id: 'claude-code', short: 'Claude Code', installHint: '安装 Claude Code 命令行工具并执行 claude login 完成登录' },
+  { id: 'codex', short: 'Codex', installHint: '安装 Codex 命令行工具并执行 codex login 完成登录' },
+  { id: 'kimi-code', short: 'Kimi Code', installHint: '安装 Kimi Code 命令行工具并完成终端登录' },
+  { id: 'deepseek-harness', short: 'DeepSeek 助手', installHint: '安装 DeepSeek (dsh) 命令行工具并配置本地凭据' },
 ]);
 
 export function formatStudioHostLabel(hostId) {

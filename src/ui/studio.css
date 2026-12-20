@@ -5332,7 +5332,7 @@ button.st-wb-slice-cell.is-danger {
   word-break: break-word;
 }
 
-/* 第 3 步人话拍板卡 */
+/* 第 3 步边界确认卡 */
 .st-focus-decision-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.9fr);

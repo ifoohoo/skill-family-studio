@@ -122,7 +122,7 @@ export function renderDialogueSessionTopbar(doc, {
       onToast?.(
         altCliHost
           ? `已切换下一轮会话引擎为 ${formatStudioHostLabel(targetHost)}（独立复核模式）`
-          : '已切换为独立复核模式（当前仅 1 个可用 CLI，同模型自审不计独立审阅门禁）',
+          : '已切换为独立复核模式（当前仅 1 个可用执行引擎，同模型自审不计独立审阅门禁）',
         { tone: altCliHost ? 'emerald' : 'amber' },
       );
       rerenderDialogue();
@@ -155,7 +155,7 @@ export function renderDialogueSessionTopbar(doc, {
       onToast?.(
         altCliHost
           ? `已派生异构独立复核会话（宿主：${formatStudioHostLabel(targetHost)}）`
-          : '已派生新复核分叉会话（当前仅 1 个可用 CLI，同模型自审不计独立审阅门禁）',
+          : '已派生新复核分叉会话（当前仅 1 个可用执行引擎，同模型自审不计独立审阅门禁）',
         { tone: altCliHost ? 'emerald' : 'amber' },
       );
       rerenderDialogue();

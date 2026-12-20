@@ -27,7 +27,7 @@ export function renderContractsSubView(doc, data, state, callbacks) {
       { withDot: true },
     ),
   );
-  riskCard.append(riskHead, mk('p', '以下结论 100% 由服务端实时只读探针扫描各仓库配置、版本钉扎与方法定义动态计算：', 'st-muted-xs'));
+  riskCard.append(riskHead, mk('p', '以下结论均由服务端实时只读探针扫描各仓库配置、版本钉扎与方法定义动态计算：', 'st-muted-xs'));
 
   const riskGrid = mk('div', null, 'st-lc-risk-grid');
   for (const risk of data.architecturalRisks || []) {

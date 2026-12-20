@@ -243,7 +243,7 @@ export function renderProgressTheater(doc, view, slice, opts) {
             slice.draftDirty = true;
           }
           await onFlushSave?.();
-          onToast?.('已带着补充说明完成衔接，进入人话拍板', { tone: 'emerald' });
+          onToast?.('已带着补充说明完成衔接，进入边界确认', { tone: 'emerald' });
           onStateChange();
         } catch (err) {
           onToast?.(err?.message || '恢复运行失败', { tone: 'warn' });

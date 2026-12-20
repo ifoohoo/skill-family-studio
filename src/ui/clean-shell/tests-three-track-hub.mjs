@@ -3,7 +3,7 @@
 // @feature STU022
 // @scenario S-027
 // @design design-studio-ui-architecture
-// 阶段 ④ 三轨验证总控：自动化硬门禁与原生多模态双轨核收，冻结实拍指纹并结构化回写
+// 阶段 ④ 三轨验证总控：自动化阻断项与原生多模态双轨核收，冻结实拍指纹并结构化回写
 
 function mapTrack1Badge(t1, isHydrating, isFullSuiteValidPass) {
   if (isHydrating) return { label: '同步中…', tone: 'zinc' };
@@ -228,7 +228,7 @@ export function renderThreeTrackVerificationConsole({
   col1.setAttribute('data-testid', 'three-track-col-1');
   const c1Head = mk('div', null, 'st-three-track-col-head');
   const c1Badges = mk('div', null, 'st-three-track-badges');
-  c1Badges.append(badge('发布必过', 'indigo'), badge(t1Badge.label, t1Badge.tone, { withDot: true }));
+  c1Badges.append(badge('发布前必须通过', 'indigo'), badge(t1Badge.label, t1Badge.tone, { withDot: true }));
   c1Head.append(mk('div', '1. 自动化脚本与真实交互巡检', 'st-three-track-col-title'), c1Badges);
   const c1VisualText = isHydrating
     ? '正在核对本机测试台账与版面巡检收据…'
@@ -239,7 +239,7 @@ export function renderThreeTrackVerificationConsole({
   for (const btnEl of actionButtonEls || []) c1Actions.append(btnEl);
   col1.append(
     c1Head,
-    mk('p', '运行全量功能测试、真实点击 E2E、多视口深浅色截帧、原生录屏与执行轨迹，并以无障碍规则和业务几何探针执行硬门禁。', 'st-three-track-desc'),
+    mk('p', '运行全量功能测试、真实点击 E2E、多视口深浅色截帧、原生录屏与执行轨迹，并以无障碍规则和业务几何探针执行阻断项。', 'st-three-track-desc'),
     mk('div', c1VisualText, 'st-three-track-meta'),
     c1Actions,
   );
@@ -248,7 +248,7 @@ export function renderThreeTrackVerificationConsole({
   col2.setAttribute('data-testid', 'three-track-col-2');
   const c2Head = mk('div', null, 'st-three-track-col-head');
   const c2Badges = mk('div', null, 'st-three-track-badges');
-  c2Badges.append(badge('UI 自举必过', 'indigo'), badge(t2Badge.label, t2Badge.tone, { withDot: true }));
+  c2Badges.append(badge('界面自检必须通过', 'indigo'), badge(t2Badge.label, t2Badge.tone, { withDot: true }));
   c2Head.append(mk('div', '2. 零先验新手体验走查', 'st-three-track-col-title'), c2Badges);
   const t2FrameCount = Array.isArray(t2.frameManifest) ? t2.frameManifest.length : 0;
   const t2CanDispatch = Boolean(writable && t1.visualPassed && t2FrameCount > 0 && typeof apiPost === 'function' && typeof onOpenAnchorSession === 'function');
@@ -286,7 +286,7 @@ export function renderThreeTrackVerificationConsole({
   col3.setAttribute('data-testid', 'three-track-col-3');
   const c3Head = mk('div', null, 'st-three-track-col-head');
   const c3Badges = mk('div', null, 'st-three-track-badges');
-  c3Badges.append(badge('UI 自举必过', 'indigo'), badge(t3Badge.label, t3Badge.tone, { withDot: true }));
+  c3Badges.append(badge('界面自检必须通过', 'indigo'), badge(t3Badge.label, t3Badge.tone, { withDot: true }));
   c3Head.append(mk('div', '3. 界面视觉与无障碍评审', 'st-three-track-col-title'), c3Badges);
   const totalFrames = Number(t3.track1FrameCount || 0);
   const t3CanDispatch = Boolean(writable && t1.visualPassed && totalFrames > 0 && typeof apiPost === 'function' && typeof onOpenAnchorSession === 'function');
@@ -333,7 +333,7 @@ export function renderThreeTrackVerificationConsole({
     wuInline.append(wuPanelEl);
     hub.append(wuInline);
   }
-  const footerNote = mk('div', 'UI 改版自举必须完成第 1 轨真实交互、无障碍、录屏与实拍硬门禁，并完成第 2、3 轨原生多模态核收；任何源码或截图变化都会使旧结论过期，开放 P0 / P1 未清零不得通过。', 'st-tests-role-guide');
+  const footerNote = mk('div', 'UI 改版自举必须完成第 1 轨真实交互、无障碍、录屏与实拍阻断项，并完成第 2、3 轨原生多模态核收；任何源码或截图变化都会使旧结论过期，开放 P0 / P1 未清零不得通过。', 'st-tests-role-guide');
   footerNote.setAttribute('data-testid', 'tests-action-role-guide');
   hub.append(footerNote);
   section.append(hub);

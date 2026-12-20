@@ -9,7 +9,7 @@
 // @scenario S-017
 // @scenario S-019
 // @scenario S-027
-// 向导第 3 步：人话拍板卡、手改措辞锁定保护、盲区点选与冲突裁决弹窗。
+// 向导第 3 步：边界确认卡、手改措辞锁定保护、盲区点选与冲突裁决弹窗。
 
 import {
   buildLockedEditEntry,
@@ -22,7 +22,7 @@ import { renderProgressTheater } from './theater-and-stepper.mjs';
 function getEffectiveDecisionCard(view, slice) {
   if (view.focusDecisionCard) return view.focusDecisionCard;
   const fallback = {
-    title: slice?.displayName || view.focusSkillTitle || '规则拍板卡',
+    title: slice?.displayName || view.focusSkillTitle || '规则确认卡',
     purpose: '自动核对提交材料并按既定业务口径出具通过或拦截建议。',
     redlines: [
       '一线城市住宿标准不得超过 500 元/晚（附总裁书面特批可放行）',
@@ -83,11 +83,11 @@ export function renderDecisionStep(doc, view, slice, opts) {
   const layout = mk('div', null, 'st-focus-decision-grid');
   const left = mk('section', null, 'st-card st-focus-card');
   left.append(
-    mk('h2', '③ 人话拍板卡：确认规则红线与手改锁定保护', 'st-focus-h2'),
+    mk('h2', '③ 边界确认卡：确认规则红线与手改锁定保护', 'st-focus-h2'),
     mk('p', '直接改写任何一条红线后会自动挂上「已人工锁定措辞」，后续润色与重算绝不擅自改动您的数字与否定词。', 'st-focus-lead'),
   );
   if (isLockedConsumer) {
-    left.append(badge('只读锁定包：拍板红线与盲区结论均已锁定，禁止改写', 'amber'));
+    left.append(badge('只读锁定包：确认红线与盲区结论均已锁定，禁止改写', 'amber'));
   }
 
   const pBox = mk('div', null, 'st-focus-subpanel');
@@ -222,13 +222,13 @@ export function renderDecisionStep(doc, view, slice, opts) {
   const right = mk('aside', null, 'st-card st-focus-card st-focus-decision-side');
   const endorsement = mk('div', null, 'st-focus-endorse-box');
   endorsement.append(
-    createStatusBadgeNode(doc, unansweredCount > 0 ? `还剩 ${unansweredCount} 道盲区待拍板` : '双检通过背书', unansweredCount > 0 ? 'amber' : 'emerald', { withDot: true }),
+    createStatusBadgeNode(doc, unansweredCount > 0 ? `还剩 ${unansweredCount} 道盲区待确认` : '双检通过背书', unansweredCount > 0 ? 'amber' : 'emerald', { withDot: true }),
     mk('div', dc.reviewSummary || '已完成格式核查与独立只读交叉复核，业务边界清晰完整。', 'st-muted-xs'),
   );
   right.append(endorsement);
 
   if (dc.questions.length > 0) {
-    right.append(mk('h3', '请拍板确认业务边界', 'st-focus-h3'));
+    right.append(mk('h3', '请确认业务边界', 'st-focus-h3'));
     for (const q of dc.questions) {
       const qCard = mk('div', null, 'st-focus-q-card');
       qCard.dataset.questionId = q.id;
@@ -305,8 +305,8 @@ export function renderDecisionStep(doc, view, slice, opts) {
   const buildLabel = isLockedConsumer
     ? '只读锁定包不可改动'
     : (unansweredCount > 0
-      ? `请先完成上方 ${unansweredCount} 题拍板`
-      : (view.focusRunningStage === 'build_test_and_verify' ? '润色与验真中…' : '✓ 确认拍板，润色并进入人工盲测'));
+      ? `请先完成上方 ${unansweredCount} 题确认`
+      : (view.focusRunningStage === 'build_test_and_verify' ? '润色与验真中…' : '✓ 确认边界，润色并进入人工盲测'));
   const buildBtn = mk('button', buildLabel, 'st-btn st-btn-primary st-focus-primary-cta');
   buildBtn.type = 'button';
   buildBtn.id = 'st-focus-build-btn';
@@ -341,7 +341,7 @@ export function renderDecisionStep(doc, view, slice, opts) {
       });
     } else if (slice) {
       slice.focusStep = 'verify';
-      onToast?.('拍板已确认（已锁定措辞一字未改），请为盲测题逐题点选标准答案', { tone: 'emerald' });
+      onToast?.('边界已确认（已锁定措辞一字未改），请为盲测题逐题点选标准答案', { tone: 'emerald' });
       onStateChange();
     }
   });

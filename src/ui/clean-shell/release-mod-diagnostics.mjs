@@ -181,7 +181,7 @@ export function renderReleaseDiagnosticsFold({
             gateHasUnreviewedDocs ? `尚有 ${gateUnreviewedCount} 篇文档待审阅` : '',
             gateUnresolvedAnns > 0 ? `未解决批注 ${gateUnresolvedAnns} 条` : '',
             gateChangesReq > 0 ? `需修改 ${gateChangesReq} 项` : '',
-            gateOpenReturns > 0 ? `未闭环退回单 ${gateOpenReturns} 张` : '',
+            gateOpenReturns > 0 ? `未处理退回单 ${gateOpenReturns} 张` : '',
             gatePendingConfirm > 0 ? `待确认修订 ${gatePendingConfirm} 项` : '',
           ].filter(Boolean).join('；'),
     },

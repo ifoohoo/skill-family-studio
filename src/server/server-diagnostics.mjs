@@ -49,7 +49,7 @@ import { join, resolve } from 'node:path';
 import { inspectRepoAlignment } from '../alignment-inspector.mjs';
 import { discoverStudioRepos, inspectProjectRepo } from '../ecosystem.mjs';
 import { loadLifecycleSummary } from '../lifecycle-inspector.mjs';
-import { buildStudioReviewSummary, readStudioReviewStore } from '../review-state.mjs';
+import { buildStudioReviewSummary, qualifyRepoTargetId, readStudioReviewStore } from '../review-state.mjs';
 import { collectStudioRuntimeView } from '../runtime-bridge.mjs';
 import { resolveStudioRuntimeLayout } from '../runtime-store.mjs';
 import { inspectPreEntryReadiness } from '../setup-advisor.mjs';
@@ -99,7 +99,22 @@ export async function collectStudioSnapshot({
       legacyFallbackRoot: legacyHit?.realPath ?? null,
       defaultPrimaryRepoId: legacyHit?.id ?? catalog.primaryRepoId ?? null,
     });
-    const reviewSummary = buildStudioReviewSummary(store, { repos: catalog.repos });
+    const itemMetaByTarget = new Map();
+    const snapItems = Array.isArray(inspected?.publicSnapshot?.reviewItems) ? inspected.publicSnapshot.reviewItems : [];
+    if (record?.id) {
+      for (const it of snapItems) {
+        try {
+          const qt = qualifyRepoTargetId(record.id, it.target || it.uid);
+          itemMetaByTarget.set(qt, {
+            title: it.title || '',
+            summary: it.summary || '',
+            typeLabel: it.typeLabel || '',
+            contentSha256: it.contentSha256 || null,
+          });
+        } catch {}
+      }
+    }
+    const reviewSummary = buildStudioReviewSummary(store, { repos: catalog.repos, itemMetaByTarget });
     const runtime = await collectStudioRuntimeView({
       root: resolvedRoot,
       catalog,

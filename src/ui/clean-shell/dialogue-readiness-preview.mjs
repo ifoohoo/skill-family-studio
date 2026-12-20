@@ -62,7 +62,7 @@ export function renderPreEntryReadinessCard(doc, { state, dlg, opts, apiPost, on
   const titleWrap = mk('div', null, 'st-graph-controls');
   titleWrap.append(mk('strong', '环境与工作流扩展就绪检查'));
   if (isZeroEngine) {
-    titleWrap.append(badge('未检测到可用本机 CLI', 'amber', { withDot: true }));
+    titleWrap.append(badge('未检测到可用执行引擎', 'amber', { withDot: true }));
   } else if (isMissingOptionalExtensions) {
     const missPlugAll = (pluginClosure?.plugins || []).filter(p => !p.ok);
     const missCompAll = (pluginClosure?.companionClis || []).filter(c => !c.available);
@@ -82,7 +82,7 @@ export function renderPreEntryReadinessCard(doc, { state, dlg, opts, apiPost, on
   const headBtns = mk('div', null, 'st-graph-controls');
   if (isReadinessExpanded) {
     headBtns.append(testBtn(
-      dlg.envRecheckBusy ? '重检中…' : (isZeroEngine ? '↻ 重新检测本机 CLI' : '↻ 重新检测'),
+      dlg.envRecheckBusy ? '重检中…' : (isZeroEngine ? '↻ 重新检测执行引擎' : '↻ 重新检测'),
       'clean-recheck-agents-btn',
       `st-btn st-btn-xs${dlg.envRecheckBusy ? ' is-loading' : ''}`,
       async () => {
@@ -140,7 +140,7 @@ export function renderPreEntryReadinessCard(doc, { state, dlg, opts, apiPost, on
     guide.setAttribute('data-testid', isZeroEngine ? 'clean-zero-cli-guide' : 'clean-missing-plugins-guide');
     if (isZeroEngine) {
       guide.append(
-        mk('strong', '未检测到可用本机 CLI（尚未发现已安装的智能体引擎）'),
+        mk('strong', '未检测到可用执行引擎（尚未发现已安装的智能体引擎）'),
         mk(
           'div',
           hasPendingConfirmPlan
@@ -165,7 +165,7 @@ export function renderPreEntryReadinessCard(doc, { state, dlg, opts, apiPost, on
           'div',
           hasPendingConfirmPlan
             ? '请核对下方官方白名单与目标安装目录；仅本次联网拉取至本机命令目录或智能体插件目录，全程不修改当前项目文件夹内的任何项目文件。'
-            : '用于进阶需求对齐与自动签收（可按需点「查看并安装推荐扩展」先看清单再决定，绝不改动你的任何项目文件）。',
+            : '用于进阶需求对齐与自动签收（可按需点「查看并安装推荐扩展」先看清单再决定，绝不改动任何项目文件）。',
           'st-muted-xs',
         ),
       );
@@ -401,7 +401,7 @@ export function renderPreEntryReadinessCard(doc, { state, dlg, opts, apiPost, on
     sel.setAttribute('data-testid', 'clean-preferred-host-select');
     const currentPreferred = envData?.preferredHostId || 'auto';
 
-    const autoOpt = mk('option', '自动优选可用 CLI');
+    const autoOpt = mk('option', '自动选择可用执行引擎');
     autoOpt.value = 'auto';
     if (currentPreferred === 'auto') autoOpt.selected = true;
     sel.append(autoOpt);
@@ -421,9 +421,9 @@ export function renderPreEntryReadinessCard(doc, { state, dlg, opts, apiPost, on
         const res = await apiPost('/api/studio/env', { patch: { preferredHostId: sel.value } });
         syncEnvDataOverride(state, dlg, opts, res);
         await opts.onRefreshEnvAndRail?.();
-        onToast?.(`已切换默认主执行 CLI 为 ${formatStudioHostLabel(sel.value)}`, { tone: 'emerald' });
+        onToast?.(`已切换默认主执行引擎为 ${formatStudioHostLabel(sel.value)}`, { tone: 'emerald' });
       } catch (err) {
-        onToast?.(err?.message || '切换默认主执行 CLI 失败', { tone: 'warn' });
+        onToast?.(err?.message || '切换默认主执行引擎失败', { tone: 'warn' });
       } finally {
         onRerender();
       }

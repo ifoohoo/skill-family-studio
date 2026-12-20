@@ -118,7 +118,7 @@ async function collectRootTreeDigests(rootReal, rowMap) {
       const ents = await readdir(pkgDir, { withFileTypes: true });
       for (const ent of ents.sort((a, b) => a.name.localeCompare(b.name))) {
         if (!ent.isDirectory() || ent.name.startsWith('.')) continue;
-        for (const sub of ['src', 'test', 'skills', 'scripts', 'artifact-profiles']) {
+        for (const sub of ['src', 'test', 'tests', '__tests__', 'scenes', 'apps', 'skills', 'scripts', 'artifact-profiles']) {
           await collectFilesIntoMap(rootReal, `packages/${ent.name}/${sub}`, rowMap);
         }
         await collectExactFileIntoMap(rootReal, `packages/${ent.name}/package.json`, rowMap);
