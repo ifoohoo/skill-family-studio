@@ -232,6 +232,7 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
       state.execLogs = [];
       state.execDeterministic = null;
       state.execIndependentReview = null;
+      state.execValidationSummary = null;
     }
     onStateChange();
   });
@@ -296,6 +297,7 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
     state.execRunId = currentRunId;
     state.execStatus = 'running';
     state.execLogs = ['正在申请一次性确认令牌并启动受控工序…\n'];
+    state.execValidationSummary = null;
     state.execDeterministic = { status: 'running', label: '确定性校验器运行中…', detail: '' };
     state.execIndependentReview = { status: 'checking', label: '待核对独立审阅收据…', detail: '' };
     onStateChange();
@@ -346,6 +348,7 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
             done: async ev => {
               const d = parseSseJson(ev);
               state.execStatus = d.status || 'succeeded';
+              state.execValidationSummary = d.validationSummary || null;
               state.execDeterministic = d.deterministicCheck || state.execDeterministic;
               state.execIndependentReview = d.independentReview || state.execIndependentReview;
               state._execSse = null;
@@ -420,11 +423,100 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
     aside.append(hintBox);
   }
 
+  const rawValidationSummary = state.execActionId === 'artifact_validate' && state.execValidationSummary
+    && typeof state.execValidationSummary === 'object'
+    ? state.execValidationSummary
+    : null;
+  const validateBlocking = Array.isArray(rawValidationSummary?.blockingIssues)
+    ? rawValidationSummary.blockingIssues
+    : [];
+  const validateWarnings = Array.isArray(rawValidationSummary?.warningGroups)
+    ? rawValidationSummary.warningGroups
+    : [];
+  const validateParseError = rawValidationSummary?.parseError
+    ? String(rawValidationSummary.parseError)
+    : '';
+  const validateStderrText = rawValidationSummary?.stderrText
+    ? String(rawValidationSummary.stderrText)
+    : '';
+  const hasValidateSummary = Boolean(rawValidationSummary && (
+    Array.isArray(rawValidationSummary.blockingIssues)
+    || Array.isArray(rawValidationSummary.warningGroups)
+    || validateParseError
+    || validateStderrText
+    || Number.isFinite(rawValidationSummary.blockingCount)
+    || Number.isFinite(rawValidationSummary.warningCount)
+  ));
+
+  if (hasValidateSummary) {
+    const summaryBlock = mk('div', null, 'st-wb-subcard');
+    summaryBlock.setAttribute('data-testid', 'exec-validate-summary');
+    summaryBlock.append(mk('div', '结构化校验分层结果', 'st-muted-xs'));
+    const blockingLines = [];
+    for (const issue of validateBlocking) {
+      const code = String(issue?.code || 'UNKNOWN');
+      const loc = `${issue?.path || 'artifact-graph validate'}:${issue?.line || 1}`;
+      const msg = String(issue?.message || '');
+      blockingLines.push(`[ERROR] ${code} ${loc} ${msg}`.trim());
+    }
+    if (validateParseError && !blockingLines.some(line => line.includes(validateParseError))) {
+      blockingLines.push(`[ERROR] ARTIFACT_VALIDATE_PARSE_ERROR artifact-graph validate:1 ${validateParseError}`);
+    }
+    if (validateStderrText && !blockingLines.some(line => line.includes(validateStderrText))) {
+      blockingLines.push(`[ERROR] ARTIFACT_VALIDATE_STDERR stderr:1 ${validateStderrText}`);
+    }
+    if (blockingLines.length > 0) {
+      const blockingList = mk('div', null, 'st-wb-field');
+      blockingList.setAttribute('data-testid', 'exec-validate-blocking-list');
+      blockingList.setAttribute('role', 'alert');
+      blockingList.append(mk('div', `阻断错误（${blockingLines.length} 条，默认全部展开）`, 'st-muted-xs'));
+      for (const line of blockingLines) {
+        blockingList.append(mk('div', line, 'st-muted-xs st-tabular'));
+      }
+      summaryBlock.append(blockingList);
+    }
+    if (validateWarnings.length > 0) {
+      const warningFold = mk('details', null, 'st-page-diagnostics-fold');
+      warningFold.setAttribute('data-testid', 'exec-validate-warnings-fold');
+      const warningTotal = validateWarnings.reduce((sum, group) => sum + (Number(group?.count) || 0), 0)
+        || (Number(rawValidationSummary.warningCount) || 0);
+      warningFold.append(mk('summary', `非阻断提醒共 ${warningTotal} 条（${validateWarnings.length} 类，默认折叠）`));
+      const warningBody = mk('div', null, 'st-page-diagnostics-body');
+      for (const group of validateWarnings) {
+        const code = String(group?.code || 'UNKNOWN');
+        const count = Number(group?.count) || 0;
+        const samples = Array.isArray(group?.samples) ? group.samples : [];
+        warningBody.append(mk('div', `${code} ×${count}`, 'st-muted-xs st-tabular'));
+        for (const sample of samples) {
+          warningBody.append(mk('div', `  ${sample}`, 'st-muted-xs'));
+        }
+      }
+      warningFold.append(warningBody);
+      summaryBlock.append(warningFold);
+    }
+    aside.append(summaryBlock);
+  }
+
   // 实时日志终端
   const logCard = mk('div', null, 'st-wb-log-wrap');
   logCard.append(mk('div', '实时流式执行日志', 'st-muted-xs'));
   const pre = mk('pre', state.execLogs.length > 0 ? state.execLogs.join('') : '等待确认后启动流式输出…', 'st-exec-log');
-  logCard.append(pre);
+  const useRawLogFold = Boolean(
+    hasValidateSummary
+    && !validateParseError
+    && rawValidationSummary?.rawTruncated !== true
+    && Array.isArray(rawValidationSummary?.blockingIssues)
+    && Array.isArray(rawValidationSummary?.warningGroups),
+  );
+  if (useRawLogFold) {
+    const rawLogFold = mk('details', null, 'st-page-diagnostics-fold');
+    rawLogFold.setAttribute('data-testid', 'exec-raw-log-fold');
+    rawLogFold.append(mk('summary', '查看完整原始日志'));
+    rawLogFold.append(pre);
+    logCard.append(rawLogFold);
+  } else {
+    logCard.append(pre);
+  }
   aside.append(logCard);
 
   // 底部协作续接入口（移除旧复制提示词断头路；只读模式给出清晰降级说明）

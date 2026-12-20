@@ -241,6 +241,12 @@ export function mountCleanTestsModule(host, opts = {}) {
       || state.navState?.consumerLockMode === 'locked_consumer',
     );
     const canDispatchAuthor = Boolean(writable && !isColleagueViewer);
+    const isReadOnlyConsumer = Boolean(
+      isColleagueViewer
+      || state?.uiPersona === 'colleague'
+      || state?.consumerLocked
+      || !writable,
+    );
     const testsSecondaryActions = (canDispatchAuthor && typeof opts.onOpenReworkDialog === 'function')
       ? [{
           label: '效果不理想？退回改需求/设计',
@@ -428,6 +434,7 @@ export function mountCleanTestsModule(host, opts = {}) {
         profileExitGates,
         onOpenExecutionDrawer,
         onOpenTab: opts.onOpenTab,
+        isReadOnlyConsumer,
       }));
     }
 

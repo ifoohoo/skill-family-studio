@@ -42,6 +42,141 @@ import { syncFoundationRelockForExplicitFiles } from '../requirements-manager/fo
 const MAX_JOBS = 40;
 const MAX_EXECUTION_SSE_CLIENTS = 16;
 const executionJobs = new Map();
+export const ARTIFACT_VALIDATE_OUTPUT_LIMIT_BYTES = 2 * 1024 * 1024;
+
+function appendBoundedOutput(state, key, chunk, maxBytes) {
+  if (!chunk) return;
+  const bytesKey = `${key}Bytes`;
+  if (state[bytesKey] >= maxBytes) {
+    state.rawTruncated = true;
+    return;
+  }
+  const chunkBytes = Buffer.byteLength(chunk, 'utf8');
+  if (state[bytesKey] + chunkBytes > maxBytes) {
+    state.rawTruncated = true;
+    return;
+  }
+  state[key] += chunk;
+  state[bytesKey] += chunkBytes;
+}
+
+/**
+ * 解析 artifact-graph validate --format json 输出并按 severity 严格分级：
+ * - 仅显式 warning / info 归入非阻断 warningGroups；
+ * - error、缺失 severity、未知 severity 以及解析失败/超限截断/非空 stderr 一律 fail-safe 归入阻断区。
+ */
+export function buildArtifactValidateSummary({
+  stdout = '',
+  stderr = '',
+  rawTruncated = false,
+} = {}) {
+  const blockingIssues = [];
+  const warningIssues = [];
+  let parseError = null;
+  const rawStderr = String(stderr || '');
+  const stderrText = rawStderr.trim() ? sanitizePublicText(rawStderr).trim() : null;
+
+  if (rawTruncated) {
+    parseError = 'artifact-graph validate 输出超过 2MB 上限已被截断，无法保证结构化结果完整。';
+  } else {
+    const raw = String(stdout || '').trim();
+    if (!raw) {
+      parseError = 'artifact-graph validate 未返回可解析的 JSON 输出。';
+    } else {
+      try {
+        const parsed = JSON.parse(raw);
+        let issues = null;
+        if (Array.isArray(parsed)) {
+          issues = parsed;
+        } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.issues)) {
+          issues = parsed.issues;
+        } else {
+          parseError = 'artifact-graph validate 返回的 JSON 结构无法识别（缺少 issues 数组）。';
+        }
+        if (issues) {
+          for (const rawIssue of issues) {
+            const issue = rawIssue && typeof rawIssue === 'object' && !Array.isArray(rawIssue)
+              ? { ...rawIssue }
+              : {
+                  code: 'INVALID_VALIDATION_ISSUE',
+                  severity: 'error',
+                  message: String(rawIssue ?? ''),
+                  path: '',
+                  line: 1,
+                };
+            const severity = String(issue.severity || '').trim().toLowerCase();
+            if (severity === 'warning' || severity === 'info') warningIssues.push(issue);
+            else blockingIssues.push(issue);
+          }
+        }
+      } catch (err) {
+        parseError = `artifact-graph validate 输出 JSON 解析失败：${err?.message || String(err)}`;
+      }
+    }
+  }
+
+  if (parseError) {
+    blockingIssues.push({
+      code: 'ARTIFACT_VALIDATE_PARSE_ERROR',
+      severity: 'error',
+      message: parseError,
+      path: 'artifact-graph validate',
+      line: 1,
+    });
+  }
+  if (stderrText) {
+    blockingIssues.push({
+      code: 'ARTIFACT_VALIDATE_STDERR',
+      severity: 'error',
+      message: stderrText,
+      path: 'stderr',
+      line: 1,
+    });
+  }
+
+  const groupMap = new Map();
+  for (const issue of warningIssues) {
+    const code = String(issue?.code || 'UNKNOWN').trim() || 'UNKNOWN';
+    let group = groupMap.get(code);
+    if (!group) {
+      group = { code, count: 0, samples: [] };
+      groupMap.set(code, group);
+    }
+    group.count += 1;
+    if (group.samples.length < 3) {
+      const samplePath = sanitizePublicText(String(issue?.path || 'artifact'));
+      const sampleMessage = sanitizePublicText(String(issue?.message || ''));
+      group.samples.push(`${samplePath}:${issue?.line || 1} ${sampleMessage}`.trim());
+    }
+  }
+  const warningGroups = [...groupMap.values()].sort(
+    (a, b) => b.count - a.count || a.code.localeCompare(b.code),
+  );
+
+  return {
+    blockingCount: blockingIssues.length,
+    warningCount: warningIssues.length,
+    blockingIssues,
+    warningGroups,
+    parseError,
+    stderrText,
+    rawTruncated: Boolean(rawTruncated),
+  };
+}
+
+function emitArtifactValidateSummaryLines(emitLines, summary) {
+  if (!summary) return;
+  for (const issue of summary.blockingIssues) {
+    const code = String(issue?.code || 'UNKNOWN');
+    const loc = `${issue?.path || 'artifact-graph validate'}:${issue?.line || 1}`;
+    const msg = sanitizePublicText(String(issue?.message || ''));
+    emitLines('stdout', `[ERROR] ${code} ${loc} ${msg}\n`);
+  }
+  for (const group of summary.warningGroups) {
+    const sample = group.samples?.[0] ? `（示例：${group.samples[0]}）` : '';
+    emitLines('stdout', `[WARN] ${group.code} ×${group.count}${sample}\n`);
+  }
+}
 
 function recordJobEvent(job, event, data) {
   job.nextSeq = (job.nextSeq || 0) + 1;
@@ -189,6 +324,15 @@ export async function startStageExecutionJob({
     independentReview: { status: 'checking', label: '🔵 核对独立审阅收据…', detail: '' },
   };
   executionJobs.set(jobId, job);
+  const jobHandle = {
+    ok: true,
+    jobId,
+    actionId,
+    title: spec.title,
+    status: job.status,
+    idePrompt,
+    streamUrl: `/api/studio/execution/stream?jobId=${encodeURIComponent(jobId)}`,
+  };
 
   const runAsync = async () => {
     recordJobEvent(job, 'phase', {
@@ -224,6 +368,7 @@ export async function startStageExecutionJob({
 
       let exitCode = 0;
       let summary = '';
+      let artifactValidationSummary = null;
       if (actionId === 'artifact_validate' || actionId === 'version_lock_refresh') {
         let cliPath = await resolveBundledArtifactGraphCliPath();
         if (!cliPath) {
@@ -237,11 +382,14 @@ export async function startStageExecutionJob({
         }
         const runCliInsideExecRoot = async () => {
           const args = actionId === 'artifact_validate'
-            ? [cliPath, 'validate', '--root', execRoot]
+            ? [cliPath, 'validate', '--format', 'json', '--root', execRoot]
             : [cliPath, ...(await resolveVersionLockRefreshArgs(execRoot, { lockPath: VERSION_LOCK_PATH, rootFlagValue: execRoot, removeOrphans }))];
           const runProc = await resolveStreamingProcessRunner();
           const invokeCli = async cliArgs => {
             let captured = '';
+            const validationCapture = actionId === 'artifact_validate'
+              ? { stdout: '', stderr: '', stdoutBytes: 0, stderrBytes: 0, rawTruncated: false }
+              : null;
             emitLines('stdout', `$ artifact-graph ${cliArgs.slice(1, -2).join(' ')} --root .\n`);
             const proc = await runProc({
               command: process.execPath,
@@ -251,24 +399,51 @@ export async function startStageExecutionJob({
               timeoutMs: 60000,
               onStdoutChunk: txt => {
                 if (captured.length < 16384) captured += txt;
+                if (validationCapture) {
+                  appendBoundedOutput(
+                    validationCapture,
+                    'stdout',
+                    txt,
+                    ARTIFACT_VALIDATE_OUTPUT_LIMIT_BYTES,
+                  );
+                }
                 emitLines('stdout', txt);
               },
               onStderrChunk: txt => {
                 if (captured.length < 16384) captured += txt;
+                if (validationCapture) {
+                  appendBoundedOutput(
+                    validationCapture,
+                    'stderr',
+                    txt,
+                    ARTIFACT_VALIDATE_OUTPUT_LIMIT_BYTES,
+                  );
+                }
                 emitLines('stderr', txt);
               },
             });
-            return { proc, captured };
+            return { proc, captured, validationCapture };
           };
 
-          let { proc, captured } = await invokeCli(args);
+          let { proc, captured, validationCapture } = await invokeCli(args);
+          if (actionId === 'artifact_validate' && validationCapture) {
+            artifactValidationSummary = buildArtifactValidateSummary({
+              stdout: validationCapture.stdout,
+              stderr: validationCapture.stderr,
+              rawTruncated: validationCapture.rawTruncated,
+            });
+            emitArtifactValidateSummaryLines(emitLines, artifactValidationSummary);
+            try {
+              proc.validationSummary = artifactValidationSummary;
+            } catch {}
+          }
           if (
             actionId === 'version_lock_refresh'
             && proc.exitCode !== 0
             && args.includes('--changed-only')
             && /requires --all|artifact-graph\.config\.yaml|not a git repository|unknown revision/i.test(captured)
           ) {
-            emitLines('stdout', '检测到配置文件存在未提交变更或增量刷新条件受限，自动切换 --all 全量刷新追溯版本锁…\n');
+            emitLines('stdout', '检测到配置文件存在未提交变更或增量刷新条件受限，自动切换 --all 全量追溯版本锁…\n');
             const fallbackArgs = [
               cliPath,
               'version-lock',
@@ -380,9 +555,15 @@ export async function startStageExecutionJob({
 
       job.exitCode = exitCode;
       job.status = exitCode === 0 ? 'succeeded' : 'failed';
+      if (artifactValidationSummary) {
+        job.validationSummary = artifactValidationSummary;
+        jobHandle.validationSummary = artifactValidationSummary;
+      }
+      jobHandle.status = job.status;
+      jobHandle.exitCode = exitCode;
       job.deterministicCheck = exitCode === 0
-        ? { status: 'passed', label: '🟢 确定性校验通过', detail: summary }
-        : { status: 'failed', label: `🔴 确定性校验未通过 (exit ${exitCode})`, detail: summary };
+        ? { status: 'passed', passed: true, label: '🟢 确定性校验通过', detail: summary }
+        : { status: 'failed', passed: false, label: `🔴 确定性校验未通过 (exit ${exitCode})`, detail: summary };
       job.independentReview = await resolveIndependentReviewStatus(execRoot).catch(() => ({
         status: 'pending_independent_review',
         label: '🔵 待独立只读审阅',
@@ -402,6 +583,7 @@ export async function startStageExecutionJob({
         summary,
         deterministicCheck: job.deterministicCheck,
         independentReview: job.independentReview,
+        ...(artifactValidationSummary ? { validationSummary: artifactValidationSummary } : {}),
       });
     } catch (err) {
       job.exitCode = 1;
@@ -410,7 +592,7 @@ export async function startStageExecutionJob({
         ? redactAbsoluteRepoPaths(err?.message || '受控执行发生未知错误', sandbox.sandboxWorkDir, [sandbox.sandboxContainer, repoReal])
         : sanitizePublicText(err?.message || '受控执行发生未知错误');
       emitLines('stderr', `${msg}\n`);
-      job.deterministicCheck = { status: 'failed', label: '🔴 确定性校验中断', detail: msg };
+      job.deterministicCheck = { status: 'failed', passed: false, label: '🔴 确定性校验中断', detail: msg };
       job.independentReview = await resolveIndependentReviewStatus(sandbox?.sandboxWorkDir || repoReal).catch(() => ({
         status: 'pending_independent_review',
         label: '🔵 待独立只读审阅',
@@ -438,15 +620,7 @@ export async function startStageExecutionJob({
   };
 
   setImmediate(runAsync);
-  return {
-    ok: true,
-    jobId,
-    actionId,
-    title: spec.title,
-    status: job.status,
-    idePrompt,
-    streamUrl: `/api/studio/execution/stream?jobId=${encodeURIComponent(jobId)}`,
-  };
+  return jobHandle;
 }
 
 export function subscribeExecutionJob(jobId, res, { lastEventId = null } = {}) {

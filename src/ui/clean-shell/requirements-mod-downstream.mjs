@@ -8,6 +8,12 @@ import { formatHumanStatus, humanizeDocumentBaseTitle } from '../../human-semant
 import { state } from '../app/state-and-dom.mjs';
 import { createDom } from './shared-dom.mjs';
 import { normalizeRequirementsPayload } from './requirements-mod-shared.mjs';
+import {
+  CORE_LINK_DEFS,
+  EXTENDED_LINK_DEFS,
+  resolveExtendedLinkGroups,
+  buildDownstreamLinksPayload,
+} from './requirements-mod-downstream-links.mjs';
 
 const DECOMPOSE_TYPES = Object.freeze([
   ['user_story', '用户故事'],
@@ -57,11 +63,13 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
     parentReqId: '',
     parentReqIds: [],
     featureId: '',
+    featureIds: [],
     decisionId: '',
     decisionIds: [],
     scenarioId: '',
     scenarioIds: [],
     designId: '',
+    designIds: [],
     specIds: [],
     autoLinkDesign: false,
   });
@@ -73,6 +81,12 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
   }
   if (!Array.isArray(form.scenarioIds)) {
     form.scenarioIds = form.scenarioId ? [form.scenarioId] : [];
+  }
+  if (!Array.isArray(form.featureIds)) {
+    form.featureIds = form.featureId ? [form.featureId] : [];
+  }
+  if (!Array.isArray(form.designIds)) {
+    form.designIds = form.designId ? [form.designId] : [];
   }
 
   if (creatable.length > 0 && !creatable.some(c => c.type === form.type)) {
@@ -249,8 +263,9 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
     {
       label: '功能特性',
       items: existingByType.feature || [],
-      render: () => mkRefSelect('关联功能特性', 'downstream-link-feature-select', existingByType.feature || [], form.featureId, v => {
-        form.featureId = v;
+      render: () => mkMultiRefPicker('关联功能特性（可多选）', 'downstream-link-feature-select', existingByType.feature || [], form.featureIds, nextIds => {
+        form.featureIds = nextIds;
+        form.featureId = nextIds[0] || '';
         rq.downstreamPreview = null;
       }),
     },
@@ -266,9 +281,10 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
     {
       label: '设计文档',
       items: designItems,
-      render: () => mkRefSelect('关联设计文档', 'downstream-link-design-select', designItems, form.designId, v => {
-        form.designId = v;
-        form.autoLinkDesign = Boolean(v);
+      render: () => mkMultiRefPicker('关联设计文档（可多选）', 'downstream-link-design-select', designItems, form.designIds, nextIds => {
+        form.designIds = nextIds;
+        form.designId = nextIds[0] || '';
+        form.autoLinkDesign = nextIds.length > 0;
         rq.downstreamPreview = null;
       }),
     },
@@ -298,6 +314,38 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
     : null;
   if (emptyRelSummary) emptyRelSummary.setAttribute('data-testid', 'downstream-empty-relations-summary');
 
+  const extendedGroups = resolveExtendedLinkGroups({
+    formType: form.type,
+    snap: ctx.snap || null,
+    nodesByType: existingByType,
+  });
+  let moreLinksFold = null;
+  if (extendedGroups.length > 0) {
+    moreLinksFold = mk('details', null, 'st-page-diagnostics-fold');
+    moreLinksFold.setAttribute('data-testid', 'downstream-more-links-fold');
+    moreLinksFold.setAttribute('data-preserve-key', 'downstream-more-links-fold');
+    moreLinksFold.append(mk('summary', `更多关联契约与上游节点（${extendedGroups.length} 类可用）`));
+    for (const group of extendedGroups) {
+      const field = group.formField;
+      if (!Array.isArray(form[field])) {
+        const inherited = [field, ...(group.aliases || [])]
+          .flatMap(k => (Array.isArray(form[k]) ? form[k] : []))
+          .filter(Boolean);
+        form[field] = [...new Set(inherited)];
+      }
+      moreLinksFold.append(mkMultiRefPicker(
+        group.label,
+        group.testId,
+        group.items,
+        form[field],
+        nextIds => {
+          form[field] = nextIds;
+          rq.downstreamPreview = null;
+        },
+      ));
+    }
+  }
+
   const isDecisionType = form.type === 'decision';
   const summaryBox = mk('label', null, 'st-field');
   summaryBox.append(mk('span', isDecisionType ? '决策背景摘要 / 一句话摘要（可选）' : '一句话摘要（可选）', 'st-field-label'));
@@ -322,7 +370,15 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
   contentTa.addEventListener('input', () => { form.content = contentTa.value; });
   contentBox.append(contentTa);
 
-  card.append(row1, row2, summaryBox, relGrid, ...(emptyRelSummary ? [emptyRelSummary] : []), contentBox);
+  card.append(
+    row1,
+    row2,
+    summaryBox,
+    relGrid,
+    ...(emptyRelSummary ? [emptyRelSummary] : []),
+    ...(moreLinksFold ? [moreLinksFold] : []),
+    contentBox,
+  );
 
   if (typeMeta?.idPattern || typeMeta?.nextAutoId) {
     const ruleDet = mk('details', null, 'st-page-diagnostics-fold');
@@ -335,19 +391,7 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
   }
 
   const buildArtifactPayload = () => {
-    const reqIds = [...new Set([
-      ...(Array.isArray(form.parentReqIds) ? form.parentReqIds : []),
-      ...(form.parentReqId ? [form.parentReqId] : []),
-    ].filter(Boolean))];
-    const decIds = [...new Set([
-      ...(Array.isArray(form.decisionIds) ? form.decisionIds : []),
-      ...(form.decisionId ? [form.decisionId] : []),
-    ].filter(Boolean))];
-    const scenIds = [...new Set([
-      ...(Array.isArray(form.scenarioIds) ? form.scenarioIds : []),
-      ...(form.scenarioId ? [form.scenarioId] : []),
-    ].filter(Boolean))];
-    const specIds = [...new Set((Array.isArray(form.specIds) ? form.specIds : []).filter(Boolean))];
+    const { links, autoLinkDesign } = buildDownstreamLinksPayload(form);
     return {
       type: form.type,
       customId: form.customId?.trim() || undefined,
@@ -355,15 +399,8 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
       status: form.status || 'active',
       summary: form.summary?.trim() || undefined,
       content: form.content?.trim() || undefined,
-      autoLinkDesign: Boolean(form.designId),
-      links: {
-        ...(reqIds.length > 0 ? { requirements: reqIds } : {}),
-        ...(form.featureId ? { features: [form.featureId] } : {}),
-        ...(decIds.length > 0 ? { decisions: decIds } : {}),
-        ...(scenIds.length > 0 ? { scenarios: scenIds } : {}),
-        ...(form.designId ? { designDocs: [form.designId] } : {}),
-        ...(specIds.length > 0 ? { specs: specIds } : {}),
-      },
+      autoLinkDesign,
+      links,
     };
   };
 
@@ -378,9 +415,49 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
       pvBody.append(mk('div', `${f.action === 'create' ? '[新建]' : '[补齐反向边]'} ${f.id} -> ${f.path}`, 'st-muted-xs st-tabular'));
     }
     const pvIssues = Array.isArray(rq.downstreamPreview.validationIssues) ? rq.downstreamPreview.validationIssues : [];
-    for (const iss of pvIssues.slice(0, 6)) {
-      const msg = typeof iss === 'string' ? iss : (iss?.message || iss?.code || JSON.stringify(iss));
-      pvBody.append(mk('div', `[图谱提醒] ${msg}`, 'st-muted-xs'));
+    const severityOf = iss => String(
+      typeof iss === 'object' && iss ? (iss.severity || '') : '',
+    ).trim().toLowerCase();
+    const isNonBlocking = iss => {
+      const sev = severityOf(iss);
+      return sev === 'warning' || sev === 'info';
+    };
+    const issueText = iss => (
+      typeof iss === 'string'
+        ? iss
+        : (iss?.message || iss?.code || JSON.stringify(iss))
+    );
+    const blockingIssues = pvIssues.filter(iss => !isNonBlocking(iss));
+    const warningIssues = pvIssues.filter(isNonBlocking);
+    if (blockingIssues.length > 0) {
+      const blockingBox = mk('div', null, 'st-page-diagnostics-body');
+      blockingBox.setAttribute('data-testid', 'downstream-preview-blocking-issues');
+      blockingBox.setAttribute('role', 'alert');
+      for (const iss of blockingIssues) {
+        const code = typeof iss === 'object' && iss?.code ? `[${iss.code}] ` : '';
+        blockingBox.append(mk('div', `[图谱阻断] ${code}${issueText(iss)}`, 'st-muted-xs'));
+      }
+      pvBody.append(blockingBox);
+    }
+    if (warningIssues.length > 0) {
+      const warnGroups = new Map();
+      for (const iss of warningIssues) {
+        const code = String((typeof iss === 'object' && iss?.code) || 'WARNING').trim() || 'WARNING';
+        const group = warnGroups.get(code) || { code, count: 0, samples: [] };
+        group.count += 1;
+        if (group.samples.length < 3) group.samples.push(issueText(iss));
+        warnGroups.set(code, group);
+      }
+      const warnFold = mk('details', null, 'st-page-diagnostics-fold');
+      warnFold.setAttribute('data-testid', 'downstream-preview-warnings-fold');
+      warnFold.append(mk('summary', `非阻断提醒共 ${warningIssues.length} 条（${warnGroups.size} 类，默认折叠）`));
+      const warnBody = mk('div', null, 'st-page-diagnostics-body');
+      for (const group of warnGroups.values()) {
+        const sampleText = group.samples.length > 0 ? `（示例：${group.samples.join('；')}）` : '';
+        warnBody.append(mk('div', `${group.code} ×${group.count}${sampleText}`, 'st-muted-xs'));
+      }
+      warnFold.append(warnBody);
+      pvBody.append(warnFold);
     }
     pvDet.append(pvBody);
     card.append(pvDet);
@@ -453,13 +530,21 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
             form.parentReqId = '';
             form.parentReqIds = [];
             form.featureId = '';
+            form.featureIds = [];
             form.decisionId = '';
             form.decisionIds = [];
             form.scenarioId = '';
             form.scenarioIds = [];
             form.designId = '';
+            form.designIds = [];
             form.specIds = [];
             form.autoLinkDesign = false;
+            for (const def of [...CORE_LINK_DEFS, ...EXTENDED_LINK_DEFS]) {
+              if (Array.isArray(form[def.formField])) form[def.formField] = [];
+              for (const alias of def.aliases || []) {
+                if (Array.isArray(form[alias])) form[alias] = [];
+              }
+            }
             rq.downstreamPreview = null;
             rq.downstreamCreateOpen = false;
             await refreshLedgerAfterArtifactWrite(ctx);

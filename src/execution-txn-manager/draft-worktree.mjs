@@ -22,7 +22,12 @@ import {
   resolveStudioRuntimeLayout,
   writeAtomicWithFsync,
 } from '../runtime-store/core.mjs';
-import { DEFAULT_SKIP_DIRS, sanitizeIdSegment, toPosixRelPath } from './write-lease.mjs';
+import {
+  DEFAULT_SKIP_DIRS,
+  isSkippedSnapshotFileName,
+  sanitizeIdSegment,
+  toPosixRelPath,
+} from './write-lease.mjs';
 
 export async function resolveTxnDirs(workspaceRoot, { runtimeBaseDir = null, homeDir = null } = {}) {
   const layout = await resolveStudioRuntimeLayout({
@@ -63,6 +68,7 @@ async function copyTreeSkippingIgnored(srcRoot, dstRoot, skipDirs = DEFAULT_SKIP
   for (const dirent of entries) {
     if (dirent.isSymbolicLink()) continue;
     if (dirent.isDirectory() && skipDirs.has(dirent.name)) continue;
+    if (isSkippedSnapshotFileName(dirent.name)) continue;
     const srcAbs = join(srcRoot, dirent.name);
     const dstAbs = join(dstRoot, dirent.name);
     if (dirent.isDirectory()) {

@@ -21,6 +21,20 @@ function labelForGateStatus(status) {
   return '待完成';
 }
 
+function appendPocRoleGuideCard({ mk, card, profileContext, isReadOnlyConsumer }) {
+  if (profileContext?.hasSkillFamilyPack !== false || isReadOnlyConsumer) return;
+  const fold = mk('details', null, 'st-page-diagnostics-fold');
+  fold.setAttribute('data-testid', 'profile-poc-role-guide-fold');
+  fold.append(mk('summary', '非技能族工程 POC 实证与协作分工参考（只读说明）'));
+  const body = mk('div', null, 'st-page-diagnostics-body');
+  body.append(
+    mk('div', '① 方案冻结前如需单变量验证，建议在仓外临时沙箱或远端工作站开展隔离 POC，勿绕过阶段②审阅门禁直接改主仓源码。', 'st-muted-xs'),
+    mk('div', '② 协作分工：人类把关需求范围、逐篇方案签收、视觉终审与交付放行；执行宿主按已冻结规格实现并运行测试；异构独立宿主执行零上下文冷读复核。', 'st-muted-xs'),
+  );
+  fold.append(body);
+  card.append(fold);
+}
+
 export function renderProfileExitGatesCard({
   mk,
   badge,
@@ -29,6 +43,7 @@ export function renderProfileExitGatesCard({
   profileExitGates,
   onOpenExecutionDrawer,
   onOpenTab,
+  isReadOnlyConsumer = false,
 }) {
   const card = mk('section', null, 'st-card st-wb-panel-card');
   card.setAttribute('data-testid', 'profile-exit-gates-card');
@@ -50,6 +65,7 @@ export function renderProfileExitGatesCard({
   const gates = Array.isArray(profileExitGates?.gates) ? profileExitGates.gates : [];
   if (gates.length === 0) {
     card.append(mk('div', '当前画像未声明额外阻断门禁，或正在同步配置状态。', 'st-muted-xs'));
+    appendPocRoleGuideCard({ mk, card, profileContext, isReadOnlyConsumer });
     return card;
   }
 
@@ -91,6 +107,7 @@ export function renderProfileExitGatesCard({
     list.append(row);
   }
   card.append(list);
+  appendPocRoleGuideCard({ mk, card, profileContext, isReadOnlyConsumer });
   return card;
 }
 

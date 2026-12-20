@@ -26,7 +26,21 @@ export const DEFAULT_SKIP_DIRS = new Set([
   '.artifact-graph',
   '.artifacts',
   '.release-skill',
+  '__pycache__',
+  '.pytest_cache',
+  '.mypy_cache',
+  '.ruff_cache',
+  '.venv',
+  'venv',
 ]);
+
+/**
+ * 快照与草稿工作树文件过滤：仅跳过 Python 字节码 .pyc/.pyo，
+ * 严格保留 .py/.pyw/.pyd/.so 等源码与二进制文件。
+ */
+export function isSkippedSnapshotFileName(name) {
+  return /\.py[co]$/i.test(String(name || ''));
+}
 
 export const DERIVED_PROTECTED_REL_PATHS = new Set([
   'artifacts/traceability-version-lock.json',

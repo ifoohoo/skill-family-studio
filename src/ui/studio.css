@@ -11592,6 +11592,11 @@ mark.st-guide-hl {
   max-height: 112px;
   overflow-y: auto;
 }
+.st-page-diagnostics-fold .st-multi-ref-picker {
+  border: none;
+  padding: 0;
+  background: transparent;
+}
 .st-multi-ref-picker .st-checkbox-pill {
   max-width: 100%;
   white-space: normal;

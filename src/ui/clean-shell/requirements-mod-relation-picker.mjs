@@ -16,8 +16,12 @@ const EXPLICIT_FIELD_TYPES = Object.freeze({
   related_contracts: ['api_contract', 'ui_contract', 'cli_contract', 'data_contract', 'contract'],
   related_api_contracts: ['api_contract'], related_ui_contracts: ['ui_contract'],
   related_cli_contracts: ['cli_contract'], related_data_contracts: ['data_contract'],
-  related_skills: ['skill'], related_tests: ['test', 'e2e_test', 'test_plan'],
-  related_test_plans: ['test_plan'], related_e2e_tests: ['e2e_test'],
+  related_skills: ['agent_skill', 'skill'],
+  related_agent_skills: ['agent_skill', 'skill'],
+  related_tests: ['test', 'e2e_test', 'test_plan', 'skill_test_plan'],
+  related_test_plans: ['skill_test_plan', 'test_plan'],
+  related_skill_test_plans: ['skill_test_plan', 'test_plan'],
+  related_e2e_tests: ['e2e_test'],
   verified_by: ['e2e_test', 'test_plan', 'test', 'scenario'],
 });
 
@@ -26,7 +30,8 @@ const DEFAULT_TYPE_LABELS = Object.freeze({
   scenario: '验收场景', decision: '架构决策', spec: '实施规格', design: '设计文档',
   design_doc: '设计文档', domain_model: '领域模型', api_contract: '接口契约',
   ui_contract: '界面契约', cli_contract: '命令行契约', data_contract: '数据契约',
-  contract: '契约文档', skill: '技能定义', test_plan: '测试计划', e2e_test: '端到端测试', test: '测试用例',
+  contract: '契约文档', skill: '技能定义', agent_skill: '智能体技能定义',
+  test_plan: '测试计划', skill_test_plan: '技能测试计划', e2e_test: '端到端测试', test: '测试用例',
 });
 
 function singularVariants(stem) {

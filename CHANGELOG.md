@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.0
+
+- **Python 字节码与虚拟环境缓存噪音过滤（`IDEA-0082`）**：在 `execution-txn-manager`（`write-lease.mjs` / `snapshot.mjs` / `draft-worktree.mjs`）与 `skill-family-execution-driver@0.3.3`（`workspace-diff.mjs`）统一跳过 `__pycache__`、`.pytest_cache`、`.mypy_cache`、`.ruff_cache`、`.venv`、`venv` 与 `.pyc`/`.pyo` 瞬态字节码缓存，避免污染事务变更列表与 `pending_confirm`，同时严格保留 `.py` 等源码与 L2 `doc_edit` 越权还原防线。
+- **`artifact-graph validate` 结构化分级与非阻断提醒折叠（`IDEA-0081`）**：执行抽屉 `artifact_validate` 切换至 `--format json`（2MB 有界捕获），严格按结构化 `severity` 区分阻断错误与非阻断提醒；阻断项、解析失败与非空 `stderr` 全量置顶展开（fail-safe，移除下游保存预览 `.slice(0, 6)` 盲截断），仅显式 `warning`/`info` 按规则码聚合折叠并保留完整原始日志展开入口。
+- **下游制品多选关联统一与剩余契约选择器补齐（`IDEA-0080`）**：将新建下游制品表单的 `feature` 与 `design` 升级为多选（保留 `autoLinkDesign`），抽离同层纯辅助模块 `requirements-mod-downstream-links.mjs` 并按仓内现成节点与双向合法关系动态呈现其余 8 类契约/上游节点折叠选择器；同步修复 `e2e_test` 全关系 frontmatter 渲染、编辑抽屉 `agent_skill`/`skill_test_plan` 候选映射及默认关系边配置。
+- **非技能族项目 POC 实证与分工只读引导（`IDEA-0081`）**：严守五阶段架构，在阶段④非技能族准出门禁卡底部为非同事视角提供默认收起的纯只读折叠说明，清晰提示仓外隔离 POC 路径与人类把关/执行宿主/异构复核分工边界（技能族项目与同事只读视角下物理零 DOM）。
+
 ## 0.13.1
 
 - **Day-0 首次体检与守卫门禁精准分层（`IDEA-0076`）**：`skill-family-studio doctor` 为 `governance-guard` 检查项补充 `status` 与 `severity`（`blocking` / `advisory`）；在全新未初始化或非支撑级消费目录尚未安装守卫时如实报告 `ok: false` 提示安装指引而不令 `doctor` 退出码失败，同时对已配置 `support` 支撑仓未装守卫以及漂移/旧版守卫继续保持硬阻断。

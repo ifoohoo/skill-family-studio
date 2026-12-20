@@ -391,6 +391,23 @@ export function renderDownstreamArtifactMarkdown({
     const acCoverage = relFeatures.length > 0
       ? Object.fromEntries(relFeatures.map(f => [f, ['AC1']]))
       : null;
+    const E2E_RESERVED_FM_KEYS = new Set([
+      'id',
+      'test_batch',
+      'title',
+      'status',
+      'summary',
+      'scope',
+      'ac_coverage',
+      'related_features',
+      'related_scenarios',
+    ]);
+    const e2eExtraRelations = {};
+    for (const [field, values] of Object.entries(fmList)) {
+      if (E2E_RESERVED_FM_KEYS.has(field)) continue;
+      const list = Array.isArray(values) ? values.filter(v => v !== null && v !== undefined && String(v).trim() !== '') : [];
+      if (list.length > 0) e2eExtraRelations[field] = list;
+    }
     const e2eFm = {
       id: `${id}:FILE`,
       test_batch: id,
@@ -400,10 +417,8 @@ export function renderDownstreamArtifactMarkdown({
       scope: scopeText,
       ...(relFeatures.length > 0 ? { related_features: relFeatures } : {}),
       ...(acCoverage ? { ac_coverage: acCoverage } : {}),
-      ...(relSpecs.length > 0 ? { related_specs: relSpecs } : {}),
+      ...e2eExtraRelations,
       ...(relScenarios.length > 0 ? { related_scenarios: relScenarios } : {}),
-      ...(relDecisions.length > 0 ? { related_decisions: relDecisions } : {}),
-      ...(relDesigns.length > 0 ? { related_design_docs: relDesigns } : {}),
     };
     const e2eYaml = stringifyYaml(e2eFm, { lineWidth: 0 }).trim();
     const tcFeatureCoverage = relFeatures.length > 0

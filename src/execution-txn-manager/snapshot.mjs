@@ -13,7 +13,12 @@ import {
   realpath,
 } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
-import { DEFAULT_SKIP_DIRS, sha256Hex, toPosixRelPath } from './write-lease.mjs';
+import {
+  DEFAULT_SKIP_DIRS,
+  isSkippedSnapshotFileName,
+  sha256Hex,
+  toPosixRelPath,
+} from './write-lease.mjs';
 
 /**
  * 无 300 文件上限的受控工作树快照扫描（基于 mtimeMs + size 缓存与按需 SHA-256），
@@ -49,6 +54,7 @@ export async function captureUnlimitedTreeSnapshot(
         continue;
       }
       if (!dirent.isFile()) continue;
+      if (isSkippedSnapshotFileName(dirent.name)) continue;
       let st;
       try {
         st = await lstat(fullPath);
