@@ -12,7 +12,7 @@ import {
   ensureSessionBucket,
   getSessionDraftText,
   normalizeSessionSlotId,
-  promoteDraftSessionBucket,
+  reconcileStartedSessionBucket,
   routeStreamPayloadToBucket,
   setSessionDraftText,
   shouldTriggerChatSendKeydown,
@@ -163,7 +163,9 @@ async function sendCollabMessage(dlg, curRepoId, rawPrompt, sendExtra = {}, { fr
   const resolvedModel = sendExtra.modelId || activeMeta.modelId || boundSlot.modelId || undefined;
 
   const userTurn = { id: `u-${nowMs}`, role: 'user', text: prompt };
-  const assistantTurn = { id: `a-${nowMs}`, role: 'assistant', thought: '正在结合当前阶段上下文分析…', thoughtIsPlaceholder: true, startedAt: nowMs, thoughtSeconds: '0.3', text: '', userPrompt: prompt, dispatchTier: sendExtra.dispatchTier || 'think', isStreaming: true, hostId: resolvedHost };
+  const assistantToolProfile = sendExtra.toolProfile
+    || ((sendExtra.dispatchTier || 'think') === 'exec' ? 'code_and_test' : 'readonly');
+  const assistantTurn = { id: `a-${nowMs}`, role: 'assistant', thought: '正在结合当前阶段上下文分析…', thoughtIsPlaceholder: true, startedAt: nowMs, thoughtSeconds: '0.3', text: '', userPrompt: prompt, dispatchTier: sendExtra.dispatchTier || 'think', toolProfile: assistantToolProfile, runId: sendExtra.runId || null, isStreaming: true, hostId: resolvedHost };
   startBucket.turns.push(userTurn, assistantTurn);
   if (!fromOverride) { setSessionDraftText(dlg, curRepoId, sidAtStart, ''); syncDraftAcrossInputs(''); }
   if (startBucket.eventSource) { try { startBucket.eventSource.close(); } catch {} startBucket.eventSource = null; }
@@ -191,7 +193,8 @@ async function sendCollabMessage(dlg, curRepoId, rawPrompt, sendExtra = {}, { fr
     let liveBucket = startBucket;
     if (started?.sessionId) {
       targetSid = started.sessionId;
-      liveBucket = promoteDraftSessionBucket(dlg, curRepoId, targetSid);
+      liveBucket = reconcileStartedSessionBucket(dlg, curRepoId, sidAtStart, targetSid);
+      assistantTurn.runId = started.runId || assistantTurn.runId || null;
       liveBucket.activeRunId = started.runId || null;
       liveBucket.meta = { ...activeMeta, sessionId: targetSid, hostId: started.hostId || resolvedHost, ...(started.modelId || resolvedModel ? { modelId: started.modelId || resolvedModel } : {}), anchor: stageAnchor, title: resolvedTitle };
       if ((dlg.activeSessionByRepo?.[curRepoId] ?? null) === targetSid) {

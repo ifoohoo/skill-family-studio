@@ -390,15 +390,31 @@ export function renderTxnDiffCard(doc, {
   const txnRec = txnId ? txnList.find(t => t && (t.txnId === txnId || t.id === txnId)) : null;
   const recStatus = String(txnRec?.status || '').toLowerCase();
   if (recStatus === 'no_changes') return null;
+  const pendingConfirmListLoaded = Array.isArray(txnsData?.pendingConfirmItems);
+  const pendingItems = pendingConfirmListLoaded ? txnsData.pendingConfirmItems : [];
+  const isStillPendingConfirm = Boolean(txnId && pendingItems.some(p => p && p.txnId === txnId));
+  const feedbackDiscarded = Boolean(
+    actionFeedback && !actionFeedback.isError
+    && (actionFeedback.outcome === 'discarded' || String(actionFeedback.message || '').includes('放弃')),
+  );
+  const feedbackConfirmed = Boolean(
+    actionFeedback && !actionFeedback.isError
+    && (actionFeedback.outcome === 'confirmed' || String(actionFeedback.message || '').includes('已确认采纳')),
+  );
   const isDiscarded = Boolean(
-    extraMeta.discarded
-    || (actionFeedback && !actionFeedback.isError && (actionFeedback.outcome === 'discarded' || String(actionFeedback.message || '').includes('放弃')))
-    || recStatus === 'discarded' || recStatus === 'rolled_back' || recStatus === 'aborted',
+    feedbackDiscarded
+    || (!isStillPendingConfirm && (
+      extraMeta.discarded
+      || recStatus === 'discarded' || recStatus === 'rolled_back' || recStatus === 'aborted'
+    )),
   );
   const isConfirmed = !isDiscarded && Boolean(
-    extraMeta.confirmed
-    || (actionFeedback && !actionFeedback.isError && (actionFeedback.outcome === 'confirmed' || String(actionFeedback.message || '').includes('已确认采纳')))
-    || recStatus === 'confirmed' || recStatus === 'committed',
+    feedbackConfirmed
+    || (!isStillPendingConfirm && (
+      extraMeta.confirmed
+      || recStatus === 'confirmed'
+      || (pendingConfirmListLoaded && recStatus === 'committed')
+    )),
   );
   const isBusy = Boolean(txnId && dlg?.txnInFlightById?.[txnId]);
 

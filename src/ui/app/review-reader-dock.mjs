@@ -403,9 +403,13 @@ export function buildReaderDock({
         pendingAnn ? `新增批注：${pendingAnn}` : '',
         ...getTargetAnnotations(rawTarget).filter(a => !a.resolved).map(a => `待解决批注：${a.body}`),
       ].filter(Boolean).join('\n');
+      const revisePath = String(item.path || rawTarget || '').trim();
+      const isSourceScriptPath = /\.(?:mjs|cjs|js|jsx|ts|tsx|py|sh|bash|zsh|java|go|rb|rs|c|cc|cpp|h|hpp|cs|php|swift|kt|kts)$/i.test(revisePath);
+      const reviseToolProfile = revisePath && !isSourceScriptPath ? 'doc_edit' : undefined;
       void appActions.openAnchorCollaborationSession({
         anchor: itemAnchor,
         dispatchTier: 'exec',
+        ...(reviseToolProfile ? { toolProfile: reviseToolProfile } : {}),
         role: 'revise',
         title: `审阅修订：${itemHumanTitle}`,
         prompt: `请按已保存的审阅修改意见修订「${itemHumanTitle}」（${item.path || rawTarget}）：\n${opinionSummary || '请查阅该制品的最新审阅意见并完成修订。'}`,

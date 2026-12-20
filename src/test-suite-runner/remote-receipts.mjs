@@ -114,9 +114,49 @@ export function parseRemoteReceiptPayload({ format = 'junit_xml', content = '' }
     let failed = 0;
     let skipped = 0;
 
+    // 扫描全部 <testsuite> 声明（词边界 \b 避免匹配 <testsuites>）；仅在全文无 <testsuite> 时回退 <testsuites>
+    const suiteRe = /<testsuite\b((?:[^>"'/]|"[^"]*"|'[^']*')*)(\/?)>/gi;
+    const collectSuites = (re) => {
+      const out = [];
+      re.lastIndex = 0;
+      let sm;
+      while ((sm = re.exec(raw)) !== null) {
+        out.push({ attrs: sm[1] || '', selfClosing: sm[2] === '/' });
+      }
+      return out;
+    };
+    let suites = collectSuites(suiteRe);
+    if (!/<testsuite\b/i.test(raw) && /<testsuites\b/i.test(raw)) {
+      suites = collectSuites(/<testsuites\b((?:[^>"'/]|"[^"]*"|'[^']*')*)(\/?)>/gi);
+    }
+    if (suites.some(s => !s.selfClosing) && !/<\/testsuite>/i.test(raw)) {
+      throw makeHttpError(400, 'JUnit XML 缺少闭合 </testsuite> 标签，疑似内容被截断。', 'TRUNCATED_JUNIT_XML');
+    }
+    let declaredTests = 0;
+    let declaredFailures = 0;
+    let hasDeclaredTests = false;
+    let hasDeclaredFailures = false;
+    for (const suite of suites) {
+      const testsAttr = extractXmlAttr(suite.attrs, 'tests');
+      if (testsAttr !== '') {
+        hasDeclaredTests = true;
+        declaredTests += Number(testsAttr) || 0;
+      }
+      const failuresAttr = extractXmlAttr(suite.attrs, 'failures');
+      if (failuresAttr !== '') {
+        hasDeclaredFailures = true;
+        declaredFailures += Number(failuresAttr) || 0;
+      }
+      const errorsAttr = extractXmlAttr(suite.attrs, 'errors');
+      if (errorsAttr !== '') {
+        hasDeclaredFailures = true;
+        declaredFailures += Number(errorsAttr) || 0;
+      }
+    }
+
     // 零回溯引号感知正则：防止属性内含 '>' 或 '/>' 提前截断导致假绿
-    const tcRe = /<testcase\b((?:[^>"']|"[^"]*"|'[^']*')*)(?:\/>|>([\s\S]*?)<\/testcase>)/gi;
-    const failRe = /<(failure|error)\b((?:[^>"']|"[^"]*"|'[^']*')*)(?:\/>|>([\s\S]*?)<\/(?:failure|error)>)/i;
+    const tcRe = /<testcase\b((?:[^>"'/]|"[^"]*"|'[^']*')*)(?:\/>|>([\s\S]*?)<\/testcase>)/gi;
+    const failRe = /<(failure|error)\b((?:[^>"'/]|"[^"]*"|'[^']*')*)(?:\/>|>([\s\S]*?)<\/(?:failure|error)>)/i;
     let m;
     while ((m = tcRe.exec(raw)) !== null) {
       total += 1;
@@ -146,12 +186,33 @@ export function parseRemoteReceiptPayload({ format = 'junit_xml', content = '' }
       }
     }
 
+    if (hasDeclaredTests && declaredTests > 0 && total === 0) {
+      throw makeHttpError(
+        400,
+        `JUnit XML 声明用例数（${declaredTests}）但缺少 <testcase> 明细，拒绝静默放行。`,
+        'JUNIT_COUNT_MISMATCH',
+      );
+    }
+    if (hasDeclaredTests && total > 0 && total !== declaredTests) {
+      throw makeHttpError(
+        400,
+        `JUnit XML 声明用例数（${declaredTests}）与实际解析条数（${total}）不一致，疑似内容被截断。`,
+        'JUNIT_COUNT_MISMATCH',
+      );
+    }
+    if (hasDeclaredFailures && declaredFailures > failed) {
+      throw makeHttpError(
+        400,
+        `JUnit XML 声明失败/错误数（${declaredFailures}）高于实际解析数（${failed}），拒绝放行。`,
+        'JUNIT_COUNT_MISMATCH',
+      );
+    }
+
     if (total === 0) {
-      const suiteM = /<testsuite\b((?:[^>"']|"[^"]*"|'[^']*')*)>/i.exec(raw);
-      if (!suiteM) {
+      if (suites.length === 0) {
         throw makeHttpError(400, '未在内容中识别到有效的 JUnit XML（缺少 <testcase> 或 <testsuite>）。', 'INVALID_REMOTE_RECEIPT');
       }
-      const attrs = suiteM[1] || '';
+      const attrs = suites[0].attrs || '';
       total = Number(extractXmlAttr(attrs, 'tests') || 0) || 0;
       failed = (Number(extractXmlAttr(attrs, 'failures') || 0) || 0)
         + (Number(extractXmlAttr(attrs, 'errors') || 0) || 0);

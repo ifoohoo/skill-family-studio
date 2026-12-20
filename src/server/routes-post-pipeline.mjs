@@ -79,15 +79,12 @@ export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname
       if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
       if (!mut.requireV1Csrf()) return;
       if (await mut.rejectIfConsumerLocked('导入远端测试收据')) return;
+      if (ctx.readonlyLocked || !ctx.activeWritable) {
+        sendJson(res, 403, { ok: false, code: 'READONLY_LOCKED', error: '当前处于只读模式，禁止导入远端测试收据。' });
+        return;
+      }
       const { record } = await mut.resolveExplicitRepoRecord();
       if (!record) return;
-      const storageRoot = ctx.resolveStorageRootForRecord(record, Boolean(mut.body.repo || mut.body.repoId));
-      await ctx.assertReviewGateClear({
-        record,
-        repoReal: record.realPath,
-        storageRoot,
-        actionLabel: '导入远端测试收据',
-      });
       const detailed = await discoverRepoTestFilesDetailed(record.realPath).catch(() => []);
       const discoveredPythonFiles = detailed.filter(d => d.runtimeKind === 'python').map(d => d.path);
       const remoteReceipt = await ctx.enqueueWrite(async () => saveRemoteTestReceipt({

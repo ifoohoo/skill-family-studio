@@ -150,26 +150,29 @@ export function renderRemoteReceiptImportCard({
   const headLeft = mk('div', null, 'st-graph-controls');
   const isRemotePassed = remoteSummary && remoteSummary.status === 'passed' && Number(remoteSummary.failed || 0) === 0;
   const isRemoteFailed = remoteSummary && (remoteSummary.status === 'failed' || Number(remoteSummary.failed || 0) > 0);
-  const remoteBadgeLabel = remoteSummary?.verifiedIndirect
-    ? '远端实测通过（提交一致，间接证据）'
-    : (isRemoteFailed
-      ? '远端实测存在失败项'
-      : (isRemotePassed
-        ? (remoteSummary.coverageScope === 'partial'
-          ? '已导入远端局部通过收据（仅供参考，待全量核验）'
-          : '已导入远端通过摘要（待对齐干净提交）')
-        : '待导入远端收据'));
-  const remoteBadgeTone = remoteSummary?.verifiedIndirect
-    ? 'indigo'
-    : (isRemoteFailed ? 'rose' : (remoteSummary ? 'amber' : 'zinc'));
+  const isStagedIndirectPass = Boolean(reviewGateBlocked && remoteSummary?.verifiedIndirect);
+  const remoteBadgeLabel = isStagedIndirectPass
+    ? '已暂存远端通过收据（待阶段 ② 方案审阅签收后正式生效）'
+    : (remoteSummary?.verifiedIndirect
+      ? '远端实测通过（提交一致，间接证据）'
+      : (isRemoteFailed
+        ? '远端实测存在失败项'
+        : (isRemotePassed
+          ? (remoteSummary.coverageScope === 'partial'
+            ? '已导入远端局部通过收据（仅供参考，待全量核验）'
+            : '已导入远端通过摘要（待对齐干净提交）')
+          : '待导入远端收据')));
+  const remoteBadgeTone = isStagedIndirectPass
+    ? 'amber'
+    : (remoteSummary?.verifiedIndirect
+      ? 'indigo'
+      : (isRemoteFailed ? 'rose' : (remoteSummary ? 'amber' : 'zinc')));
   headLeft.append(
     mk('strong', '远端环境测试与收据核验（本机不直接运行非 Node 脚本）'),
     badge(remoteBadgeLabel, remoteBadgeTone, { withDot: true }),
   );
-  const importLocked = !writable || reviewGateBlocked;
-  const importLockTip = reviewGateBlocked
-    ? `本轮尚有 ${reviewGateCount || '待审'} 项方案未审阅签收，请先前往阶段 ② 完成审阅后再导入远端测试收据`
-    : '当前处于只读浏览模式，无法导入远端测试收据';
+  const importLocked = !writable;
+  const importLockTip = '当前处于只读浏览模式，无法导入远端测试收据';
   const toggleBtn = testBtn(
     tsState.remoteImportOpen ? '收起导入面板' : '导入远端测试收据',
     'tests-toggle-remote-import-btn',
@@ -314,6 +317,51 @@ export function renderRemoteReceiptImportCard({
 
     const rawLbl = mk('label', null, 'st-field');
     rawLbl.append(mk('span', '粘贴远端收据内容（纯文本解析，不写入 Git 仓）', 'st-field-label'));
+    const fileLbl = mk('label', null, 'st-field');
+    fileLbl.append(mk('span', '选择本地收据文件（JUnit XML / JSON，≤ 2MB）', 'st-field-label'));
+    const fileInp = mk('input', null, 'st-input');
+    fileInp.type = 'file';
+    fileInp.accept = '.xml,.json,application/xml,text/xml,application/json';
+    fileInp.setAttribute('type', 'file');
+    fileInp.setAttribute('accept', '.xml,.json,application/xml,text/xml,application/json');
+    fileInp.setAttribute('data-testid', 'remote-import-file-input');
+    fileInp.addEventListener('change', async () => {
+      const picked = fileInp.files?.[0] || fileInp.files?.item?.(0) || null;
+      if (!picked) return;
+      if (Number(picked.size || 0) > 2 * 1024 * 1024) {
+        tsState.remoteImportError = '所选文件超过 2MB 上限，请压缩或拆分后再导入。';
+        remountTestsIfActive();
+        return;
+      }
+      let content = '';
+      try {
+        if (typeof picked.text === 'function') content = await picked.text();
+        else if (typeof FileReader !== 'undefined') {
+          content = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result ?? ''));
+            reader.onerror = () => reject(reader.error || new Error('read failed'));
+            reader.readAsText(picked);
+          });
+        }
+      } catch {
+        tsState.remoteImportError = '读取所选文件失败，请确认文件可读后重试。';
+        remountTestsIfActive();
+        return;
+      }
+      const nextText = String(content ?? '');
+      const lowerName = String(picked.name || '').toLowerCase();
+      const trimmedHead = nextText.trimStart();
+      tsState.remoteImportPayload = nextText;
+      tsState.remoteImportError = null;
+      if (lowerName.endsWith('.json') || trimmedHead.startsWith('{')) {
+        tsState.remoteImportFormat = 'sft_json';
+      } else if (lowerName.endsWith('.xml') || trimmedHead.startsWith('<')) {
+        tsState.remoteImportFormat = 'junit_xml';
+      }
+      remountTestsIfActive();
+    });
+    fileLbl.append(fileInp);
     const rawTa = mk('textarea', null, 'st-textarea');
     rawTa.rows = 4;
     rawTa.value = tsState.remoteImportPayload || '';
@@ -367,7 +415,7 @@ export function renderRemoteReceiptImportCard({
       ),
     );
 
-    formBox.append(rowMeta, fmtLbl, rawLbl, submitRow);
+    formBox.append(rowMeta, fmtLbl, fileLbl, rawLbl, submitRow);
     card.append(formBox);
   }
   return card;
@@ -402,7 +450,7 @@ export function renderRemoteOnlyExecToolbar({
     disBtn.title = remoteReason;
     execBarBtns.append(disBtn);
   }
-  const jumpLocked = isRunning || !writable || reviewGateBlocked;
+  const jumpLocked = isRunning || !writable;
   const importJumpBtn = testBtn(
     '前往导入远端测试收据',
     'tests-jump-remote-import-btn',
@@ -411,10 +459,10 @@ export function renderRemoteOnlyExecToolbar({
     jumpLocked,
   );
   importJumpBtn.title = !jumpLocked
-    ? '展开并定位到下方远端测试收据导入面板'
-    : (reviewGateBlocked
-      ? `本轮尚有 ${reviewGateCount || '待审'} 项方案未审阅签收，请先前往阶段 ② 完成审阅后再导入远端测试收据`
-      : '当前处于只读浏览模式，无法导入远端测试收据');
+    ? (reviewGateBlocked
+      ? '展开并定位到下方远端测试收据导入面板（导入后待阶段 ② 方案审阅签收后正式生效）'
+      : '展开并定位到下方远端测试收据导入面板')
+    : '当前处于只读浏览模式，无法导入远端测试收据';
   execBarBtns.append(importJumpBtn);
   execBar.append(execBarLeft, execBarBtns);
 

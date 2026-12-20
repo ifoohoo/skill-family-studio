@@ -133,14 +133,46 @@ export function activateSessionBucket(dlg, repoId, sessionId, { turns, meta, res
   return bucket;
 }
 
-export function promoteDraftSessionBucket(dlg, repoId, newSessionId) {
+export function reconcileStartedSessionBucket(dlg, repoId, sourceSessionId, targetSid) {
   const normRepo = String(repoId ?? '').trim() || 'default';
-  const cleanSid = String(newSessionId ?? '').trim();
-  if (!cleanSid || !dlg || typeof dlg !== 'object') return ensureSessionBucket(dlg, normRepo, cleanSid || null);
-  const draftBucket = ensureSessionBucket(dlg, normRepo, null);
-  const targetBucket = ensureSessionBucket(dlg, normRepo, cleanSid);
-  if (targetBucket !== draftBucket) {
-    const wasActiveDraft = String(dlg._activeRepoId || normRepo) === normRepo && !dlg.activeSessionByRepo?.[normRepo];
+  const cleanSource = String(sourceSessionId ?? '').trim();
+  const cleanTarget = String(targetSid ?? '').trim();
+  if (!cleanTarget || !dlg || typeof dlg !== 'object') {
+    return ensureSessionBucket(dlg, normRepo, cleanTarget || cleanSource || null);
+  }
+  const targetBucket = ensureSessionBucket(dlg, normRepo, cleanTarget);
+  const activeSidRaw = dlg.activeSessionByRepo?.[normRepo] ?? dlg.activeSessionId ?? null;
+  const activeSidClean = String(activeSidRaw ?? '').trim();
+  const activeRepoMatches = String(dlg._activeRepoId || normRepo) === normRepo;
+  const syncActiveToTarget = () => {
+    dlg.activeSessionId = cleanTarget;
+    dlg.activeSessionByRepo = dlg.activeSessionByRepo || {};
+    dlg.activeSessionByRepo[normRepo] = cleanTarget;
+    dlg.turnsByRepo = dlg.turnsByRepo || {};
+    dlg.turnsByRepo[normRepo] = targetBucket.turns;
+    dlg.composerText = targetBucket.draftText;
+    dlg._lastComposerSyncKey = targetBucket.key;
+    dlg._lastSyncedComposerValue = targetBucket.draftText;
+    dlg.streamingActive = Boolean(targetBucket.streamingActive);
+    dlg.activeRunId = targetBucket.activeRunId || null;
+    dlg.eventSource = targetBucket.eventSource || null;
+  };
+
+  // 分支 A：同会话续聊，直接返回 startBucket，严禁读取或覆盖 __draft__ 草稿桶
+  if (cleanSource && cleanSource === cleanTarget) {
+    return targetBucket;
+  }
+
+  // 分支 B：草稿首次升格，严禁拿空草稿桶覆盖已有非空目标桶
+  if (!cleanSource) {
+    const draftBucket = ensureSessionBucket(dlg, normRepo, null);
+    if (targetBucket === draftBucket) return targetBucket;
+    const draftHasContent = Boolean(
+      draftBucket.streamingActive
+      || (Array.isArray(draftBucket.turns) && draftBucket.turns.length > 0),
+    );
+    if (!draftHasContent) return targetBucket;
+    const wasViewingDraft = activeRepoMatches && !activeSidClean;
     targetBucket.turns = draftBucket.turns;
     targetBucket.streamingActive = draftBucket.streamingActive;
     targetBucket.activeRunId = draftBucket.activeRunId;
@@ -153,18 +185,43 @@ export function promoteDraftSessionBucket(dlg, repoId, newSessionId) {
     draftBucket.activeRunId = null;
     draftBucket.eventSource = null;
     draftBucket.draftText = '';
-    if (wasActiveDraft) {
-      dlg.activeSessionId = cleanSid;
-      dlg.activeSessionByRepo = dlg.activeSessionByRepo || {};
-      dlg.activeSessionByRepo[normRepo] = cleanSid;
-      dlg.turnsByRepo = dlg.turnsByRepo || {};
-      dlg.turnsByRepo[normRepo] = targetBucket.turns;
-      dlg._lastComposerSyncKey = targetBucket.key;
-      dlg._lastSyncedComposerValue = targetBucket.draftText;
-      dlg.composerText = targetBucket.draftText;
-    }
+    if (wasViewingDraft) syncActiveToTarget();
+    return targetBucket;
   }
+
+  // 分支 C：换宿主分叉，把历史轮次 + 本轮两条消息整体迁入新分叉桶并剥离原桶本轮消息
+  const startBucket = ensureSessionBucket(dlg, normRepo, cleanSource);
+  if (startBucket === targetBucket) return targetBucket;
+  const startTurns = Array.isArray(startBucket.turns) ? startBucket.turns : [];
+  let historyTurns = startTurns.slice();
+  let currentTurns = [];
+  if (startTurns.length >= 2) {
+    historyTurns = startTurns.slice(0, -2);
+    currentTurns = startTurns.slice(-2);
+    startTurns.splice(-2, 2);
+  }
+  targetBucket.turns = [...historyTurns, ...currentTurns];
+  targetBucket.streamingActive = startBucket.streamingActive;
+  targetBucket.activeRunId = startBucket.activeRunId;
+  targetBucket.streamSeq = startBucket.streamSeq;
+  targetBucket.eventSource = startBucket.eventSource;
+  targetBucket.anchor = startBucket.anchor || targetBucket.anchor;
+  targetBucket.meta = startBucket.meta || targetBucket.meta;
+  startBucket.streamingActive = false;
+  startBucket.activeRunId = null;
+  startBucket.eventSource = null;
+  if (!Array.isArray(startBucket.turns)) startBucket.turns = historyTurns;
+  const wasViewingSource = (activeRepoMatches && activeSidClean === cleanSource)
+    || String(dlg.activeSessionByRepo?.[normRepo] ?? '') === cleanSource;
+  if (wasViewingSource) syncActiveToTarget();
   return targetBucket;
+}
+
+export function promoteDraftSessionBucket(dlg, repoId, newSessionId, sourceSessionId = undefined) {
+  if (sourceSessionId !== undefined) {
+    return reconcileStartedSessionBucket(dlg, repoId, sourceSessionId, newSessionId);
+  }
+  return reconcileStartedSessionBucket(dlg, repoId, null, newSessionId);
 }
 
 export function routeStreamPayloadToBucket(dlg, { repoId, sessionId, runId = null, streamSeq = null, applyFn } = {}) {

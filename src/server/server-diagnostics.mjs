@@ -195,6 +195,13 @@ export async function runStudioDoctor({ root = '.', scanRoots, homeDir = undefin
   const guardOk = Boolean(guardInfo?.ok);
   const guardStatus = guardInfo?.status || (guardOk ? 'managed_node_guard_active' : 'not_installed');
   const guardInstallHint = '请在人类原生终端运行：skill-family-studio guard install --confirm-human-terminal';
+  let guardSeverity = 'blocking';
+  if (guardStatus === 'not_installed') {
+    const hasConfiguredSupportRepo = (catalog.repos || []).some(
+      r => r && r.configStatus !== 'unconfigured' && r.repoTier === 'support',
+    );
+    guardSeverity = hasConfiguredSupportRepo ? 'blocking' : 'advisory';
+  }
   let guardDetail;
   if (guardOk) {
     guardDetail = guardInfo?.detail || `治理门禁守卫已激活（${guardStatus}）`;
@@ -210,10 +217,12 @@ export async function runStudioDoctor({ root = '.', scanRoots, homeDir = undefin
   checks.push({
     id: 'governance-guard',
     ok: guardOk,
+    status: guardStatus,
+    severity: guardSeverity,
     detail: guardDetail,
   });
 
-  const ok = checks.every(c => c.ok);
+  const ok = checks.every(c => c.ok || c.severity === 'advisory');
   return {
     ok,
     service: 'skill-family-studio',

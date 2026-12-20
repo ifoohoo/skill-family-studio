@@ -33,6 +33,7 @@ import { createStatusDotNode } from '../tri-shell-state.mjs';
 import {
   appActions,
   el,
+  isDemoMode,
   sanitizeSidebarLabel,
   state,
 } from './state-and-dom.mjs';
@@ -49,6 +50,36 @@ import {
   registerSidebarRefresh,
 } from './v8-sessions-collab.mjs';
 import { requestUnregisterRepo } from './v8-sessions-repos.mjs';
+
+function shouldShowGlaf4CodeReviewButton(state, nav) {
+  if (isDemoMode) return true;
+  const repoId = state?.repoId ? String(state.repoId) : '';
+  if (!repoId) return true;
+  const repos = Array.isArray(state?.repos) ? state.repos : [];
+  const activeRepo = repos.find(r => r && String(r.id) === repoId) || null;
+  if (/^demo(?:$|[-_])/i.test(repoId)) return true;
+  if (activeRepo && (activeRepo.repoRole === 'demo' || activeRepo.isDemo)) return true;
+  const profileContext = state?.snap?.profileContext
+    || state?.repoData?.profileContext
+    || activeRepo?.profileContext
+    || state?.profileContext
+    || null;
+  const signals = profileContext?.stackSignals
+    || activeRepo?.stackSignals
+    || state?.snap?.stackSignals
+    || null;
+  if (!activeRepo && !profileContext && !signals) return true;
+  if (signals && typeof signals.hasJavaOrGlaf4 === 'boolean') return signals.hasJavaOrGlaf4;
+  if (activeRepo?.hasJavaOrGlaf4 === true || activeRepo?.isJava === true) return true;
+  const languages = Array.isArray(signals?.languages)
+    ? signals.languages
+    : (Array.isArray(activeRepo?.languages) ? activeRepo.languages : null);
+  if (languages) return languages.some(lang => /java|glaf4/i.test(String(lang)));
+  const stackLabel = String(activeRepo?.stack || activeRepo?.repoKind || activeRepo?.techStack || '');
+  if (stackLabel) return /(?:^|[-_/ ])(java|glaf4)(?:$|[-_/ ])/i.test(stackLabel);
+  if (nav && ['studio', 'code_review', 'itsm', 'travel'].includes(nav.activeScenario) && !activeRepo) return true;
+  return false;
+}
 
 export function renderV8Sidebar() {
   if (typeof document === 'undefined') return;
@@ -499,15 +530,20 @@ export function renderV8Sidebar() {
     appActions.switchTriViewAndRender('overview');
   });
 
-  const codeBtn = el('button', 'glaf4-dev 代码规范审查', `sidebar-item${nav.activeScreen === 'project' && nav.activeScenario === 'code_review' ? ' active' : ''}`);
-  codeBtn.type = 'button';
-  codeBtn.setAttribute('data-testid', 'sidebar-project-code');
-  codeBtn.addEventListener('click', () => {
-    nav.activeScenario = 'code_review';
-    nav.activeScreen = 'project';
-    appActions.switchTriViewAndRender('wizard');
-  });
-  demoFold.append(devLbl, studioBtn, codeBtn);
+  const showCodeReviewBtn = shouldShowGlaf4CodeReviewButton(state, nav);
+  if (showCodeReviewBtn) {
+    const codeBtn = el('button', 'glaf4-dev 代码规范审查', `sidebar-item${nav.activeScreen === 'project' && nav.activeScenario === 'code_review' ? ' active' : ''}`);
+    codeBtn.type = 'button';
+    codeBtn.setAttribute('data-testid', 'sidebar-project-code');
+    codeBtn.addEventListener('click', () => {
+      nav.activeScenario = 'code_review';
+      nav.activeScreen = 'project';
+      appActions.switchTriViewAndRender('wizard');
+    });
+    demoFold.append(devLbl, studioBtn, codeBtn);
+  } else {
+    demoFold.append(devLbl, studioBtn);
+  }
 
   // 合并唯一资产列表行：彻底消除 AP-014 重复呈现同一资产
   const toolLbl = el('div', '已发布技能与工具', 'sidebar-section-lbl');

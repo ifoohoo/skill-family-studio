@@ -21,7 +21,7 @@ import { resolveBoundModelForTier } from './dialogue-review-and-compact.mjs';
 import { renderMentionsListInPlace } from './dialogue-mod-tree-and-mentions.mjs';
 import {
   activateSessionBucket, captureBoundRedactionSendExtra, ensureSessionBucket, getSessionDraftText,
-  normalizeSessionSlotId, promoteDraftSessionBucket, routeStreamPayloadToBucket, setSessionDraftText, shouldTriggerChatSendKeydown,
+  normalizeSessionSlotId, reconcileStartedSessionBucket, routeStreamPayloadToBucket, setSessionDraftText, shouldTriggerChatSendKeydown,
 } from './dialogue-mod-composer-keys.mjs';
 
 export { captureBoundRedactionSendExtra };
@@ -136,9 +136,13 @@ export function renderDialogueComposerAndClarify(doc, {
     const hasGenericSessionTitle = !activeMeta.title || /^(项目构想|新构想会话|协作会话|构想)$/.test(String(activeMeta.title).trim());
     const resolvedTitle = sendExtra.title || (hasGenericSessionTitle && curTurns.length === 0 ? derivedFirstTitle : activeMeta.title) || derivedFirstTitle;
     const userTurn = { id: `u-${nowMs}`, role: 'user', text: safePrompt };
+    const assistantToolProfile = sendExtra.toolProfile
+      || ((sendExtra.dispatchTier || 'think') === 'exec' ? 'code_and_test' : 'readonly');
     const assistantTurn = {
       id: `a-${nowMs}`, role: 'assistant', thought: '正在检索项目目录与业务上下文…', thoughtIsPlaceholder: true,
       startedAt: nowMs, thoughtSeconds: '0.3', text: '', userPrompt: safePrompt, dispatchTier: sendExtra.dispatchTier || 'think',
+      toolProfile: assistantToolProfile,
+      runId: sendExtra.runId || null,
       ...(Array.isArray(sendExtra.backfillModuleIds) && sendExtra.backfillModuleIds.length > 0 ? { backfillModuleIds: [...sendExtra.backfillModuleIds] } : {}),
       ...(sendExtra.suppressFallbackDraft ? { suppressFallbackDraft: true } : {}),
       isStreaming: true, hostId: sendExtra.hostId || activeHostId || 'auto',
@@ -196,7 +200,8 @@ export function renderDialogueComposerAndClarify(doc, {
         : { ok: true, localEcho: true };
       if (started?.sessionId) {
         targetSid = started.sessionId;
-        liveBucket = promoteDraftSessionBucket(dlg, curRepoId, targetSid);
+        liveBucket = reconcileStartedSessionBucket(dlg, curRepoId, sidAtStart, targetSid);
+        assistantTurn.runId = started.runId || assistantTurn.runId || null;
         liveBucket.activeRunId = started.runId || null;
         liveBucket.meta = {
           ...activeMeta, sessionId: targetSid, hostId: started.hostId || resolvedSendHost || activeHostId,

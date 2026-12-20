@@ -12,7 +12,7 @@
 
 import { StreamingBlockRenderer } from '../rich-content-sanitized-mount.mjs';
 import { createResilientEventSource } from '../tri-shell-state.mjs';
-import { createDom } from './shared-dom.mjs';
+import { computeActiveReviewGateState, createDom } from './shared-dom.mjs';
 import {
   ensureCleanShellState,
   formatStudioHostLabel,
@@ -307,7 +307,21 @@ export function renderDialogueStreamSection(doc, {
         authCard.append(
           mk('span', `该步骤触及只读/沙箱权限边界（permission_denied${deniedList ? `：${deniedList}` : ''}），经您确认后可授权续跑或改问只读分析问题：`),
           (() => {
-            const authBtn = testBtn('授权并续跑', 'session-authorize-continue-btn', 'st-btn st-btn-emerald st-btn-xs', async () => {
+            const activeMeta = dlg.activeSessionMetaByRepo?.[curRepoId] || {};
+            const origToolProfile = turn.toolProfile;
+            const reviewGateBlocked = Boolean(
+              computeActiveReviewGateState(state, state?.snap || null, curRepoId).blocked,
+            );
+            const isReadonlyOrMissingProfile = !origToolProfile || origToolProfile === 'readonly';
+            const continueProfile = origToolProfile === 'doc_edit'
+              ? 'doc_edit'
+              : (origToolProfile === 'code_and_test'
+                ? 'code_and_test'
+                : (reviewGateBlocked ? 'doc_edit' : 'code_and_test'));
+            const authBtnLabel = (isReadonlyOrMissingProfile && reviewGateBlocked)
+              ? '授权文档修订并续跑'
+              : '授权并续跑';
+            const authBtn = testBtn(authBtnLabel, 'session-authorize-continue-btn', 'st-btn st-btn-emerald st-btn-xs', async () => {
               if (typeof apiPost !== 'function' || !writable || dlg.streamingActive) return;
               dlg.streamingActive = true;
               rerenderDialogue();
@@ -316,7 +330,9 @@ export function renderDialogueStreamSection(doc, {
                   repo: curRepoId,
                   sessionId: turn.serverSessionId || dlg.activeSessionId || curRepoId,
                   parentTxnId: turn.txnId || undefined,
-                  toolProfile: 'code_and_test',
+                  turnId: turn.runId || turn.turnId,
+                  toolProfile: continueProfile,
+                  anchor: activeMeta?.anchor,
                   hostId: turn.hostId || activeHostId || 'auto',
                 });
                 turn.stopReason = 'authorized_continued';
@@ -331,6 +347,8 @@ export function renderDialogueStreamSection(doc, {
                     startedAt: contNowMs,
                     thoughtSeconds: '0.3',
                     text: '',
+                    toolProfile: continueProfile,
+                    runId: cont.runId || null,
                     isStreaming: true,
                     serverSessionId: cont.sessionId || dlg.activeSessionId,
                     hostId: cont.hostId || turn.hostId,

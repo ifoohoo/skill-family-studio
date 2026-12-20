@@ -556,6 +556,7 @@ if (pathname === '/api/studio/sessions/authorize-continue') {
             homeDir: ctx.effectiveHomeDir || ctx.homeDir,
             runtimeBaseDir: ctx.runtimeBaseDir,
             sessionId: mut.body.sessionId,
+            turnId: (typeof mut.body.turnId === 'string' && mut.body.turnId.trim()) ? mut.body.turnId.trim() : undefined,
             parentTxnId: mut.body.parentTxnId || null,
             toolProfile: mut.body.toolProfile || 'code_and_test',
             message: mut.body.message || '已获用户授权，请继续完成前序被拦截的执行步骤。',
