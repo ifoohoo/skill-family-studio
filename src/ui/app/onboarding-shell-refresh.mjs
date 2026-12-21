@@ -42,7 +42,12 @@ import { renderCleanShell } from './onboarding-shell-render.mjs';
 let explicitRefreshSeq = 0;
 let sseRefreshSeq = 0;
 let pendingSilentIncludeEnv = false;
+let lastStreamingForcedRefreshAt = 0;
 const lastAppliedByRepo = new Map();
+
+function isDialogueStreamingNow() {
+  return Boolean(ensureCleanShellState(state)?.dialogue?.streamingActive);
+}
 
 function shouldSkipCleanHostRemountOnSse() {
   if (typeof document === 'undefined') return false;
@@ -91,15 +96,23 @@ export async function silentRefreshRepoAndState({
   const mutSeqAtStart = Number(state._envMutationSeq) || 0;
   const needEnv = Boolean(includeEnv || pendingSilentIncludeEnv);
   if (needEnv) pendingSilentIncludeEnv = true;
-  if (refresh) {
+  let effectiveRefresh = Boolean(refresh);
+  if (fromSse && effectiveRefresh && isDialogueStreamingNow()) {
+    if (Date.now() - lastStreamingForcedRefreshAt < 2500) {
+      effectiveRefresh = false;
+    } else {
+      lastStreamingForcedRefreshAt = Date.now();
+    }
+  }
+  if (effectiveRefresh) {
     state.wbRemediation = null;
     state.docCache?.clear?.();
   }
   const activeModule = state.cleanTab || 'dialogue';
   const repoQuery = reqRepoId ? `&repo=${encodeURIComponent(reqRepoId)}` : '';
-  const stateUrl = `/api/studio/state?module=${encodeURIComponent(activeModule)}${repoQuery}${refresh ? '&refresh=1' : ''}`;
+  const stateUrl = `/api/studio/state?module=${encodeURIComponent(activeModule)}${repoQuery}${effectiveRefresh ? '&refresh=1' : ''}`;
   const repoUrl = reqRepoId
-    ? `/api/studio/repo?repo=${encodeURIComponent(reqRepoId)}&module=${encodeURIComponent(activeModule)}${refresh ? '&refresh=1' : ''}`
+    ? `/api/studio/repo?repo=${encodeURIComponent(reqRepoId)}&module=${encodeURIComponent(activeModule)}${effectiveRefresh ? '&refresh=1' : ''}`
     : null;
   const relUrl = '/api/studio/releases/current';
 
@@ -140,6 +153,7 @@ export async function silentRefreshRepoAndState({
 
   if (freshState) {
     if (freshState.writable !== undefined) state.writable = freshState.writable !== false;
+    if (typeof freshState.studioVersion === 'string' && freshState.studioVersion.trim()) state.studioVersion = freshState.studioVersion.trim();
     if (Array.isArray(freshState.ecosystem?.repos)) state.repos = freshState.ecosystem.repos;
     if (freshState.decisions) state.decisions = freshState.decisions;
     if (Array.isArray(freshState.annotations)) state.annotations = freshState.annotations;
@@ -203,7 +217,7 @@ export async function silentRefreshRepoAndState({
   if (state.cleanTab === 'dialogue' && csForTests.dialogue?.activeToolDrawer === 'remediation' && state.repoId) {
     state.wbRemediation = null;
     const remRes = await apiJson(
-      `/api/studio/workbench/remediation?repo=${encodeURIComponent(state.repoId)}${refresh ? '&refresh=1' : ''}`,
+      `/api/studio/workbench/remediation?repo=${encodeURIComponent(state.repoId)}${effectiveRefresh ? '&refresh=1' : ''}`,
       { cache: 'no-store' },
     ).catch(() => null);
     if (isStaleRefresh()) return null;
@@ -258,12 +272,13 @@ export function scheduleCleanSseRefresh(flags = {}) {
     updateSidebar: pendingCleanSseFlags.updateSidebar || Boolean(flags.updateSidebar),
   };
   if (cleanSseTimer) clearTimeout(cleanSseTimer);
+  const sseDelayMs = isDialogueStreamingNow() ? 1200 : 120;
   cleanSseTimer = setTimeout(() => {
     const snapFlags = { ...pendingCleanSseFlags };
     pendingCleanSseFlags = { refresh: false, includeOrch: false, includeEnv: false, updateSidebar: false };
     cleanSseTimer = null;
     void silentRefreshRepoAndState({ ...snapFlags, fromSse: true });
-  }, 120);
+  }, sseDelayMs);
 }
 
 shellBridge.silentRefreshRepoAndState = silentRefreshRepoAndState;

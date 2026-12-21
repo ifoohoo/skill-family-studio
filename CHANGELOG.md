@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.14.2
+
+- **对话态环境就绪卡自动折叠与消息流视觉分区（`IDEA-0089`）**：已有可用执行引擎且进入真实对话后，环境与工作流扩展就绪卡自动收敛为单行条并保留手动展开入口（零引擎、冷启动与安装流保持原样）；为已有消息的对话流补充上下 1px 淡边界与浅色滚动底面，消除双层边框嵌套噪音。
+- **跨会话待确认修订折叠治理与发布门禁直达（`IDEA-0090`）**：`/api/studio/txns` 为待确认项补充脱敏 `sessionTitle`；阶段①对话页将其他会话遗留的待确认修订归入默认折叠区（不暴露原始内部会话 ID，支持就地采纳/放弃或直跳来源会话）；阶段⑤发布门禁卡在存在待确认修订时新增直达阶段①处理按钮。
+- **并发半写读取韧性与 500 脱敏诊断日志（`IDEA-0088`）**：只读 `GET /api/studio/repo` 与 `GET /api/studio/state` 遇到并发半写配置解析异常时回退上次有效快照并标记 `staleWhileWriting`，同时保持写操作与审阅/发布门禁严格 fail-closed 拦截（409）；`server-dispatch` 为 `>=500` 响应输出单行结构化脱敏日志；前端在流式输出期间节流 SSE `refresh=1` 轮询风暴。
+- **审阅内容哈希落盘修复与旧无哈希批准自动失鲜（`IDEA-0091`）**：修复 `POST /api/studio/decision` 因 `repo:<id>:` 前缀拆解误差漏写 `contentSha256` 的缺陷；统一前后端 `isReviewDecisionStale` 纯函数口径，历史无哈希且带时间戳的批准记录在 Git 脏树/未合入变更或非 Git 文件更新后自动失鲜重审（不影响 `baseline` 基线与内存夹具）。
+- **顶栏「更多」菜单显示当前运行版本（`IDEA-0091`）**：`/api/health` 与 `/api/studio/state` 透出 `studioVersion`，顶栏「更多」菜单末尾展示 `Studio v0.14.2`（符合菜单无障碍语义且在同事只读模式物理零 DOM 隔离）。
+- **统一空正文兜底与超时/中断状态徽章（`IDEA-0090`）**：抽取唯一纯函数 `resolveEmptyTurnFallback` 与 `resolveTurnStatusBadge` 供流式收口、授权续跑与刷新水合共用，清晰区分权限拦截、已产文件变更、`等待超时`、`执行中断` 与真实空回复。
+
 ## 0.14.1
 
 - **修复 `pytest xunit1 + unittest.subTest` 远端收据误杀并补强 XML 防截断校验（`IDEA-0084`）**：`remote-receipts.mjs` 补强末尾闭合与非自闭合 `<testsuite>`/`<testcase>` 开闭数严格一致拦截（`400 TRUNCATED_JUNIT_XML`）及 `declaredSkipped` 计数校验，在结构完整且 `0 < total < declaredTests` 时安全放行 `subTest` 计数膨胀并输出 `subtestDelta` 与 `JUNIT_SUBTEST_COUNT_DELTA` 提示（`passed` 仍只计实测 `<testcase>`）。

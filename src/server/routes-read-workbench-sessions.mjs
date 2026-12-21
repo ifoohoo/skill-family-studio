@@ -348,13 +348,38 @@ export async function handleReadWorkbenchSessionRoutes(ctx, req, res, url, pathn
         homeDir: ctx.effectiveHomeDir,
         runtimeBaseDir: ctx.runtimeBaseDir,
       }).catch(() => ({ pendingConfirmCount: 0, pendingItems: [] }));
+      const extraSecrets = await ctx.getExtraSecrets().catch(() => []);
+      const listedSessions = typeof ctx.sessionRegistry?.listSessions === 'function'
+        ? await ctx.sessionRegistry.listSessions({
+            workspaceRoot: target.storageRoot || ctx.activeRootReal,
+            homeDir: ctx.effectiveHomeDir,
+            runtimeBaseDir: ctx.runtimeBaseDir,
+          }).catch(() => ({ sessions: [] }))
+        : { sessions: [] };
+      const sessionTitleById = new Map();
+      for (const sess of listedSessions?.sessions || []) {
+        const rawTitle = String(sess?.title || sess?.anchor?.title || '').trim().slice(0, 120);
+        if (sess?.sessionId && rawTitle) {
+          sessionTitleById.set(
+            String(sess.sessionId),
+            maskDeepStringsWithSecrets(rawTitle, extraSecrets, 'intranet_private'),
+          );
+        }
+      }
+      const pendingConfirmItems = (pendingRes.pendingItems || []).map(item => {
+        const sid = item?.sessionId ? String(item.sessionId) : '';
+        return {
+          ...item,
+          sessionTitle: sid ? (sessionTitleById.get(sid) || null) : null,
+        };
+      });
       sendJson(res, 200, {
         ok: true,
         transactions: txns,
         txns,
         count: txns.length,
         pendingConfirmCount: pendingRes.pendingConfirmCount,
-        pendingConfirmItems: pendingRes.pendingItems,
+        pendingConfirmItems,
       });
       return;
     })();

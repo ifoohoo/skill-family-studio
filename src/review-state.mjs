@@ -38,6 +38,7 @@ export {
 export {
   buildStudioReviewSummary,
   findNextGuidedReviewItem,
+  isReviewDecisionStale,
   sortItemsForGuidedReview,
   summarizeRepoReviewProgress,
 } from './review-state/summary.mjs';

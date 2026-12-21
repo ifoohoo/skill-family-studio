@@ -12132,6 +12132,21 @@ html[data-shell-mode="clean"] #studioModuleTabBar .st-clean-tab,
   border: 0;
 }
 
+.st-topbar-overflow-version {
+  padding: 6px 10px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  color: var(--st-fg-muted);
+  user-select: text;
+  cursor: default;
+}
+
+[data-testid="other-sessions-pending-confirm-fold"] .st-wb-subcard {
+  border: 0;
+  background: var(--st-s0);
+  box-shadow: none;
+}
+
 /* 5. 左栏 S0 双区骨架（上区「我的项目」+ 1px 淡线 + 下区「当前项目会话」） */
 html[data-shell-mode="clean"] .agent-sidebar {
   background: var(--st-s0);
@@ -12901,6 +12916,16 @@ html[data-shell-mode="clean"] div.st-reading-step {
   border: 0;
   background: transparent;
   box-shadow: none;
+}
+
+html[data-shell-mode="clean"] div.acp-stream.clean-dialogue-stream:has(.acp-turn),
+html[data-shell-mode="clean"] div.acp-stream.clean-dialogue-stream:has(.acp-msg) {
+  border-top: 1px solid var(--st-border);
+  border-bottom: 1px solid var(--st-border);
+  border-left: 0;
+  border-right: 0;
+  background: var(--st-s0);
+  padding: 12px 10px;
 }
 
 html[data-shell-mode="clean"] .clean-tool-drawer.is-exclusive-tool,

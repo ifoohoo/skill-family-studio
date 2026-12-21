@@ -96,6 +96,14 @@ export function renderReleaseGateCard({
           () => onOpenTab('tests'),
         ));
       }
+      if (Number(gate?.gatePendingConfirm || 0) > 0) {
+        blockerCtaRow.append(testBtn(
+          '前往阶段①处理待确认修订 →',
+          'page-primary-release-go-pending-confirm-btn',
+          'st-btn st-btn-xs',
+          () => onOpenTab('dialogue'),
+        ));
+      }
       gateWarn.append(blockerCtaRow);
     }
     l3Card.append(gateWarn);

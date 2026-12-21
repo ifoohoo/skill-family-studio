@@ -19,6 +19,7 @@ import { scrollDialogueStreamToBottom } from './dialogue-mod-runtime.mjs';
 import { extractInlineArtifactDraftFromText } from './dialogue-mod-draft-card.mjs';
 import { resolveBoundModelForTier } from './dialogue-review-and-compact.mjs';
 import { renderMentionsListInPlace } from './dialogue-mod-tree-and-mentions.mjs';
+import { resolveEmptyTurnFallback } from './state-tree-session-packs.mjs';
 import {
   activateSessionBucket, captureBoundRedactionSendExtra, ensureSessionBucket, getSessionDraftText,
   normalizeSessionSlotId, reconcileStartedSessionBucket, routeStreamPayloadToBucket, setSessionDraftText, shouldTriggerChatSendKeydown,
@@ -346,11 +347,8 @@ export function renderDialogueComposerAndClarify(doc, {
                   if (parsedDraft) assistantTurn.artifactDraft = parsedDraft;
                 }
                 if (!String(assistantTurn.text || '').trim()) {
-                  if (assistantTurn.stopReason === 'permission_denied') {
-                    assistantTurn.text = '当前只读模式下该操作触发了权限边界，未产出直接正文；可点击下方「授权并续跑」或在输入框改问只读分析问题。';
-                  } else if (!assistantTurn.aborted) {
-                    assistantTurn.text = '本轮引擎已结束但未返回可见正文，请重试或切换执行引擎。';
-                  }
+                  const fallbackText = resolveEmptyTurnFallback(assistantTurn);
+                  if (fallbackText) assistantTurn.text = fallbackText;
                 }
                 if (b.eventSource === es) b.eventSource = null;
                 if (dlg.eventSource === es) dlg.eventSource = null;

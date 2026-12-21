@@ -96,6 +96,34 @@ export function summarizeRepoReviewProgress(repoId, reviewableRawTargets = [], s
   return counts;
 }
 
+/**
+ * 统一审阅签收失鲜判定纯函数（供 buildStudioReviewSummary 与 assertReviewGateClear 口径共用）：
+ * - 双方均有 contentSha256 时仅以哈希是否变化判定；
+ * - 历史无 contentSha256 的旧 approved：仅对非 baseline 条目按 Git 脏集/未合入提交判定（非 Git 目录按 mtimeMs > updatedAt + 1000ms）；
+ * - 缺省字段全为 falsy 时不误伤内存夹具。
+ */
+export function isReviewDecisionStale(dec, itemMeta) {
+  if (!dec || dec.status !== 'approved') return false;
+  const meta = itemMeta && typeof itemMeta === 'object' ? itemMeta : null;
+  const decHash = typeof dec.contentSha256 === 'string' && dec.contentSha256.trim() ? dec.contentSha256.trim() : '';
+  const itemHash = typeof meta?.contentSha256 === 'string' && meta.contentSha256.trim() ? meta.contentSha256.trim() : '';
+  if (decHash && itemHash) return decHash !== itemHash;
+  if (decHash || meta?.reviewScope === 'baseline') return false;
+  if (meta?.hasGit === true) {
+    if (typeof dec.updatedAt === 'string' && dec.updatedAt.trim().length > 0) {
+      return Boolean(meta.isDirty || meta.isCommittedUnmerged);
+    }
+    return false;
+  }
+  if (meta?.hasGit === false) {
+    const decUpdatedMs = Date.parse(dec.updatedAt || '');
+    const mtimeMs = Number(meta?.mtimeMs);
+    return Number.isFinite(decUpdatedMs) && decUpdatedMs > 0
+      && Number.isFinite(mtimeMs) && mtimeMs > decUpdatedMs + 1000;
+  }
+  return false;
+}
+
 export function buildStudioReviewSummary(store, { repos = [], generatedAt = new Date().toISOString(), itemMetaByTarget = null } = {}) {
   const allTargets = new Set();
   for (const k of Object.keys(store?.decisions ?? {})) allTargets.add(k);
@@ -139,12 +167,7 @@ export function buildStudioReviewSummary(store, { repos = [], generatedAt = new 
     const itemMeta = itemMetaByTarget instanceof Map
       ? (itemMetaByTarget.get(qTarget) || itemMetaByTarget.get(rawTarget) || null)
       : (itemMetaByTarget && typeof itemMetaByTarget === 'object' ? (itemMetaByTarget[qTarget] || itemMetaByTarget[rawTarget] || null) : null);
-    const isStaleApproved = Boolean(
-      dec?.status === 'approved'
-      && dec?.contentSha256
-      && itemMeta?.contentSha256
-      && dec.contentSha256 !== itemMeta.contentSha256,
-    );
+    const isStaleApproved = isReviewDecisionStale(dec, itemMeta);
     let eff = computeEffectiveReviewStatus(qTarget, store);
     if (isStaleApproved) {
       eff = countUnresolvedAnnotationsForTarget(store, qTarget) > 0 ? 'reviewing' : 'pending';

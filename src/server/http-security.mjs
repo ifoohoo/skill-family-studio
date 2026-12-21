@@ -4,7 +4,7 @@
 // @feature STU010
 // @scenario S-015
 
-import { existsSync, lstatSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import {
   lstat,
   readdir,
@@ -19,13 +19,20 @@ import {
   resolve,
 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { assertSafeObjectKeys, computeEffectiveReviewStatus, splitQualifiedTargetId } from '../review-state.mjs';
+import { assertSafeObjectKeys, computeEffectiveReviewStatus, isReviewDecisionStale, splitQualifiedTargetId } from '../review-state.mjs';
 import { maskSensitiveLiterals } from '../sheet-guard.mjs';
 import { computePathDigest } from '../setup-advisor.mjs';
 
 export const PKG_SRC_DIR = fileURLToPath(new URL('../', import.meta.url));
 export const UI_DIR = join(PKG_SRC_DIR, 'ui');
 export const MAX_SSE_CLIENTS = 64;
+export const STUDIO_PACKAGE_VERSION = (() => {
+  try {
+    return String(JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version || '');
+  } catch {
+    return '';
+  }
+})();
 
 const ARCHIFY_BRIDGE_SCRIPT = `<style id="studio-archify-embed-fix">
 html[data-embed="true"] body{min-height:0!important;margin:0!important;padding:0!important;overflow:auto!important;}
@@ -403,9 +410,9 @@ export function evaluateReviewItemEffectiveStatus(item, repoId, scopedStore, sli
   const raw = String(item?.target || item?.uid || '').trim();
   const qTarget = !raw ? '' : (raw.startsWith('repo:') ? raw : (repoId ? `repo:${repoId}:${raw}` : raw));
   let eff = qTarget ? computeEffectiveReviewStatus(qTarget, scopedStore) : 'pending';
-  // 若曾审批通过但绑定了 contentSha256 且当前磁盘哈希已变化，自动退回待复审（防审后改稿漏检）
+  // 若曾审批通过但当前内容已变化（含历史无 contentSha256 旧签收），自动退回待复审（防审后改稿漏检）
   const decRec = qTarget ? slicedDecisions[qTarget] : null;
-  if (eff === 'approved' && decRec?.contentSha256 && item.contentSha256 && decRec.contentSha256 !== item.contentSha256) {
+  if (eff === 'approved' && isReviewDecisionStale(decRec, item)) {
     eff = 'pending';
   }
   return { qTarget, eff };

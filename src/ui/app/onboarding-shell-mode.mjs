@@ -84,6 +84,7 @@ const CONSUMER_ZERO_DOM_SELECTORS = Object.freeze([
   '#uiPacksQuickBtn',
   '#uiPacksDrawerBackdrop',
   '#st-menu-devmode-btn',
+  '#st-menu-studio-version',
   '#st-menu-repo-meta-btn',
   '#st-menu-export-report-btn',
   '#st-menu-onboarding-btn',

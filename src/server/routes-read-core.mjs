@@ -34,6 +34,7 @@ import { listStudioWizardCatalog } from '../template-wizard.mjs';
 import {
   MAX_SSE_CLIENTS,
   MIME_TYPES,
+  STUDIO_PACKAGE_VERSION,
   injectArchifyBridgeHtml,
   isSafeLoopbackOrigin,
   maskDeepStringsWithSecrets,
@@ -46,8 +47,7 @@ if (pathname === '/api/health') {
   if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return true; }
   const runtimeFreshness = ctx.runtimeFreshness ? await ctx.runtimeFreshness.inspectFreshness().catch(() => null) : null;
   sendJson(res, 200, {
-    ok: true,
-    service: 'skill-family-studio',
+    ok: true, service: 'skill-family-studio', studioVersion: STUDIO_PACKAGE_VERSION,
     code: ctx.zombieLockRecovered ? 'ZOMBIE_LOCK_RECOVERED' : 'DAEMON_OK',
     pid: process.pid,
     rootDigest: ctx.activeRootDigest,
@@ -235,9 +235,8 @@ if (pathname === '/api/studio/state') {
         ctx.refreshRuntimeWatchers(catalog);
         const fb = ctx.getLegacyFallback(catalog);
         const reqRepoId = cleanString(url.searchParams.get('repo') ?? url.searchParams.get('repoId') ?? '', 240);
-        const targetRecord = (reqRepoId && catalog.byId.get(reqRepoId))
-          || (catalog.primaryRepoId && catalog.byId.get(catalog.primaryRepoId))
-          || null;
+        const targetRecord = (reqRepoId && catalog.byId.get(reqRepoId)) || (catalog.primaryRepoId && catalog.byId.get(catalog.primaryRepoId)) || null;
+        const repoEntry = targetRecord ? await ctx.getRepoEntry(targetRecord, force, { allowStaleOnTransientError: true }) : null;
         const activeModule = cleanString(url.searchParams.get('module') || 'dialogue', 60) || 'dialogue';
         const trackOverride = url.searchParams.get('track') || null;
         const sliceIdOverride = url.searchParams.get('sliceId') || null;
@@ -263,10 +262,12 @@ if (pathname === '/api/studio/state') {
           sliceIdOverride,
           allowAmbiguous: true,
           forceRefresh: force,
+          repoEntry,
         });
         sendJson(res, 200, {
           ok: true,
-          writable: ctx.activeWritable,
+          ...(repoEntry?.staleWhileWriting ? { staleWhileWriting: true } : {}),
+          writable: ctx.activeWritable, studioVersion: STUDIO_PACKAGE_VERSION,
           rootDigest: ctx.activeRootDigest,
           defaultTab: ctx.normalizedDefaultTab,
           defaultRepo: ctx.defaultRepo,
@@ -327,7 +328,7 @@ if (pathname === '/api/studio/repo') {
         const activeModule = cleanString(url.searchParams.get('module') || 'dialogue', 60) || 'dialogue';
         const trackOverride = url.searchParams.get('track') || null;
         const sliceIdOverride = url.searchParams.get('sliceId') || null;
-        const entry = await ctx.getRepoEntry(record, force);
+        const entry = await ctx.getRepoEntry(record, force, { allowStaleOnTransientError: true });
         const targetBundle = await ctx.computeTargetLifecycleBundle({
           record,
           repoReal: record.realPath,
@@ -342,8 +343,7 @@ if (pathname === '/api/studio/repo') {
         });
         const repoPublic = catalog.repos.find(r => r.id === record.id) || null;
         sendJson(res, 200, {
-          ok: true,
-          repo: repoPublic,
+          ok: true, ...(entry.staleWhileWriting ? { staleWhileWriting: true } : {}), repo: repoPublic,
           ownsLifecycleMatrix: Boolean(repoPublic?.ownsLifecycleMatrix),
           snapshot: entry.publicSnapshot,
           lifecycleProgress: targetBundle.lifecycleProgress,
@@ -669,7 +669,7 @@ if (pathname === '/api/studio/summary') {
             exactReviewCountsByRepo.set(rid, items.length);
             for (const it of items) {
               const qt = qualifyRepoTargetId(rid, it.target || it.uid);
-              itemMetaByTarget.set(qt, { title: it.title || '', summary: it.summary || '', typeLabel: it.typeLabel || '', contentSha256: it.contentSha256 || null });
+              itemMetaByTarget.set(qt, { title: it.title || '', summary: it.summary || '', typeLabel: it.typeLabel || '', contentSha256: it.contentSha256 || null, hasGit: it.hasGit, isDirty: it.isDirty, isCommittedUnmerged: it.isCommittedUnmerged, mtimeMs: it.mtimeMs ?? null, reviewScope: it.reviewScope || null });
             }
           } catch {}
         }

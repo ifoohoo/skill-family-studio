@@ -21,6 +21,7 @@
 // 文档阅读器右侧签收区（人工签收、本地返工清单、委托改稿、批注列表与草稿同步）
 
 import { ensureCleanShellState } from '../clean-shell-modules-ui.mjs';
+import { isFrontendReviewDecisionStale } from '../clean-shell/shared-dom.mjs';
 import { GLOSSARY } from '../tooltips.mjs';
 import { createStatusDotNode } from '../tri-shell-state.mjs';
 import {
@@ -103,7 +104,7 @@ export function buildReaderDock({
   const isNoteStale = Boolean(
     curNote
     && (
-      (curDec?.contentSha256 && item?.contentSha256 && curDec.contentSha256 !== item.contentSha256)
+      isFrontendReviewDecisionStale(curDec, item)
       || (curDec?.status === 'approved' && eff !== 'approved')
       || (curDec?.lastCommittedTxnId && eff !== 'approved')
     )

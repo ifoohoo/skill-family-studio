@@ -77,6 +77,46 @@ export function syncEnvDataOverride(state, dlg, opts, nextEnv) {
   }
 }
 
+export function resolveTurnStatusBadge(turn, elapsedSec) {
+  if (turn?.isStreaming) {
+    return {
+      text: turn.text
+        ? `流式输出中 (${Math.floor(Number(elapsedSec))}s)…`
+        : `正在连接并思考 (${Math.floor(Number(elapsedSec))}s)…`,
+      tone: 'indigo',
+    };
+  }
+  const stopReason = String(turn?.stopReason || '');
+  if (stopReason === 'permission_denied') return { text: '等待权限授权', tone: 'amber' };
+  if (['idle_timeout', 'wall_timeout', 'timed_out', 'timeout'].includes(stopReason)) {
+    return { text: '等待超时', tone: 'amber' };
+  }
+  if (Boolean(turn?.aborted)) return { text: '已中止待纠偏', tone: 'amber' };
+  if (['error', 'process_failed', 'tool_aborted', 'cancelled'].includes(stopReason)) {
+    return { text: '执行中断', tone: 'amber' };
+  }
+  return { text: '已完成', tone: 'zinc' };
+}
+
+export function resolveEmptyTurnFallback(turn) {
+  if (String(turn?.text || '').trim()) return '';
+  const stopReason = String(turn?.stopReason || '');
+  if (stopReason === 'permission_denied') {
+    return '当前只读模式下该操作触发了权限边界，未产出直接正文；可点击下方「授权并续跑」或在输入框改问只读分析问题。';
+  }
+  if ((Array.isArray(turn?.changes) && turn.changes.length > 0)
+    || (Array.isArray(turn?.fileDiffs) && turn.fileDiffs.length > 0)) {
+    return '本轮已生成文件变更，请查看下方修订对比并决定是否采纳。';
+  }
+  if (['idle_timeout', 'wall_timeout', 'timed_out', 'timeout'].includes(stopReason)) {
+    return '本轮执行等待超时，暂未返回最终正文；可展开思考过程核对已执行步骤后重试。';
+  }
+  if (Boolean(turn?.aborted) || ['error', 'process_failed', 'tool_aborted', 'aborted', 'cancelled'].includes(stopReason)) {
+    return '本轮执行中途停止，未生成最终正文；可展开上方过程摘要核对进展后继续。';
+  }
+  return '本轮引擎已结束但未返回可见正文，可重试或切换执行引擎。';
+}
+
 export function hydrateSessionTurnsFromPayload(sess) {
   const rawMsgs = Array.isArray(sess?.messages) ? sess.messages : [];
   const rawTurns = Array.isArray(sess?.turns) ? sess.turns : [];
@@ -99,8 +139,14 @@ export function hydrateSessionTurnsFromPayload(sess) {
     ...(t?.userPrompt ? { userPrompt: t.userPrompt } : {}),
     ...(t?.aborted ? { aborted: true } : {}),
   });
+  const fillEmptyAssistantFallback = item => {
+    if (item.role !== 'user' && item.text === '') {
+      item.text = resolveEmptyTurnFallback(item);
+    }
+    return item;
+  };
   if (rawTurns.length > 0 && rawTurns[0] && ('role' in rawTurns[0] || 'text' in rawTurns[0] || 'content' in rawTurns[0])) {
-    return rawTurns.map((t, idx) => ({
+    return rawTurns.map((t, idx) => fillEmptyAssistantFallback({
       id: t.id || `sess-t-${idx}`,
       role: t.role === 'user' ? 'user' : 'assistant',
       text: String(t.text ?? t.content ?? ''),
@@ -113,7 +159,7 @@ export function hydrateSessionTurnsFromPayload(sess) {
     }));
   }
   if (rawMsgs.length > 0) {
-    return rawMsgs.map((m, idx) => ({
+    return rawMsgs.map((m, idx) => fillEmptyAssistantFallback({
       id: m.id || `sess-m-${idx}`,
       role: m.role === 'user' ? 'user' : 'assistant',
       text: String(m.text ?? m.content ?? ''),
@@ -138,8 +184,9 @@ export function hydrateSessionTurnsFromPayload(sess) {
           serverTurnIndex: idx,
         });
       }
-      if (t?.assistantText || t?.reply || t?.thought || t?.thoughtText || t?.txnId || t?.stopReason === 'permission_denied') {
-        out.push({
+      if (t?.assistantText || t?.reply || t?.thought || t?.thoughtText || t?.txnId || t?.stopReason === 'permission_denied'
+        || (Array.isArray(t?.changes) && t.changes.length > 0) || Boolean(t?.stopReason) || Boolean(t?.aborted)) {
+        out.push(fillEmptyAssistantFallback({
           id: `${t.id || `sess-t-${idx}`}-a`,
           role: 'assistant',
           text: String(t.assistantText ?? t.reply ?? ''),
@@ -149,7 +196,7 @@ export function hydrateSessionTurnsFromPayload(sess) {
           serverSessionId: sess?.sessionId || null,
           serverTurnIndex: idx,
           ...pickTurnMeta(t),
-        });
+        }));
       }
     });
     return out;

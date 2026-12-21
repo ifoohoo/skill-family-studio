@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -131,8 +132,28 @@ export async function annotateReviewItemsScope({
   let referenceCount = 0;
   let changedTestSpecCount = 0;
 
+  const mtimeByPath = new Map();
+  if (repoReal) {
+    const uniquePaths = [...new Set(
+      (Array.isArray(reviewItems) ? reviewItems : [])
+        .map(item => normalizeRelPath(item?.path || ''))
+        .filter(Boolean),
+    )];
+    await Promise.all(uniquePaths.map(async relPath => {
+      let mtimeMs = null;
+      try {
+        const st = await lstat(join(repoReal, relPath));
+        if (!st.isSymbolicLink() && st.isFile() && Number.isFinite(st.mtimeMs)) mtimeMs = st.mtimeMs;
+      } catch {}
+      mtimeByPath.set(relPath, mtimeMs);
+    }));
+  }
+
   const annotated = (Array.isArray(reviewItems) ? reviewItems : []).map(item => {
     const normPath = normalizeRelPath(item?.path || '');
+    const mtimeMs = (normPath && mtimeByPath.get(normPath) !== null && mtimeByPath.get(normPath) !== undefined)
+      ? mtimeByPath.get(normPath)
+      : (typeof item?.mtimeMs === 'number' && Number.isFinite(item.mtimeMs) ? item.mtimeMs : null);
     const rawContent = contents && typeof contents.get === 'function' && normPath
       ? (contents.get(normPath) ?? null)
       : null;
@@ -149,6 +170,10 @@ export async function annotateReviewItemsScope({
       return {
         ...item,
         ...(contentSha256 ? { contentSha256 } : {}),
+        hasGit,
+        isDirty,
+        isCommittedUnmerged,
+        mtimeMs,
         isTestSpec,
         reviewScope: 'reference',
         baselineApproved: false,
@@ -188,6 +213,10 @@ export async function annotateReviewItemsScope({
       return {
         ...item,
         ...(contentSha256 ? { contentSha256 } : {}),
+        hasGit,
+        isDirty,
+        isCommittedUnmerged,
+        mtimeMs,
         isTestSpec: false,
         reviewScope: 'baseline',
         baselineApproved: true,
@@ -215,6 +244,10 @@ export async function annotateReviewItemsScope({
     return {
       ...item,
       ...(contentSha256 ? { contentSha256 } : {}),
+      hasGit,
+      isDirty,
+      isCommittedUnmerged,
+      mtimeMs,
       isTestSpec: false,
       reviewScope: 'active',
       baselineApproved: false,

@@ -207,7 +207,7 @@ export function createLifecycleGateHelpers(
     const useRootReleaseFallback = resolvedStorage !== ctx.activeRootReal && !existsSync(draftCtx.layout.currentReleaseFile);
     const resolvedEntry = repoEntry
       ? repoEntry
-      : (record ? await ctx.getRepoEntry(record, false).catch(() => null) : null);
+      : (record ? await ctx.getRepoEntry(record, false) : null);
     const [uiRead, currentRelease, revStore, envReadiness, sessionRes, vaultRes, reqListRes, pendingConfirmRes] = await Promise.all([
       readUiState({
         workspaceRoot: useRootUiFallback ? ctx.activeRootReal : resolvedStorage,
@@ -552,9 +552,29 @@ export function createLifecycleGateHelpers(
         skippedReason: 'no_artifact_graph',
       };
     }
+    let repoEntryReadError = null;
     const resolvedEntry = effectiveRecord
-      ? await ctx.getRepoEntry(effectiveRecord, false).catch(() => null)
+      ? await ctx.getRepoEntry(effectiveRecord, false).catch(err => {
+          repoEntryReadError = err;
+          return null;
+        })
       : null;
+    if (repoEntryReadError) {
+      throw Object.assign(
+        new Error(`仓库制品快照读取失败，禁止${actionLabel}：配置或制品可能处于半写/损坏状态，请修复后重试。`),
+        {
+          statusCode: 409,
+          blocked: true,
+          code: 'REVIEW_GATE_BLOCKED',
+          reviewGate: {
+            blocked: true,
+            error: 'REPO_SNAPSHOT_READ_FAILED',
+            repoTier: effectiveTier,
+            blockingCount: 1,
+          },
+        },
+      );
+    }
     const reviewItems = Array.isArray(resolvedEntry?.publicSnapshot?.reviewItems)
       ? resolvedEntry.publicSnapshot.reviewItems
       : null;

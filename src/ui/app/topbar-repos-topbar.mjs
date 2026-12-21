@@ -749,6 +749,15 @@ export function syncTopbarOverflowMenu() {
     devBtn.hidden = isRoConsumer;
     devBtn.classList.toggle('is-active', !isClean);
   }
+  const verEl = document.getElementById('st-menu-studio-version');
+  if (verEl) {
+    if (isRoConsumer) {
+      verEl.hidden = true;
+    } else {
+      verEl.hidden = false;
+      verEl.textContent = state.studioVersion ? `Studio v${state.studioVersion}` : 'Studio 版本未知';
+    }
+  }
   const seps = menu.querySelectorAll('.st-topbar-overflow-sep');
   seps.forEach(sep => { sep.hidden = isRoConsumer; });
 }

@@ -51,6 +51,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { sanitizePublicText } from '../markdown-render.mjs';
 import { cleanString } from '../review-state.mjs';
 import { resolveRuntimeTargetPath } from '../runtime-bridge.mjs';
 import { ensureStudioRuntimeDirs, readUiState } from '../runtime-store.mjs';
@@ -86,8 +87,17 @@ import { handleRescueRoute } from './routes-rescue.mjs';
 import { handleStaticAssetRequest } from './static-assets.mjs';
 
 export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
+  const sanitizeDiagnosticText = text => {
+    let out = sanitizePublicText(scrubTextWithSecrets(String(text ?? '')));
+    const tmpRoot = tmpdir();
+    if (tmpRoot) out = out.split(tmpRoot).join('<TMP>');
+    if (ctx?.activeRootReal) out = out.split(String(ctx.activeRootReal)).join('<WORKSPACE>');
+    return out;
+  };
   return async (req, res) => {
     let shouldIssueNextCsrfOnError = false;
+    let diagMethod = '';
+    let diagPathname = '';
     try {
       if (!isSafeLoopbackHost(req)) {
         sendJson(res, 403, {
@@ -100,6 +110,8 @@ export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
       const url = new URL(req.url ?? '/', 'http://127.0.0.1');
       const pathname = safeDecodeUri(url.pathname, '请求路径');
       const reqMethod = (req.method ?? 'GET').toUpperCase();
+      diagMethod = reqMethod;
+      diagPathname = sanitizeDiagnosticText(pathname);
       const isMutationMethod = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(reqMethod);
       const isApiPath = pathname.startsWith('/api/');
 
@@ -308,6 +320,18 @@ export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
           })()
         : {};
       const safeErrMsg = scrubTextWithSecrets(error?.message || '服务器内部错误');
+      if (status >= 500) {
+        const rawStack = String(error?.stack || '');
+        const firstFrameLine = rawStack.split('\n').find((ln, idx) => idx > 0 && ln.trim()) || '';
+        console.error(JSON.stringify({
+          event: 'studio_request_500',
+          method: diagMethod || String(req.method || 'GET').toUpperCase(),
+          pathname: sanitizeDiagnosticText(diagPathname || '/'),
+          errorCode: error?.code || error?.name || null,
+          message: sanitizeDiagnosticText(error?.message || '服务器内部错误').replace(/\s+/g, ' ').slice(0, 300),
+          stackFirstFrame: sanitizeDiagnosticText(firstFrameLine).trim().slice(0, 240),
+        }));
+      }
       sendJson(res, status, {
         ok: false,
         ...(error?.blocked ? { blocked: true } : {}),

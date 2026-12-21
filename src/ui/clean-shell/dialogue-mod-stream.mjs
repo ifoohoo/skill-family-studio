@@ -26,6 +26,18 @@ import {
   renderPlanRestrictedRecoveryCard,
 } from './dialogue-mod-draft-card.mjs';
 import { renderRepoBusinessThemeSummary } from './dialogue-mod-theme-summary.mjs';
+import { hydrateSessionTurnsFromPayload, resolveEmptyTurnFallback, resolveTurnStatusBadge } from './state-tree-session-packs.mjs';
+
+function formatOtherSessionTitle(pItem) {
+  const raw = String(pItem?.sessionTitle || '').trim();
+  if (raw && !/^(?:exp|sess|txn|run|turn)-[a-z0-9_-]{6,}$/i.test(raw)) return raw;
+  const created = pItem?.createdAt ? new Date(pItem.createdAt) : null;
+  if (created && !Number.isNaN(created.getTime())) {
+    const pad2 = n => String(n).padStart(2, '0');
+    return `历史协作会话（${pad2(created.getMonth() + 1)}-${pad2(created.getDate())} ${pad2(created.getHours())}:${pad2(created.getMinutes())}）`;
+  }
+  return '历史协作会话';
+}
 
 export function renderDialogueStreamSection(doc, {
   host,
@@ -184,13 +196,8 @@ export function renderDialogueStreamSection(doc, {
         ? Math.max(0.3, (Date.now() - turn.startedAt) / 1000).toFixed(1)
         : (turn.thoughtSeconds || '0.4');
       if (turn.role !== 'user') {
-        const stBadgeText = turn.isStreaming
-          ? (turn.text ? `流式输出中 (${Math.floor(Number(elapsedSec))}s)…` : `正在连接并思考 (${Math.floor(Number(elapsedSec))}s)…`)
-          : (turn.stopReason === 'permission_denied' ? '等待权限授权' : (turn.aborted ? '已中止待纠偏' : '已完成'));
-        const stBadgeTone = turn.isStreaming
-          ? 'indigo'
-          : (turn.stopReason === 'permission_denied' || turn.aborted ? 'amber' : 'zinc');
-        const stBadgeEl = badge(stBadgeText, stBadgeTone);
+        const stBadge = resolveTurnStatusBadge(turn, elapsedSec);
+        const stBadgeEl = badge(stBadge.text, stBadge.tone);
         stBadgeEl.setAttribute('data-clean-stream-badge', turn.id);
         headRow.append(turnLeft, stBadgeEl);
       } else {
@@ -225,6 +232,10 @@ export function renderDialogueStreamSection(doc, {
             onEnablePack: onEnableUiPack,
           });
           dlg.turnRenderers.set(turn.id, renderer);
+        }
+        if (!turn.isStreaming && !String(turn.text || '').trim()) {
+          const fallbackText = resolveEmptyTurnFallback(turn);
+          if (fallbackText) turn.text = fallbackText;
         }
         let displayText = turn.text || '';
         if (!turn.isStreaming && (displayText.includes('```studio-artifact-draft') || displayText.includes('```studio-tail'))) {
@@ -393,6 +404,10 @@ export function renderDialogueStreamSection(doc, {
                             }
                           }
                         } catch {}
+                        if (!String(contTurn.text || '').trim()) {
+                          const fallbackText = resolveEmptyTurnFallback(contTurn);
+                          if (fallbackText) contTurn.text = fallbackText;
+                        }
                         if (!contTurn.artifactDraft && contTurn.text) {
                           const parsedDraft = extractInlineArtifactDraftFromText(contTurn.text);
                           if (parsedDraft) contTurn.artifactDraft = parsedDraft;
@@ -476,11 +491,58 @@ export function renderDialogueStreamSection(doc, {
   }
 
   const pendingCtx = { dlg, opts, curRepoId, writable, apiJson, apiPost, onToast, rerenderDialogue };
+  const curSessionId = String(dlg.activeSessionId || dlg.activeSessionByRepo?.[curRepoId] || '').trim();
+  const currentSessionPending = [];
+  const otherSessionPending = [];
   for (const pItem of pendingTxnItems) {
     if (!pItem?.txnId || shownTxnIds.has(pItem.txnId)) continue;
+    if (pItem.sessionId && curSessionId && pItem.sessionId !== curSessionId) otherSessionPending.push(pItem);
+    else currentSessionPending.push(pItem);
+  }
+  const renderPendingTxn = pItem => {
     const pChanges = (pItem.paths || []).map(p => ({ path: p, kind: 'modified', attribution: 'attributed' }));
-    const diffEl = renderTxnDiffCard(doc, pendingCtx, pItem.txnId, pChanges);
+    return renderTxnDiffCard(doc, pendingCtx, pItem.txnId, pChanges);
+  };
+  for (const pItem of currentSessionPending) {
+    const diffEl = renderPendingTxn(pItem);
     if (diffEl) streamEl.append(diffEl);
+  }
+  if (otherSessionPending.length > 0) {
+    const fold = mk('details', null, 'st-page-diagnostics-fold');
+    fold.setAttribute('data-testid', 'other-sessions-pending-confirm-fold');
+    fold.setAttribute('data-preserve-key', 'other-sessions-pending-confirm-fold');
+    fold.append(mk('summary', `其他会话还有 ${otherSessionPending.length} 项待确认修订（点击展开处理）`));
+    const stack = mk('div', null, 'st-wb-section-stack');
+    for (const pItem of otherSessionPending) {
+      const itemBox = mk('div', null, 'st-focus-stack');
+      const titleRow = mk('div', null, 'st-focus-card-head');
+      titleRow.append(mk('strong', formatOtherSessionTitle(pItem), 'st-muted-xs'));
+      if (pItem.sessionId && typeof apiJson === 'function') {
+        titleRow.append(testBtn('切到来源会话', `other-session-jump-btn-${pItem.txnId}`, 'st-btn st-btn-xs', async () => {
+          try {
+            const detail = await apiJson(`/api/studio/sessions/${encodeURIComponent(pItem.sessionId)}?repo=${encodeURIComponent(curRepoId)}`);
+            const sessObj = detail?.session || detail;
+            if (!sessObj) return;
+            dlg.activeSessionId = pItem.sessionId;
+            dlg.activeSessionByRepo = dlg.activeSessionByRepo || {};
+            dlg.activeSessionByRepo[curRepoId] = pItem.sessionId;
+            dlg.turnsByRepo = dlg.turnsByRepo || {};
+            dlg.turnsByRepo[curRepoId] = hydrateSessionTurnsFromPayload(sessObj);
+            dlg.activeSessionMetaByRepo = dlg.activeSessionMetaByRepo || {};
+            dlg.activeSessionMetaByRepo[curRepoId] = sessObj;
+            rerenderDialogue?.();
+          } catch (err) {
+            onToast?.(err?.message || '切换来源会话失败', { tone: 'warn' });
+          }
+        }));
+      }
+      itemBox.append(titleRow);
+      const diffEl = renderPendingTxn(pItem);
+      if (diffEl) itemBox.append(diffEl);
+      stack.append(itemBox);
+    }
+    fold.append(stack);
+    streamEl.append(fold);
   }
 
   return streamEl;

@@ -231,7 +231,7 @@ if (pathname === '/api/studio/annotations' || pathname === '/api/studio/decision
               const entry = await ctx.getRepoEntry(targetRec, false).catch(() => null);
               const items = Array.isArray(entry?.publicSnapshot?.reviewItems) ? entry.publicSnapshot.reviewItems : [];
               const rawTarget = cleanString(sanitizedBody.target, 280);
-              const strippedTarget = splitQualifiedTargetId(rawTarget).target || rawTarget;
+              const strippedTarget = splitQualifiedTargetId(rawTarget).rawTarget || rawTarget;
               const matchedItem = items.find(it => (
                 it && (it.target === strippedTarget || it.uid === strippedTarget || it.target === rawTarget || it.uid === rawTarget)
               ));

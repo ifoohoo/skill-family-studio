@@ -43,15 +43,22 @@ export function renderPreEntryReadinessCard(doc, { state, dlg, opts, apiPost, on
   );
   const isSingleCli = availableCliHosts.length === 1;
   const isAuthOrQuotaWarn = Boolean(pre?.degraded);
-  const mustExpandReadiness = isZeroEngine || isAuthOrQuotaWarn;
+  const instState = dlg?.setupInstallState || null;
+  const hasActiveInstallWorkflow = Boolean(
+    instState?.running
+    || (instState?.plan && Array.isArray(instState.plan.items) && instState.plan.items.length > 0),
+  );
   const activeRepoIdForTurns = opts?.repoId || state?.repoId || 'default';
   const activeRepoTurns = Array.isArray(dlg?.turnsByRepo?.[activeRepoIdForTurns])
     ? dlg.turnsByRepo[activeRepoIdForTurns]
     : [];
   const hasDialogueTurns = activeRepoTurns.length > 0;
+  const mustExpandReadiness = isZeroEngine || (isAuthOrQuotaWarn && !hasDialogueTurns);
   // F-01: 已有可用引擎仅缺推荐扩展时默认收折为单行低权重提示条，绝不以大黄框和实心主按钮劫持首屏、挤掉对话发送框
-  const isReadinessExpanded = mustExpandReadiness || Boolean(dlg.readinessExpanded);
-  const shouldShowReadiness = mustExpandReadiness || isMissingOptionalExtensions || Boolean(dlg.readinessExpanded);
+  const isReadinessExpanded = mustExpandReadiness
+    || Boolean(dlg.readinessExpanded)
+    || (hasActiveInstallWorkflow && (isZeroEngine || isMissingOptionalExtensions));
+  const shouldShowReadiness = mustExpandReadiness || isAuthOrQuotaWarn || isMissingOptionalExtensions || Boolean(dlg.readinessExpanded);
   const canInstallOneClick = opts.writable !== false && !Boolean(opts.isReadOnlyConsumer) && typeof apiPost === 'function';
 
   const card = mk('section', null, `st-card st-wb-panel-card${isAuthOrQuotaWarn || isZeroEngine ? ' is-warn' : ''}${!isReadinessExpanded ? ' is-compact' : ''}`);
@@ -107,10 +114,13 @@ export function renderPreEntryReadinessCard(doc, { state, dlg, opts, apiPost, on
     ));
   }
   if (!mustExpandReadiness) {
-    headBtns.append(testBtn(
-      isMissingOptionalExtensions
+    const toggleLabel = isAuthOrQuotaWarn
+      ? (isReadinessExpanded ? '收起 ▴' : '查看环境状态 ▾')
+      : (isMissingOptionalExtensions
         ? (isReadinessExpanded ? '收起 ▴' : '查看可选扩展 ▾')
-        : (isReadinessExpanded ? '收起设置 ▴' : '展开环境设置 ▾'),
+        : (isReadinessExpanded ? '收起设置 ▴' : '展开环境设置 ▾'));
+    headBtns.append(testBtn(
+      toggleLabel,
       'clean-toggle-readiness-btn',
       'st-btn st-btn-xs',
       () => {

@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 
 import { createInitialFocusState } from '../focus-wizard-ui.mjs';
+import { isFrontendReviewDecisionStale } from '../clean-shell/shared-dom.mjs';
 
 export const STATUS_META = {
   pending: { label: '待审阅', badge: 'st-badge st-badge-zinc', dot: '●', tone: 'zinc', color: 'var(--st-zinc-fg)' },
@@ -36,6 +37,7 @@ export const state = {
   decisions: {},
   annotations: [],
   guide: null,
+  studioVersion: null,
   snap: null,
   alignment: null,
   runtime: null,
@@ -319,9 +321,9 @@ export function getEffectiveStatus(rawTarget, repoId = state.repoId) {
   const q = qualifiedTarget(rawTarget, repoId);
   const dec = state.decisions[q];
   let exp = dec?.status || 'pending';
-  if (exp === 'approved' && dec?.contentSha256 && state.snap && state.snap.repoId === repoId && Array.isArray(state.snap.reviewItems)) {
+  if (exp === 'approved' && state.snap && state.snap.repoId === repoId && Array.isArray(state.snap.reviewItems)) {
     const item = state.snap.reviewItems.find(it => it && (it.target === rawTarget || it.uid === rawTarget));
-    if (item?.contentSha256 && dec.contentSha256 !== item.contentSha256) {
+    if (isFrontendReviewDecisionStale(dec, item)) {
       exp = 'pending';
     }
   }
@@ -376,7 +378,7 @@ export function countRepoProgress(repo) {
       const q = qualifiedTarget(raw, repo.id);
       const dec = state.decisions[q];
       let s = getEffectiveStatus(raw, repo.id);
-      if (s === 'approved' && dec?.contentSha256 && item.contentSha256 && dec.contentSha256 !== item.contentSha256) {
+      if (s === 'approved' && isFrontendReviewDecisionStale(dec, item)) {
         s = state.annotations.some(a => a.target === q && !a.resolved) ? 'reviewing' : 'pending';
       }
       if (item.reviewScope === 'baseline') {

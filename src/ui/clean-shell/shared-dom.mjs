@@ -11,6 +11,28 @@
 
 import { createStatusBadgeNode } from '../tri-shell-state.mjs';
 
+export function isFrontendReviewDecisionStale(dec, itemMeta) {
+  if (!dec || dec.status !== 'approved') return false;
+  const meta = itemMeta && typeof itemMeta === 'object' ? itemMeta : null;
+  const decHash = typeof dec.contentSha256 === 'string' && dec.contentSha256.trim() ? dec.contentSha256.trim() : '';
+  const itemHash = typeof meta?.contentSha256 === 'string' && meta.contentSha256.trim() ? meta.contentSha256.trim() : '';
+  if (decHash && itemHash) return decHash !== itemHash;
+  if (decHash || meta?.reviewScope === 'baseline') return false;
+  if (meta?.hasGit === true) {
+    if (typeof dec.updatedAt === 'string' && dec.updatedAt.trim().length > 0) {
+      return Boolean(meta.isDirty || meta.isCommittedUnmerged);
+    }
+    return false;
+  }
+  if (meta?.hasGit === false) {
+    const decUpdatedMs = Date.parse(dec.updatedAt || '');
+    const mtimeMs = Number(meta?.mtimeMs);
+    return Number.isFinite(decUpdatedMs) && decUpdatedMs > 0
+      && Number.isFinite(mtimeMs) && mtimeMs > decUpdatedMs + 1000;
+  }
+  return false;
+}
+
 function hasValidReceiptForGate(item, strictIndependent = false) {
   const rev = item?.independentReview;
   if (!rev || typeof rev !== 'object' || rev.isPassing === false) return false;
@@ -72,9 +94,7 @@ export function computeActiveReviewGateState(state, snap, repoId = null) {
     const qk = prefix && rawTarget && !rawTarget.startsWith('repo:') ? `${prefix}${rawTarget}` : rawTarget;
     const dec = state?.decisions?.[qk] || state?.decisions?.[rawTarget] || null;
     let exp = dec?.status || 'pending';
-    if (exp === 'approved' && dec?.contentSha256 && item?.contentSha256 && dec.contentSha256 !== item.contentSha256) {
-      exp = 'pending';
-    }
+    if (isFrontendReviewDecisionStale(dec, item)) exp = 'pending';
     if (exp === 'approved' || exp === 'changes_requested' || exp === 'deferred') return exp;
     if ((unresolvedAnnsByTarget.get(qk) || 0) > 0 || (unresolvedAnnsByTarget.get(rawTarget) || 0) > 0) return 'reviewing';
     return exp === 'reviewing' ? 'reviewing' : 'pending';

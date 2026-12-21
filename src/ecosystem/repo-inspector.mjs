@@ -349,7 +349,14 @@ export async function inspectProjectRepo(record, emptyScanDir, { runtimeDir = nu
     sourceLine: e.sourceLine,
   }));
 
-  const colResult = await loadRepoCollections(record.realPath);
+  const colResult = await loadRepoCollections(record.realPath).catch(() => ({
+    studioCfg: null,
+    extraItems: [],
+    archifyDiagrams: [],
+    allowedArchifyFiles: new Set(),
+    allowedArchifyDirs: new Set(),
+    lifecycleDocPaths: new Set(),
+  }));
 
   const lockExists = await exists(join(record.realPath, VERSION_LOCK_PATH));
   let versionLock = { present: lockExists, status: 'missing', badgeTone: 'zinc', badgeLabel: '未建追溯锁', issueCount: 0, codeLocksCount: 0 };

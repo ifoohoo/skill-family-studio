@@ -66,6 +66,7 @@ export async function boot() {
     apiJson('/api/studio/releases/current').catch(() => null),
   ]);
   state.writable = init.writable !== false;
+  if (typeof init.studioVersion === 'string' && init.studioVersion.trim()) state.studioVersion = init.studioVersion.trim();
   state.repos = init.ecosystem?.repos || [];
   state._reposLoaded = true;
   state.decisions = init.decisions || {};

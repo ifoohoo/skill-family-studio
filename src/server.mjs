@@ -41,6 +41,7 @@
 import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import {
+  lstat,
   mkdir,
   mkdtemp,
   realpath,
@@ -73,6 +74,7 @@ import {
   resolveStudioRuntimeLayout,
   updateDaemonLockMetadata,
 } from './runtime-store.mjs';
+import { sanitizePublicText } from './markdown-render.mjs';
 import { maskSensitiveLiterals } from './sheet-guard.mjs';
 import { inspectLifecycleCollaboration } from './lifecycle-inspector.mjs';
 import { inspectAppInstallStatus, installDesktopApp } from './app-installer.mjs';
@@ -323,6 +325,7 @@ export async function createStudioServer({
   let cachedCatalog = null;
   let catalogAt = 0;
   const repoCache = new Map();
+  const repoLastGoodCache = new Map();
   const lifecycleCache = new Map();
   let sandboxHandle = null;
   let cachedSecretLiterals = [];
@@ -420,19 +423,69 @@ export async function createStudioServer({
   };
 
   const repoInflight = new Map();
-  const getRepoEntry = async (record, force = false) => {
+  const isTransientRepoInspectError = err => {
+    if (!err) return false;
+    const code = String(err.code || '').toUpperCase();
+    if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EBUSY') return true;
+    if (err.name === 'YAMLParseError' || err.name === 'SyntaxError') return true;
+    return /yaml|frontmatter|unexpected (?:end|token)|parse|解析|半写/.test(String(err.message || '').toLowerCase());
+  };
+  const getRepoConfigStamp = async recordReal => {
+    try {
+      const st = await lstat(join(recordReal, 'artifact-graph.config.yaml'));
+      return `${st.mtimeMs}:${st.size}`;
+    } catch {
+      return 'none';
+    }
+  };
+  const getRepoEntry = async (record, force = false, opts = {}) => {
+    const allowStaleOnTransientError = opts?.allowStaleOnTransientError === true;
+    const configStamp = await getRepoConfigStamp(record.realPath);
     const hit = repoCache.get(record.id);
-    if (!force && hit && Date.now() - hit.at < 20000) return hit.entry;
-    if (!force && repoInflight.has(record.id)) return repoInflight.get(record.id);
-    const runInspect = inspectProjectRepo(record, emptyScanDir, { runtimeDir: activeLayout.runtimeDir })
-      .then(entry => {
-        repoCache.set(record.id, { at: Date.now(), entry });
+    if (!force && hit && Date.now() - hit.at < 20000 && hit.configStamp === configStamp) return hit.entry;
+    const inflightKey = `${record.id}:${allowStaleOnTransientError ? 'stale' : 'strict'}`;
+    if (!force && repoInflight.has(inflightKey)) return repoInflight.get(inflightKey);
+    let runInspect;
+    runInspect = (async () => {
+      try {
+        const entry = await inspectProjectRepo(record, emptyScanDir, { runtimeDir: activeLayout.runtimeDir });
+        repoCache.set(record.id, { at: Date.now(), entry, configStamp });
+        repoLastGoodCache.set(record.id, entry);
         return entry;
-      })
-      .finally(() => {
-        if (repoInflight.get(record.id) === runInspect) repoInflight.delete(record.id);
-      });
-    repoInflight.set(record.id, runInspect);
+      } catch (error) {
+        if (!allowStaleOnTransientError || !isTransientRepoInspectError(error)) throw error;
+        await new Promise(resolveSleep => setTimeout(resolveSleep, 60));
+        try {
+          const entry = await inspectProjectRepo(record, emptyScanDir, { runtimeDir: activeLayout.runtimeDir });
+          repoCache.set(record.id, { at: Date.now(), entry, configStamp });
+          repoLastGoodCache.set(record.id, entry);
+          return entry;
+        } catch (retryError) {
+          const cached = repoCache.get(record.id) || repoLastGoodCache.get(record.id);
+          if (!cached?.entry && !cached?.publicSnapshot) throw retryError;
+          const cachedEntry = cached.entry || cached;
+          let safeMsg = sanitizePublicText(scrubTextWithSecrets(retryError?.message || '未知错误'));
+          const repoRealPath = String(record.realPath || '');
+          if (repoRealPath) safeMsg = safeMsg.split(repoRealPath).join('<WORKSPACE>');
+          const tmpRoot = tmpdir();
+          if (tmpRoot) safeMsg = safeMsg.split(tmpRoot).join('<TMP>');
+          safeMsg = safeMsg.replace(/\s+/g, ' ').slice(0, 240);
+          console.error(JSON.stringify({
+            event: 'repo_inspect_stale_fallback',
+            errorCode: retryError?.code || retryError?.name || null,
+            message: safeMsg,
+          }));
+          return {
+            ...cachedEntry,
+            staleWhileWriting: true,
+            publicSnapshot: { ...cachedEntry.publicSnapshot, staleWhileWriting: true },
+          };
+        }
+      }
+    })().finally(() => {
+      if (repoInflight.get(inflightKey) === runInspect) repoInflight.delete(inflightKey);
+    });
+    repoInflight.set(inflightKey, runInspect);
     return runInspect;
   };
 

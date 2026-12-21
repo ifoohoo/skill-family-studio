@@ -226,11 +226,13 @@ export async function loadRepoCollections(repoReal) {
   const allowedArchifyDirs = new Set();
 
   for (const col of collections) {
-    if (col.kind === 'archify-model-scenes' && col.manifestJson) {
-      await loadArchifyCollection(repoReal, col.manifestJson, extraItems, archifyDiagrams, allowedArchifyFiles, allowedArchifyDirs);
-    } else if (col.kind === 'lifecycle-story-pack') {
-      extraItems.push(...await loadLifecycleStoryPack(repoReal, col));
-    }
+    try {
+      if (col.kind === 'archify-model-scenes' && col.manifestJson) {
+        await loadArchifyCollection(repoReal, col.manifestJson, extraItems, archifyDiagrams, allowedArchifyFiles, allowedArchifyDirs);
+      } else if (col.kind === 'lifecycle-story-pack') {
+        extraItems.push(...await loadLifecycleStoryPack(repoReal, col));
+      }
+    } catch {}
   }
   const lifecycleDocPaths = new Set();
   for (const col of studioCfg.collections ?? []) {
