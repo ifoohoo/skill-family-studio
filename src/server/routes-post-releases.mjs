@@ -54,7 +54,7 @@ if (pathname === '/api/studio/releases/runtime-llm') {
             fallbackPrimaryWhenOmitted: true,
           });
           if (target.notFoundRepo) {
-            sendJson(res, 404, { ok: false, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+            sendJson(res, 404, { ok: false, i18nKey: 'server.error.repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
             return;
           }
           const resolvedRuntimeLlm = validateRuntimeLlmDeclaration(mut.body.runtimeLlm);
@@ -120,7 +120,7 @@ if (pathname === '/api/studio/releases/promote') {
             sendJson(res, 400, {
               ok: false,
               code: 'CLIENT_FILES_OVERRIDE_FORBIDDEN',
-              error: '禁止客户端直接提交 files 覆写正式发布内容，仅允许从受管磁盘白名单采集。',
+              i18nKey: 'server.error.routes_post_releases_1', i18nParams: {  }, error: '禁止客户端直接提交 files 覆写正式发布内容，仅允许从受管磁盘白名单采集。',
               ...mut.issueNextCsrfFields(),
             });
             return;
@@ -131,7 +131,7 @@ if (pathname === '/api/studio/releases/promote') {
             fallbackPrimaryWhenOmitted: true,
           });
           if (target.notFoundRepo) {
-            sendJson(res, 404, { ok: false, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+            sendJson(res, 404, { ok: false, i18nKey: 'server.error.repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
             return;
           }
           const targetRecord = target.targetRecord;
@@ -151,7 +151,7 @@ if (pathname === '/api/studio/releases/promote') {
             }).catch(() => ({ exists: false }));
             if (existingDraft?.exists && existingDraft?.draft?.evalPassed !== true) {
               throw Object.assign(
-                new Error(`切片 ${sid} 存在未通过服务端验证的迭代草稿，禁止经由旧发布接口绕过验证门禁。`),
+                Object.assign(new Error(`切片 ${sid} 存在未通过服务端验证的迭代草稿，禁止经由旧发布接口绕过验证门禁。`), { i18nKey: 'server.error.routes_post_releases_2', i18nParams: { p1: sid } }),
                 { statusCode: 409, code: 'ITERATION_DRAFT_EVAL_REQUIRED' },
               );
             }
@@ -172,7 +172,7 @@ if (pathname === '/api/studio/releases/promote') {
             });
             if (Object.keys(diskRes.filesMap).length === 0) {
               throw Object.assign(
-                new Error('仓库中未发现受管可发布文件（如 skills/*/SKILL.md、webapp/、src/ 或 package.json），已拒绝生成空壳或占位发布快照。'),
+                Object.assign(new Error('仓库中未发现受管可发布文件（如 skills/*/SKILL.md、webapp/、src/ 或 package.json），已拒绝生成空壳或占位发布快照。'), { i18nKey: 'server.error.routes_post_releases_3', i18nParams: {  } }),
                 { statusCode: 409, code: 'NO_RELEASABLE_FILES' },
               );
             }
@@ -248,7 +248,7 @@ if (pathname === '/api/studio/releases/rollback') {
           const sid = normalizeSliceId(mut.body.sliceId || 'primary-slice');
           let targetReleaseId = cleanString(mut.body.targetReleaseId || mut.body.targetVersion || '', 80);
           if (!targetReleaseId) {
-            sendJson(res, 400, { ok: false, error: '请指定要回退的目标版本 targetReleaseId。', ...mut.issueNextCsrfFields() });
+            sendJson(res, 400, { ok: false, i18nKey: 'server.error.routes_post_releases_4', i18nParams: {  }, error: '请指定要回退的目标版本 targetReleaseId。', ...mut.issueNextCsrfFields() });
             return;
           }
           const target = await ctx.resolveTargetRepoFromRequest({
@@ -257,7 +257,7 @@ if (pathname === '/api/studio/releases/rollback') {
             fallbackPrimaryWhenOmitted: true,
           });
           if (target.notFoundRepo) {
-            sendJson(res, 404, { ok: false, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+            sendJson(res, 404, { ok: false, i18nKey: 'server.error.repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
             return;
           }
           const storageRoot = target.storageRoot;
@@ -280,7 +280,7 @@ if (pathname === '/api/studio/releases/rollback') {
                 ok: false,
                 statusCode: 404,
                 code: 'RELEASE_MANIFEST_NOT_FOUND',
-                error: `未找到目标历史版本清单：${targetReleaseId}，无法执行回退。`,
+                i18nKey: 'server.error.routes_post_releases_5', i18nParams: { p1: targetReleaseId }, error: `未找到目标历史版本清单：${targetReleaseId}，无法执行回退。`,
               };
             }
             const uiCur = await readUiState({
@@ -327,7 +327,7 @@ if (pathname === '/api/studio/releases/rollback') {
                 statusCode: 409,
                 code: 'ROLLBACK_DOWNSTREAM_INCOMPATIBLE',
                 safety,
-                message: `下游模块依赖当前新版契约，禁止单模块盲目回退至 ${targetReleaseId}。`,
+                i18nKey: 'server.error.routes_post_releases_6', i18nParams: { p1: targetReleaseId }, message: `下游模块依赖当前新版契约，禁止单模块盲目回退至 ${targetReleaseId}。`,
               };
             }
             if (safety.requiresIncrementalExport && !mut.body.deltaExportReceipt && mut.body.exportIncrementalFirst !== true) {
@@ -337,7 +337,7 @@ if (pathname === '/api/studio/releases/rollback') {
                 statusCode: 409,
                 code: 'ROLLBACK_DELTA_EXPORT_REQUIRED',
                 safety,
-                message: '请先导出新增增量记录并确认回执后再安全回退。',
+                i18nKey: 'server.error.routes_post_releases_7', i18nParams: {  }, message: '请先导出新增增量记录并确认回执后再安全回退。',
               };
             }
             await switchCurrentReleasePointer({
@@ -384,7 +384,7 @@ if (pathname === '/api/studio/releases/start-draft') {
             fallbackPrimaryWhenOmitted: true,
           });
           if (target.notFoundRepo) {
-            sendJson(res, 404, { ok: false, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+            sendJson(res, 404, { ok: false, i18nKey: 'server.error.repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
             return;
           }
           const sid = normalizeSliceId(mut.body.sliceId || mut.body.assetId || 'primary-slice');
@@ -412,7 +412,7 @@ if (pathname === '/api/studio/releases/start-draft') {
 
 if (pathname === '/api/studio/releases/draft-files') {
   await (async () => {
-          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
           if (!mut.requireV1Csrf()) return;
           if (await mut.rejectIfConsumerLocked('写入隔离草稿文件')) return;
           const target = await ctx.resolveTargetRepoFromRequest({
@@ -421,7 +421,7 @@ if (pathname === '/api/studio/releases/draft-files') {
             fallbackPrimaryWhenOmitted: true,
           });
           if (target.notFoundRepo) {
-            sendJson(res, 404, { ok: false, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+            sendJson(res, 404, { ok: false, i18nKey: 'server.error.repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
             return;
           }
           const storageRoot = target.storageRoot;
@@ -444,7 +444,7 @@ if (pathname === '/api/studio/releases/draft-files') {
             sendJson(res, 404, {
               ok: false,
               code: 'ITERATION_DRAFT_NOT_FOUND',
-              error: `未找到活跃的迭代草稿（sliceId=${targetSid || '未指定'}），请先开启草稿轨道。`,
+              i18nKey: 'server.error.routes_post_releases_8', i18nParams: { p1: targetSid || '未指定' }, error: `未找到活跃的迭代草稿（sliceId=${targetSid || '未指定'}），请先开启草稿轨道。`,
               ...mut.issueNextCsrfFields(),
             });
             return;
@@ -453,7 +453,7 @@ if (pathname === '/api/studio/releases/draft-files') {
             sendJson(res, 400, {
               ok: false,
               code: 'INVALID_DRAFT_FILES',
-              error: '请提供非空 files 映射对象（{ relativePath: content }）。',
+              i18nKey: 'server.error.routes_post_releases_9', i18nParams: {  }, error: '请提供非空 files 映射对象（{ relativePath: content }）。',
               ...mut.issueNextCsrfFields(),
             });
             return;
@@ -473,12 +473,12 @@ if (pathname === '/api/studio/releases/draft-files') {
           const writtenOut = await ctx.enqueueWrite(() => defaultVersionLockQueue.enqueue(draftCtx.layout.rootDigest || storageRoot, async () => {
             const draftDirSt = await lstat(draftState.draftDir).catch(() => null);
             if (!draftDirSt || draftDirSt.isSymbolicLink() || !draftDirSt.isDirectory()) {
-              throw Object.assign(new Error('迭代草稿目录非法或包含符号链接。'), { statusCode: 400, code: 'SYMLINK_FORBIDDEN' });
+              throw Object.assign(Object.assign(new Error('迭代草稿目录非法或包含符号链接。'), { i18nKey: 'server.error.routes_post_releases_10', i18nParams: {  } }), { statusCode: 400, code: 'SYMLINK_FORBIDDEN' });
             }
             const draftFilesDir = join(draftState.draftDir, 'files');
             const filesDirSt = await lstat(draftFilesDir).catch(() => null);
             if (filesDirSt?.isSymbolicLink()) {
-              throw Object.assign(new Error('迭代草稿 files 目录严禁为符号链接。'), { statusCode: 403, code: 'SYMLINK_FORBIDDEN' });
+              throw Object.assign(Object.assign(new Error('迭代草稿 files 目录严禁为符号链接。'), { i18nKey: 'server.error.routes_post_releases_11', i18nParams: {  } }), { statusCode: 403, code: 'SYMLINK_FORBIDDEN' });
             }
             if (!filesDirSt) {
               await mkdir(draftFilesDir, { recursive: true });
@@ -488,7 +488,7 @@ if (pathname === '/api/studio/releases/draft-files') {
             const writtenPaths = [];
             for (const [rawRel, rawContent] of Object.entries(mut.body.files)) {
               if (rawRel === '__proto__' || rawRel === 'constructor' || rawRel === 'prototype') {
-                throw Object.assign(new Error(`非法键名：${rawRel}`), { statusCode: 400, code: 'PATH_ESCAPE_FORBIDDEN' });
+                throw Object.assign(Object.assign(new Error(`非法键名：${rawRel}`), { i18nKey: 'server.error.routes_post_releases_12', i18nParams: { p1: rawRel } }), { statusCode: 400, code: 'PATH_ESCAPE_FORBIDDEN' });
               }
               const trimmed = String(rawRel ?? '');
               if (
@@ -498,22 +498,22 @@ if (pathname === '/api/studio/releases/draft-files') {
                 || isAbsolute(trimmed)
                 || /^[A-Za-z]:/.test(trimmed)
               ) {
-                throw Object.assign(new Error(`草稿文件路径非法：${rawRel}`), { statusCode: 400, code: 'PATH_ESCAPE_FORBIDDEN' });
+                throw Object.assign(Object.assign(new Error(`草稿文件路径非法：${rawRel}`), { i18nKey: 'server.error.routes_post_releases_13', i18nParams: { p1: rawRel } }), { statusCode: 400, code: 'PATH_ESCAPE_FORBIDDEN' });
               }
               const normRel = trimmed.replace(/^\.\//, '').normalize('NFC');
               const segs = normRel.split('/');
               if (!normRel || segs.some(s => !s || s === '.' || s === '..')) {
-                throw Object.assign(new Error(`草稿文件路径不得包含穿越段：${rawRel}`), { statusCode: 400, code: 'PATH_ESCAPE_FORBIDDEN' });
+                throw Object.assign(Object.assign(new Error(`草稿文件路径不得包含穿越段：${rawRel}`), { i18nKey: 'server.error.routes_post_releases_14', i18nParams: { p1: rawRel } }), { statusCode: 400, code: 'PATH_ESCAPE_FORBIDDEN' });
               }
               if (isBlacklistedRepoRelPath(normRel)) {
-                throw Object.assign(new Error(`安全守卫禁止向草稿写入敏感/黑名单路径：${normRel}`), { statusCode: 403, code: 'DRAFT_FORBIDDEN_PATH' });
+                throw Object.assign(Object.assign(new Error(`安全守卫禁止向草稿写入敏感/黑名单路径：${normRel}`), { i18nKey: 'server.error.routes_post_releases_15', i18nParams: { p1: normRel } }), { statusCode: 403, code: 'DRAFT_FORBIDDEN_PATH' });
               }
               let cursor = draftFilesDir;
               for (let i = 0; i < segs.length; i += 1) {
                 cursor = join(cursor, segs[i]);
                 const st = await lstat(cursor).catch(err => (err?.code === 'ENOENT' ? null : Promise.reject(err)));
                 if (st?.isSymbolicLink()) {
-                  throw Object.assign(new Error(`草稿路径段包含符号链接，已拒绝写入：${segs[i]}`), { statusCode: 403, code: 'SYMLINK_FORBIDDEN' });
+                  throw Object.assign(Object.assign(new Error(`草稿路径段包含符号链接，已拒绝写入：${segs[i]}`), { i18nKey: 'server.error.routes_post_releases_16', i18nParams: { p1: segs[i] } }), { statusCode: 403, code: 'SYMLINK_FORBIDDEN' });
                 }
               }
               const destAbs = await assertSafePathWithinBase(draftFilesDir, join(draftFilesDir, normRel));
@@ -574,7 +574,7 @@ if (pathname === '/api/studio/releases/discard-draft') {
             fallbackPrimaryWhenOmitted: true,
           });
           if (target.notFoundRepo) {
-            sendJson(res, 404, { ok: false, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+            sendJson(res, 404, { ok: false, i18nKey: 'server.error.repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
             return;
           }
           const sid = normalizeSliceId(mut.body.sliceId || 'primary-slice');
@@ -603,7 +603,7 @@ if (pathname === '/api/studio/releases/evaluate-draft') {
             fallbackPrimaryWhenOmitted: true,
           });
           if (target.notFoundRepo) {
-            sendJson(res, 404, { ok: false, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+            sendJson(res, 404, { ok: false, i18nKey: 'server.error.repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
             return;
           }
           const sid = normalizeSliceId(mut.body.sliceId || mut.body.assetId || 'primary-slice');
@@ -639,7 +639,7 @@ if (pathname === '/api/studio/releases/promote-draft') {
             sendJson(res, 400, {
               ok: false,
               code: 'CLIENT_FILES_OVERRIDE_FORBIDDEN',
-              error: '禁止客户端传 files 覆盖晋升内容，后端仅采信隔离草稿目录 files/ 内的已验证产物。',
+              i18nKey: 'server.error.routes_post_releases_17', i18nParams: {  }, error: '禁止客户端传 files 覆盖晋升内容，后端仅采信隔离草稿目录 files/ 内的已验证产物。',
               ...mut.issueNextCsrfFields(),
             });
             return;
@@ -650,7 +650,7 @@ if (pathname === '/api/studio/releases/promote-draft') {
             fallbackPrimaryWhenOmitted: true,
           });
           if (target.notFoundRepo) {
-            sendJson(res, 404, { ok: false, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+            sendJson(res, 404, { ok: false, i18nKey: 'server.error.repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
             return;
           }
           const targetRecord = target.targetRecord;
@@ -669,7 +669,7 @@ if (pathname === '/api/studio/releases/promote-draft') {
             }).catch(() => ({ exists: false }));
             if (!draftState?.exists || !draftState.draft) {
               throw Object.assign(
-                new Error(`切片 ${sid} 不存在待晋升的迭代草稿。`),
+                Object.assign(new Error(`切片 ${sid} 不存在待晋升的迭代草稿。`), { i18nKey: 'server.error.routes_post_releases_18', i18nParams: { p1: sid } }),
                 { statusCode: 404, code: 'ITERATION_DRAFT_NOT_FOUND' },
               );
             }
@@ -677,7 +677,7 @@ if (pathname === '/api/studio/releases/promote-draft') {
               || (typeof draftState.draft.evaluatedAt === 'string' && draftState.draft.evaluatedAt >= draftState.draft.pendingSamplePinnedAt);
             if (draftState.draft.evalPassed !== true || !evalTimestampOk) {
               throw Object.assign(
-                new Error(`迭代草稿 ${draftState.draft.nextVersionLabel || ''} 尚未通过服务端验证门禁（存在待测回归用例或未完成重验），禁止发布。`),
+                Object.assign(new Error(`迭代草稿 ${draftState.draft.nextVersionLabel || ''} 尚未通过服务端验证门禁（存在待测回归用例或未完成重验），禁止发布。`), { i18nKey: 'server.error.routes_post_releases_19', i18nParams: { p1: draftState.draft.nextVersionLabel || '' } }),
                 { statusCode: 409, code: 'ITERATION_DRAFT_EVAL_REQUIRED' },
               );
             }

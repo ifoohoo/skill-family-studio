@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 // 运行态任务推进树视图与跨仓库空态降级统计。
 
+import { t } from '../../i18n.mjs';
 import {
   computeDisambiguatedLabels,
   extractPathDisambiguator,
@@ -119,8 +120,8 @@ export function renderTaskTreeView(host, scopedTargets, {
   const detailCol = el('div', null, 'st-md-detail');
 
   const mTop = el('div', null, 'st-repo-opt-head');
-  mTop.append(el('strong', `执行计划清单 (${scopedPlans.length})`));
-  const mntBtn = el('button', '+ 添加来源', 'st-btn st-btn-xs');
+  mTop.append(el('strong', t('common.exec_plan_list_scopedplans_length', { length: scopedPlans.length })));
+  const mntBtn = el('button', t('common.add_source'), 'st-btn st-btn-xs');
   mntBtn.type = 'button';
   mntBtn.disabled = !state.writable;
   mntBtn.addEventListener('click', () => onMountSource?.());
@@ -130,7 +131,7 @@ export function renderTaskTreeView(host, scopedTargets, {
   const planSearch = el('input', null, 'st-input');
   planSearch.id = 'st-plan-search';
   planSearch.type = 'search';
-  planSearch.placeholder = '搜索计划标题、摘要或仓库…';
+  planSearch.placeholder = t('common.search_plan_title_summary_repo');
   planSearch.value = state.rtPlanQuery || '';
 
   const planList = el('div', null, 'st-md-list');
@@ -163,7 +164,7 @@ export function renderTaskTreeView(host, scopedTargets, {
     if (hasKids) {
       const tog = el('button', isCollapsed ? '▸' : '▾', 'st-tree-toggle');
       tog.type = 'button';
-      tog.setAttribute('aria-label', '折叠或展开子任务');
+      tog.setAttribute('aria-label', t('common.collapse_expand_subtask'));
       tog.addEventListener('click', () => {
         if (state.rtCollapsedTreeIds.has(key)) state.rtCollapsedTreeIds.delete(key);
         else state.rtCollapsedTreeIds.add(key);
@@ -171,14 +172,14 @@ export function renderTaskTreeView(host, scopedTargets, {
       });
       left.append(tog);
     }
-    const kindLbl = node.kind === 'wave' ? '波次' : (node.kind === 'stage' ? '阶段' : (node.kind === 'task' ? '父任务' : node.id));
+    const kindLbl = node.kind === 'wave' ? t('common.wave') : (node.kind === 'stage' ? t('common.stage') : (node.kind === 'task' ? t('common.parent_task') : node.id));
     left.append(el('span', kindLbl, 'st-badge st-badge-zinc'), el('strong', node.title));
     if (Array.isArray(node.blockedBy) && node.blockedBy.length > 0) {
-      left.append(el('span', `依赖前置：${node.blockedBy.join(', ')}`, 'st-badge st-badge-amber'));
+      left.append(el('span', t('common.blocked_by_node_blockedby_join', { join: node.blockedBy.join(', ') }), 'st-badge st-badge-amber'));
     }
     const right = el('div', null, 'st-graph-controls');
     const stTone = node.status === 'done' ? 'emerald' : (node.status === 'running' ? 'indigo' : (node.status === 'blocked' ? 'rose' : 'zinc'));
-    const stTxt = node.status === 'done' ? '已完成' : (node.status === 'running' ? '进行中' : (node.status === 'blocked' ? '阻断' : '待办'));
+    const stTxt = node.status === 'done' ? t('common.done') : (node.status === 'running' ? t('common.in_progress') : (node.status === 'blocked' ? t('common.blocked') : t('common.todo')));
     if (hasKids) right.append(el('span', `${node.done}/${node.total} (${node.percent}%)`, 'st-muted-xs st-tabular'));
     else if (node.detail) right.append(el('span', node.detail, 'st-muted-xs'));
     right.append(createStatusBadgeNode(document, stTxt, stTone, { withDot: true }));
@@ -198,13 +199,13 @@ export function renderTaskTreeView(host, scopedTargets, {
   const renderPlanDetail = plan => {
     detailCol.replaceChildren();
     if (!plan) {
-      detailCol.append(el('p', '请从左侧选择一条运行计划或历史规划查看任务树详情。', 'st-muted-xs'));
+      detailCol.append(el('p', t('common.left_select_entry_run_plan_history_plan_view_task_tree_details'), 'st-muted-xs'));
       return;
     }
     const ts = plan.taskSummary || { total: 0, done: 0, running: 0, blocked: 0, todo: 0, percent: plan.percent || 0, tree: [] };
     const focusBox = el('div', null, 'st-focus-banner');
     if (plan.planPath) focusBox.dataset.planPath = plan.planPath;
-    const planHumanTitle = humanizeDocumentBaseTitle(plan.planPath || '', plan.title || '') || plan.title || '执行计划';
+    const planHumanTitle = humanizeDocumentBaseTitle(plan.planPath || '', plan.title || '') || plan.title || t('common.exec_plan');
     focusBox.title = formatEntityHoverTooltip({
       title: planHumanTitle,
       id: plan.id || '',
@@ -224,7 +225,7 @@ export function renderTaskTreeView(host, scopedTargets, {
     );
     const toneCls = plan.status === 'completed' ? 'st-badge-emerald' : (plan.status === 'in_progress' ? 'st-badge-indigo' : 'st-badge-zinc');
     if (plan.repoId && plan.repoId !== state.repoId && typeof onJumpRepo === 'function') {
-      const jumpRepoBtn = el('button', `↗ 切换到该仓库（${plan.repoName}）`, 'st-jump-pill');
+      const jumpRepoBtn = el('button', t('common.switch_repo_plan_reponame', { repo_name: plan.repoName }), 'st-jump-pill');
       jumpRepoBtn.type = 'button';
       jumpRepoBtn.addEventListener('click', () => {
         if (state.repoId) {
@@ -246,11 +247,11 @@ export function renderTaskTreeView(host, scopedTargets, {
       const bar = el('div', null, 'st-progress-multi');
       const seg = (cls, cnt) => { const d = el('div', null, cls); d.style.width = `${((cnt / total) * 100).toFixed(2)}%`; return d; };
       bar.append(seg('st-prog-seg-done', ts.done), seg('st-prog-seg-running', ts.running), seg('st-prog-seg-blocked', ts.blocked), seg('st-prog-seg-todo', ts.todo));
-      const focusLine = el('div', `已完成 ${ts.done} | 进行中 ${ts.running} | 阻断 ${ts.blocked} | 待办 ${ts.todo} / 共 ${total} 项 (${ts.percent}%)`, 'st-muted-xs st-tabular');
+      const focusLine = el('div', t('common.done_ts_done_in_progress_ts_running_blocked_ts_blocked_todo_ts_todo_total_item_extra', { done: ts.done, running: ts.running, blocked: ts.blocked, todo: ts.todo, total: total, percent: ts.percent }), 'st-muted-xs st-tabular');
       focusLine.style.marginTop = '8px';
       focusBox.append(bar, focusLine);
     } else if (plan.updatedAt) {
-      focusBox.append(el('div', `最近更新：${formatIsoShort(plan.updatedAt)}${plan.isHistorical ? ' | 已归档历史规划' : ''}`, 'st-muted-xs'));
+      focusBox.append(el('div', plan.isHistorical ? t('common.runtime_plan_recent_update_archived', { updated_at: formatIsoShort(plan.updatedAt) }) : t('common.runtime_plan_recent_update', { updated_at: formatIsoShort(plan.updatedAt) }), 'st-muted-xs'));
     }
     detailCol.append(focusBox);
 
@@ -266,7 +267,7 @@ export function renderTaskTreeView(host, scopedTargets, {
           try { parsedObj = JSON.parse(plan.structuredText); } catch {}
           const humanSummary = parsedObj ? summarizeStructuredJsonForHumans(parsedObj, planHumanTitle) : null;
           card.append(
-            el('h3', humanSummary?.headline || '状态与执行回执摘要', ''),
+            el('h3', humanSummary?.headline || t('common.status_receipt'), ''),
           );
           card.firstChild.style.marginTop = '0';
           if (Array.isArray(humanSummary?.bullets) && humanSummary.bullets.length > 0) {
@@ -275,7 +276,7 @@ export function renderTaskTreeView(host, scopedTargets, {
             card.append(ul);
           }
           const rawFold = el('details', null, 'st-page-diagnostics-fold');
-          rawFold.append(el('summary', '查看原始结构化数据与路径明细'));
+          rawFold.append(el('summary', t('common.view_raw_structured_data_path_details')));
           const pre = el('pre', null, 'st-code-block');
           pre.style.maxHeight = '520px';
           pre.style.overflow = 'auto';
@@ -284,13 +285,13 @@ export function renderTaskTreeView(host, scopedTargets, {
           card.append(rawFold);
         } else {
           card.append(
-            el('h3', '表格数据与状态记录预览', ''),
-            el('p', '该文件记录阶段状态与统计条目，可展开查看原始记录内容。', 'st-muted-xs'),
+            el('h3', t('common.table_data_status_record_preview'), ''),
+            el('p', t('common.file_record_stage_status_item_expand_view_raw_record_content'), 'st-muted-xs'),
           );
           card.firstChild.style.marginTop = '0';
           if (plan.structuredText) {
             const rawFold = el('details', null, 'st-page-diagnostics-fold');
-            rawFold.append(el('summary', '查看原始表格文本'));
+            rawFold.append(el('summary', t('common.view_raw_table_text')));
             const pre = el('pre', null, 'st-code-block');
             pre.style.maxHeight = '520px';
             pre.style.overflow = 'auto';
@@ -301,8 +302,8 @@ export function renderTaskTreeView(host, scopedTargets, {
         }
       } else if (plan.markdownText) {
         card.append(
-          el('h3', '规划 / 规格章节正文', ''),
-          el('p', '该 Markdown 文档按章节描述阶段目标与执行安排（未拆出独立复选框步骤），下方直接展示格式化章节正文。', 'st-muted-xs'),
+          el('h3', t('common.plan_spec_section_body'), ''),
+          el('p', t('common.markdown_doc_section_description_stage_target_exec_plan_independent_step_cells_section_body'), 'st-muted-xs'),
         );
         card.firstChild.style.marginTop = '0';
         const proseBox = el('div', null, 'st-prose-container');
@@ -310,15 +311,15 @@ export function renderTaskTreeView(host, scopedTargets, {
         card.append(proseBox);
       } else {
         card.append(
-          el('h3', '规划 / 规格文档摘要', ''),
-          el('p', '该 Markdown 文档以自然章节记录规划目标（未包含复选框步骤），上方已展示中文标题、摘要与最近更新时间。', 'st-muted-xs'),
+          el('h3', t('common.plan_spec_doc_summary'), ''),
+          el('p', t('common.markdown_doc_section_record_plan_target_step_title_summary_recent_update_time'), 'st-muted-xs'),
         );
         card.firstChild.style.marginTop = '0';
       }
       if (fleetFamCount > 0 && typeof onGoFleet === 'function') {
         const quickRow = el('div', null, 'st-empty-actions');
         quickRow.style.marginTop = '12px';
-        const fb = el('button', `查看本机 ${fleetFamCount} 组智能体会话 →`, 'st-btn');
+        const fb = el('button', t('common.view_local_fleetfamcount_group_agent_sessions', { fleet_fam_count: fleetFamCount }), 'st-btn');
         fb.type = 'button';
         fb.addEventListener('click', onGoFleet);
         quickRow.append(fb);
@@ -335,7 +336,7 @@ export function renderTaskTreeView(host, scopedTargets, {
     qInp.id = 'st-runtime-plan-search';
     qInp.type = 'search';
     qInp.style.width = '240px';
-    qInp.placeholder = '按波次、编号或步骤关键词过滤…';
+    qInp.placeholder = t('common.wave_id_step_filter');
     qInp.value = state.rtTaskQuery;
     ctrl.append(pills, qInp);
     const treeMount = el('div', null, 'st-task-tree-root');
@@ -344,7 +345,7 @@ export function renderTaskTreeView(host, scopedTargets, {
 
     const paintTree = () => {
       pills.replaceChildren();
-      for (const [fk, fl] of [['all', '全部任务树'], ['incomplete', '仅看未完成'], ['focus', '聚焦当前活跃链路']]) {
+      for (const [fk, fl] of [['all', t('common.all_task_tree')], ['incomplete', t('common.unfinished_only')], ['focus', t('common.focus_current_active_chain')]]) {
         const b = el('button', fl, `st-btn${state.rtTaskFilter === fk ? ' is-active' : ''}`);
         b.type = 'button';
         b.addEventListener('click', () => { state.rtTaskFilter = fk; paintTree(); });
@@ -359,10 +360,10 @@ export function renderTaskTreeView(host, scopedTargets, {
       }
       if (renderedCount === 0) {
         const emptyRow = el('div', null, 'st-empty-actions');
-        const clrTreeBtn = el('button', '清空筛选条件', 'st-btn');
+        const clrTreeBtn = el('button', t('common.clear_filter'), 'st-btn');
         clrTreeBtn.type = 'button';
         clrTreeBtn.addEventListener('click', () => { state.rtTaskFilter = 'all'; state.rtTaskQuery = ''; qInp.value = ''; paintTree(); });
-        emptyRow.append(el('span', '该计划在当前筛选下无匹配项。', 'st-muted-xs'), clrTreeBtn);
+        emptyRow.append(el('span', t('common.plan_current_filter_no_match_item'), 'st-muted-xs'), clrTreeBtn);
         treeMount.append(emptyRow);
       }
     };
@@ -377,7 +378,7 @@ export function renderTaskTreeView(host, scopedTargets, {
       in_progress: scopedPlans.filter(p => p.status === 'in_progress' || p.status === 'pending').length,
       completed: scopedPlans.filter(p => p.status === 'completed').length,
     };
-    for (const [fk, fl] of [['all', `全部 ${counts.all}`], ['in_progress', `进行中 ${counts.in_progress}`], ['completed', `已完成 ${counts.completed}`]]) {
+    for (const [fk, fl] of [['all', t('common.all_counts_all', { all: counts.all })], ['in_progress', t('common.in_progress_counts_in_progress', { in_progress: counts.in_progress })], ['completed', t('common.done_counts_completed', { completed: counts.completed })]]) {
       const b = el('button', fl, `st-btn st-btn-xs${state.rtPlanFilter === fk ? ' is-active' : ''}`);
       b.type = 'button';
       b.addEventListener('click', () => { state.rtPlanFilter = fk; paintMaster(); });
@@ -394,8 +395,8 @@ export function renderTaskTreeView(host, scopedTargets, {
 
     planList.replaceChildren();
     if (!visiblePlans.length) {
-      planList.append(el('p', '当前筛选条件下无匹配计划。', 'st-muted-xs'));
-      const clr = el('button', '清空筛选条件', 'st-btn');
+      planList.append(el('p', t('common.current_filter_condition_no_match_plan'), 'st-muted-xs'));
+      const clr = el('button', t('common.clear_filter'), 'st-btn');
       clr.type = 'button';
       clr.addEventListener('click', () => { state.rtPlanFilter = 'all'; state.rtPlanQuery = ''; planSearch.value = ''; paintMaster(); });
       planList.append(clr);
@@ -406,14 +407,14 @@ export function renderTaskTreeView(host, scopedTargets, {
     }
 
     const planDisambig = computeDisambiguatedLabels(visiblePlans, {
-      getTitle: p => humanizeDocumentBaseTitle(p.planPath || '', p.title || '') || p.title || '执行计划',
+      getTitle: p => humanizeDocumentBaseTitle(p.planPath || '', p.title || '') || p.title || t('common.exec_plan'),
       getId: p => p.id || '',
       getContextHint: p => p.repoName || extractPathDisambiguator(p.planPath || '', p.id || ''),
     });
 
     visiblePlans.forEach((p, pIdx) => {
       const dPlan = planDisambig[pIdx];
-      const pHumanTitle = dPlan?.title || humanizeDocumentBaseTitle(p.planPath || '', p.title || '') || p.title || '执行计划';
+      const pHumanTitle = dPlan?.title || humanizeDocumentBaseTitle(p.planPath || '', p.title || '') || p.title || t('common.exec_plan');
       const card = el('button', null, `st-task-card${p.id === state.rtSelectedPlanId ? ' is-selected' : ''}`);
       card.type = 'button';
       card.dataset.planId = p.id;
@@ -434,7 +435,7 @@ export function renderTaskTreeView(host, scopedTargets, {
       }, { compact: true, showCode: false, showPath: false, maxSummaryChars: 74 }));
       const foot = el('div', null, 'st-task-card-meta st-tabular');
       foot.append(
-        el('span', p.totalSteps > 0 ? `步骤 ${p.completedSteps}/${p.totalSteps} (${p.percent}%)` : p.statusLabel),
+        el('span', p.totalSteps > 0 ? t('common.step_p_completedsteps_p_totalsteps_p_percent', { completed_steps: p.completedSteps, total_steps: p.totalSteps, percent: p.percent }) : p.statusLabel),
         el('span', formatIsoShort(p.updatedAt)),
       );
       card.append(foot);

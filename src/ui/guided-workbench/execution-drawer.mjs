@@ -4,6 +4,7 @@
 // @scenario S-014
 // @scenario S-027
 
+import { t, resolveServerMessage } from '../../i18n.mjs';
 /**
  * 受控白名单工序执行与首轮双检右侧抽屉组件。
  */
@@ -15,21 +16,22 @@ import {
 import { createDomHelpers } from './shared.mjs';
 
 const DRAWER_ACTION_META = [
-  { id: 'artifact_validate', label: '图谱与链接校验 (artifact-graph validate)', idePrompt: '请在当前仓库根目录运行 `npx artifact-graph validate --root .`，逐条修复图谱结构或注解问题。' },
-  { id: 'version_lock_refresh', label: '刷新追溯版本锁 (version-lock refresh)', idePrompt: '请在当前仓库根目录运行 `npx artifact-graph version-lock refresh --all --root . && npx artifact-graph version-lock audit --root . --strict-missing-lock`。' },
-  { id: 'semantic_triage', label: '语义变更分流体检 (semantic triage)', idePrompt: '请在当前仓库运行 `npx artifact-graph triage --root .`，对纯润色改动自动刷锁，对实质语义改动同步下游规格与测试。' },
-  { id: 'sft_validate_plan', label: '测试方案与收据核验 (sft-test-plan / sft-runs)', idePrompt: '请调用 `skill-family-test` 核验当前仓库的 `artifacts/tests/sft-test-plan.json` 与 `sft-runs.json` 证据摘要。' },
-  { id: 'sop_reverse_preview', label: 'SOP 草稿逆推预演 (sop-reverse)', idePrompt: '请调用 `user-story` 的 `sop-reverse.mjs` 将当前对话或草稿逆推为规范化的需求、用户故事与 GWT 场景剧本。' },
-  { id: 'dsh_headless_trial', label: '无头隔离沙箱最小样例试跑（DeepSeek Harness）', idePrompt: '请在隔离临时沙箱调用 `skill-family-execution-driver` 执行最小样例试跑并核对 SessionTraceBundle 封存摘要。' },
-  { id: 'foundation_core_check', label: 'Foundation 闭世界与受管文件锁核验 (coreCheck)', idePrompt: '请在当前仓库排查 Foundation 闭世界与受管文件锁发现项并完成修复。' },
-  { id: 'project_synth', label: '工程配置合成 (projen synth)', idePrompt: '请在当前仓库核对 .projenrc.js 配置并执行 synth 同步派生文件。' },
-  { id: 'foundation_relock', label: '受管文件摘要重锁 (runRelock)', idePrompt: '请在当前仓库核对受管文件变更并刷新 skill-family.managed-file-lock.json。' },
-  { id: 'deps_install_controlled', label: '受控依赖安装 (pnpm/npm install，需人工确认)', idePrompt: '请在当前仓库核对 package.json 与锁文件后完成受控依赖安装。', requiresSecondaryHitl: true },
-  { id: 'public_package_build', label: '公开包与产物构建 (scripts.build)', idePrompt: '请在当前仓库修复构建报错并验证 scripts.build 通过。' },
-  { id: 'docs_site_check', label: '公开文档站三项只读检查（隔离目录预演）', idePrompt: '请结合 skill-family-docs-check-site 修复公开文档站校验发现的问题。' },
-  { id: 'docs_site_refresh_lock', label: '刷新公开文档站覆盖锁（需人工确认）', idePrompt: '请在完成文档站正文核对后刷新文档站覆盖锁。', requiresSecondaryHitl: true },
-  { id: 'skill_family_audit', label: '独立规范审计 (skill-family-audit)', idePrompt: '请逐条核对 skill-family-audit 输出的规范发现项并定位职责归属。' },
+  { id: 'artifact_validate', get label() { return t('requirements.graph_validate_artifact_graph_validate'); }, get idePrompt() { return t('requirements.current_repo_dir_run_npx_artifact_graph_validate_root_items_graph'); } },
+  { id: 'version_lock_refresh', get label() { return t('requirements.refresh_traceability_version_lock_version_lock_refresh'); }, get idePrompt() { return t('requirements.current_repo_dir_run_npx_artifact_graph_version_lock_refresh_all_root_npx'); } },
+  { id: 'semantic_triage', get label() { return t('requirements.change_triage_semantic_triage'); }, get idePrompt() { return t('requirements.current_repo_run_npx_artifact_graph_triage_root_polish_auto_lock_sync_downstream'); } },
+  { id: 'sft_validate_plan', get label() { return t('requirements.test_proposal_receipt_verify_sft_test_plan_sft_runs'); }, get idePrompt() { return t('requirements.drawer_prompt_sft_validate'); } },
+  { id: 'sop_reverse_preview', get label() { return t('requirements.sop_draft_reverse_preview_sop_reverse'); }, get idePrompt() { return t('requirements.user_story_sop_reverse_mjs_current_dialogue_draft_reverse_spec_requirement_user_story'); } },
+  { id: 'dsh_headless_trial', get label() { return t('requirements.none_isolated_minimal_sample_trial_deepseek_harness'); }, get idePrompt() { return t('requirements.isolated_skill_family_execution_driver_execute_minimal_sample_trial_check_sessiontracebundle_summary'); } },
+  { id: 'foundation_core_check', get label() { return t('requirements.foundation_managed_file_lock_verify_corecheck'); }, get idePrompt() { return t('requirements.current_repo_foundation_managed_file_lock_items_done'); } },
+  { id: 'project_synth', get label() { return t('requirements.engineering_config_projen_synth'); }, get idePrompt() { return t('requirements.current_repo_check_projenrc_js_config_execute_synth_sync_file'); } },
+  { id: 'foundation_relock', get label() { return t('requirements.managed_file_summary_lock_runrelock'); }, get idePrompt() { return t('requirements.current_repo_check_managed_file_change_refresh_skill_family_managed_file_lock_json'); } },
+  { id: 'deps_install_controlled', get label() { return t('requirements.controlled_install_pnpm_npm_install_human_confirm'); }, get idePrompt() { return t('requirements.current_repo_check_package_json_lock_file_done_controlled_install'); }, requiresSecondaryHitl: true },
+  { id: 'public_package_build', get label() { return t('requirements.scripts_build'); }, get idePrompt() { return t('requirements.current_repo_verify_scripts_build_pass'); } },
+  { id: 'docs_site_check', get label() { return t('requirements.doc_items_readonly_check_isolated_dir_preview'); }, get idePrompt() { return t('requirements.skill_family_docs_check_site_doc_validate'); } },
+  { id: 'docs_site_refresh_lock', get label() { return t('requirements.refresh_doc_coverage_lock_human_confirm'); }, get idePrompt() { return t('requirements.done_doc_body_check_refresh_doc_coverage_lock'); }, requiresSecondaryHitl: true },
+  { id: 'skill_family_audit', get label() { return t('requirements.independent_spec_audit_skill_family_audit'); }, get idePrompt() { return t('requirements.items_check_skill_family_audit_spec_items'); } },
 ];
+export const ALLOWED_DRAWER_ACTION_IDS = Object.freeze(DRAWER_ACTION_META.map(a => a.id));
 
 function findDrawerIdePrompt(actionId) {
   return DRAWER_ACTION_META.find(a => a.id === actionId)?.idePrompt || '';
@@ -118,7 +120,49 @@ export function createExecDrawerRefreshCoordinator({ maxCompleted = 64 } = {}) {
 
 const defaultExecRefreshCoordinator = createExecDrawerRefreshCoordinator();
 const activeRepoByCoordinator = new WeakMap();
+const execDrawerHostHandlers = new WeakMap();
 let execRunSeq = 0;
+
+function detachExecDrawerHostHandlers(drawerHost) {
+  const prev = drawerHost ? execDrawerHostHandlers.get(drawerHost) : null;
+  if (!prev) return;
+  try { drawerHost.removeEventListener?.('click', prev.click); } catch {}
+  try { drawerHost.removeEventListener?.('keydown', prev.keydown); } catch {}
+  if (prev.doc && prev.docKeydown) {
+    try { prev.doc.removeEventListener?.('keydown', prev.docKeydown, true); } catch {}
+    try { prev.doc.removeEventListener?.('keydown', prev.docKeydown); } catch {}
+  }
+  execDrawerHostHandlers.delete(drawerHost);
+}
+
+function bindExecDrawerCloseHandlers(drawerHost, closeDrawer, doc) {
+  if (!drawerHost) return;
+  detachExecDrawerHostHandlers(drawerHost);
+  const click = ev => {
+    if (ev?.target !== drawerHost) return;
+    closeDrawer?.();
+  };
+  const keydown = ev => {
+    if (ev?.key !== 'Escape') return;
+    ev?.preventDefault?.();
+    ev?.stopPropagation?.();
+    closeDrawer?.();
+  };
+  drawerHost.addEventListener?.('click', click);
+  drawerHost.addEventListener?.('keydown', keydown);
+  let docKeydown = null;
+  if (doc && typeof doc.addEventListener === 'function' && typeof doc.removeEventListener === 'function') {
+    docKeydown = ev => {
+      if (ev?.key !== 'Escape') return;
+      ev?.preventDefault?.();
+      ev?.stopPropagation?.();
+      ev?.stopImmediatePropagation?.();
+      closeDrawer?.();
+    };
+    doc.addEventListener('keydown', docKeydown, true);
+  }
+  execDrawerHostHandlers.set(drawerHost, { click, keydown, docKeydown, doc });
+}
 
 function syncCoordinatorRepo(coordinator, repoId, state) {
   const normalizedRepoId = repoId ?? null;
@@ -165,38 +209,46 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
 
   drawerHost.hidden = !state.execDrawerOpen;
   if (!state.execDrawerOpen) {
+    detachExecDrawerHostHandlers(drawerHost);
     drawerHost.replaceChildren();
     return;
   }
 
   if (!state.execActionId) state.execActionId = 'artifact_validate';
+  const requestedActionId = String(state.execActionId);
+  const actionKnown = ALLOWED_DRAWER_ACTION_IDS.includes(requestedActionId);
+  if (!actionKnown) state.execActionId = 'artifact_validate';
+  const fallbackFromActionId = !actionKnown
+    ? requestedActionId
+    : (state.execActionFallbackFrom && !ALLOWED_DRAWER_ACTION_IDS.includes(String(state.execActionFallbackFrom))
+        ? String(state.execActionFallbackFrom)
+        : null);
   if (!Array.isArray(state.execLogs)) state.execLogs = [];
 
+  if (drawerHost?.style) drawerHost.style.zIndex = '130';
   drawerHost.replaceChildren();
   const aside = mk('aside', null, 'st-exec-drawer-panel');
   aside.setAttribute('role', 'dialog');
-  aside.setAttribute('aria-label', '工序执行与首轮双检抽屉');
+  aside.setAttribute('aria-label', t('requirements.step_execute_first_round_double_check_drawer'));
 
   const head = mk('div', null, 'st-exec-drawer-head');
   const titleWrap = mk('div', null, 'st-graph-controls');
   titleWrap.append(
-    mk('h2', '工序执行与首轮双检抽屉', 'st-wb-h3'),
+    mk('h2', t('requirements.step_execute_first_round_double_check_drawer'), 'st-wb-h3'),
     createStatusBadgeNode(
       doc,
-      state.execStatus === 'running' ? '执行中' : (state.execStatus === 'succeeded' ? '已通过' : (state.execStatus === 'failed' ? '未通过' : '待确认')),
+      state.execStatus === 'running' ? t('requirements.execute') : (state.execStatus === 'succeeded' ? t('requirements.approved_ui_0734') : (state.execStatus === 'failed' ? t('requirements.failed') : t('requirements.pending_confirm'))),
       state.execStatus === 'running' ? 'indigo' : (state.execStatus === 'succeeded' ? 'emerald' : (state.execStatus === 'failed' ? 'rose' : 'zinc')),
       { withDot: true },
     ),
   );
-  const closeBtn = mk('button', '收起', 'st-btn st-btn-xs');
-  closeBtn.type = 'button';
-  closeBtn.id = 'st-exec-drawer-close';
-  closeBtn.setAttribute('data-testid', 'exec-drawer-close');
-  closeBtn.addEventListener('click', () => {
+  const closeDrawer = () => {
+    if (!state.execDrawerOpen) return;
     const returnKey = state.execReturnCellKey
       || (state.execSliceCode && state.execColId ? `${state.execSliceCode}:${state.execColId}` : '');
     const closeMeta = buildExecCloseMeta(refreshCoordinator, state.execRunId || null);
     state.execDrawerOpen = false;
+    detachExecDrawerHostHandlers(drawerHost);
     onStateChange();
     const restoreTriggerFocus = () => {
       if (!returnKey) return;
@@ -207,12 +259,17 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
     if (typeof onClose === 'function') {
       Promise.resolve(onClose(closeMeta)).finally(restoreTriggerFocus);
     }
-  });
+  };
+  const closeBtn = mk('button', t('requirements.collapse'), 'st-btn st-btn-xs');
+  closeBtn.type = 'button';
+  closeBtn.id = 'st-exec-drawer-close';
+  closeBtn.setAttribute('data-testid', 'exec-drawer-close');
+  closeBtn.addEventListener('click', closeDrawer);
   head.append(titleWrap, closeBtn);
   aside.append(head);
 
   const actionBox = mk('div', null, 'st-wb-field');
-  actionBox.append(label('选择受控白名单工序（严禁任意命令注入）', 'st-exec-action-select'));
+  actionBox.append(label(t('requirements.select_controlled_step_command'), 'st-exec-action-select'));
   const sel = mk('select', null, 'st-select');
   sel.id = 'st-exec-action-select';
   for (const act of DRAWER_ACTION_META) {
@@ -221,6 +278,7 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
     if (act.id === state.execActionId) o.selected = true;
     sel.append(o);
   }
+  sel.value = state.execActionId;
   sel.addEventListener('change', () => {
     state.execActionId = sel.value;
     state.execHitl = false;
@@ -238,6 +296,12 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
   });
   actionBox.append(sel);
   aside.append(actionBox);
+  if (fallbackFromActionId) {
+    const fallbackNotice = mk('div', t('requirements.unknown_exec_action_fallback', { action_id: fallbackFromActionId }), 'st-wb-inline-error');
+    fallbackNotice.setAttribute('role', 'alert');
+    fallbackNotice.setAttribute('data-testid', 'exec-action-fallback-notice');
+    aside.append(fallbackNotice);
+  }
 
   if (state.execActionId === 'version_lock_refresh') {
     const orphanBox = mk('div', null, 'st-wb-field');
@@ -252,17 +316,17 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
       state.execRemoveOrphans = orphanChk.checked;
       onStateChange();
     });
-    orphanLabel.append(orphanChk, mk('span', '同步清理已删除节点或关系的孤立版本锁（--remove-orphans）'));
+    orphanLabel.append(orphanChk, mk('span', t('requirements.sync_clean_delete_node_isolated_version_lock_remove_orphans')));
     orphanBox.append(orphanLabel);
     aside.append(orphanBox);
   }
   if (state.execActionId === 'skill_family_audit') {
     const modeBox = mk('div', null, 'st-wb-field');
-    modeBox.append(label('审计模式', 'st-exec-audit-mode'));
+    modeBox.append(label(t('requirements.audit_mode'), 'st-exec-audit-mode'));
     const modeSel = mk('select', null, 'st-select');
     modeSel.id = 'st-exec-audit-mode';
     modeSel.setAttribute('data-testid', 'exec-audit-mode-select');
-    for (const [val, txt] of [['conformance', '规范符合性审计 (conformance)'], ['release', '发布门禁审计 (release)']]) {
+    for (const [val, txt] of [['conformance', t('requirements.spec_audit_conformance')], ['release', t('requirements.publish_audit_release')]]) {
       const o = mk('option', txt);
       o.value = val;
       if ((state.execAuditMode || 'conformance') === val) o.selected = true;
@@ -286,9 +350,9 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
     state.execHitl = chk.checked;
     onStateChange();
   });
-  chkWrap.append(chk, mk('span', '我已确认启动上述受控白名单工序（校验一次性 CSRF 令牌）'));
+  chkWrap.append(chk, mk('span', t('requirements.confirmed_start_controlled_step_validate_csrf_token')));
 
-  const runBtn = mk('button', state.execStatus === 'running' ? '流式执行中…' : '确认并执行', 'st-btn st-btn-primary');
+  const runBtn = mk('button', state.execStatus === 'running' ? t('requirements.execute_ui_4185') : t('requirements.confirm_execute'), 'st-btn st-btn-primary');
   runBtn.type = 'button';
   runBtn.id = 'st-exec-run-btn';
   runBtn.disabled = !writable || !state.execHitl || state.execStatus === 'running';
@@ -296,10 +360,10 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
     const currentRunId = `exec-run-${++execRunSeq}`;
     state.execRunId = currentRunId;
     state.execStatus = 'running';
-    state.execLogs = ['正在申请一次性确认令牌并启动受控工序…\n'];
+    state.execLogs = [t('requirements.drawer_log_token_requesting')];
     state.execValidationSummary = null;
-    state.execDeterministic = { status: 'running', label: '确定性校验器运行中…', detail: '' };
-    state.execIndependentReview = { status: 'checking', label: '待核对独立审阅收据…', detail: '' };
+    state.execDeterministic = { status: 'running', label: t('requirements.validate_running'), detail: '' };
+    state.execIndependentReview = { status: 'checking', label: t('requirements.pending_check_independent_review_receipt'), detail: '' };
     onStateChange();
     try {
       const csrf = await apiJson('/api/studio/driver/csrf', { headers: { 'X-Studio-Request': '1' } });
@@ -354,19 +418,19 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
               state._execSse = null;
               onStateChange();
               if (state.execStatus === 'succeeded') {
-                onToast?.(`✓ ${d.summary || '工序执行完成'}`, { tone: 'emerald' });
+                onToast?.(t('requirements.drawer_toast_done', { summary: d.summary || t('requirements.drawer_done_fallback') }), { tone: 'emerald' });
                 if (state.repoId && normalizedRepoId && state.repoId !== normalizedRepoId) {
                   syncCoordinatorRepo(refreshCoordinator, state.repoId, state);
                   return;
                 }
                 await refreshCoordinator.triggerRefresh(currentRunId, () => onRefreshRepo?.());
               } else {
-                onToast?.(d.summary || '工序校验未通过', { tone: 'warn' });
+                onToast?.(d.summary || t('requirements.step_validate_failed'), { tone: 'warn' });
               }
             },
           },
           onReconnecting: ({ attempt, maxRetries }) => {
-            state.execLogs.push(`[重连 ${attempt}/${maxRetries}] 正在按断点续接工序日志…\n`);
+            state.execLogs.push(t('requirements.reconnect_attempt_maxretries_in_progress_step_log_n', { attempt: attempt, max_retries: maxRetries }));
             onStateChange();
           },
           onExhausted: () => {
@@ -379,8 +443,8 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
       }
     } catch (err) {
       state.execStatus = 'failed';
-      state.execLogs.push(`[error] ${err?.message || '启动失败'}\n`);
-      onToast?.(err?.message || '启动失败', { tone: 'warn' });
+      state.execLogs.push(t('requirements.drawer_error_log', { message: resolveServerMessage(err, 'requirements.drawer_start_failed') }));
+      onToast?.(resolveServerMessage(err, 'requirements.drawer_start_failed'), { tone: 'warn' });
       onStateChange();
     }
   });
@@ -390,16 +454,16 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
   // AI 双检状态卡片
   const dualStrip = mk('div', null, 'st-wb-dual-check');
   const dc1 = mk('div', null, 'st-wb-subcard');
-  const d1 = state.execDeterministic || { status: 'pending', label: '待运行', detail: '将运行确定性脚本或图谱校验器' };
+  const d1 = state.execDeterministic || { status: 'pending', label: t('requirements.run'), detail: t('requirements.run_script_graph_validate') };
   dc1.append(
-    mk('div', '① 确定性校验器', 'st-muted-xs'),
+    mk('div', t('requirements.validate'), 'st-muted-xs'),
     createStatusBadgeNode(doc, d1.label, d1.status === 'passed' ? 'emerald' : (d1.status === 'failed' ? 'rose' : (d1.status === 'running' ? 'indigo' : 'zinc')), { withDot: true }),
     mk('div', d1.detail || '', 'st-muted-xs'),
   );
   const dc2 = mk('div', null, 'st-wb-subcard');
-  const d2 = state.execIndependentReview || { status: 'pending', label: '待核对', detail: '独立只读审阅收据不得由执行者自签' };
+  const d2 = state.execIndependentReview || { status: 'pending', label: t('requirements.pending_check'), detail: t('requirements.independent_readonly_review_receipt_execute') };
   dc2.append(
-    mk('div', '② 独立只读审阅收据状态', 'st-muted-xs'),
+    mk('div', t('requirements.independent_readonly_review_receipt_status'), 'st-muted-xs'),
     createStatusBadgeNode(doc, d2.label, d2.status === 'aligned' ? 'emerald' : (d2.status === 'needs_review' ? 'amber' : 'indigo'), { withDot: true }),
     mk('div', d2.detail || '', 'st-muted-xs'),
   );
@@ -415,7 +479,7 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
   ) {
     const hintBox = mk(
       'div',
-      '检测到已删除节点或关系残留的孤立版本锁（orphan_lock）；请勾选上方「同步清理已删除节点或关系的孤立版本锁（--remove-orphans）」后再次执行。',
+      t('requirements.delete_node_isolated_version_lock_orphan_lock_sync_clean_delete_node_isolated_version_lock'),
       'st-wb-inline-error',
     );
     hintBox.setAttribute('role', 'alert');
@@ -451,7 +515,7 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
   if (hasValidateSummary) {
     const summaryBlock = mk('div', null, 'st-wb-subcard');
     summaryBlock.setAttribute('data-testid', 'exec-validate-summary');
-    summaryBlock.append(mk('div', '结构化校验分层结果', 'st-muted-xs'));
+    summaryBlock.append(mk('div', t('requirements.structured_validate_result'), 'st-muted-xs'));
     const blockingLines = [];
     for (const issue of validateBlocking) {
       const code = String(issue?.code || 'UNKNOWN');
@@ -469,7 +533,7 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
       const blockingList = mk('div', null, 'st-wb-field');
       blockingList.setAttribute('data-testid', 'exec-validate-blocking-list');
       blockingList.setAttribute('role', 'alert');
-      blockingList.append(mk('div', `阻断错误（${blockingLines.length} 条，默认全部展开）`, 'st-muted-xs'));
+      blockingList.append(mk('div', t('requirements.blocking_error_blockinglines_length_items_default_all_expand', { length: blockingLines.length }), 'st-muted-xs'));
       for (const line of blockingLines) {
         blockingList.append(mk('div', line, 'st-muted-xs st-tabular'));
       }
@@ -480,7 +544,7 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
       warningFold.setAttribute('data-testid', 'exec-validate-warnings-fold');
       const warningTotal = validateWarnings.reduce((sum, group) => sum + (Number(group?.count) || 0), 0)
         || (Number(rawValidationSummary.warningCount) || 0);
-      warningFold.append(mk('summary', `非阻断提醒共 ${warningTotal} 条（${validateWarnings.length} 类，默认折叠）`));
+      warningFold.append(mk('summary', t('requirements.blocking_warning_total_warningtotal_items_validatewarnings_length_default', { warning_total: warningTotal, length: validateWarnings.length })));
       const warningBody = mk('div', null, 'st-page-diagnostics-body');
       for (const group of validateWarnings) {
         const code = String(group?.code || 'UNKNOWN');
@@ -499,8 +563,8 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
 
   // 实时日志终端
   const logCard = mk('div', null, 'st-wb-log-wrap');
-  logCard.append(mk('div', '实时流式执行日志', 'st-muted-xs'));
-  const pre = mk('pre', state.execLogs.length > 0 ? state.execLogs.join('') : '等待确认后启动流式输出…', 'st-exec-log');
+  logCard.append(mk('div', t('requirements.execute_log'), 'st-muted-xs'));
+  const pre = mk('pre', state.execLogs.length > 0 ? state.execLogs.join('') : t('requirements.pending_confirm_start_stream_output'), 'st-exec-log');
   const useRawLogFold = Boolean(
     hasValidateSummary
     && !validateParseError
@@ -511,7 +575,7 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
   if (useRawLogFold) {
     const rawLogFold = mk('details', null, 'st-page-diagnostics-fold');
     rawLogFold.setAttribute('data-testid', 'exec-raw-log-fold');
-    rawLogFold.append(mk('summary', '查看完整原始日志'));
+    rawLogFold.append(mk('summary', t('requirements.original_log')));
     rawLogFold.append(pre);
     logCard.append(rawLogFold);
   } else {
@@ -522,9 +586,9 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
   // 底部协作续接入口（移除旧复制提示词断头路；只读模式给出清晰降级说明）
   const footer = mk('div', null, 'st-wb-action-bar');
   const fallbackPrompt = findDrawerIdePrompt(state.execActionId)
-    || '请在当前仓库对选中问题执行受管校验与修订。';
+    || t('requirements.current_repo_execute_managed_validate_revision');
   if (writable) {
-    const sendSessionBtn = mk('button', '转入实时协作会话继续处理', 'st-btn');
+    const sendSessionBtn = mk('button', t('requirements.collab_session_continue_places'), 'st-btn');
     sendSessionBtn.type = 'button';
     sendSessionBtn.id = 'st-exec-open-session-btn';
     sendSessionBtn.setAttribute('data-dispatch', 'exec');
@@ -540,7 +604,7 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
             detail: {
               dispatchTier: 'exec',
               prompt: state.execIdePrompt || fallbackPrompt,
-              title: '执行抽屉协作修订',
+              title: t('requirements.exec_drawer_collab_revision'),
             },
           }));
         }
@@ -549,9 +613,13 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
     });
     footer.append(sendSessionBtn);
   } else {
-    footer.append(mk('span', '当前处于只读模式（--readonly），仅支持浏览日志；移除只读参数后可由智能体直接执行修订。', 'st-muted-xs'));
+    footer.append(mk('span', t('requirements.current_places_readonly_mode_readonly_log_remove_readonly_agent_execute_revision'), 'st-muted-xs'));
   }
   aside.append(footer);
 
   drawerHost.append(aside);
+  bindExecDrawerCloseHandlers(drawerHost, closeDrawer, doc);
+  try {
+    sel.focus?.();
+  } catch {}
 }

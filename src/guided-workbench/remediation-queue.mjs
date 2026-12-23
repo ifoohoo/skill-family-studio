@@ -19,12 +19,13 @@ import {
 } from 'artifact-graph';
 import { sanitizePublicText } from '../markdown-render.mjs';
 import { probeBootstrapRolloutMatrix } from '../rollout-matrix-inspector.mjs';
+import { projectA2Value } from '../i18n/a2-projection.mjs';
 import { resolveVersionLockRefreshArgs } from './shared.mjs';
 
 /**
  * 入口 ③：存量仓库体检与有序整改队列（rollout-matrix + artifact-graph validate + version-lock audit）。
  */
-export async function buildOrderedRemediationQueue({
+async function buildOrderedRemediationQueueCore({
   repoReal,
   repoRecord = null,
   homeDir = homedir(),
@@ -263,4 +264,8 @@ export async function buildOrderedRemediationQueue({
     },
     steps,
   };
+}
+
+export async function buildOrderedRemediationQueue(options = {}) {
+  return projectA2Value(await buildOrderedRemediationQueueCore(options), options?.locale ?? null);
 }

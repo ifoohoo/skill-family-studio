@@ -9,6 +9,7 @@
 // @scenario S-027
 // @design design-studio-ui-architecture
 
+import { t, formatList, resolveServerMessage } from '../../i18n.mjs';
 import { normalizeCanonicalDirectedEdges } from '../../graph-layout.mjs';
 import { describeDocumentIdentity, humanizeDocumentBaseTitle } from '../../human-semantic-summary.mjs';
 import { preserveScrollAndFocus } from '../dom-preserve.mjs';
@@ -61,7 +62,7 @@ export function mountCleanGraphModule(host, opts = {}) {
       : snap
   );
   const activeSnap = resolveLatestSnap();
-  const curRepoName = repo?.displayName || repo?.name || activeSnap?.repoName || '当前项目';
+  const curRepoName = repo?.displayName || repo?.name || activeSnap?.repoName || t('graph.current_project');
   const cleanState = state ? ensureCleanShellState(state) : { graph: { initBusy: false } };
   const graphState = cleanState.graph || (cleanState.graph = { initBusy: false });
   const remountGraphIfActive = (nextOpts = opts) => {
@@ -77,12 +78,15 @@ export function mountCleanGraphModule(host, opts = {}) {
     wrap.setAttribute('data-testid', 'clean-panel-graph');
     const mountStage2Header = stripEl => {
       const revGate = computeActiveReviewGateState(state, activeSnap, curRepoId);
-      const revDecided = (revGate.activeApproved || 0) + (revGate.changesCount || 0) + (revGate.activeDeferred || 0);
+      const revDecided = revGate.humanDecided ?? ((revGate.activeApproved || 0) + (revGate.changesCount || 0) + (revGate.activeDeferred || 0));
       const inlineSubTabs = renderStage2InlineSubTabs(doc, {
         activeTab: 'graph',
         activeSubView: cleanState?.requirements?.subView || 'ledger',
         reviewDecided: revDecided,
         reviewTotal: revGate.activeTotal || 0,
+        reviewHumanDecided: revGate.humanDecided ?? 0,
+        reviewHumanPending: revGate.humanPending ?? 0,
+        reviewMissingIndependentReceiptCount: revGate.missingIndependentReceiptCount || 0,
         onSwitchTab: nextTab => {
           if (nextTab && nextTab !== 'graph') onOpenTab?.(nextTab);
         },
@@ -109,19 +113,19 @@ export function mountCleanGraphModule(host, opts = {}) {
         pageId: 'graph',
         statusTone: 'amber',
         exitAssertionsPassed: false,
-        conclusionText: `当前目录共扫描到 ${totalFiles} 份业务资产，尚未创建项目追溯配置（artifact-graph.config.yaml）；完成初始化即可自动生成依赖图谱与版本锁。`,
+        conclusionText: t('graph.current_dir_total_scan_totalfiles_copies_not_yet_project_trace_config_artifact_graph_config_yaml', { total_files: totalFiles }),
         secondaryActions: [
           {
-            label: '自定义初始化配置',
+            label: t('graph.custom_initialize_config'),
             testId: 'clean-graph-go-dialogue-btn',
             onClick: () => onGoDialogueProfiles?.(),
           },
         ],
         primaryAction: {
-          label: graphState.initBusy ? '初始化生成中…' : '一键生成默认追溯配置',
+          label: graphState.initBusy ? t('graph.initialize_generate') : t('graph.generate_default_traceability_config'),
           testId: 'clean-graph-oneclick-init-btn',
           disabled: graphState.initBusy || !writable,
-          ...(!writable ? { title: '当前处于只读浏览模式（--readonly），无法初始化追溯配置' } : {}),
+          ...(!writable ? { title: t('graph.current_places_readonly_mode_readonly_none_initialize_traceability_config') } : {}),
           onClick: async () => {
             if (graphState.initBusy || typeof apiPost !== 'function') return;
             graphState.initBusy = true;
@@ -152,13 +156,13 @@ export function mountCleanGraphModule(host, opts = {}) {
                 state.wbRemediation = null;
               }
               onToast?.(
-                `已完成建链并切换至受控写入模式${applied?.updatedFiles?.length ? `（${applied.updatedFiles.join('、')}）` : ''}`,
+                t('graph.completed_switch_controlled_write_mode_applied_updatedfiles_length_applied_updatedfiles_join', { length: applied?.updatedFiles?.length ? `（${formatList(applied.updatedFiles)}）` : '' }),
                 { tone: 'emerald' },
               );
               await onRefreshRepo?.();
               didRefresh = true;
             } catch (err) {
-              onToast?.(err?.message || '自动创建追溯配置失败，可前往构想与对话页手工初始化配置', { tone: 'warn' });
+              onToast?.(resolveServerMessage(err, 'graph.auto_traceability_config_failed_go_concept_dialogue_initialize_config'), { tone: 'warn' });
             } finally {
               graphState.initBusy = false;
               const latestSnap = resolveLatestSnap();
@@ -176,17 +180,17 @@ export function mountCleanGraphModule(host, opts = {}) {
       const head = mk('div', null, 'st-focus-card-head');
       const hLeft = mk('div');
       hLeft.append(
-        mk('h2', '本地目录资产结构概览（待建链）', 'st-focus-h2'),
-        mk('div', `共扫描 ${totalFiles} 份只读资产（原始文件零修改），点击上方主按钮即可生成默认追溯图谱。`, 'st-muted-xs'),
+        mk('h2', t('graph.local_dir'), 'st-focus-h2'),
+        mk('div', t('graph.total_scan_totalfiles_copies_readonly_original_file_change_button_generate_default_traceability', { total_files: totalFiles }), 'st-muted-xs'),
       );
-      head.append(hLeft, badge('只读目录盘点', 'emerald'));
+      head.append(hLeft, badge(t('graph.readonly_dir'), 'emerald'));
       card.append(head);
 
       const grid = mk('div', null, 'grid-2 real-repo-asset-grid');
       const mkBucket = (title, list, tone) => {
         const b = mk('div', null, 'real-repo-asset-box');
         const bh = mk('div', null, 'st-focus-card-head');
-        bh.append(mk('strong', title), badge(`${list.length} 项`, list.length > 0 ? tone : 'zinc'));
+        bh.append(mk('strong', title), badge(t('graph.count_items', { count: list.length }), list.length > 0 ? tone : 'zinc'));
         b.append(bh);
         for (const it of list.slice(0, 10)) {
           const p = typeof it === 'string' ? it : (it.relPath || it.path || it.name || String(it));
@@ -208,15 +212,15 @@ export function mountCleanGraphModule(host, opts = {}) {
           if (isRowOpen) {
             const detailBox = mk('div', null, 'st-wb-subcard st-inline-detail-panel');
             detailBox.setAttribute('data-testid', 'graph-asset-detail-panel');
-            detailBox.append(mk('div', `文件路径：${p}`, 'st-muted-xs'));
+            detailBox.append(mk('div', t('graph.file_path_p', { p: p }), 'st-muted-xs'));
             const dActs = mk('div', null, 'st-graph-controls');
-            const discBtn = testBtn('对当前节点发起探讨', 'graph-node-discuss-btn', 'st-btn st-btn-xs', () => {
+            const discBtn = testBtn(t('graph.current_node'), 'graph-node-discuss-btn', 'st-btn st-btn-xs', () => {
               opts.onOpenAnchorSession?.({
                 anchor: { kind: 'artifact', uid: `file:${p}`, path: p, title: docIdentity.title || p },
                 dispatchTier: 'think',
                 role: 'clarify',
-                title: `探讨：${docIdentity.title || p}`,
-                prompt: `请阅读并解析文件 @${p} 的业务作用，并建议如何纳入制品图谱。`,
+                title: t('graph.docidentity_title_p', { title: docIdentity.title || p }),
+                prompt: t('graph.read_parse_file_p_artifact_graph', { p: p }),
                 autoSend: true,
               });
             });
@@ -226,14 +230,14 @@ export function mountCleanGraphModule(host, opts = {}) {
             b.append(detailBox);
           }
         }
-        if (list.length === 0) b.append(mk('div', '暂无文件', 'st-muted-xs'));
+        if (list.length === 0) b.append(mk('div', t('graph.none_file'), 'st-muted-xs'));
         return b;
       };
       grid.append(
-        mkBucket('脚本 (.py / .mjs)', scripts, 'indigo'),
-        mkBucket('表格 (.xlsx / .csv)', spreadsheets, 'emerald'),
-        mkBucket('看板报告 (.html)', htmlReports, 'blue'),
-        mkBucket('文档 (.md)', docs, 'amber'),
+        mkBucket(t('graph.script_py_mjs'), scripts, 'indigo'),
+        mkBucket(t('graph.sheet_xlsx_csv'), spreadsheets, 'emerald'),
+        mkBucket(t('graph.board_report_html'), htmlReports, 'blue'),
+        mkBucket(t('graph.doc_md'), docs, 'amber'),
       );
       card.append(grid);
       wrap.append(card);
@@ -242,11 +246,11 @@ export function mountCleanGraphModule(host, opts = {}) {
       const gUnconfFold = mk('details', null, 'st-card st-page-diagnostics-fold');
       gUnconfFold.setAttribute('data-testid', 'graph-diagnostics-fold');
       gUnconfFold.setAttribute('data-preserve-key', 'graph-diagnostics-fold');
-      gUnconfFold.append(mk('summary', `待建链资产计数详情（总计 ${totalFiles} 份只读资产）`));
+      gUnconfFold.append(mk('summary', t('graph.details_totalfiles_copies_readonly', { total_files: totalFiles })));
       const fBody = mk('div', null, 'st-page-diagnostics-body');
       fBody.append(mk(
         'div',
-        `脚本 ${scripts.length} | 表格 ${spreadsheets.length} | HTML 报告 ${htmlReports.length} | 文档 ${docs.length}`,
+        t('graph.script_scripts_length_sheet_spreadsheets_length_html_report_htmlreports_length_doc_docs', { length: scripts.length, length_2: spreadsheets.length, length_3: htmlReports.length, length_4: docs.length }),
         'st-muted-xs st-tabular',
       ));
       gUnconfFold.append(fBody);
@@ -263,20 +267,20 @@ export function mountCleanGraphModule(host, opts = {}) {
     const lockIssues = Number(vLock?.issueCount || 0);
     const lockStale = Boolean(vLock && (vLock.status === 'stale' || lockIssues > 0));
     const lockLabel = vLock?.present
-      ? (lockStale ? `追溯锁有 ${lockIssues} 项待同步` : '追溯锁已对齐')
-      : '尚未生成追溯锁';
+      ? (lockStale ? t('graph.trace_lock_lockissues_items_pending_sync', { lock_issues: lockIssues }) : t('graph.trace_lock_alignment'))
+      : t('graph.not_yet_generate_trace_lock');
 
     if (activeSnap && Array.isArray(activeSnap.nodes) && nodeCount === 0 && archifyCount === 0) {
       mountStage2Header(renderCanonicalPageSummaryStrip(doc, {
         pageId: 'graph',
         statusTone: 'indigo',
         exitAssertionsPassed: false,
-        conclusionText: '已创建项目追溯配置底座！当前目录尚未登记结构化需求或设计节点，可前往「需求清单」新增首条需求或从现有文档提取需求以自动生成依赖图谱。',
+        conclusionText: t('graph.project_trace_config_current_dir_not_yet_register_structured_requirement_design_node_go_requirement_list_add'),
         secondaryActions: [
-          { label: '刷新图谱分析', testId: 'clean-graph-refresh-btn', onClick: () => { void onRefreshRepo?.(); } },
+          { label: t('graph.refresh_graph'), testId: 'clean-graph-refresh-btn', onClick: () => { void onRefreshRepo?.(); } },
         ],
         primaryAction: {
-          label: '前往需求清单 ›',
+          label: t('graph.go_requirement_list'),
           testId: 'clean-graph-go-requirements-btn',
           onClick: () => onOpenTab?.('requirements'),
         },
@@ -286,21 +290,21 @@ export function mountCleanGraphModule(host, opts = {}) {
       emptyCard.setAttribute('data-testid', 'real-repo-empty-graph');
       const eHead = mk('div', null, 'st-focus-card-head');
       eHead.append(
-        mk('h2', '已创建项目追溯配置底座（待生成节点）', 'st-focus-h2'),
-        badge('暂无结构化节点', 'zinc'),
+        mk('h2', t('graph.project_trace_config_generate_node'), 'st-focus-h2'),
+        badge(t('graph.none_structured_node'), 'zinc'),
       );
       emptyCard.append(
         eHead,
-        mk('p', '已创建项目追溯配置底座！当前目录尚未登记结构化需求或设计节点，可前往「需求清单」新增首条需求或从现有文档提取需求以自动生成依赖图谱。', 'st-muted-xs'),
+        mk('p', t('graph.project_trace_config_current_dir_not_yet_register_structured_requirement_design_node_go_requirement_list_add'), 'st-muted-xs'),
         (() => {
           const steps = mk('div', null, 'st-focus-stack');
           steps.append(
-            mk('div', '1. 点击右上角「前往需求清单 ›」新增首条需求，或切回「① 构想与对话」从现有文档提取需求。', 'st-muted-xs'),
-            mk('div', '2. 登记需求、故事或设计说明后，依赖关系图谱与影响高亮将在此处自动呈现。', 'st-muted-xs'),
+            mk('div', t('graph.x_1_go_requirement_list_add_items_requirement_concept_dialogue_doc_requirement'), 'st-muted-xs'),
+            mk('div', t('graph.x_2_register_requirement_story_design_note_graph_impact_places_auto'), 'st-muted-xs'),
           );
           const acts = mk('div', null, 'st-graph-controls');
           acts.append(
-            testBtn('返回构想与对话提取需求', 'clean-graph-empty-go-dialogue-btn', 'st-btn st-btn-xs', () => onOpenTab?.('dialogue')),
+            testBtn(t('graph.back_concept_dialogue_requirement'), 'clean-graph-empty-go-dialogue-btn', 'st-btn st-btn-xs', () => onOpenTab?.('dialogue')),
           );
           steps.append(acts);
           return steps;
@@ -311,20 +315,20 @@ export function mountCleanGraphModule(host, opts = {}) {
       const gEmptyFold = mk('details', null, 'st-card st-page-diagnostics-fold');
       gEmptyFold.setAttribute('data-testid', 'graph-diagnostics-fold');
       gEmptyFold.setAttribute('data-preserve-key', 'graph-diagnostics-fold');
-      gEmptyFold.append(mk('summary', `图谱拓扑基线与版本锁核对明细（0 节点 / ${edgeCount} 边）`));
+      gEmptyFold.append(mk('summary', t('graph.graph_baseline_version_lock_check_0_node_edgecount', { edge_count: edgeCount })));
       const gEmptyBody = mk('div', null, 'st-page-diagnostics-body');
       gEmptyBody.append(mk(
         'div',
-        `节点 0 | 关系边 ${edgeCount} | Archify 架构图 0 张 | 版本锁状态：${lockLabel}`,
+        t('graph.node_0_edge_edgecount_archify_architecture_diagram_0_charts_version_lock_status_locklabel', { edge_count: edgeCount, lock_label: lockLabel }),
         'st-muted-xs st-tabular',
       ));
       if (typeof opts.onOpenExecutionDrawer === 'function') {
         const gEmptyActs = mk('div', null, 'st-graph-controls');
         gEmptyActs.append(
-          testBtn('校验图谱与链接', 'clean-graph-validate-btn', 'st-btn st-btn-xs', () => {
+          testBtn(t('graph.validate_graph'), 'clean-graph-validate-btn', 'st-btn st-btn-xs', () => {
             opts.onOpenExecutionDrawer({ actionId: 'artifact_validate' });
           }),
-          testBtn('刷新追溯版本锁', 'clean-graph-refresh-lock-btn', 'st-btn st-btn-xs', () => {
+          testBtn(t('graph.refresh_traceability_version_lock'), 'clean-graph-refresh-lock-btn', 'st-btn st-btn-xs', () => {
             opts.onOpenExecutionDrawer({ actionId: 'version_lock_refresh' });
           }, !writable),
         );
@@ -357,19 +361,19 @@ export function mountCleanGraphModule(host, opts = {}) {
       statusTone: (lockStale || hasTopologyGap) ? 'amber' : (nodeCount > 0 ? 'emerald' : 'zinc'),
       exitAssertionsPassed: !lockStale && !hasTopologyGap && nodeCount > 0 && areModuleExitAssertionsAllPassed(state, activeSnap, opts, 'graph', true),
       conclusionText: hasTopologyGap
-        ? `「${curRepoName}」依赖图谱共包含 ${nodeCount} 个制品节点与 ${canonicalEdgeCount} 条上下游关联，发现 ${isolatedCount} 个无上下游连线的孤立节点（${lockLabel}）；请先拆解并补齐追溯边。`
-        : `「${curRepoName}」依赖图谱共包含 ${nodeCount} 个制品节点与 ${canonicalEdgeCount} 条上下游关联（${lockLabel}）；点击任意节点可打开正文对照审阅。`,
+        ? t('graph.conclusion_topology_gap', { repo: curRepoName, nodes: nodeCount, edges: canonicalEdgeCount, isolated: isolatedCount, lock: lockLabel })
+        : t('graph.curreponame_dependency_graph_total_nodecount_items_artifact_node_canonicaledgecount_items_downstream_link_locklabel', { cur_repo_name: curRepoName, node_count: nodeCount, canonical_edge_count: canonicalEdgeCount, lock_label: lockLabel }),
       secondaryActions: typeof onStartGuidedReview === 'function'
-        ? [{ label: '刷新图谱分析', testId: 'clean-graph-refresh-btn', onClick: () => { void onRefreshRepo?.(); } }]
+        ? [{ label: t('graph.refresh_graph'), testId: 'clean-graph-refresh-btn', onClick: () => { void onRefreshRepo?.(); } }]
         : [],
       primaryAction: typeof onStartGuidedReview === 'function'
         ? {
-            label: '按推荐顺序审阅',
+            label: t('graph.recommended_review'),
             testId: 'clean-graph-guided-review-btn',
             onClick: () => onStartGuidedReview(),
           }
         : {
-            label: '刷新图谱分析',
+            label: t('graph.refresh_graph'),
             testId: 'clean-graph-refresh-btn',
             onClick: () => { void onRefreshRepo?.(); },
           },
@@ -379,10 +383,10 @@ export function mountCleanGraphModule(host, opts = {}) {
       const isoAlert = mk('div', null, 'st-notice-banner is-warn st-graph-isolated-alert');
       isoAlert.setAttribute('data-testid', 'graph-isolated-alert-banner');
       const leftInfo = mk('div', null, 'st-graph-controls');
-      leftInfo.append(mk('span', `发现 ${isolatedCount} 个孤立制品尚无上下游连线：`));
+      leftInfo.append(mk('span', t('graph.isolatedcount_items_isolated_artifact_none_downstream', { isolated_count: isolatedCount })));
       for (const iso of isolatedNodesList.slice(0, 5)) {
         const isoCode = iso.id || iso.code || '';
-        const isoHuman = humanizeDocumentBaseTitle(iso.path || '', iso.title || '') || iso.title || '待补链节点';
+        const isoHuman = humanizeDocumentBaseTitle(iso.path || '', iso.title || '') || iso.title || t('graph.pending_fill_node');
         const chipBtn = testBtn(isoHuman, `graph-isolated-chip-${isoCode}`, 'st-btn st-btn-xs', () => {
           if (iso.type === 'requirement' && typeof opts.onOpenRequirementDecompose === 'function') {
             opts.onOpenRequirementDecompose(isoCode, false);
@@ -396,12 +400,12 @@ export function mountCleanGraphModule(host, opts = {}) {
         });
         chipBtn.dataset.nodeUid = iso.uid || '';
         chipBtn.dataset.reqId = isoCode;
-        chipBtn.title = `${isoHuman} (${isoCode}) | 点击前往阶段②拆解补链`;
+        chipBtn.title = t('graph.isohuman_isocode_go_phase', { iso_human: isoHuman, iso_code: isoCode });
         leftInfo.append(chipBtn);
       }
       const firstReqIso = isolatedNodesList.find(n => n.type === 'requirement') || isolatedNodesList[0] || null;
       const gotoBtn = testBtn(
-        '去需求清单拆解补链 ›',
+        t('graph.requirement_list'),
         'graph-isolated-goto-decompose-btn',
         'st-btn st-btn-amber st-btn-xs',
         () => {
@@ -424,20 +428,22 @@ export function mountCleanGraphModule(host, opts = {}) {
     const gFold = mk('details', null, 'st-card st-page-diagnostics-fold');
     gFold.setAttribute('data-testid', 'graph-diagnostics-fold');
     gFold.setAttribute('data-preserve-key', 'graph-diagnostics-fold');
-    gFold.append(mk('summary', `图谱拓扑基线与版本锁核对明细（${nodeCount} 节点 / ${edgeCount} 边${isolatedCount > 0 ? ` / ${isolatedCount} 孤立` : ''}）`));
+    gFold.append(mk('summary', isolatedCount > 0
+      ? t('graph.diagnostics_fold_summary_isolated', { nodes: nodeCount, edges: edgeCount, isolated: isolatedCount })
+      : t('graph.diagnostics_fold_summary', { nodes: nodeCount, edges: edgeCount })));
     const gFoldBody = mk('div', null, 'st-page-diagnostics-body');
     gFoldBody.append(mk(
       'div',
-      `节点 ${nodeCount} | 关系边 ${edgeCount} | 孤立节点 ${isolatedCount} | Archify 架构图 ${archifyCount} 张 | 版本锁状态：${lockLabel}`,
+      t('graph.diagnostics_summary', { nodes: nodeCount, edges: edgeCount, isolated: isolatedCount, archify: archifyCount, lock: lockLabel }),
       'st-muted-xs st-tabular',
     ));
     if (typeof opts.onOpenExecutionDrawer === 'function') {
       const gFoldActs = mk('div', null, 'st-graph-controls');
       gFoldActs.append(
-        testBtn('校验图谱与链接', 'clean-graph-validate-btn', 'st-btn st-btn-xs', () => {
+        testBtn(t('graph.validate_graph'), 'clean-graph-validate-btn', 'st-btn st-btn-xs', () => {
           opts.onOpenExecutionDrawer({ actionId: 'artifact_validate' });
         }),
-        testBtn('刷新追溯版本锁', 'clean-graph-refresh-lock-btn', 'st-btn st-btn-xs', () => {
+        testBtn(t('graph.refresh_traceability_version_lock'), 'clean-graph-refresh-lock-btn', 'st-btn st-btn-xs', () => {
           opts.onOpenExecutionDrawer({ actionId: 'version_lock_refresh' });
         }, !writable),
       );

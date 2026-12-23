@@ -73,10 +73,14 @@ function buildStage1CliPromptEnvelope(promptText, {
       '---',
       '【工作台阶段①只读分析与草案协议】',
       '1. 当前轮次为只读计划（plan/think）模式：上方已内联锚定制品全文与仓内制品索引。请直接基于已有文本与至多 3-5 个最核心设计/契约文档完成精炼分析，严禁通读 src/ 大文件、长测试文件或 traceability-version-lock.json，严禁调用写文件工具、run_command、派生异步子智能体（invoke_subagent）或读取工作区外路径（../），确保在 60 秒内直接作答；面向普通业务负责人请始终用平实中文答复，尽量不裸露内部脚本路径与图谱黑话；',
-      '2. 回复正文控制在 500~1000 字精炼要点；若用户需要调整、废止或新建需求、用户故事、产品特性、验收场景、架构决策、设计文档、CLI 契约、数据契约、技能规格或测试方案，请在答复末尾附加结构化多制品草案块（工作台将自动剥离原始 JSON 并渲染可视化「方案变更预览」卡与一键保存按钮）。其中：**调整既有方案规则时必须使用 `"action":"update"` + `"targetRef":"<既有制品ID或路径>"` 并写明 `"changeSummary"`；仅废止旧规则时使用 `"action":"deprecate"` + `"targetRef"`；仅在真正新增全新主题时才使用 `"action":"create"`**：',
+      '2. 回复正文控制在 500~1000 字精炼要点；若用户需要调整、废止或新建需求、用户故事、产品特性、验收场景、架构决策、设计文档、CLI 契约、数据契约、技能规格或测试方案，请在答复末尾附加结构化多制品草案块（工作台将自动剥离原始 JSON 并渲染可视化「方案变更预览」卡与一键保存按钮）。其中：**调整既有方案规则时必须使用 `"action":"update"` + `"targetRef":"<既有制品ID或路径>"` + `"patchMode"` 并写明 `"changeSummary"`；仅废止旧规则时使用 `"action":"deprecate"` + `"targetRef"`；仅在真正新增全新主题时才使用 `"action":"create"`**：',
       '```studio-artifact-draft',
-      '{"summary":"一句话说明拟修订或联动的方案范围","artifacts":[{"action":"update","targetRef":"REQ-...","changeSummary":"一句话说明本次调整的业务规则","type":"requirement|user_story|feature|scenario|decision|design|spec|cli_contract|data_contract|agent_skill|skill_test_plan","title":"自然中文动宾标题","status":"draft","summary":"业务目的摘要","content":"详细正文或验收条件","acceptanceCriteria":["可验收条件1"],"links":{"requirements":["$0"],"designDocs":[]}}]}',
+      '{"summary":"一句话说明拟修订或联动的方案范围","artifacts":[',
+      '  {"action":"update","targetRef":"REQ-...","patchMode":"append_section","changeSummary":"一句话说明本次调整的业务规则","content":"## 新增章节标题\\n\\n待追加的正式 Markdown 章节正文"},',
+      '  {"action":"create","type":"requirement|user_story|feature|scenario|decision|design|spec|cli_contract|data_contract|agent_skill|skill_test_plan","title":"自然中文动宾标题","summary":"业务目的摘要","content":"详细正文或验收条件","acceptanceCriteria":["可验收条件1"],"links":{"requirements":[],"designDocs":[]}}',
+      ']}',
       '```',
+      '   - 硬规则：`"action":"update"` 必须显式指定 `"patchMode"`（默认 `"append_section"` 仅写待追加的正式 Markdown 章节，或 `"merge_fields"` 仅修改摘要/关联字段）；未通读原全文严禁使用 `"replace_body"`，且任何情况下严禁写「其余章节保持不变」「（略）」等省略占位语；除非用户明确要求重命名，否则必须省略 `"title"`；必须省略 `"status"`（严禁把 active 标为 planned）；`"action":"create"` 可省略 `"status"`，由工作台按仓库配置自动填入合法初始状态，严禁凭猜测填写 `"draft"` 等未配置状态。',
       '3. 若仍需追问业务边界（目标/边界/异常/验收四维），可同时附加 ```studio-tail JSON 块（包含 proposals、nextQuestion、quickOptions）；严禁以“计划模式受限”为由空白拒答，也不要在等待子工具时提前结束。',
     ].join('\n');
   }
@@ -84,7 +88,7 @@ function buildStage1CliPromptEnvelope(promptText, {
     assembledBody,
     '',
     '---',
-    '【工作台阶段①受控执行提示】当前轮次允许受控写入（exec）。面向普通业务负责人请用平实中文答复，尽量不裸露内部脚本路径与图谱黑话；涉及调整、废止或新建方案制品时，可直接写入合规范的 artifacts/**/*.md 文件，如需由人工确认再批量落盘，也可在答复末尾输出 ```studio-artifact-draft JSON 草案块（调整既有规则时使用 "action":"update" + "targetRef" + "changeSummary"）。',
+    '【工作台阶段①受控执行提示】当前轮次允许受控写入（exec）。面向普通业务负责人请用平实中文答复，尽量不裸露内部脚本路径与图谱黑话；涉及调整、废止或新建方案制品时，可直接写入合规范的 artifacts/**/*.md 文件，如需由人工确认再批量落盘，也可在答复末尾输出 ```studio-artifact-draft JSON 草案块（调整既有规则时使用 "action":"update" + "targetRef" + "changeSummary"；update 必须显式指定 "patchMode"（"append_section" 仅追加正式 Markdown 章节或 "merge_fields" 仅改摘要/关联），未通读原全文严禁 "replace_body" 且严禁写「其余章节保持不变」「（略）」等省略占位语，除非明确要求重命名否则必须省略 "title"，必须省略 "status"（严禁把 active 标为 planned））。',
   ].join('\n');
 }
 

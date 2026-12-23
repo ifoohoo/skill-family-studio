@@ -11,6 +11,7 @@
 // @scenario S-027
 // 规则向导总装外壳（mountFocusWizardView）与选表防泄密/公网涉密/形态切换弹窗。
 
+import { t, formatList } from '../../i18n.mjs';
 import { ARTIFACT_KINDS, getArtifactKindLabel } from '../tri-shell-state.mjs';
 import { DEFAULT_MOCK_SHEETS, createDom, resolveSliceViewModel } from './shared.mjs';
 import { renderChatStep, renderStepsStep } from './steps-chat-and-flow.mjs';
@@ -40,8 +41,8 @@ function renderSheetGuardModals(doc, slice, state, opts) {
     const backdrop = mkSheetModalBackdrop('sheet-guard-modal');
     const modal = mk('div', null, 'st-card st-v1-modal-card');
     modal.append(
-      mk('h3', '先选定要读取的工作表（防泄密保护）', 'st-focus-h3'),
-      mk('p', '系统只读工作簿目录。未勾选的工作表将保持 0 字节读取，绝不打开单元格内容。', 'st-muted-xs'),
+      mk('h3', t('wizard_env.read_sheet_protect'), 'st-focus-h3'),
+      mk('p', t('wizard_env.readonly_workbook_dir_sheet_keep_0_byte_read_open_cell'), 'st-muted-xs'),
     );
     const listWrap = mk('div', null, 'st-sheet-list');
     sheets.forEach((sh, idx) => {
@@ -58,22 +59,22 @@ function renderSheetGuardModals(doc, slice, state, opts) {
       left.append(cb, mk('strong', sh.sheetName || sh.name));
       row.append(
         left,
-        badge(sh.checked ? '仅读已选工作表' : '0 字节读取（完全不打开）', sh.checked ? 'indigo' : 'zinc'),
+        badge(sh.checked ? t('wizard_env.selected_sheet') : t('wizard_env.x_0_byte_read_open'), sh.checked ? 'indigo' : 'zinc'),
       );
       listWrap.append(row);
     });
     modal.append(listWrap);
     const actions = mk('div', null, 'st-modal-actions');
     actions.append(
-      testBtn('取消（一字不读）', 'sheet-guard-cancel-btn', 'st-btn', () => {
+      testBtn(t('wizard_env.cancel'), 'sheet-guard-cancel-btn', 'st-btn', () => {
         modalState.open = 'none';
-        opts.onToast?.('已取消读取，全部工作表保持 0 字节未打开', { tone: 'zinc' });
+        opts.onToast?.(t('wizard_env.cancel_read_all_sheet_keep_0_byte_open'), { tone: 'zinc' });
         opts.onStateChange?.();
       }),
-      testBtn('确认读取已选工作表', 'sheet-guard-confirm-btn', 'st-btn st-btn-primary', async () => {
+      testBtn(t('wizard_env.confirm_read_selected_sheet'), 'sheet-guard-confirm-btn', 'st-btn st-btn-primary', async () => {
         const chosen = sheets.filter(s => s.checked);
         if (!chosen.length) {
-          opts.onToast?.('请至少勾选一张工作表，或点击取消', { tone: 'warn' });
+          opts.onToast?.(t('wizard_env.sheet_cancel'), { tone: 'warn' });
           return;
         }
         const securityTier = opts.navState?.securityTier || state?.securityTier || 'public';
@@ -85,7 +86,7 @@ function renderSheetGuardModals(doc, slice, state, opts) {
         }
         if (slice) {
           slice.sampleSourceMeta = {
-            fileName: modalState.fileName || '样本工作簿.xlsx',
+            fileName: modalState.fileName || t('wizard_env.sample_workbook_xlsx'),
             selectedSheets: chosen.map(s => s.sheetName || s.name),
             usedSurrogate: false,
             scannedAt: new Date().toISOString(),
@@ -93,7 +94,7 @@ function renderSheetGuardModals(doc, slice, state, opts) {
           slice.draftDirty = true;
         }
         modalState.open = 'none';
-        opts.onToast?.(`内网安全模式：已读取 ${chosen.map(s => s.sheetName || s.name).join('、')}，未选表 0 字节读取`, { tone: 'emerald' });
+        opts.onToast?.(t('wizard_env.intranet_mode_sheets_loaded', { sheets: formatList(chosen.map(s => s.sheetName || s.name)) }), { tone: 'emerald' });
         opts.onStateChange?.();
       }),
     );
@@ -104,27 +105,27 @@ function renderSheetGuardModals(doc, slice, state, opts) {
     const backdrop = mkSheetModalBackdrop('public-sensitive-alert-modal');
     const modal = mk('div', null, 'st-card st-v1-modal-card');
     modal.append(
-      badge('公网模型涉密提醒', 'rose'),
-      mk('h3', '检测到金额、账号、底价等敏感列，已拦截原件发往外部公网模型', 'st-focus-h3'),
-      mk('p', '系统已按原表结构生成保留计算勾稽关系的仿真替身数字表，真实原件仅留在您的本机保险箱：', 'st-muted-xs'),
+      badge(t('wizard_env.public_model'), 'rose'),
+      mk('h3', t('wizard_env.amount_sensitive_column_intercept_original_public_model'), 'st-focus-h3'),
+      mk('p', t('wizard_env.generate_retained_simulate_surrogate_original'), 'st-muted-xs'),
       (() => {
         const box = mk('div', null, 'st-focus-subpanel');
         box.append(
-          mk('div', '报销人：替换虚构代号 → 员工A / 员工B', 'st-muted-xs'),
-          mk('div', '收款卡号：自动掩码 → 622200******0001', 'st-muted-xs'),
-          mk('div', '金额勾稽：仿真替身数字 1,480.00 + 920.00 = 2,400.00（主表合计 = 明细之和）', 'st-muted-xs'),
+          mk('div', t('wizard_env.a_b'), 'st-muted-xs'),
+          mk('div', t('wizard_env.auto_622200_0001'), 'st-muted-xs'),
+          mk('div', t('wizard_env.amount_simulate_surrogate_1_480_00_920_00_2_400_00'), 'st-muted-xs'),
         );
         return box;
       })(),
     );
     const actions = mk('div', null, 'st-modal-actions');
     actions.append(
-      mk('button', '改用公司内网私密模型', 'st-btn'),
-      testBtn('用仿真替身数字表试做', 'public-surrogate-confirm-btn', 'st-btn st-btn-primary', () => {
+      mk('button', t('wizard_env.company_intranet_private_model'), 'st-btn'),
+      testBtn(t('wizard_env.simulate_surrogate'), 'public-surrogate-confirm-btn', 'st-btn st-btn-primary', () => {
         const chosen = (modalState.sheets || DEFAULT_MOCK_SHEETS).filter(s => s.checked);
         if (slice) {
           slice.sampleSourceMeta = {
-            fileName: modalState.fileName || '样本工作簿.xlsx',
+            fileName: modalState.fileName || t('wizard_env.sample_workbook_xlsx'),
             selectedSheets: chosen.map(s => s.sheetName || s.name),
             usedSurrogate: true,
             scannedAt: new Date().toISOString(),
@@ -134,14 +135,14 @@ function renderSheetGuardModals(doc, slice, state, opts) {
             {
               id: `sys-${Date.now()}`,
               role: 'assistant',
-              text: '已生成仿真替身数字供外部公网模型推演规则，真实底价与银行卡号留在本机保险箱。',
+              text: t('wizard_env.generated_simulate_surrogate_public_model_rule_row'),
               createdAt: new Date().toISOString(),
             },
           ];
           slice.draftDirty = true;
         }
         modalState.open = 'none';
-        opts.onToast?.('已启用仿真替身数字表试做，敏感原件零出境', { tone: 'emerald' });
+        opts.onToast?.(t('wizard_env.enabled_simulate_surrogate_sensitive_original'), { tone: 'emerald' });
         opts.onStateChange?.();
       }),
     );
@@ -158,12 +159,12 @@ function renderSheetGuardModals(doc, slice, state, opts) {
     const backdrop = mkSheetModalBackdrop(null);
     const modal = mk('div', null, 'st-card st-v1-modal-card');
     modal.append(
-      mk('h3', '无损切换能力形态', 'st-focus-h3'),
-      mk('p', '历史对话材料与「已人工锁定措辞」红线将完整保留，仅切换最贴合目标的交付载体：', 'st-muted-xs'),
+      mk('h3', t('wizard_env.none_switch_capability'), 'st-focus-h3'),
+      mk('p', t('wizard_env.history_dialogue_manually_locked_retained_switch_delivery'), 'st-muted-xs'),
     );
     const listWrap = mk('div', null, 'st-modal-kind-list');
     for (const kind of ARTIFACT_KINDS) {
-      const btn = mk('button', `${getArtifactKindLabel(kind)}${slice?.artifactKind === kind ? '（当前）' : ''}`, 'st-btn');
+      const btn = mk('button', `${getArtifactKindLabel(kind)}${slice?.artifactKind === kind ? t('wizard_env.current') : ''}`, 'st-btn');
       btn.type = 'button';
       btn.addEventListener('click', () => {
         modalState.open = 'none';
@@ -172,7 +173,7 @@ function renderSheetGuardModals(doc, slice, state, opts) {
       listWrap.append(btn);
     }
     const actions = mk('div', null, 'st-modal-actions');
-    const cancelBtn = mk('button', '暂不切换', 'st-btn');
+    const cancelBtn = mk('button', t('wizard_env.switch_ui_4092'), 'st-btn');
     cancelBtn.type = 'button';
     cancelBtn.addEventListener('click', () => { modalState.open = 'none'; opts.onStateChange?.(); });
     actions.append(cancelBtn);
@@ -205,13 +206,13 @@ export function mountFocusWizardView(host, opts = {}) {
 
   if (!opts.sheetModalState) {
     if (!state._v1SheetModalState) {
-      state._v1SheetModalState = { open: 'none', sheets: DEFAULT_MOCK_SHEETS.map(s => ({ ...s })), fileName: '2026差旅样本.xlsx' };
+      state._v1SheetModalState = { open: 'none', sheets: DEFAULT_MOCK_SHEETS.map(s => ({ ...s })), fileName: t('wizard_env.x_2026_sample_xlsx') };
     }
     opts = { ...opts, sheetModalState: state._v1SheetModalState };
   }
   if (!opts.onOpenSheetGuard) {
     opts.onOpenSheetGuard = file => {
-      opts.sheetModalState.fileName = file?.name || '2026差旅样本.xlsx';
+      opts.sheetModalState.fileName = file?.name || t('wizard_env.x_2026_sample_xlsx');
       opts.sheetModalState.sheets = DEFAULT_MOCK_SHEETS.map(s => ({ ...s }));
       opts.sheetModalState.open = 'sheet_guard';
       onStateChange();
@@ -222,24 +223,24 @@ export function mountFocusWizardView(host, opts = {}) {
 
   const subBar = mk('div', null, 'st-focus-subbar');
   const leftMeta = mk('div', null, 'st-focus-title-row');
-  const activeName = slice?.displayName || view.envState?.activeProjectName || view.focusDistilled?.title || '未命名技能草稿';
+  const activeName = slice?.displayName || view.envState?.activeProjectName || view.focusDistilled?.title || t('wizard_env.unnamed_skill_draft');
   leftMeta.append(
     badge(getArtifactKindLabel(slice?.artifactKind || 'skill_assistant'), 'indigo'),
-    mk('span', `当前模块：${activeName}`, 'st-muted-xs'),
+    mk('span', t('wizard_env.current_module_activename', { active_name: activeName }), 'st-muted-xs'),
   );
   if (slice?.carrierDetachedFromSkillRepo) {
-    leftMeta.append(badge('已脱离技能载体，仅保留备忘说明', 'zinc'));
+    leftMeta.append(badge(t('wizard_env.skill_retained_note'), 'zinc'));
   }
 
   const rightControls = mk('div', null, 'st-focus-title-row');
   if (navState || opts.enableV1SliceActions) {
     rightControls.append(
-      testBtn('切换形态', 'wizard-switch-kind-btn', 'st-btn st-btn-xs', () => {
+      testBtn(t('wizard_env.switch_ui_4097'), 'wizard-switch-kind-btn', 'st-btn st-btn-xs', () => {
         if (isLockedConsumer) return;
         opts.sheetModalState.open = 'switch_kind';
         onStateChange();
       }, isLockedConsumer || !writable),
-      testBtn('仅放弃本模块修改', 'wizard-discard-slice-draft-btn', 'st-btn st-btn-xs', () => {
+      testBtn(t('wizard_env.discard_module_change'), 'wizard-discard-slice-draft-btn', 'st-btn st-btn-xs', () => {
         if (isLockedConsumer) return;
         if (typeof onDiscardSliceDraft === 'function') onDiscardSliceDraft(slice?.sliceId);
         else {
@@ -250,7 +251,7 @@ export function mountFocusWizardView(host, opts = {}) {
   }
 
   const advWrap = mk('div', null, 'st-focus-adv-wrap');
-  const advBtn = mk('button', '⋯ 高级选项', 'st-btn st-btn-xs');
+  const advBtn = mk('button', t('wizard_env.item'), 'st-btn st-btn-xs');
   advBtn.type = 'button';
   advBtn.id = 'st-focus-adv-menu-btn';
   advBtn.setAttribute('aria-expanded', String(Boolean(view.focusAdvancedMenuOpen)));
@@ -265,7 +266,7 @@ export function mountFocusWizardView(host, opts = {}) {
     menu.id = 'st-focus-adv-menu';
 
     if (writable && !isLockedConsumer) {
-      const dispatchBtn = mk('button', '发起实时智能体会话', 'st-focus-adv-item');
+      const dispatchBtn = mk('button', t('wizard_env.agent_session'), 'st-focus-adv-item');
       dispatchBtn.type = 'button';
       dispatchBtn.setAttribute('data-dispatch', 'think');
       dispatchBtn.setAttribute('data-testid', 'focus-adv-dispatch-session-btn');
@@ -278,8 +279,8 @@ export function mountFocusWizardView(host, opts = {}) {
             targetWin.dispatchEvent(new EvCtor('studio:open-anchor-session', {
               detail: {
                 dispatchTier: 'think',
-                prompt: view.focusDistilled?.idePrompt || view.focusDecisionCard?.idePrompt || '请帮我梳理当前项目的执行步骤与边界条件。',
-                title: '规则向导协同探讨',
+                prompt: view.focusDistilled?.idePrompt || view.focusDecisionCard?.idePrompt || t('wizard_env.current_project_row_step_boundary_item_count'),
+                title: t('wizard_env.rule_wizard_collab'),
               },
             }));
           }
@@ -289,14 +290,14 @@ export function mountFocusWizardView(host, opts = {}) {
       menu.append(dispatchBtn);
     }
 
-    const archBtn = mk('button', '展开开发者详情 (⌘E)', 'st-focus-adv-item');
+    const archBtn = mk('button', t('wizard_env.expand_dev_details_e'), 'st-focus-adv-item');
     archBtn.type = 'button';
     archBtn.addEventListener('click', () => {
       view.focusAdvancedMenuOpen = false;
       onSwitchToArchitect?.();
     });
 
-    const resetBtn = mk('button', '重新开始当前模块', 'st-focus-adv-item');
+    const resetBtn = mk('button', t('wizard_env.start_current_module'), 'st-focus-adv-item');
     resetBtn.type = 'button';
     resetBtn.disabled = Boolean(isLockedConsumer);
     resetBtn.addEventListener('click', () => {
@@ -315,9 +316,9 @@ export function mountFocusWizardView(host, opts = {}) {
   if (isLockedConsumer) {
     const lockNotice = mk('div', null, 'st-notice-banner is-warn');
     lockNotice.append(
-      mk('span', '规则说明（已锁定）：同事分享的锁定规则不可修改，您可以直接去「日常运行」干活或导出错题复核本反馈。'),
+      mk('span', t('wizard_env.rule_note_locked_colleague_lock_rule_change_run_export_review')),
       (() => {
-        const goBtn = mk('button', '前往日常运行', 'st-btn st-btn-primary st-btn-xs');
+        const goBtn = mk('button', t('wizard_env.go_run'), 'st-btn st-btn-primary st-btn-xs');
         goBtn.type = 'button';
         goBtn.addEventListener('click', () => opts.onSwitchTriView?.('run'));
         return goBtn;
@@ -330,15 +331,15 @@ export function mountFocusWizardView(host, opts = {}) {
     const intNotice = mk('div', null, 'st-notice-banner is-danger');
     intNotice.setAttribute('data-testid', 'interrupted-recovery-card');
     intNotice.append(
-      mk('span', '上次后台处理意外中断，已为您保留最近检查点与已锁定红线（无残留后台进程）。'),
+      mk('span', t('wizard_env.background_change_count_interrupt_retained_checkpoint_locked_none_background')),
       (() => {
-        const recBtn = mk('button', '从最近检查点继续', 'st-btn st-btn-primary st-btn-xs');
+        const recBtn = mk('button', t('wizard_env.checkpoint_continue'), 'st-btn st-btn-primary st-btn-xs');
         recBtn.type = 'button';
         recBtn.setAttribute('data-testid', 'interrupted-resume-btn');
         recBtn.addEventListener('click', async () => {
           slice.runStatus = 'idle';
           await opts.onFlushSave?.();
-          onToast?.('已从最近检查点恢复就绪状态', { tone: 'emerald' });
+          onToast?.(t('wizard_env.checkpoint_restore_ready_status'), { tone: 'emerald' });
           onStateChange();
         });
         return recBtn;

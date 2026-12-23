@@ -2,6 +2,7 @@
 // @feature STU003
 // Agent 会话网络图谱、跨会话协作泳道、协作任务卡片与舞台模式切换条
 
+import { t } from '../../i18n.mjs';
 import { computeTrueWindowStats, createStatusBadgeNode } from '../tri-shell-state.mjs';
 import { renderEntityBrief } from '../tooltips.mjs';
 import {
@@ -26,8 +27,8 @@ export function createFleetNetworkCard({
   const netCard = mk(doc, 'section', null, 'st-card st-fleet-net-card');
   const netHead = mk(doc, 'div', null, 'st-graph-toolbar');
   const netTitle = mk(doc, 'div', null, 'st-graph-controls');
-  netTitle.append(mk(doc, 'strong', 'Agent 会话网络'));
-  const netSub = mk(doc, 'span', `${agents.length} 个会话 | 上下文合计 ${fmtTokens(sum.totalTokens || 0)} | 点击节点坐标不变且联动右侧`, 'st-muted-xs');
+  netTitle.append(mk(doc, 'strong', t('orchestration.agent_session_network')));
+  const netSub = mk(doc, 'span', t('orchestration.agents_length_items_session_context_fmttokens_sum_totaltokens_0_node_linkage', { length: agents.length, fmt_tokens: fmtTokens(sum.totalTokens || 0) }), 'st-muted-xs');
   netHead.append(netTitle, netSub);
 
   const treeStage = mk(doc, 'div', null, 'st-fleet-tree-stage');
@@ -87,7 +88,7 @@ export function createFleetNetworkCard({
     card.style.setProperty('--st-fleet-hue', hue);
 
     const r1 = mk(doc, 'div', null, 'st-fleet-node-top');
-    const av = mk(doc, 'span', ag.roleShort || '智', 'st-fleet-avatar');
+    const av = mk(doc, 'span', ag.roleShort || t('orchestration.fleet.avatar_fallback'), 'st-fleet-avatar');
     av.style.setProperty('--st-fleet-hue', hue);
     const dot = mk(doc, 'span', null, `st-fleet-dot st-fleet-dot-${ag.status || 'completed'}`);
     const titleEl = mk(doc, 'span', cleanFleetUiLabel(ag.name) || ag.id, 'st-fleet-node-name');
@@ -102,7 +103,7 @@ export function createFleetNetworkCard({
       : (Number.isFinite(ag.loadPercent) ? Number(ag.loadPercent) : null);
     const pctLabel = winStats.known
       ? winStats.displayPercentText
-      : (pctNum !== null ? `${pctNum}%` : '暂缺');
+      : (pctNum !== null ? `${pctNum}%` : t('orchestration.text_ui_3759'));
 
     const r2 = mk(doc, 'div', `${fmtTokens(ag.tokens?.total || 0)} Token | ${ag.model || ''}`, 'st-fleet-node-meta st-tabular');
     const barWrap = mk(doc, 'div', null, 'st-fleet-load-bar');
@@ -112,7 +113,7 @@ export function createFleetNetworkCard({
     barWrap.append(barFill);
 
     const r3 = mk(doc, 'div', null, 'st-fleet-node-foot st-tabular');
-    r3.append(mk(doc, 'span', `${fmtDur(ag.durationMs)} | ${ag.steps || 0} 步`), mk(doc, 'span', pctLabel));
+    r3.append(mk(doc, 'span', t('orchestration.fleet.node_foot', { duration: fmtDur(ag.durationMs), steps: ag.steps || 0 })), mk(doc, 'span', pctLabel));
 
     card.append(r1, r2, barWrap, r3);
     card.addEventListener('click', () => {
@@ -145,16 +146,16 @@ export function createFleetRightStack({
   const laneCard = mk(doc, 'section', null, 'st-card st-fleet-lane-card');
   const laneHead = mk(doc, 'div', null, 'st-graph-toolbar');
   const laneLeftTitle = mk(doc, 'div', null, 'st-graph-controls');
-  laneLeftTitle.append(mk(doc, 'strong', '跨会话协作泳道'), mk(doc, 'span', `${allEvents.length} 条交互 | ${delegations.length} 项委派`, 'st-muted-xs'));
+  laneLeftTitle.append(mk(doc, 'strong', t('orchestration.session_collab_lane')), mk(doc, 'span', t('orchestration.allevents_length_items_delegations_length_items', { length: allEvents.length, length_2: delegations.length }), 'st-muted-xs'));
   const laneTools = mk(doc, 'div', null, 'st-graph-controls');
   const laneSearch = mk(doc, 'input', null, 'st-input');
   laneSearch.type = 'search';
   laneSearch.style.width = '160px';
-  laneSearch.placeholder = '搜索会话…';
+  laneSearch.placeholder = t('orchestration.search_session');
   laneSearch.value = state.rtFleetAgentQuery || '';
-  const earliestBtn = mk(doc, 'button', '最早', 'st-btn');
+  const earliestBtn = mk(doc, 'button', t('orchestration.text_ui_3763'), 'st-btn');
   earliestBtn.type = 'button';
-  const latestBtn = mk(doc, 'button', '最新', 'st-btn');
+  const latestBtn = mk(doc, 'button', t('orchestration.latest'), 'st-btn');
   latestBtn.type = 'button';
   laneTools.append(laneSearch, earliestBtn, latestBtn);
   laneHead.append(laneLeftTitle, laneTools);
@@ -190,12 +191,12 @@ export function createFleetRightStack({
       const rowBtn = mk(doc, 'button', null, `st-fleet-lane-label${isSel ? ' is-selected' : ''}`);
       rowBtn.type = 'button';
       rowBtn.style.height = `${laneH}px`;
-      const av = mk(doc, 'span', ag.roleShort || '智', 'st-fleet-avatar st-fleet-avatar-sm');
+      const av = mk(doc, 'span', ag.roleShort || t('orchestration.fleet.avatar_fallback'), 'st-fleet-avatar st-fleet-avatar-sm');
       av.style.setProperty('--st-fleet-hue', hue);
       const info = mk(doc, 'div', null, 'st-fleet-lane-copy');
       info.append(
         mk(doc, 'div', cleanFleetUiLabel(ag.name) || ag.id, 'st-fleet-lane-name'),
-        mk(doc, 'div', `${fmtTokens(ag.tokens?.total || 0)} | ${ag.steps || 0} 步`, 'st-fleet-lane-meta st-tabular'),
+        mk(doc, 'div', t('orchestration.fleet.lane_meta', { tokens: fmtTokens(ag.tokens?.total || 0), steps: ag.steps || 0 }), 'st-fleet-lane-meta st-tabular'),
       );
       rowBtn.append(av, info);
       rowBtn.addEventListener('click', () => {
@@ -221,14 +222,14 @@ export function createFleetRightStack({
     if (visibleAgents.length === 0) {
       const emptyLaneBox = mk(doc, 'div', null, 'st-empty-actions');
       emptyLaneBox.style.padding = '12px';
-      const clearLaneBtn = mk(doc, 'button', '清空筛选条件', 'st-btn');
+      const clearLaneBtn = mk(doc, 'button', t('orchestration.clear_items'), 'st-btn');
       clearLaneBtn.type = 'button';
       clearLaneBtn.addEventListener('click', () => {
         state.rtFleetAgentQuery = '';
         laneSearch.value = '';
         paintLanes();
       });
-      emptyLaneBox.append(mk(doc, 'span', '当前搜索条件下无匹配会话。', 'st-muted-xs'), clearLaneBtn);
+      emptyLaneBox.append(mk(doc, 'span', t('orchestration.current_search_items_none_session'), 'st-muted-xs'), clearLaneBtn);
       laneScroller.append(emptyLaneBox);
       return;
     }
@@ -281,7 +282,7 @@ export function createFleetRightStack({
   // 2B. 协作任务（委派工作项卡片，局部重绘状态过滤）
   const workCard = mk(doc, 'section', null, 'st-card st-fleet-work-card');
   const workHead = mk(doc, 'div', null, 'st-graph-toolbar');
-  workHead.append(mk(doc, 'strong', '协作任务'), mk(doc, 'span', `${scopedDelegations.length}/${delegations.length} 个工作项`, 'st-muted-xs'));
+  workHead.append(mk(doc, 'strong', t('orchestration.collab_task')), mk(doc, 'span', t('orchestration.scopeddelegations_length_delegations_length_items', { length: scopedDelegations.length, length_2: delegations.length }), 'st-muted-xs'));
 
   const workFilters = mk(doc, 'div', null, 'st-graph-controls');
   workFilters.style.padding = '8px 12px 4px';
@@ -299,7 +300,7 @@ export function createFleetRightStack({
     workList.replaceChildren();
     const filteredDelegations = scopedDelegations.filter(d => (state.rtFleetTaskPhase || 'all') === 'all' || d.status === state.rtFleetTaskPhase);
     if (!filteredDelegations.length) {
-      workList.append(mk(doc, 'p', '当前筛选条件下无委派工作项。', 'st-muted-xs'));
+      workList.append(mk(doc, 'p', t('orchestration.current_items_none_items'), 'st-muted-xs'));
       return;
     }
     for (const d of filteredDelegations) {
@@ -309,20 +310,20 @@ export function createFleetRightStack({
       itemBox.style.setProperty('--st-fleet-hue', hue);
       const top = mk(doc, 'div', null, 'st-repo-opt-head');
       const leftT = mk(doc, 'div', null, 'st-graph-controls');
-      const av = mk(doc, 'span', toAg?.roleShort || '智', 'st-fleet-avatar st-fleet-avatar-sm');
+      const av = mk(doc, 'span', toAg?.roleShort || t('orchestration.fleet.avatar_fallback'), 'st-fleet-avatar st-fleet-avatar-sm');
       av.style.setProperty('--st-fleet-hue', hue);
-      const workTitle = cleanFleetUiLabel(d.label) || '未命名委派任务';
+      const workTitle = cleanFleetUiLabel(d.label) || t('orchestration.unnamed_task');
       const workDistinctSum = dedupeSummaryAgainstTitle(d.prompt || '', workTitle);
       const briefNode = renderEntityBrief(doc, {
         title: workTitle,
         summary: workDistinctSum,
-        code: d.mode === 'reviewer' ? '只读复核' : '子会话',
-        typeLabel: toAg?.name ? `承接：${cleanFleetUiLabel(toAg.name)}` : '',
+        code: d.mode === 'reviewer' ? t('orchestration.readonly_review') : t('orchestration.child_session'),
+        typeLabel: toAg?.name ? t('orchestration.cleanfleetuilabel_toag_name', { clean_fleet_ui_label: cleanFleetUiLabel(toAg.name) }) : '',
       }, { compact: true, showPath: false, maxSummaryChars: 92 });
       leftT.append(av, briefNode);
       const stBadge = createStatusBadgeNode(
         doc,
-        d.status === 'in_progress' ? '运行中' : (d.status === 'completed' ? '已完成' : '待处理'),
+        d.status === 'in_progress' ? t('orchestration.running') : (d.status === 'completed' ? t('orchestration.completed') : t('orchestration.pending')),
         d.status === 'in_progress' ? 'indigo' : (d.status === 'completed' ? 'emerald' : 'zinc'),
         { withDot: true },
       );
@@ -339,7 +340,7 @@ export function createFleetRightStack({
       workList.append(itemBox);
     }
   };
-  for (const [pk, pl] of [['all', '全部'], ['in_progress', '运行中'], ['pending', '待处理'], ['completed', '已完成']]) {
+  for (const [pk, pl] of [['all', t('orchestration.all')], ['in_progress', t('orchestration.running')], ['pending', t('orchestration.pending')], ['completed', t('orchestration.completed')]]) {
     const b = mk(doc, 'button', `${pl} ${phaseCounts[pk]}`, `st-btn${(state.rtFleetTaskPhase || 'all') === pk ? ' is-active' : ''}`);
     b.type = 'button';
     b.dataset.phase = pk;
@@ -380,10 +381,10 @@ export function createFleetStageBar({
     workCard.hidden = mode !== 'split' && mode !== 'work';
   };
   for (const [mKey, mLbl] of [
-    ['net', `会话网络 (${agents.length})`],
-    ['lane', `协作泳道 (${allEvents.length})`],
-    ['work', `协作任务 (${scopedDelegations.length})`],
-    ['split', '并排同屏'],
+    ['net', t('orchestration.session_network_agents_length', { length: agents.length })],
+    ['lane', t('orchestration.collab_lane_allevents_length', { length: allEvents.length })],
+    ['work', t('orchestration.collab_task_scopeddelegations_length', { length: scopedDelegations.length })],
+    ['split', t('orchestration.text_ui_3777')],
   ]) {
     const b = mk(doc, 'button', mLbl, 'st-btn st-btn-xs');
     b.type = 'button';
@@ -394,7 +395,7 @@ export function createFleetStageBar({
     });
     stageSwitch.append(b);
   }
-  stageBar.append(stageSwitch, mk(doc, 'span', '点选任意节点、泳道圆点或任务均实时联动下方事件检查', 'st-muted-xs'));
+  stageBar.append(stageSwitch, mk(doc, 'span', t('orchestration.node_lane_task_linkage_event_check'), 'st-muted-xs'));
   applyStageMode();
   return stageBar;
 }

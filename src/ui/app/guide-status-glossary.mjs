@@ -4,21 +4,21 @@
 // @design design-studio-ui-architecture
 // 手册页精确来路标题解析与顶部高频状态词典速查卡（数据来自 guide-content 单一事实源）
 
+import { t } from '../../i18n.mjs';
 const REQUIREMENTS_SUBVIEW_LABELS = Object.freeze({
-  ledger: '需求清单',
-  review: '逐篇文档审阅',
-  slices: '拆分进度',
+  get ledger() { return t('dialogue.requirement_list_ui_0487'); },
+  get review() { return t('dialogue.doc_count_doc_review'); },
+  get slices() { return t('dialogue.progress'); },
 });
-
 export function resolveGuideReturnTitle(state, inClean, prevTab, cleanTabLabels, legacyTabLabels) {
   if (!inClean) {
-    return legacyTabLabels?.[prevTab] || '工作台';
+    return legacyTabLabels?.[prevTab] || t('dialogue.workbench_ui_0490');
   }
   if (prevTab === 'requirements') {
     const subView = state?._cleanShell?.requirements?.subView || 'ledger';
-    return REQUIREMENTS_SUBVIEW_LABELS[subView] || cleanTabLabels?.requirements || '需求清单';
+    return REQUIREMENTS_SUBVIEW_LABELS[subView] || cleanTabLabels?.requirements || t('dialogue.requirement_list_ui_0487');
   }
-  return cleanTabLabels?.[prevTab] || '工作台';
+  return cleanTabLabels?.[prevTab] || t('dialogue.workbench_ui_0490');
 }
 
 export function renderGuideQuickGlossaryCard(el, quickGlossary = []) {
@@ -28,7 +28,7 @@ export function renderGuideQuickGlossaryCard(el, quickGlossary = []) {
   sec.id = 'guide-sec-quick-glossary';
   sec.setAttribute('data-testid', 'guide-status-glossary');
   const termPreview = items.map(r => r.term).filter(Boolean).slice(0, 4).join(' | ');
-  const sum = el('summary', `常见状态与徽章速查表（${items.length} 条）：${termPreview}（点击展开释义与建议操作）`);
+  const sum = el('summary', t('dialogue.status_badge_items_length_item_count_termpreview_expand_action', { length: items.length, term_preview: termPreview }));
   sec.append(sum);
   const grid = el('div', null, 'st-guide-glossary-grid');
   for (const row of items) {
@@ -36,7 +36,7 @@ export function renderGuideQuickGlossaryCard(el, quickGlossary = []) {
     itemEl.append(
       el('strong', row.term || ''),
       el('div', row.meaning || '', 'st-muted-xs'),
-      ...(row.action ? [el('div', `建议操作：${row.action}`, 'st-muted-xs')] : []),
+      ...(row.action ? [el('div', t('dialogue.action_row_action', { action: row.action }), 'st-muted-xs')] : []),
     );
     grid.append(itemEl);
   }

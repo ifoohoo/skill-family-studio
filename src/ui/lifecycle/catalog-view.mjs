@@ -2,6 +2,7 @@
 // @feature STU005
 // @feature STU008
 
+import { t } from '../../i18n.mjs';
 /**
  * 生命周期全谱系能力清单与内环核心/中环方法仓实时机器探针台账子视图。
  */
@@ -21,14 +22,14 @@ export function renderCatalogSubView(doc, data, state, callbacks) {
   const ledgerCard = mk('div', null, 'st-card st-guide-section');
   const lHead = mk('div', null, 'st-graph-toolbar');
   lHead.append(
-    mk('h3', `一、内环核心与中环方法仓实时机器探针台账 (${ledgerRepos.length} 仓)`, 'st-lc-sec-title'),
+    mk('h3', t('release.core_ring_middle_ring_repo_probe_ledger_ledgerrepos_length_repo', { length: ledgerRepos.length }), 'st-lc-sec-title'),
   );
   const ringFilterRow = mk('div', null, 'st-graph-controls');
   for (const [rk, rl] of [
-    ['all', `全部 (${ledgerRepos.length})`],
-    ['core', `内环核心 (${ledgerRepos.filter(r => r.ring === 'core').length})`],
-    ['method', `可插拔方法 (${ledgerRepos.filter(r => r.ring === 'method').length})`],
-    ['drift', '底座或收据待对齐'],
+    ['all', t('release.all_ledgerrepos_length', { length: ledgerRepos.length })],
+    ['core', t('release.core_ring_ledgerrepos_filter_r_ring_core_length_extra', { count: ledgerRepos.filter(r => r.ring === 'core').length })],
+    ['method', t('release.pluggable_method_ledgerrepos_filter_r_ring_method_length_extra', { count: ledgerRepos.filter(r => r.ring === 'method').length })],
+    ['drift', t('release.base_receipt_pending_align')],
   ]) {
     const b = mk('button', rl, `st-btn st-btn-xs${(state.lcLedgerFilter || 'all') === rk ? ' is-active' : ''}`);
     b.type = 'button';
@@ -39,7 +40,7 @@ export function renderCatalogSubView(doc, data, state, callbacks) {
     ringFilterRow.append(b);
   }
   lHead.append(ringFilterRow);
-  ledgerCard.append(lHead, mk('p', '每一格采用现状均附带明确机器探针来源（package.json、profile.json、Git Tag、traceability-version-lock.json、sft-runs.json SHA-256、public-release.json）：', 'st-muted-xs'));
+  ledgerCard.append(lHead, mk('p', t('release.cells_explicit_probe_source_package_json_profile_json_git_tag_traceability_version_lock_json'), 'st-muted-xs'));
 
   const filteredLedger = ledgerRepos.filter(r => {
     const f = state.lcLedgerFilter || 'all';
@@ -60,11 +61,11 @@ export function renderCatalogSubView(doc, data, state, callbacks) {
   const thead1 = mk('thead');
   const htr1 = mk('tr');
   for (const colName of [
-    '组件名称与三环归属',
-    '源码版本 & Git Tag',
-    'Foundation 底座轨道（现状 vs 理想态）',
-    '追溯版本锁 & SHA-256 sft 收据',
-    '独立 -site (0.7.0) & Hub 状态',
+    t('release.component_name'),
+    t('release.source_version_git_tag'),
+    t('release.foundation_base_track_vs'),
+    t('release.traceability_version_lock_sha_256_sft_receipt'),
+    t('release.independent_site_0_7_0_hub_status'),
   ]) {
     htr1.append(mk('th', colName));
   }
@@ -80,10 +81,10 @@ export function renderCatalogSubView(doc, data, state, callbacks) {
     const c1Top = mk('div', null, 'st-graph-controls');
     c1Top.append(
       mk('strong', repo.publicName),
-      badge(repo.ringBadge?.label || '内环核心', repo.ringBadge?.tone || 'indigo'),
+      badge(repo.ringBadge?.label || t('release.core_ring'), repo.ringBadge?.tone || 'indigo'),
     );
     if (repo.studioRepoId && typeof onSelectRepo === 'function') {
-      const swBtn = mk('button', '↗ 切换至此仓', 'st-jump-pill');
+      const swBtn = mk('button', t('release.switch_repo'), 'st-jump-pill');
       swBtn.type = 'button';
       swBtn.addEventListener('click', () => onSelectRepo(repo.studioRepoId));
       c1Top.append(swBtn);
@@ -95,12 +96,12 @@ export function renderCatalogSubView(doc, data, state, callbacks) {
 
     // 列 2：版本 + Git Tag + 工作树洁净度
     const td2 = mk('td');
-    const verStr = repo.live?.sourceVersion?.version ? `v${repo.live.sourceVersion.version}` : '未声明';
+    const verStr = repo.live?.sourceVersion?.version ? `v${repo.live.sourceVersion.version}` : t('release.not_declared');
     const git = repo.live?.git || {};
     const tagStr = git.latestGitTag
-      ? `${git.latestGitTag}${git.aheadCommits ? ` (+${git.aheadCommits})` : ' (对齐 Tag)'}`
-      : '无本地 Tag';
-    const cleanStr = git.worktreeClean === true ? '工作树洁净' : (git.worktreeClean === false ? '含未提交改动' : '—');
+      ? git.aheadCommits ? t('release.version_tag_ahead', { tag: git.latestGitTag, ahead: git.aheadCommits }) : t('release.version_tag_aligned', { tag: git.latestGitTag })
+      : t('release.none_local_tag');
+    const cleanStr = git.worktreeClean === true ? t('release.worktree_clean') : (git.worktreeClean === false ? t('release.dirty') : '—');
     const c2Badges = mk('div', null, 'st-lc-pill-row');
     c2Badges.append(
       badge(verStr, 'indigo'),
@@ -118,8 +119,8 @@ export function renderCatalogSubView(doc, data, state, callbacks) {
     const fndTone = fnd.hasLegacy022 ? 'rose' : (fnd.alignedWithExpected ? 'emerald' : 'amber');
     const c3Top = mk('div', null, 'st-lc-pill-row');
     c3Top.append(
-      badge(`现状：${fnd.foundationTrackActual || '—'}`, fndTone),
-      badge(`期望：${repo.expectedFoundationTrack}`, 'zinc'),
+      badge(t('release.fnd_foundationtrackactual', { foundation_track_actual: fnd.foundationTrackActual || '—' }), fndTone),
+      badge(t('release.expected_repo_expectedfoundationtrack', { expected_foundation_track: repo.expectedFoundationTrack }), 'zinc'),
     );
     td3.append(
       c3Top,
@@ -131,7 +132,7 @@ export function renderCatalogSubView(doc, data, state, callbacks) {
     const td4 = mk('td');
     const lr = repo.live?.locksAndReceipt || {};
     td4.append(
-      badge(lr.badgeLabel || '未建锁', lr.badgeTone || 'zinc'),
+      badge(lr.badgeLabel || t('release.lock'), lr.badgeTone || 'zinc'),
       probeLine(lr.probeSource),
     );
 
@@ -139,9 +140,9 @@ export function renderCatalogSubView(doc, data, state, callbacks) {
     const td5 = mk('td');
     const ds = repo.live?.docSite || {};
     const c5Row = mk('div', null, 'st-lc-pill-row');
-    c5Row.append(badge(ds.label || '不适用', ds.isIndependentSite ? 'emerald' : (ds.alignedWithExpected ? 'zinc' : 'amber')));
+    c5Row.append(badge(ds.label || t('release.text'), ds.isIndependentSite ? 'emerald' : (ds.alignedWithExpected ? 'zinc' : 'amber')));
     if (ds.pagesUrl) {
-      const link = mk('a', '文档站点 ↗', 'st-jump-pill');
+      const link = mk('a', t('release.doc'), 'st-jump-pill');
       link.href = ds.pagesUrl;
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
@@ -149,8 +150,8 @@ export function renderCatalogSubView(doc, data, state, callbacks) {
     }
     const hubEntries = repo.live?.hubEntries || [];
     const hubTxt = hubEntries.length > 0
-      ? `Hub: ${hubEntries[0].marketplaceStatus || hubEntries[0].lifecycleState} (${hubEntries.length} 槽位)`
-      : `Hub 期望: ${repo.expectedHubPresence}`;
+      ? t('release.hub_hubentries_0_marketplacestatus_hubentries_0_lifecyclestate_hubentries_length', { hub_entries: hubEntries[0].marketplaceStatus || hubEntries[0].lifecycleState, length: hubEntries.length })
+      : t('release.hub_expected_repo_expectedhubpresence', { expected_hub_presence: repo.expectedHubPresence });
     c5Row.append(badge(hubTxt, hubEntries.length > 0 ? 'indigo' : 'zinc'));
     td5.append(c5Row, probeLine(ds.probeSource));
 
@@ -166,8 +167,8 @@ export function renderCatalogSubView(doc, data, state, callbacks) {
   const capList = data.capabilityCatalog || [];
   const capCard = mk('div', null, 'st-card st-guide-section');
   capCard.append(
-    mk('h3', `二、八阶段 × 四横切平面全谱系能力清单 (${capList.length} 项)`, 'st-lc-sec-title'),
-    mk('p', '严格区分「机器探针实测」与「架构声明」，避免将未配置自动探针的人工架构盘点伪装成机器验证结论：', 'st-muted-xs'),
+    mk('h3', t('release.eight_stage_capability_list_caplist_length_item', { length: capList.length }), 'st-lc-sec-title'),
+    mk('p', t('release.cells_probe_measured_architecture_claim_config_auto_probe_manual_architecture_verify_conclusion'), 'st-muted-xs'),
   );
 
   const filterBar = mk('div', null, 'st-lc-cap-filters');
@@ -211,7 +212,7 @@ export function renderCatalogSubView(doc, data, state, callbacks) {
     const tbl2 = mk('table', null, 'st-prose-table');
     const thead2 = mk('thead');
     const htr2 = mk('tr');
-    for (const h of ['能力项与优先级', '阶段 × 横切平面 & 责任仓', '理想态规格', '采用现状 & 核验来源', '迁移补齐路线']) {
+    for (const h of [t('release.capability_item'), t('release.stage_repo'), t('release.spec'), t('release.verify_source'), t('release.supplement')]) {
       htr2.append(mk('th', h));
     }
     thead2.append(htr2);
@@ -219,7 +220,7 @@ export function renderCatalogSubView(doc, data, state, callbacks) {
 
     if (filteredCaps.length === 0) {
       const trEmpty = mk('tr');
-      const tdEmpty = mk('td', '当前筛选条件下暂无匹配能力项。', 'st-muted-xs');
+      const tdEmpty = mk('td', t('release.current_filter_condition_no_match_capability_item'), 'st-muted-xs');
       tdEmpty.colSpan = 5;
       trEmpty.append(tdEmpty);
       tbody2.append(trEmpty);
@@ -246,7 +247,7 @@ export function renderCatalogSubView(doc, data, state, callbacks) {
         const vRow = mk('div', null, 'st-lc-pill-row');
         vRow.append(
           badge(csm.label, csm.tone),
-          badge(stripUiEmoji(c.verificationBadge) || (c.verificationMode === 'machine_probe' ? '机器探针实测' : '架构声明'), c.verificationTone || 'zinc'),
+          badge(stripUiEmoji(c.verificationBadge) || (c.verificationMode === 'machine_probe' ? t('release.probe_measured') : t('release.architecture_claim')), c.verificationTone || 'zinc'),
         );
         tdVer.append(
           vRow,
@@ -264,7 +265,7 @@ export function renderCatalogSubView(doc, data, state, callbacks) {
   };
 
   for (const phKey of ['all', ...(data.phases || []).map(p => p.id)]) {
-    const lbl = phKey === 'all' ? '全部阶段' : phKey;
+    const lbl = phKey === 'all' ? t('release.all_stage') : phKey;
     const b = mk('button', lbl, `st-btn st-btn-xs${(state.lcCapPhase || 'all') === phKey ? ' is-active' : ''}`);
     b.type = 'button';
     b.dataset.capPhase = phKey;
@@ -275,11 +276,11 @@ export function renderCatalogSubView(doc, data, state, callbacks) {
 
   const secondaryFilters = mk('div', null, 'st-graph-controls');
   for (const [pk, pl] of [
-    ['all', '全部平面'],
-    ['asset_evidence_plane', '资产与证据'],
-    ['execution_plane', '执行平面'],
-    ['governance_security_plane', '治理与安全'],
-    ['collaboration_plane', '协作平面'],
+    ['all', t('release.all_ui_4465')],
+    ['asset_evidence_plane', t('release.evidence')],
+    ['execution_plane', t('release.execute')],
+    ['governance_security_plane', t('release.governance_safe')],
+    ['collaboration_plane', t('release.collab')],
   ]) {
     const b = mk('button', pl, `st-btn st-btn-xs${(state.lcCapPlane || 'all') === pk ? ' is-active' : ''}`);
     b.type = 'button';
@@ -290,10 +291,10 @@ export function renderCatalogSubView(doc, data, state, callbacks) {
 
   const statusAndModeRow = mk('div', null, 'st-graph-controls');
   for (const [sk, sl] of [
-    ['all', '全部状态'],
-    ['implemented', '已落地'],
-    ['partial', '部分就绪'],
-    ['gap', '能力缺口'],
+    ['all', t('release.all_status')],
+    ['implemented', t('release.text_ui_4471')],
+    ['partial', t('release.ready')],
+    ['gap', t('release.capability_gap')],
   ]) {
     const b = mk('button', sl, `st-btn st-btn-xs${(state.lcCapStatus || 'all') === sk ? ' is-active' : ''}`);
     b.type = 'button';
@@ -302,9 +303,9 @@ export function renderCatalogSubView(doc, data, state, callbacks) {
     statusAndModeRow.append(b);
   }
   for (const [mkKey, mkLbl] of [
-    ['all', '全部核验来源'],
-    ['machine_probe', '仅看机器探针实测'],
-    ['declared_assessment', '仅看架构声明'],
+    ['all', t('release.all_verify_source')],
+    ['machine_probe', t('release.probe_measured_ui_4475')],
+    ['declared_assessment', t('release.architecture_claim_ui_4476')],
   ]) {
     const b = mk('button', mkLbl, `st-btn st-btn-xs${(state.lcCapVerifyMode || 'all') === mkKey ? ' is-active' : ''}`);
     b.type = 'button';
@@ -317,7 +318,7 @@ export function renderCatalogSubView(doc, data, state, callbacks) {
   searchInp.type = 'search';
   searchInp.id = 'st-lc-cap-search';
   searchInp.style.maxWidth = '260px';
-  searchInp.placeholder = '按能力名称、规格或责任仓过滤…';
+  searchInp.placeholder = t('release.capability_name_spec_repo_filter');
   searchInp.value = state.lcCapQuery || '';
   searchInp.addEventListener('input', () => {
     state.lcCapQuery = searchInp.value;

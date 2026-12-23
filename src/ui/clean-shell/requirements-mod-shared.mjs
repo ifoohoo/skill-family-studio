@@ -1,3 +1,5 @@
+// @requirement REQ-STUDIO-031
+// @spec SPEC-STUDIO-P0P1-DOGFOOD-REMEDIATION-20261222
 // @requirement REQ-STUDIO-009
 // @requirement REQ-STUDIO-015
 // @requirement REQ-STUDIO-018
@@ -10,42 +12,114 @@
 // @design design-studio-ui-architecture
 // 需求台账共享常量、数据归一化与顶部页签摘要条渲染
 
+import { t } from '../../i18n.mjs';
 import {
   areModuleExitAssertionsAllPassed,
   computeActiveReviewGateState,
+  createDom,
   renderCanonicalPageSummaryStrip,
 } from './shared-dom.mjs';
 import { ensureCleanShellState } from './state-and-tree.mjs';
 
-const REQUIREMENT_READER_TERM_REPLACEMENTS = [
-  ['ACP / DSH / 外挂宿主', '多宿主与外部执行器'],
-  ['ACP', '多宿主智能体对话'],
-  ['DSH', 'DeepSeek Harness'],
-  ['CSRF', '请求防伪校验'],
-  ['RBAC', '角色权限'],
-];
+function requirementReaderTermReplacements() {
+  return [
+    [t('requirements.acp_dsh_host'), t('requirements.host_execute')],
+    ['ACP', t('requirements.host_agent_dialogue')],
+    ['DSH', 'DeepSeek Harness'],
+    ['CSRF', t('requirements.anticounterfeit_validate')],
+    ['RBAC', t('requirements.role_permission')],
+  ];
+}
 export function humanizeRequirementReaderTitle(value) {
   let text = String(value || '');
-  for (const [from, to] of REQUIREMENT_READER_TERM_REPLACEMENTS) text = text.split(from).join(to);
+  for (const [from, to] of requirementReaderTermReplacements()) text = text.split(from).join(to);
   return text;
 }
 
+export function resolveRequirementEmptyExtractAction(snap, treeEntries = []) {
+  const sig = snap?.profileContext?.stackSignals || null;
+  const hasCode = Boolean(
+    sig?.hasPython || sig?.hasJsTs || sig?.hasJavaOrGlaf4 || sig?.hasWebUi,
+  );
+  const rawEntries = Array.isArray(treeEntries)
+    ? treeEntries
+    : (treeEntries?.files || treeEntries?.entries || treeEntries?.tree || treeEntries?.items || []);
+  const hasSopDocs = rawEntries.some(entry => {
+    const relPath = typeof entry === 'string'
+      ? entry
+      : String(entry?.relPath || entry?.path || entry?.name || '');
+    const name = String((typeof entry === 'object' && entry?.name) || relPath.split('/').pop() || '');
+    const isDocs = typeof entry === 'object' && entry?.category
+      ? entry.category === 'docs'
+      : /\.(md|markdown|txt)$/i.test(name);
+    return isDocs && !/^readme\.md$|^agents\.md$|^claude\.md$/i.test(name);
+  });
+  const explicitFlag = typeof snap?.preferCodeBackfill === 'boolean' ? snap.preferCodeBackfill : null;
+  const useCodeBackfill = hasSopDocs ? false : (explicitFlag === null ? hasCode : explicitFlag);
+  return useCodeBackfill
+    ? {
+        label: t('requirements.code_backfill'),
+        drawer: 'code-backfill',
+        emptyDesc: t('requirements.source_dir_backfill_module_baseline_artifact_add_requirement_manual_record_items'),
+      }
+    : {
+        label: t('requirements.doc_requirement_ui_2897'),
+        drawer: 'sop-reverse',
+        emptyDesc: t('requirements.doc_requirement_manual_add_items_requirement'),
+      };
+}
+
+const REQUIREMENTS_META_I18N_KEYS = Object.freeze({
+  satisfaction_verified_satisfied: 'requirements.verified_satisfied',
+  satisfaction_traceability_locked: 'requirements.lock_code_traceability_test',
+  satisfaction_design_linked: 'requirements.link_downstream_design',
+  satisfaction_implemented_unverified: 'requirements.implementation',
+  satisfaction_partial: 'requirements.text_ui_2903',
+  satisfaction_not_applicable: 'requirements.places_ui_2904',
+  satisfaction_uncovered: 'requirements.text_ui_2905',
+});
+
+function defineMetaEntry(labelKey, tone) {
+  return {
+    get label() { return t(labelKey); },
+    tone,
+  };
+}
+
 export const DISPOSITION_META = Object.freeze({
-  retained: { label: '保留', tone: 'indigo' },
-  deferred: { label: '暂缓执行', tone: 'purple' },
-  merged: { label: '已合并去重', tone: 'amber' },
-  abandoned: { label: '已放弃', tone: 'rose' },
+  retained: defineMetaEntry('requirements.retained', 'indigo'),
+  deferred: defineMetaEntry('requirements.deferred_execute', 'purple'),
+  merged: defineMetaEntry('requirements.merged', 'amber'),
+  abandoned: defineMetaEntry('requirements.discard', 'rose'),
 });
 
 export const SATISFACTION_META = Object.freeze({
-  verified_satisfied: { label: '已验证满足', tone: 'emerald' },
-  traceability_locked: { label: '已锁代码追溯（待跑测试）', tone: 'indigo' },
-  design_linked: { label: '已关联下游设计', tone: 'indigo' },
-  implemented_unverified: { label: '已实现待验', tone: 'indigo' },
-  partial: { label: '部分承接', tone: 'amber' },
-  not_applicable: { label: '按处置不计满足', tone: 'zinc' },
-  uncovered: { label: '待拆解承接', tone: 'zinc' },
+  verified_satisfied: defineMetaEntry('requirements.verified_satisfied', 'emerald'),
+  traceability_locked: defineMetaEntry('requirements.lock_code_traceability_test', 'indigo'),
+  design_linked: defineMetaEntry('requirements.link_downstream_design', 'indigo'),
+  implemented_unverified: defineMetaEntry('requirements.implementation', 'indigo'),
+  partial: defineMetaEntry('requirements.text_ui_2903', 'amber'),
+  not_applicable: defineMetaEntry('requirements.places_ui_2904', 'zinc'),
+  uncovered: defineMetaEntry('requirements.text_ui_2905', 'zinc'),
 });
+
+
+export function appendRequirementDetailReviewFields(detBox, req, mk) {
+  if (!detBox || !req || typeof mk !== 'function') return;
+  const entries = [
+    [t('requirements.detail_problem_context'), String(req.problemContext || '').trim()],
+    [t('requirements.detail_expected_outcome'), String(req.expectedOutcome || '').trim()],
+    [t('requirements.detail_open_questions'), Array.isArray(req.openQuestions)
+      ? req.openQuestions.map(x => String(x || '').trim()).filter(Boolean).join('；')
+      : String(req.openQuestions || '').trim()],
+  ];
+  for (const [labelText, value] of entries) {
+    if (!value) continue;
+    const row = mk('div', null, 'st-wb-subcard st-req-detail-extra-field');
+    row.append(mk('span', labelText, 'st-field-label'), mk('div', value, 'st-muted-xs'));
+    detBox.append(row);
+  }
+}
 
 export function normalizeInteractiveReqItem(it) {
   if (!it || typeof it !== 'object') return it;
@@ -67,6 +141,56 @@ export function normalizeInteractiveReqItem(it) {
     allocatedTargets: rawTargets,
     path: it.path ?? it.sourcePath ?? '',
   };
+}
+
+export function renderRequirementLedgerToolbarActions(doc, {
+  opts,
+  state,
+  rq,
+  curRepoId,
+  writable,
+  triggerLoadRequirements,
+  remountRequirementsIfActive,
+}) {
+  const { mk, testBtn } = createDom(doc);
+  const actions = mk('div', null, 'st-graph-controls st-req-ledger-toolbar-actions');
+  const activeState = state || opts?.state || {};
+  const hideNaturalChange = activeState.uiPersona === 'colleague' || Boolean(activeState.consumerLocked);
+  actions.append(
+    testBtn(
+      rq.createFormOpen ? t('requirements.collapse_add') : t('requirements.add_requirement'),
+      'req-toolbar-create-btn',
+      'st-btn st-btn-xs',
+      () => {
+        rq.createFormOpen = !rq.createFormOpen;
+        rq.createError = null;
+        rq.createReadOnlyHandoff = null;
+        remountRequirementsIfActive();
+      },
+      !writable,
+    ),
+    testBtn(t('requirements.refresh'), 'req-toolbar-refresh-btn', 'st-btn st-btn-xs', () => {
+      delete rq.dataByRepo[curRepoId];
+      triggerLoadRequirements(true);
+      remountRequirementsIfActive();
+    }),
+  );
+  if (!hideNaturalChange) {
+    actions.append(testBtn(t('requirements.proposal_top'), 'req-toolbar-proposal-btn', 'st-btn st-btn-xs', () => {
+      if (!writable || typeof opts?.onOpenTab !== 'function') return;
+      const dlgState = ensureCleanShellState(activeState);
+      if (!dlgState.dialogue) dlgState.dialogue = {};
+      if (typeof dlgState.dialogue.composerText !== 'string') dlgState.dialogue.composerText = '';
+      opts.onOpenTab('dialogue');
+      const focusComposer = () => {
+        const input = doc.querySelector?.('[data-testid="clean-acp-composer-input"]');
+        if (input && typeof input.focus === 'function') input.focus();
+      };
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(focusComposer);
+      else focusComposer();
+    }, !writable));
+  }
+  return actions;
 }
 
 export function normalizeRequirementsPayload(rawRes, snap) {
@@ -126,12 +250,12 @@ export function renderRequirementsSummaryStrip(doc, {
       pageId: 'requirements',
       statusTone: slicesCount > 0 ? 'indigo' : 'zinc',
       exitAssertionsPassed: areModuleExitAssertionsAllPassed(state, snap, opts, 'requirements', false),
-      conclusionText: `正在查看功能切片拆分与改动影响看板（共 ${slicesCount} 个交付切片）；点击表格行可直接查看或启动执行，底层变更明细默认收起在页底。`,
+      conclusionText: t('requirements.in_progress_slice_impact_board_total_slicescount_items_delivery_slice_sheet_row_start', { slices_count: slicesCount }),
       secondaryActions: typeof opts.onOpenTab === 'function'
-        ? [{ label: '前往制品图谱 ›', testId: 'req-go-graph-btn', onClick: () => opts.onOpenTab('graph') }]
+        ? [{ label: t('requirements.go_artifact_graph'), testId: 'req-go-graph-btn', onClick: () => opts.onOpenTab('graph') }]
         : [],
       primaryAction: {
-        label: '刷新拆分看板',
+        label: t('requirements.refresh_board'),
         testId: 'req-slices-refresh-primary-btn',
         onClick: () => {
           state.wbSlicesBoard = null;
@@ -152,12 +276,12 @@ export function renderRequirementsSummaryStrip(doc, {
       secondaryActions: [],
       primaryAction: allReviewed2 && typeof opts.onOpenTab === 'function'
         ? {
-            label: '前往 ③ 开发与任务 ›',
+            label: t('requirements.go_develop_task_ui_2909'),
             testId: 'req-review-go-build-btn',
             onClick: () => opts.onOpenTab('orchestration'),
           }
         : {
-            label: revGate.blockingCount > 0 ? `跳至下一篇待审 (剩余 ${revGate.blockingCount} 篇) →` : '跳至下一篇待审 →',
+            label: revGate.blockingCount > 0 ? t('requirements.skip_to_docs_pending_review_remaining_revgate_blockingcount_docs', { blocking_count: revGate.blockingCount }) : t('requirements.skip_to_docs_pending_review'),
             testId: 'req-review-next-pending-btn',
             onClick: () => {
               opts.onJumpNextPendingReview?.();
@@ -188,31 +312,31 @@ export function renderRequirementsSummaryStrip(doc, {
       counts.retained > 0 && counts.verified === counts.retained,
     );
   const hideNaturalChangePrimary = state?.uiPersona === 'colleague' || Boolean(state?.consumerLocked);
-  const conclusionBase = `当前共收录 ${counts.total} 条需求（纳入范围 ${counts.retained} 条，其中已验证满足 ${counts.verified} 条 | 暂缓或合并 ${counts.deferred + counts.merged} 条）`;
+  const conclusionBase = t('requirements.current_total_counts_total_items_requirement_scope_counts_retained_items_verified_satisfied_counts', { total: counts.total, retained: counts.retained, verified: counts.verified, deferred: counts.deferred + counts.merged });
   return renderCanonicalPageSummaryStrip(doc, {
     pageId: 'requirements',
     statusTone: isUnconfRepo ? 'amber' : (counts.total > 0 ? 'emerald' : 'zinc'),
     exitAssertionsPassed: reqLedgerExitPassed,
     conclusionText: isUnconfRepo
-      ? `${conclusionBase}；当前目录尚未创建追溯配置，新增需求将先写入隔离台账。`
+      ? t('requirements.conclusionbase_current_dir_not_yet_traceability_config_add_requirement_write_isolated_ledger', { conclusion_base: conclusionBase })
       : `${conclusionBase}。`,
     secondaryActions: isUnconfRepo
       ? [
-          { label: rq.createFormOpen ? '收起新增表单' : '＋ 新增需求', testId: 'req-create-open-btn', onClick: toggleCreateOpen },
-          { label: '刷新', testId: 'req-refresh-btn', onClick: refreshLedger },
+          { label: rq.createFormOpen ? t('requirements.collapse_add') : t('requirements.add_requirement'), testId: 'req-create-open-btn', onClick: toggleCreateOpen },
+          { label: t('requirements.refresh'), testId: 'req-refresh-btn', onClick: refreshLedger },
         ]
       : [
           ...(!hideNaturalChangePrimary
-            ? [{ label: rq.createFormOpen ? '收起新增表单' : '＋ 新增需求', testId: 'req-create-open-btn', onClick: toggleCreateOpen }]
+            ? [{ label: rq.createFormOpen ? t('requirements.collapse_add') : t('requirements.add_requirement'), testId: 'req-create-open-btn', onClick: toggleCreateOpen }]
             : []),
-          { label: '刷新', testId: 'req-refresh-btn', onClick: refreshLedger },
+          { label: t('requirements.refresh'), testId: 'req-refresh-btn', onClick: refreshLedger },
         ],
     primaryAction: isUnconfRepo
       ? {
-          label: '初始化项目追溯配置',
+          label: t('requirements.initialize_project_trace_config'),
           testId: 'page-primary-init-trace-btn',
           disabled: !writable,
-          ...(!writable ? { title: '当前处于只读浏览模式（--readonly），无法写入配置文件' } : {}),
+          ...(!writable ? { title: t('requirements.current_places_readonly_mode_readonly_none_write_config_file') } : {}),
           onClick: () => {
             if (!writable) return;
             opts.onTriggerInitTrace?.();
@@ -221,10 +345,10 @@ export function renderRequirementsSummaryStrip(doc, {
       : (hideNaturalChangePrimary
           ? null
           : {
-              label: '用大白话提出方案调整 →',
+              label: t('requirements.proposal'),
               testId: 'req-natural-change-cta-btn',
               disabled: !writable,
-              ...(!writable ? { title: '当前处于只读浏览模式（--readonly），无法发起对话调整方案' } : {}),
+              ...(!writable ? { title: t('requirements.current_places_readonly_mode_readonly_none_dialogue_proposal') } : {}),
               onClick: () => {
                 if (!writable || typeof opts.onOpenTab !== 'function') return;
                 const dlgState = ensureCleanShellState(state).dialogue;

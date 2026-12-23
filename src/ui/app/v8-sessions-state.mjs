@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 // V8 状态初始化、宽表流式加载、真实项目打开与文档预览弹窗
 
+import { t, resolveServerMessage } from '../../i18n.mjs';
 import {
   applyVocabularyGuard,
   callV1ApiWithFallback,
@@ -44,26 +45,26 @@ export function ensureV8State() {
       launcherDailyExpanded: false,
       launcherResumeDismissed: false,
       launcherQuoteProbe: {
-        sheetName: '报价主表',
+        sheetName: t('dialogue.text_ui_1260'),
         confidentialCols: { price: true, idcard: true },
       },
       dualTrackAssets: [
         {
           assetId: 'itsm',
           toolId: 'itsm',
-          title: 'ITSM 月度工单聚类核对',
+          title: t('dialogue.itsm_ticket_cluster_check'),
           projectTestId: 'sidebar-project-itsm',
           publishedVersion: 'v1.4',
           draftVersion: 'v1.5',
           hasDraft: true,
           activeTrack: 'draft',
           evalPassed: false,
-          draftBaselineReadyNote: '已挂载 v1.4 基线与在途 v1.5 修订工作台（含 21,328 × 69 工单全量样本与 #RET-202607-01 退回用例）。',
+          draftBaselineReadyNote: t('dialogue.v1_4_baseline_in_progress_v1_5_revision_workbench_21_328_69_ticket'),
         },
         {
           assetId: 'travel',
           toolId: 'travel',
-          title: '差旅报销单据核对',
+          title: t('dialogue.check'),
           projectTestId: 'sidebar-project-travel',
           publishedVersion: 'v2.1',
           draftVersion: null,
@@ -79,10 +80,10 @@ export function ensureV8State() {
           {
             id: 'cr-t0',
             role: 'assistant',
-            thought: '已读取 GLAF4 代码安全审查规范，按输入校验、越权拦截与空口令放行三个边界完成扫描。',
+            thought: t('dialogue.read_glaf4_code_security_audit_spec_input_verify_intercept_row_count_boundary'),
             thoughtSeconds: '1.4',
             tools: [{ name: 'inspect_java_ast', target: 'UserAuthService.java', status: 'done', duration: '0.3s' }],
-            text: '已完成 `UserAuthService.java` 首轮代码安全扫描，检出 1 处空口令降级放行风险。\n\n```java\nif (token == null || token.isBlank()) {\n  return AuthResult.reject("EMPTY_TOKEN");\n}\n```',
+            text: t('dialogue.mock_code_scan_text'),
             diffs: [{ fileId: 'user-auth', file: 'UserAuthService.java', added: 4, removed: 2 }],
           },
         ],
@@ -90,10 +91,10 @@ export function ensureV8State() {
           {
             id: 'it-t0',
             role: 'assistant',
-            thought: '已对比 v1.4 线上聚类规则与 Cluster 125 错位工单，提取出网关超时与 VPN 关键词分离条件。',
+            thought: t('dialogue.diff_v1_4_online_cluster_rule_cluster_125_ticket_timeout_vpn_item_count'),
             thoughtSeconds: '1.8',
             tools: [{ name: 'stream_sheet_page', target: 'ITSM_21328x69.xlsx', status: 'done', duration: '0.2s' }],
-            text: '已加载 ITSM 工单 21,328 × 69 维全量索引，建议先在右栏复核 `#08412` 与 `#08488` 错位样本。\n\n- 规则 1：VPN 认证断开归入「网络与 VPN 异常」\n- 规则 2：工单正文缺失设备码时标为待补充而非硬驳回',
+            text: t('dialogue.mock_itsm_text'),
             diffs: [{ fileId: 'cluster-rule', file: 'cluster-125-rule.md', added: 6, removed: 1 }],
           },
         ],
@@ -101,10 +102,10 @@ export function ensureV8State() {
           {
             id: 'tr-t0',
             role: 'assistant',
-            thought: '已核对线上 v2.1 差旅住宿上限口径与最新边界测试题。',
+            thought: t('dialogue.check_online_v2_1_baseline_boundary_test'),
             thoughtSeconds: '1.1',
             tools: [],
-            text: '当前线上 `v2.1` 差旅报销规则正在运行，同事日常核对不受任何影响。\n\n如需修订新规，请点击上方按钮开启 `v2.2` 隔离草稿。',
+            text: t('dialogue.current_online_v2_1_rule_in_progress_run_colleague_check_revision_button_v2'),
             diffs: [],
           },
         ],
@@ -116,15 +117,15 @@ export function ensureV8State() {
       acpActiveRunId: null,
       acpMentionsOpen: false,
       acpMentionsList: [
-        { kind: 'file', id: 'f-auth', label: 'UserAuthService.java', relPath: 'src/auth/UserAuthService.java', badge: '源码' },
-        { kind: 'file', id: 'f-glaf', label: 'GLAF4代码安全审查规范.md', relPath: 'docs/GLAF4代码安全审查规范.md', badge: '规范' },
-        { kind: 'slice', id: 's-cluster', label: 'Cluster 125 回归样本库', relPath: 'cases/cluster-125', badge: '样本' },
+        { kind: 'file', id: 'f-auth', label: 'UserAuthService.java', relPath: 'src/auth/UserAuthService.java', badge: t('dialogue.source_ui_1519') },
+        { kind: 'file', id: 'f-glaf', label: t('dialogue.glaf4_code_security_audit_spec_md'), relPath: t('dialogue.docs_glaf4_code_security_audit_spec_md'), badge: t('dialogue.spec_ui_1521') },
+        { kind: 'slice', id: 's-cluster', label: t('dialogue.cluster_125_regression_sample'), relPath: 'cases/cluster-125', badge: t('dialogue.sample_ui_1523') },
       ],
       rightSearchQuery: '',
       pinnedSamples: [],
       travelEvals: [
-        { id: 'TRV-202607-0631', title: '非一线城市超标准住宿 620 元无特批', verdict: '按预期拦截', tone: 'green', coveredAfterEval: false },
-        { id: 'TRV-202607-0618', title: '跨夜加班打车票（附门禁打卡记录）', verdict: '待运行新规核验', tone: 'yellow', coveredAfterEval: true },
+        { id: 'TRV-202607-0631', title: t('dialogue.standard_620_none_batch'), verdict: t('dialogue.intercept'), tone: 'green', coveredAfterEval: false },
+        { id: 'TRV-202607-0618', title: t('dialogue.record'), verdict: t('dialogue.run_verify_ui_1527'), tone: 'yellow', coveredAfterEval: true },
       ],
       publishPopoverOpen: false,
       uiPacksDrawerOpen: false,
@@ -133,8 +134,8 @@ export function ensureV8State() {
       uiPacks: {
         'studio-pack-code-and-diff': {
           packId: 'studio-pack-code-and-diff',
-          displayName: '代码高亮与 Diff 对比包',
-          description: '本地自包含预构建轻量增强包（内置词法高亮与逐行 Diff 对比，零外网重型二进制下载）',
+          displayName: t('dialogue.code_diff'),
+          description: t('dialogue.local_row_diff_download'),
           version: '1.0.0',
           installed: false,
           enabled: false,
@@ -145,8 +146,8 @@ export function ensureV8State() {
         },
         'studio-pack-diagram-and-math': {
           packId: 'studio-pack-diagram-and-math',
-          displayName: '关系图谱与公式增强包',
-          description: '本地自包含预构建轻量增强包（内置有向拓扑矢量图与离线公式渲染，零外网重型二进制下载）',
+          displayName: t('dialogue.graph'),
+          description: t('dialogue.local_download'),
           version: '1.0.0',
           installed: false,
           enabled: false,
@@ -157,8 +158,8 @@ export function ensureV8State() {
         },
         'studio-pack-data-workbench': {
           packId: 'studio-pack-data-workbench',
-          displayName: '大数据虚拟表格包',
-          description: '本地自包含预构建轻量增强包（配合后端 64 KiB 流式分页浏览宽表，无外部重型二进制）',
+          displayName: t('dialogue.sheet_ui_1532'),
+          description: t('dialogue.local_backend_64_kib_wide_grid_none'),
           version: '1.0.0',
           installed: false,
           enabled: false,
@@ -230,9 +231,9 @@ export async function loadWideGridPageData(jumpEnd = false) {
     fallbackRows.push({
       rowIndex: rIdx,
       ticketId: `#${String(rIdx).padStart(5, '0')}`,
-      cluster: rIdx === 8412 || rIdx === 8488 ? 'Cluster 125 (待复核)' : `Cluster ${(rIdx % 40) + 100}`,
-      category: rIdx % 2 === 0 ? '网络与 VPN 异常' : '应用认证中断',
-      extraCols: `69 列样本字段 | row ${rIdx}`,
+      cluster: rIdx === 8412 || rIdx === 8488 ? t('dialogue.cluster_125_review') : `Cluster ${(rIdx % 40) + 100}`,
+      category: rIdx % 2 === 0 ? t('dialogue.vpn_error_ui_1313') : t('dialogue.apply_interrupt'),
+      extraCols: t('dialogue.x_69_column_sample_field_row_ridx', { r_idx: rIdx }),
     });
   }
 
@@ -273,7 +274,7 @@ export async function loadWideGridPageData(jumpEnd = false) {
         ticketId: String(cells[0] ?? `#${String(rIdx).padStart(5, '0')}`),
         cluster: String(cells[1] ?? '-'),
         category: String(cells[2] ?? '-'),
-        extraCols: cells.slice(3, 8).filter(v => v !== undefined && v !== '').join(' | ') || `${res?.data?.totalCols || 69} 列样本 | row ${rIdx}`,
+        extraCols: cells.slice(3, 8).filter(v => v !== undefined && v !== '').join(' | ') || t('dialogue.res_data_totalcols_69_column_sample_row_ridx', { total_cols: res?.data?.totalCols || 69, r_idx: rIdx }),
         cells,
       };
     }
@@ -364,7 +365,7 @@ export async function openRealProjectInStudio(repoId, { subTab = null, refresh =
   } catch (err) {
     if (state.repoId === repoId) {
       state.realRepoLoading = false;
-      showStudioToast(`加载本地项目失败：${err?.message || ''}`, { tone: 'warn' });
+      showStudioToast(t('dialogue.load_local_project_fail_err_message', { message: resolveServerMessage(err, 'dialogue.load_local_project_failed_no_message') }), { tone: 'warn' });
       appActions.renderTriView();
     }
     return;
@@ -390,9 +391,9 @@ export async function openQuickDocModal({ path = '', uid = '', code = '', title 
   const modal = el('div', null, 'st-card st-modal st-modal-wide');
   const head = el('div', null, 'st-repo-opt-head');
   head.append(
-    el('h3', item.title || item.code || item.path || '制品原文查阅'),
+    el('h3', item.title || item.code || item.path || t('dialogue.artifact')),
     (() => {
-      const x = el('button', '关闭', 'st-btn');
+      const x = el('button', t('dialogue.close_ui_0093'), 'st-btn');
       x.type = 'button';
       x.addEventListener('click', () => backdrop.remove());
       return x;

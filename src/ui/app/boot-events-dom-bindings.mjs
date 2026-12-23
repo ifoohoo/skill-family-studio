@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 // 全局 DOM 按钮、弹窗失焦收起与快捷键（⌘K/⌘\\/⌘,/Esc）绑定
 
+import { t } from '../../i18n.mjs';
 import { ensureCleanShellState } from '../clean-shell-modules-ui.mjs';
 import { openTemplateWizardModal } from '../template-wizard-ui.mjs';
 import {
@@ -43,11 +44,15 @@ export function bindStudioBootDomEvents() {
     document.documentElement.dataset.theme = nxt;
     localStorage.setItem('st-theme', nxt);
     const frame = document.querySelector('.st-archify-frame');
-    if (frame?.src) {
+    if (frame?.src && frame.isConnected !== false) {
       try {
         const u = new URL(frame.src, location.href);
         u.searchParams.set('theme', nxt);
-        frame.src = u.toString();
+        const nextSrc = u.toString();
+        if (frame.getAttribute?.('data-archify-src') !== nextSrc && frame.src !== nextSrc) {
+          frame.setAttribute?.('data-archify-src', nextSrc);
+          frame.src = nextSrc;
+        }
       } catch {}
     }
     appActions.syncTopbarOverflowMenu?.();
@@ -73,13 +78,13 @@ export function bindStudioBootDomEvents() {
 
   const copyMdBtn = document.getElementById('st-copy-md-btn');
   copyMdBtn?.addEventListener('click', async () => {
-    const orig = '复制 Markdown 验收单';
+    const orig = t('shell.copy_markdown_acceptance');
     try {
       await navigator.clipboard?.writeText(document.getElementById('st-export-preview')?.textContent || '');
-      copyMdBtn.textContent = '✓ 已复制';
+      copyMdBtn.textContent = t('shell.copied');
       setTimeout(() => { copyMdBtn.textContent = orig; }, 1500);
     } catch {
-      copyMdBtn.textContent = '复制受限，请用下方下载';
+      copyMdBtn.textContent = t('shell.copy_restricted_download_below');
       setTimeout(() => { copyMdBtn.textContent = orig; }, 2000);
     }
   });
@@ -204,13 +209,22 @@ export function bindStudioBootDomEvents() {
       doc: document,
       apiJson,
       onCreated: async created => {
+        const cleanActive = appActions.isCleanShellActive();
+        if (cleanActive) state.cleanTab = 'dialogue';
         if (created?.ecosystem) {
           await appActions.applyEcosystemUpdate(created.ecosystem, created.addedRepoId);
         }
-        showStudioToast(`已通过模板向导创建并挂载项目「${created?.project?.projectName || created?.project?.projectId || ''}」`, { tone: 'emerald' });
+        showStudioToast(t('shell.approved_template_wizard_created_and_mounted_project_created_project_projectname_created_project_projectid', { project_name: created?.project?.projectName || created?.project?.projectId || '' }), { tone: 'emerald' });
         if (created?.addedRepoId) {
-          if (appActions.isCleanShellActive()) await appActions.selectCleanRepo(created.addedRepoId, { preferredTab: 'dialogue' });
-          else appActions.switchTab('graph');
+          if (cleanActive) {
+            if (state.repoId !== created.addedRepoId) {
+              await appActions.selectCleanRepo(created.addedRepoId, { preferredTab: 'dialogue' });
+            } else {
+              appActions.syncCleanModuleTabs?.();
+            }
+          } else {
+            appActions.switchTab('graph');
+          }
         }
       },
     });
@@ -242,7 +256,7 @@ export function bindStudioBootDomEvents() {
   });
   document.getElementById('modelConfigDropzone')?.addEventListener('click', () => {
     void appActions.setSecurityTier('intranet');
-    showStudioToast('已导入部门内网模型预设配置，切换为「公司内网私密模型（数据不出内网）」', { tone: 'emerald' });
+    showStudioToast(t('shell.imported_intranet_model_preset_config_switch_company_intranet_private_model_data_stays_intranet'), { tone: 'emerald' });
   });
 
   const envPillBtn = document.getElementById('studioEnvPillBtn');
@@ -283,12 +297,16 @@ export function bindStudioBootDomEvents() {
         && !appActions.isCleanReadOnlyConsumer()
       ) {
         const cs = ensureCleanShellState(state);
-        const alreadyOpen = state.cleanTab === 'dialogue' && cs.dialogue.activeToolDrawer === 'profiles';
+        const alreadyOpen = cs.dialogue.activeToolDrawer === 'profiles' && (state.cleanTab === 'dialogue' || Boolean(state.returnCleanTab));
         if (alreadyOpen) {
           cs.dialogue.activeToolDrawer = null;
-          const retTab = state.returnTabBeforeProfileDrawer;
+          const retTab = state.returnCleanTab || state.returnTabBeforeProfileDrawer;
+          const retSubView = state.returnSubView;
+          state.returnCleanTab = null;
+          state.returnSubView = null;
           state.returnTabBeforeProfileDrawer = null;
           if (retTab && retTab !== 'dialogue' && retTab !== 'guide') {
+            if (retTab === 'requirements' && retSubView && cs.requirements) cs.requirements.subView = retSubView;
             appActions.switchCleanTab(retTab);
           } else {
             appActions.renderCleanShell();
@@ -297,7 +315,10 @@ export function bindStudioBootDomEvents() {
           appActions.syncFirstRunOnboardingBar?.();
           return;
         }
-        state.returnTabBeforeProfileDrawer = state.cleanTab && state.cleanTab !== 'guide' ? state.cleanTab : 'dialogue';
+        const sourceTab = state.cleanTab && state.cleanTab !== 'guide' ? state.cleanTab : 'dialogue';
+        state.returnCleanTab = sourceTab;
+        state.returnSubView = sourceTab === 'requirements' ? (cs.requirements?.subView || 'ledger') : null;
+        state.returnTabBeforeProfileDrawer = sourceTab;
         cs.dialogue.activeToolDrawer = 'profiles';
         cs.dialogue.previewCollapsed = true;
         state.wbProfilesData = null;

@@ -122,6 +122,8 @@ export {
   recordPendingConfirmForTxn,
   confirmPendingTransaction,
   clearPendingConfirmForTxn,
+  analyzeSupersededPendingConfirms,
+  pruneSupersededPendingConfirms,
   listReturnSamples,
   enqueueReturnSample,
   resolveReturnSample,

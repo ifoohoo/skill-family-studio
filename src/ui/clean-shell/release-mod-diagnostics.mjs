@@ -10,6 +10,7 @@
 // @design design-studio-ui-architecture
 // 受控发布准出批准门禁卡片与 Tier 3 发布署名预检明细及本地模拟发版演练折叠区
 
+import { t, formatList, resolveServerMessage } from '../../i18n.mjs';
 import { describeBlindEvalMissingReason } from './release-runtime-llm-helpers.mjs';
 import { ensureCleanShellState } from './state-and-tree.mjs';
 import { formatWebUsabilityDecisionBadge } from './web-usability-panel.mjs';
@@ -42,11 +43,11 @@ export function renderReleaseGateCard({
   l3Card.setAttribute('data-testid', 'clean-l3-preflight-card');
   const l3Head = mk('div', null, 'st-focus-card-head');
   l3Head.append(
-    mk('strong', '正式版发布前检查与批准'),
+    mk('strong', t('release.release_check_approve')),
     badge(
       promoteBlockedAny
-        ? `准出检查：待补齐（缺 ${Math.max(1, gateMissingReasons.length)} 项）`
-        : '准出检查：已达标',
+        ? t('release.release_gate_check_pending_supplement_math_max_1_gatemissingreasons_length_items', { max: Math.max(1, gateMissingReasons.length) })
+        : t('release.release_gate_check_passed'),
       promoteBlockedAny ? 'amber' : 'emerald',
       { withDot: true },
     ),
@@ -59,11 +60,11 @@ export function renderReleaseGateCard({
     const missCnt = Math.max(1, gateMissingReasons.length);
     const warnTitle = missCnt === 1 && promoteBlockedByTest && gateTruth1Ok
       ? (isReallyDirtyAfterPass
-        ? '检测到代码在最近一次实测通过后发生变更，已禁止批准正式发布：'
+        ? t('release.code_measured_passed_change_forbid_approve_official_release')
         : (needsFirstRunNotice
-          ? '尚未在本机工作台完成首次实测校验，已禁止批准正式发布：'
-          : '最近一次实测存在失败项，已禁止批准正式发布：'))
-      : `还有以下 ${missCnt} 项发布前必检项待补齐，完成后即可解锁正式版本启用与客户端同步：`;
+          ? t('release.not_yet_local_workbench_done_first_measured_verify_forbid_approve_official_release')
+          : t('release.measured_failed_items_forbid_approve_official_release')))
+      : t('release.misscnt_items_release_items_pending_supplement_done_unlock_release_enable_client_sync', { miss_cnt: missCnt });
     gateWarn.append(mk('div', warnTitle));
     if (gateMissingReasons.length > 0) {
       const missList = mk('ul', null, 'st-gate-missing-list');
@@ -78,8 +79,8 @@ export function renderReleaseGateCard({
       if (!gateTruth1Ok) {
         blockerCtaRow.append(testBtn(
           !writable
-            ? '前往阶段②浏览方案文档 →'
-            : '前往阶段②审阅 →',
+            ? t('release.go_stage_proposal_doc')
+            : t('release.go_stage_review'),
           'page-primary-release-go-review-btn',
           'st-btn st-btn-xs',
           () => {
@@ -98,7 +99,7 @@ export function renderReleaseGateCard({
       }
       if (Number(gate?.gatePendingConfirm || 0) > 0) {
         blockerCtaRow.append(testBtn(
-          '前往阶段①处理待确认修订 →',
+          t('release.go_stage_handle_to_confirm_revise'),
           'page-primary-release-go-pending-confirm-btn',
           'st-btn st-btn-xs',
           () => onOpenTab('dialogue'),
@@ -111,7 +112,7 @@ export function renderReleaseGateCard({
 
   const l3Btns = mk('div', null, 'st-graph-controls');
   const isPromoteDisabled = Boolean(promoteBlockedAny || !writable);
-  const promoteLabel = promoteBlockedAny ? '完成上方待办后解锁发布批准' : '确认批准启用当前正式版本';
+  const promoteLabel = promoteBlockedAny ? t('release.done_todo_unlock_release_approval') : t('release.approve_confirm_enable_current_release');
   const promoteBtn = testBtn(
     isPromoteDisabled ? null : promoteLabel,
     'clean-l3-promote-btn',
@@ -170,73 +171,73 @@ export function renderReleaseDiagnosticsFold({
   const relFold = mk('details', null, 'st-card st-page-diagnostics-fold');
   relFold.setAttribute('data-testid', 'release-diagnostics-fold');
   relFold.setAttribute('data-preserve-key', 'release-diagnostics-fold');
-  relFold.append(mk('summary', '发布署名预检明细与本地模拟发版演练'));
+  relFold.append(mk('summary', t('release.release_preflight_details_local_simulate_release_dry_run')));
   const relFoldBody = mk('div', null, 'st-wb-section-stack st-page-diagnostics-body');
-  relFoldBody.append(mk('div', relState.preflight?.summary || '正在检查发布署名配置与隐私防泄漏门禁…', 'st-muted-xs'));
+  relFoldBody.append(mk('div', relState.preflight?.summary || t('release.in_progress_check_release_config_privacy_leak_guard_gate'), 'st-muted-xs'));
 
   const preflightChecklist = mk('div', null, 'st-wb-subcard st-focus-stack');
   preflightChecklist.setAttribute('data-testid', 'release-preflight-checklist');
-  preflightChecklist.append(mk('strong', '发布准出核验明细与打包边界'));
+  preflightChecklist.append(mk('strong', t('release.release_release_gate_verify_details_pack_boundary')));
   const checkItems = [
     {
-      label: '1. 审阅签收与退回单清零',
+      label: t('release.x_1_review_signoff_return_order'),
       ok: gateTruth1Ok,
       tone: gateTruth1Ok ? 'emerald' : 'amber',
-      statusText: gateTruth1Ok ? '已通过' : (gateHasUnreviewedDocs && gateUnresolvedAnns === 0 && gateChangesReq === 0 && gateOpenReturns === 0 ? '待审阅' : '未满足'),
+      statusText: gateTruth1Ok ? t('release.passed') : (gateHasUnreviewedDocs && gateUnresolvedAnns === 0 && gateChangesReq === 0 && gateOpenReturns === 0 ? t('release.pending_review') : t('release.not_met')),
       detail: gateTruth1Ok
-        ? (gateTotalReviewCount > 0 ? `已审阅签收 ${gateApprovedCount}/${gateTotalReviewCount}，未解决批注与退回单 0 条` : '无未解决批注与退回单')
+        ? (gateTotalReviewCount > 0 ? t('release.reviewed_signoff_gateapprovedcount_gatetotalreviewcount_unresolved_annotation_return_order_0_item', { gate_approved_count: gateApprovedCount, gate_total_review_count: gateTotalReviewCount }) : t('release.none_unresolved_annotation_return_order'))
         : [
-            gateHasUnreviewedDocs ? `尚有 ${gateUnreviewedCount} 篇文档待审阅` : '',
-            gateUnresolvedAnns > 0 ? `未解决批注 ${gateUnresolvedAnns} 条` : '',
-            gateChangesReq > 0 ? `需修改 ${gateChangesReq} 项` : '',
-            gateOpenReturns > 0 ? `未处理退回单 ${gateOpenReturns} 张` : '',
-            gatePendingConfirm > 0 ? `待确认修订 ${gatePendingConfirm} 项` : '',
+            gateHasUnreviewedDocs ? t('release.gateunreviewedcount_docs_doc_pending_review', { gate_unreviewed_count: gateUnreviewedCount }) : '',
+            gateUnresolvedAnns > 0 ? t('release.unresolved_annotation_gateunresolvedanns_item', { gate_unresolved_anns: gateUnresolvedAnns }) : '',
+            gateChangesReq > 0 ? t('release.changes_requested_gatechangesreq_items', { gate_changes_req: gateChangesReq }) : '',
+            gateOpenReturns > 0 ? t('release.open_return_order_gateopenreturns_charts', { gate_open_returns: gateOpenReturns }) : '',
+            gatePendingConfirm > 0 ? t('release.to_confirm_revise_gatependingconfirm_items', { gate_pending_confirm: gatePendingConfirm }) : '',
           ].filter(Boolean).join('；'),
     },
     {
-      label: '2. 全量测试通过记录',
+      label: t('release.x_2_full_tests_passed_record'),
       ok: gateTruth2Ok,
       tone: gateTruth2Ok ? 'emerald' : 'amber',
-      statusText: gateTruth2Ok ? '已通过' : '未满足',
-      detail: gateTruth2Ok ? '已取得与当前代码指纹一致的全量自动化测试通过记录' : `需先在 ④ 完成整套${testRunPhrase}`,
+      statusText: gateTruth2Ok ? t('release.passed') : t('release.not_met'),
+      detail: gateTruth2Ok ? t('release.current_code_fingerprint_full_automated_tests_passed_record') : t('release.done_full_suite_testrunphrase', { test_run_phrase: testRunPhrase }),
     },
     {
-      label: '3. 隐私防泄漏与白名单脱敏核验',
+      label: t('release.x_3_privacy_leak_guard_whitelist_redact_verify'),
       ok: gatePrivacyOk,
       tone: gatePrivacyOk ? 'emerald' : 'amber',
-      statusText: gatePrivacyOk ? '已通过' : '未满足',
+      statusText: gatePrivacyOk ? t('release.passed') : t('release.not_met'),
       detail: gatePrivacyOk
-        ? '签名白名单已配置，自动剔除私钥、凭据与私密评测样本'
-        : '请检查发布署名配置与隐私脱敏规则',
+        ? t('release.signature_whitelist_config_auto_exclude_private_key_credential_sample')
+        : t('release.check_release_config_privacy_redact_rule'),
     },
     {
-      label: '4. 独立盲测结果核验',
+      label: t('release.x_4_blind_eval_result_verify'),
       ok: gateTruth3Ok,
       tone: gateTruth3Ok ? 'emerald' : (gateDeterministicExempt ? 'zinc' : 'amber'),
-      statusText: gateTruth3Ok ? '已通过' : (gateDeterministicExempt ? '待测试覆盖' : '未满足'),
+      statusText: gateTruth3Ok ? t('release.passed') : (gateDeterministicExempt ? t('release.pending_test_cover') : t('release.not_met')),
       detail: gatePureDocsExempt
-        ? '纯文档项目已按规则豁免独立盲测'
+        ? t('release.doc_project_rule_waiver_blind_eval')
         : (gateDeterministicExempt
           ? (gateTruth2Ok
-            ? '脚本类项目已由确定性自动化测试覆盖（免模型盲测）'
-            : '脚本类项目免模型盲测（待上方全量自动化测试通过后自动满足）')
-          : (gateTruth3Ok ? '独立盲测已全部命中且指纹一致' : describeBlindEvalMissingReason(selectedRuntimeLlm))),
+            ? t('release.script_project_deterministic_automated_tests_cover_model_blind_eval')
+            : t('release.script_project_model_blind_eval_full_automated_tests_passed_auto'))
+          : (gateTruth3Ok ? t('release.blind_eval_all_hit_fingerprint') : describeBlindEvalMissingReason(selectedRuntimeLlm))),
     },
     ...(wuReleaseEnabled
       ? [{
-          label: '5. Web 体验盲测门禁',
+          label: t('release.x_5_web_usability_blind_eval_gate'),
           ok: !wuReleaseBlocked,
           tone: wuReleaseBlocked ? 'amber' : (wuReleaseStatus?.stageDecision === 'SKIPPED_NOT_EVALUATED' ? 'amber' : 'emerald'),
           statusText: wuReleaseBlocked
-            ? '未满足'
-            : (wuReleaseStatus?.stageDecision === 'SKIPPED_NOT_EVALUATED' ? '未评估放行' : '已放行'),
+            ? t('release.not_met')
+            : (wuReleaseStatus?.stageDecision === 'SKIPPED_NOT_EVALUATED' ? t('release.release_ui_2464') : t('release.release')),
           detail: wuReleaseBlocked
-            ? ((wuReleaseStatus?.reasons || ttGate?.webUsability?.reasons || []).join('；') || '需先通过 Web 体验盲测或完成合规处置')
+            ? ((wuReleaseStatus?.reasons || ttGate?.webUsability?.reasons || []).join('；') || t('release.passed_web_usability_blind_eval_done_disposition'))
             : (wuReleaseStatus?.stageDecision === 'SKIPPED_NOT_EVALUATED'
-              ? '已通过环境受阻跳过登记放行（SKIPPED_NOT_EVALUATED，未评估放行）'
+              ? t('release.passed_env_blocked_skipped_registration_release_skipped_not_evaluated_release')
               : (wuReleaseStatus?.stageDecision === 'NOT_APPLICABLE_STAGE'
-                ? '当前发布阶段未设为体验门禁卡点'
-                : `Web 体验盲测结论：${formatWebUsabilityDecisionBadge(wuReleaseStatus?.stageDecision || ttGate?.webUsability?.stageDecision || 'ALLOW').label}`)),
+                ? t('release.current_release_stage_gate')
+                : t('release.web_usability_blind_eval_conclusion_formatwebusabilitydecisionbadge_wureleasestatus_stagedecision_ttgate_webusability_stagedecision_allow_label', { format_web_usability_decision_badge: formatWebUsabilityDecisionBadge(wuReleaseStatus?.stageDecision || ttGate?.webUsability?.stageDecision || 'ALLOW').label }))),
         }]
       : []),
   ];
@@ -244,18 +245,18 @@ export function renderReleaseDiagnosticsFold({
     const r = mk('div', null, 'st-focus-card-head st-preflight-row');
     const rLeft = mk('div', null, 'st-focus-stack');
     rLeft.append(mk('strong', item.label, 'st-muted-xs'), mk('span', item.detail, 'st-muted-xs'));
-    r.append(rLeft, badge(item.statusText || (item.ok ? '已通过' : '未满足'), item.tone || (item.ok ? 'emerald' : 'amber'), { withDot: true }));
+    r.append(rLeft, badge(item.statusText || (item.ok ? t('release.passed') : t('release.not_met')), item.tone || (item.ok ? 'emerald' : 'amber'), { withDot: true }));
     preflightChecklist.append(r);
   }
   const whitelistSummary = Array.isArray(relState.preflight?.includedFiles) && relState.preflight.includedFiles.length > 0
-    ? `打包白名单覆盖 ${relState.preflight.includedFiles.length} 个公开文件；自动剔除 .env、eval-vault、私钥与本机运行态缓存。`
-    : '打包白名单仅包含公开技能定义与源码；自动剔除 .env、eval-vault 私密题库、个人凭据与本机缓存目录。';
+    ? t('release.pack_whitelist_cover_relstate_preflight_includedfiles_length_items_public_file_auto_exclude_env_eval', { length: relState.preflight.includedFiles.length })
+    : t('release.pack_whitelist_public_skill_define_source_auto_exclude_env_eval_vault_question_bank_items_credential');
   preflightChecklist.append(mk('div', whitelistSummary, 'st-muted-xs'));
   relFoldBody.append(preflightChecklist);
 
   const dryRunRow = mk('div', null, 'clean-l3-dry-run-row');
   dryRunRow.append(testBtn(
-    relState.dryRunBusy ? '演练中…' : '本地模拟发版演练',
+    relState.dryRunBusy ? t('release.dry_run') : t('release.local_simulate_release_dry_run'),
     'clean-l3-dry-run-btn',
     relState.dryRunBusy ? 'st-btn is-loading' : 'st-btn',
     async () => {
@@ -266,9 +267,9 @@ export function renderReleaseDiagnosticsFold({
         const res = await apiPost('/api/studio/release/dry-run', { tier: relState.preflight?.tier || 'L1' });
         const { csrfToken: _dropCsrf, nextCsrfToken: _dropNextCsrf, ...cleanDryRun } = (res && typeof res === 'object') ? res : {};
         relState.dryRunResult = cleanDryRun;
-        onToast?.('已完成本地模拟发版演练（零远端写入）', { tone: 'emerald' });
+        onToast?.(t('release.completed_local_simulate_release_dry_run_remote_write'), { tone: 'emerald' });
       } catch (err) {
-        onToast?.(err?.message || '模拟发版演练受阻', { tone: 'warn' });
+        onToast?.(resolveServerMessage(err, 'release.simulate_release_dry_run_blocked'), { tone: 'warn' });
       } finally {
         relState.dryRunBusy = false;
         remountReleaseIfActive();
@@ -294,38 +295,38 @@ export function renderReleaseDiagnosticsFold({
     drBox.setAttribute('data-testid', 'clean-l3-dry-run-result');
     const drHead = mk('div', null, 'st-focus-card-head');
     const drBadgeText = dr.ok === false
-      ? '演练发现阻塞告警'
+      ? t('release.dry_run_blocked_alert')
       : (promoteBlockedAny
-        ? '离线预检演练通过（仅校验打包与脱敏，正式发布仍受上方准出项约束）'
-        : '离线预检演练通过（零远端写入）');
+        ? t('release.offline_preflight_dry_run_passed_verify_pack_redact_official_release_release_gate_items_constraint')
+        : t('release.offline_preflight_dry_run_passed_remote_write'));
     const drBadgeTone = dr.ok === false ? 'amber' : (promoteBlockedAny ? 'indigo' : 'emerald');
     drHead.append(
-      mk('strong', '本地模拟发版演练结论（中文摘要）'),
+      mk('strong', t('release.local_simulate_release_dry_run_summary_digest')),
       badge(drBadgeText, drBadgeTone, { withDot: true }),
     );
     const summaryGrid = mk('div', null, 'st-dry-run-summary-grid');
     const unitsArr = Array.isArray(dr.units) ? dr.units : (Array.isArray(dr.releaseUnits) ? dr.releaseUnits : []);
     const unitsCount = unitsArr.length || dr.unitCount || 1;
-    const unitNames = unitsArr
+    const unitNames = formatList(unitsArr
       .map(u => String(u?.name || u?.id || u?.pkgName || '').trim())
       .filter(Boolean)
       .slice(0, 3)
-      .join('、') || curRepoName;
+    ) || curRepoName;
     const rawDigest = String(dr.configDigest || dr.planDigest || dr.digest || dr.sha256 || '').trim();
-    const digestShort = rawDigest ? `${rawDigest.slice(0, 16)}…` : `${curRepoName} v${relState.packVersion || '1.0.0'} 离线清单已核对`;
+    const digestShort = rawDigest ? `${rawDigest.slice(0, 16)}…` : t('release.curreponame_v_relstate_packversion_1_0_offline_list_check', { cur_repo_name: curRepoName, pack_version: relState.packVersion || '1.0.0' });
     const dryRunFacts = [
       [
-        '演练范围结论',
+        t('release.dry_run_scope_conclusion'),
         dr.ok !== false
           ? (promoteBlockedAny
-            ? `打包与脱敏配置预检通过（正式发布仍需补齐上方 ${Math.max(1, gateMissingReasons.length)} 项准出条件）`
-            : '打包、脱敏与发布准出配置全部通过')
-          : (dr.error || '存在需关注的阻塞项'),
+            ? t('release.pack_redact_config_preflight_passed_official_release_supplement_math_max_1_gatemissingreasons_length_items_release_gate', { max: Math.max(1, gateMissingReasons.length) })
+            : t('release.pack_redact_release_release_gate_config_all_passed'))
+          : (resolveServerMessage(dr, 'release.blocked_items')),
       ],
-      ['远端副作用', dr.remoteSideEffects === false || dr.offlineDryRunOnly !== false ? '零远端写入（未推送、未打标签、未发布）' : '请核查远端设置'],
-      ['检查发布单元', `${unitsCount} 个受管发布单元（${unitNames}）`],
-      ['白名单与剔除边界', '仅纳入公开技能与源码白名单；已剔除 .env、eval-vault、私钥与本机缓存'],
-      ['校验摘要标识', digestShort],
+      [t('release.remote_side_effect'), dr.remoteSideEffects === false || dr.offlineDryRunOnly !== false ? t('release.remote_write_push_label_release') : t('release.check_remote_settings')],
+      [t('release.check_release_unit'), t('release.unitscount_items_managed_release_unit_unitnames', { units_count: unitsCount, unit_names: unitNames })],
+      [t('release.whitelist_exclude_boundary'), t('release.public_skill_source_whitelist_exclude_env_eval_vault_private_key_local_cache')],
+      [t('release.digest_check_id'), digestShort],
     ];
     for (const [kLbl, vTxt] of dryRunFacts) {
       const kv = mk('div', null, 'st-dry-run-kv');
@@ -335,7 +336,7 @@ export function renderReleaseDiagnosticsFold({
     const rawJsonFold = mk('details', null, 'st-inline-files-fold');
     rawJsonFold.setAttribute('data-testid', 'release-dry-run-raw-json');
     rawJsonFold.append(
-      mk('summary', '查看原始演练 JSON'),
+      mk('summary', t('release.view_raw_dry_run_json')),
       mk('pre', JSON.stringify(dr, null, 2), 'st-code-block'),
     );
     drBox.append(drHead, summaryGrid, rawJsonFold);

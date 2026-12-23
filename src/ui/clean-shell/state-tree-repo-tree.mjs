@@ -10,6 +10,7 @@
 // @design design-studio-ui-architecture
 // 仓库目录树规范化、自然前缀分组、提及候选与编辑器令牌插入
 
+import { t } from '../../i18n.mjs';
 import {
   computeDisambiguatedLabels,
   describeDocumentIdentity,
@@ -145,7 +146,7 @@ export function resolveReqTargetDisplay(raw, snap) {
   if (raw && typeof raw === 'object') {
     const code = String(raw.code || raw.uid || '').trim();
     const title = String(raw.title || '').trim() || humanizeDocumentBaseTitle(raw.path || '', code) || code;
-    const typeLabel = String(raw.typeLabel || '').trim() || '关联制品';
+    const typeLabel = String(raw.typeLabel || '').trim() || t('common.link_artifact');
     return { uid: raw.uid || code, code, path: raw.path || '', title, typeLabel };
   }
   const s = String(raw || '').trim();
@@ -153,31 +154,31 @@ export function resolveReqTargetDisplay(raw, snap) {
   const hit = (snap?.nodes || []).find(n => n && (n.uid === s || n.code === s || n.code === tailCode || n.id === tailCode)) || null;
   if (hit) {
     const typeMap = {
-      user_story: '用户故事',
-      feature: '产品特性',
-      spec: '实施规格',
-      scenario: '场景剧本',
-      design: '架构设计',
-      e2e_test: '端到端验证',
+      user_story: t('common.user_story'),
+      feature: t('common.product_feature'),
+      spec: t('common.spec_ui_2710'),
+      scenario: t('common.scenario'),
+      design: t('common.architecture_design'),
+      e2e_test: t('common.verify'),
     };
     return {
       uid: hit.uid || s,
       code: hit.code || tailCode,
       path: hit.path || '',
       title: humanizeDocumentBaseTitle(hit.path || '', hit.title || '') || hit.title || tailCode,
-      typeLabel: hit.typeLabel || typeMap[hit.type] || '关联制品',
+      typeLabel: hit.typeLabel || typeMap[hit.type] || t('common.link_artifact'),
     };
   }
   if (/^(?:scenario:)?S-\d+$/i.test(s)) {
-    return { uid: s, code: tailCode.toUpperCase(), path: '', title: '业务场景剧本', typeLabel: '场景剧本' };
+    return { uid: s, code: tailCode.toUpperCase(), path: '', title: t('common.scenario_ui_2993'), typeLabel: t('common.scenario') };
   }
   if (/^(?:feature:)?(?:STU|FEAT-?)\d+$/i.test(s)) {
-    return { uid: s, code: tailCode.toUpperCase(), path: '', title: '产品功能特性', typeLabel: '产品特性' };
+    return { uid: s, code: tailCode.toUpperCase(), path: '', title: t('common.product_feature_ui_2994'), typeLabel: t('common.product_feature') };
   }
   if (/^design-/i.test(tailCode)) {
-    return { uid: s, code: tailCode, path: '', title: humanizeDocumentBaseTitle('', tailCode) || '系统架构设计', typeLabel: '架构设计' };
+    return { uid: s, code: tailCode, path: '', title: humanizeDocumentBaseTitle('', tailCode) || t('common.architecture_design_ui_2995'), typeLabel: t('common.architecture_design') };
   }
-  return { uid: s, code: tailCode, path: '', title: humanizeDocumentBaseTitle('', tailCode) || tailCode, typeLabel: '关联制品' };
+  return { uid: s, code: tailCode, path: '', title: humanizeDocumentBaseTitle('', tailCode) || tailCode, typeLabel: t('common.link_artifact') };
 }
 
 function classifyRepoFile(entry) {
@@ -291,9 +292,9 @@ export function buildRepoMentionCandidates(entries, apiItems = []) {
       kind: item.kind || 'file',
       label: item.displayTitle || identity.title || item.label || relPath.split('/').pop() || relPath,
       displayTitle: item.displayTitle || identity.title || item.label || relPath,
-      kindLabel: item.kindLabel || identity.kindLabel || item.badge || '项目文件',
+      kindLabel: item.kindLabel || identity.kindLabel || item.badge || t('common.project_file'),
       relPath,
-      badge: item.kindLabel || item.badge || identity.kindLabel || '项目文件',
+      badge: item.kindLabel || item.badge || identity.kindLabel || t('common.project_file'),
     });
   }
   for (const ent of entries || []) {
@@ -303,9 +304,9 @@ export function buildRepoMentionCandidates(entries, apiItems = []) {
       kind: 'file',
       label: ent.displayTitle || ent.name || ent.relPath,
       displayTitle: ent.displayTitle || ent.name || ent.relPath,
-      kindLabel: ent.kindLabel || '项目文件',
+      kindLabel: ent.kindLabel || t('common.project_file'),
       relPath: ent.relPath,
-      badge: ent.kindLabel || (ent.ext ? ent.ext.slice(1).toUpperCase() : '项目文件'),
+      badge: ent.kindLabel || (ent.ext ? ent.ext.slice(1).toUpperCase() : t('common.project_file')),
     });
   }
   const disambig = computeDisambiguatedLabels(out, {

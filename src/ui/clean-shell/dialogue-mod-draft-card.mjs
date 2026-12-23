@@ -4,6 +4,7 @@
 // @design design-studio-ui-architecture
 // 阶段①受限计划恢复行动卡与多制品结构化草案预览/一键落盘卡
 
+import { t, formatList, resolveServerMessage } from '../../i18n.mjs';
 import { formatHumanStatus } from '../../human-semantic-summary.mjs';
 import { createDom } from './shared-dom.mjs';
 import { ensureCleanShellState, extractErrorCodeAndStatus } from './state-and-tree.mjs';
@@ -13,27 +14,82 @@ const PLAN_RESTRICTED_RE = /计划阶段.{0,12}(?:命令|工具|写|执行)?受�
 const lastPreviewDetByTurn = new WeakMap();
 
 const TYPE_OPTIONS = Object.freeze([
-  ['requirement', '业务需求'],
-  ['user_story', '用户故事'],
-  ['feature', '产品特性'],
-  ['scenario', '验收场景'],
-  ['decision', '架构决策'],
-  ['design', '架构设计'],
-  ['cli_contract', '命令行契约'],
-  ['data_contract', '数据契约'],
-  ['agent_skill', '技能规格'],
-  ['skill_test_plan', '测试方案'],
-  ['spec', '增量规格'],
+  ['requirement', t('dialogue.requirement_ui_1731')],
+  ['user_story', t('dialogue.user_story')],
+  ['feature', t('dialogue.feature')],
+  ['scenario', t('dialogue.acceptance_scenario')],
+  ['decision', t('dialogue.text_ui_1735')],
+  ['design', t('dialogue.design')],
+  ['cli_contract', t('dialogue.command_row_contract')],
+  ['data_contract', t('dialogue.contract')],
+  ['agent_skill', t('dialogue.skill_spec')],
+  ['skill_test_plan', t('dialogue.test_proposal')],
+  ['spec', t('dialogue.spec')],
 ]);
 
-const STATUS_OPTIONS = Object.freeze(['active', 'planned', 'accepted', 'verified', 'draft']);
+const STATUS_OPTIONS = Object.freeze(['active', 'planned', 'accepted', 'verified']);
+const VALID_PATCH_MODES = new Set(['append_section', 'merge_fields', 'replace_body']);
+const MATURE_STATUSES = new Set(['active', 'accepted', 'verified', 'implemented', 'released']);
+const DRAFT_STATUSES = new Set(['planned', 'draft', 'proposed']);
+const DRAFT_TYPE_OVERRIDDEN = new WeakSet();
+const UI_RENAME_TITLE_ARTIFACTS = new WeakSet();
+const UI_ALLOW_DOWNGRADE_ARTIFACTS = new WeakSet();
+
+function serializeDraftArtifactForApi(art) {
+  const out = { ...art };
+  delete out.renameTitle;
+  delete out.allowStatusDowngrade;
+  delete out.allowDestructiveReplace;
+  if (art.renameTitle === true && UI_RENAME_TITLE_ARTIFACTS.has(art)) out.renameTitle = true;
+  if (art.allowStatusDowngrade === true && UI_ALLOW_DOWNGRADE_ARTIFACTS.has(art)) out.allowStatusDowngrade = true;
+  if (out.status === '' || out.status == null) delete out.status;
+  if (out.action === 'update' && out.renameTitle !== true) delete out.title;
+  return out;
+}
+
+function resolveDraftStatusMeta(artifactMeta, type) {
+  const creatableTypes = Array.isArray(artifactMeta?.creatableTypes) ? artifactMeta.creatableTypes : [];
+  const cfg = creatableTypes.find(c => c && String(c.type) === String(type)) || null;
+  const typeStatuses = Array.isArray(cfg?.statuses) ? cfg.statuses.map(s => String(s ?? '').trim()).filter(Boolean) : [];
+  const globalStatuses = Array.isArray(artifactMeta?.allowedStatuses) ? artifactMeta.allowedStatuses.map(s => String(s ?? '').trim()).filter(Boolean) : [];
+  const allowedStatuses = typeStatuses.length > 0 ? typeStatuses : (globalStatuses.length > 0 ? globalStatuses : [...STATUS_OPTIONS]);
+  const rawDefault = String(cfg?.defaultStatus ?? '').trim();
+  const defaultStatus = rawDefault && allowedStatuses.includes(rawDefault) ? rawDefault : (allowedStatuses.includes('active') ? 'active' : allowedStatuses[0]);
+  return { allowedStatuses, defaultStatus };
+}
+
+function findDraftTargetNode(nodes, targetRef) {
+  const ref = String(targetRef ?? '').trim();
+  if (!ref || !Array.isArray(nodes)) return null;
+  return nodes.find(n => n && [n.uid, n.target, n.code, n.id, n.path].some(v => String(v ?? '') === ref)) || null;
+}
+
+function normalizeDraftArtifactStatus(art, { actionKey, artifactMeta, nodes }) {
+  const targetNode = (actionKey === 'update' || actionKey === 'deprecate') ? findDraftTargetNode(nodes, art?.targetRef) : null;
+  if (actionKey === 'update' && targetNode?.type && !DRAFT_TYPE_OVERRIDDEN.has(art)) art.type = String(targetNode.type);
+  const { allowedStatuses, defaultStatus } = resolveDraftStatusMeta(artifactMeta, art.type);
+  let curStatus = String(art.status ?? '').trim();
+  let keepOriginal = false;
+  if (actionKey === 'update') {
+    const originalStatus = String(targetNode?.status ?? '').trim();
+    if (!curStatus) {
+      if (originalStatus && allowedStatuses.includes(originalStatus)) { curStatus = originalStatus; art.status = curStatus; }
+      else { curStatus = ''; art.status = ''; keepOriginal = true; }
+    } else if (!allowedStatuses.includes(curStatus)) {
+      curStatus = originalStatus && allowedStatuses.includes(originalStatus) ? originalStatus : defaultStatus;
+      art.status = curStatus;
+    }
+  } else if (!curStatus || !allowedStatuses.includes(curStatus)) {
+    curStatus = defaultStatus; art.status = curStatus;
+  }
+  return { targetNode, allowedStatuses, defaultStatus, curStatus, keepOriginal, disabled: actionKey === 'deprecate' };
+}
 
 const DRAFT_ACTION_META = Object.freeze({
-  create: { label: '新建', tone: 'emerald', tag: '[新建]' },
-  update: { label: '修订', tone: 'indigo', tag: '[修订]' },
-  deprecate: { label: '废止', tone: 'amber', tag: '[废止]' },
+  create: { get label() { return t('dialogue.create'); }, tone: 'emerald', get tag() { return t('dialogue.create_ui_1741'); } },
+  update: { get label() { return t('dialogue.revision_ui_1742'); }, tone: 'indigo', get tag() { return t('dialogue.revision_ui_1743'); } },
+  deprecate: { get label() { return t('dialogue.text_ui_1744'); }, tone: 'amber', get tag() { return t('dialogue.text_ui_1745'); } },
 });
-
 function normalizeDraftAction(rawAction) {
   const act = String(rawAction || 'create').trim().toLowerCase();
   if (act === 'update' || act === 'deprecate' || act === 'create') return act;
@@ -89,10 +145,22 @@ export function extractInlineArtifactDraftFromText(text) {
       .map((a, idx) => {
         const action = normalizeDraftAction(a.action);
         const targetRef = String(a.targetRef ?? a.target ?? a.targetId ?? a.targetUid ?? '').trim();
-        const title = String(a.title || '').trim().slice(0, 300);
+        const rawTitle = String(a.title || '').trim().slice(0, 300);
+        const title = action === 'update' ? '' : rawTitle;
         const expectedTargetSha256 = String(a.expectedTargetSha256 || '').trim();
-        const changeSummary = String(a.changeSummary || '').trim();
-        const patchMode = String(a.patchMode || '').trim();
+        let changeSummary = String(a.changeSummary || '').trim();
+        if (action === 'update' && !changeSummary && rawTitle) changeSummary = rawTitle.slice(0, 1000);
+        const rawPatchMode = String(a.patchMode ?? '').trim();
+        const lowerPatchMode = rawPatchMode.toLowerCase();
+        const patchMode = VALID_PATCH_MODES.has(lowerPatchMode) ? lowerPatchMode : rawPatchMode;
+        const rawStatus = String(a.status ?? '').trim();
+        const status = action === 'create'
+          ? (rawStatus || 'active')
+          : (action === 'update'
+            ? (DRAFT_STATUSES.has(rawStatus.toLowerCase()) ? '' : rawStatus)
+            : rawStatus);
+        const rawType = String(a.type || '').trim().toLowerCase();
+        const type = action === 'create' ? (rawType || 'requirement') : rawType;
         return {
           alias: String(a.alias || a.refKey || `$${idx}`).trim(),
           action,
@@ -100,10 +168,10 @@ export function extractInlineArtifactDraftFromText(text) {
           ...(expectedTargetSha256 ? { expectedTargetSha256 } : {}),
           ...(changeSummary ? { changeSummary } : {}),
           ...(patchMode ? { patchMode } : {}),
-          type: String(a.type || 'requirement').trim().toLowerCase(),
+          ...(type ? { type } : {}),
           ...(a.customId || a.id ? { customId: String(a.customId ?? a.id).trim() } : {}),
-          title,
-          status: String(a.status || 'active').trim() || 'active',
+          ...(title ? { title } : {}),
+          status,
           summary: String(a.summary || '').trim(),
           content: String(a.content || a.body || '').trim(),
           acceptanceCriteria: Array.isArray(a.acceptanceCriteria) ? a.acceptanceCriteria.map(x => String(x || '').trim()).filter(Boolean) : [],
@@ -113,8 +181,8 @@ export function extractInlineArtifactDraftFromText(text) {
     if (artifacts.length === 0) return null;
     const hasMutate = artifacts.some(a => a.action === 'update' || a.action === 'deprecate');
     const defaultSummary = hasMutate
-      ? `拟变更 ${artifacts.length} 份制品并自动同步关联`
-      : `拟新建 ${artifacts.length} 份制品并自动建立关联`;
+      ? t('dialogue.change_artifacts_length_artifact_auto_sync', { length: artifacts.length })
+      : t('dialogue.create_artifacts_length_artifact_auto', { length: artifacts.length });
     return {
       summary: String(parsed.summary || parsed.note || defaultSummary).trim(),
       artifacts,
@@ -129,9 +197,9 @@ export function buildFallbackDraftFromPrompt(userPrompt = '') {
     .replace(/^(请|帮我|请帮我|我们需要|我要|想|尝试|先|试着)/, '')
     .replace(/[\r\n]+/g, ' ')
     .trim()
-    .slice(0, 80) || '新建迭代需求与联动方案';
+    .slice(0, 80) || t('dialogue.create_iteration_requirement_proposal');
   return {
-    summary: `围绕「${cleanTitle}」构建结构化需求与下游故事特性雏形`,
+    summary: t('dialogue.cleantitle_structured_requirement_downstream_story_feature', { clean_title: cleanTitle }),
     artifacts: [
       {
         alias: '$0',
@@ -140,25 +208,25 @@ export function buildFallbackDraftFromPrompt(userPrompt = '') {
         status: 'active',
         summary: String(userPrompt || cleanTitle).trim().slice(0, 400),
         content: String(userPrompt || cleanTitle).trim(),
-        acceptanceCriteria: [`围绕「${cleanTitle}」完成边界核验与端到端实测通过`],
+        acceptanceCriteria: [t('dialogue.cleantitle_complete_verify_measured_pass', { clean_title: cleanTitle })],
         links: {},
       },
       {
         alias: '$1',
         type: 'feature',
-        title: `${cleanTitle}核心能力实现`,
+        title: t('dialogue.cleantitle_implementation', { clean_title: cleanTitle }),
         status: 'active',
-        summary: `承接核心业务诉求并实现稳定校验能力`,
-        content: `1. 承接需求，完成主要能力实现。\n2. 补齐边界异常处理并支持自动验证。`,
+        summary: t('dialogue.implementation'),
+        content: t('dialogue.x_1_requirement_complete_implementation_n2_error_change_count_auto_verify'),
         links: { requirements: ['$0'] },
       },
       {
         alias: '$2',
         type: 'scenario',
-        title: `${cleanTitle}主流程与异常边界验收`,
+        title: t('dialogue.cleantitle_flow_error_acceptance', { clean_title: cleanTitle }),
         status: 'active',
-        content: `触发「${cleanTitle}」主操作并核验预期产出及边界拦截效果。`,
-        acceptanceCriteria: ['主流程正常完成且产物校验通过', '缺参或受限条件触发清晰错误阻断'],
+        content: t('dialogue.cleantitle_action_verify_intercept', { clean_title: cleanTitle }),
+        acceptanceCriteria: [t('dialogue.flow_complete_pass'), t('dialogue.restricted_item_count_error')],
         links: { requirements: ['$0'], features: ['$1'] },
       },
     ],
@@ -199,13 +267,13 @@ export function renderPlanRestrictedRecoveryCard(doc, {
   const msgSpan = mk(
     'span',
     writable
-      ? '该轮次停留在只读计划模式而未能直接操作仓库；可一键切换受控执行重试，或将当前构想转成多制品草案后确认落盘。'
-      : '当前工作台为只读模式，该轮次触发只读边界；可先生成多制品草案复制转交。',
+      ? t('dialogue.round_readonly_action_repo_switch_controlled_row_current_concept_artifact_confirm')
+      : t('dialogue.current_workbench_readonly_round_readonly_generate_artifact_copy'),
   );
   const actRow = mk('div', null, 'st-graph-controls');
 
   const retryBtn = testBtn(
-    '切换受控执行重试',
+    t('dialogue.switch_controlled_row'),
     'dialogue-plan-retry-exec-btn',
     'st-btn st-btn-amber st-btn-xs',
     () => {
@@ -219,7 +287,7 @@ export function renderPlanRestrictedRecoveryCard(doc, {
 
   const draftFallbackBtn = !turn.suppressFallbackDraft
     ? testBtn(
-        '生成结构化多制品草案',
+        t('dialogue.generate_structured_artifact'),
         'dialogue-plan-draft-fallback-btn',
         'st-btn st-btn-xs',
         () => {
@@ -266,15 +334,15 @@ export function renderDialogueArtifactDraftCard(doc, {
 
   const head = mk('div', null, 'st-focus-card-head');
   head.append(
-    mk('strong', '方案变更预览'),
+    mk('strong', t('dialogue.proposal_change')),
     appliedRes
       ? badge(
           appliedHasMutate
-            ? `已应用 ${appliedTotal || appliedCreated.length} 项方案变更`
-            : `已创建 ${appliedCreated.length} 项制品`,
+            ? t('dialogue.apply_appliedtotal_appliedcreated_length_item_proposal_change', { applied_total: appliedTotal || appliedCreated.length })
+            : t('dialogue.appliedcreated_length_item_artifact', { length: appliedCreated.length }),
           'emerald',
         )
-      : badge(`包含 ${draft.artifacts.length} 项草案`, 'indigo'),
+      : badge(t('dialogue.draft_artifacts_length_item', { length: draft.artifacts.length }), 'indigo'),
   );
   card.append(head);
 
@@ -283,6 +351,10 @@ export function renderDialogueArtifactDraftCard(doc, {
   }
 
   // E4：动态派生草案卡类型下拉列表，优先复用仓库配置 creatableTypes
+  const artifactMeta = opts?.snap?.artifactMeta || (state?.snap?.repoId === curRepoId ? state.snap.artifactMeta : null) || null;
+  const snapNodes = Array.isArray(opts?.snap?.nodes)
+    ? opts.snap.nodes
+    : (Array.isArray(state?.snap?.nodes) ? state.snap.nodes : []);
   const dynamicCreatables = state?.wbCodeBackfill?.creatableTypes
     || opts?.snap?.artifactMeta?.creatableTypes
     || [];
@@ -299,6 +371,11 @@ export function renderDialogueArtifactDraftCard(doc, {
   draft.artifacts.forEach((art, aIdx) => {
     const actionKey = normalizeDraftAction(art.action);
     const actionMeta = DRAFT_ACTION_META[actionKey] || DRAFT_ACTION_META.create;
+    const statusState = normalizeDraftArtifactStatus(art, { actionKey, artifactMeta, nodes: snapNodes });
+    if (art?.type && !mergedTypeMap.has(art.type)) {
+      mergedTypeMap.set(art.type, art.type);
+      effectiveTypeOptions.push([art.type, art.type]);
+    }
     const row = mk('div', null, 'st-draft-item-row');
     const cb = mk('input');
     cb.type = 'checkbox';
@@ -325,37 +402,74 @@ export function renderDialogueArtifactDraftCard(doc, {
     }
     typeSel.addEventListener('change', () => {
       art.type = typeSel.value;
+      DRAFT_TYPE_OVERRIDDEN.add(art);
+      const nextMeta = resolveDraftStatusMeta(artifactMeta, art.type);
+      const cur = String(art.status ?? '').trim();
+      if (actionKey !== 'update' && (!cur || !nextMeta.allowedStatuses.includes(cur))) art.status = nextMeta.defaultStatus;
       turn._draftPreview = null;
+      rerenderDialogue?.();
     });
 
-    const displayTitle = String(art.title || '').trim()
-      || String(art.changeSummary || '').trim()
-      || String(art.targetRef || '').trim();
+    const isMutateRow = actionKey === 'update' || actionKey === 'deprecate';
+    const targetRefText = String(art.targetRef || '').trim();
+    const originalTitle = String(statusState.targetNode?.title || targetRefText || '').trim();
+    const displayTitle = isMutateRow
+      ? (originalTitle || targetRefText)
+      : (String(art.title || '').trim() || String(art.changeSummary || '').trim() || targetRefText);
     const titleInp = mk('input', null, 'st-input st-draft-title-input');
     titleInp.value = displayTitle;
-    titleInp.disabled = Boolean(appliedRes || turn._draftApplying || turn._draftUndoing);
-    titleInp.placeholder = art.targetRef ? `目标：${art.targetRef}` : '输入制品标题…';
+    titleInp.disabled = Boolean(appliedRes || turn._draftApplying || turn._draftUndoing || actionKey === 'deprecate');
+    titleInp.placeholder = art.targetRef ? t('dialogue.art_targetref', { target_ref: art.targetRef }) : t('dialogue.input_artifact_title');
     titleInp.setAttribute('data-testid', `dialogue-draft-title-${aIdx}`);
     titleInp.addEventListener('input', () => {
-      art.title = titleInp.value;
+      if (actionKey === 'deprecate') return;
+      if (actionKey === 'update') {
+        const nextTitle = String(titleInp.value ?? '').trim();
+        if (nextTitle && nextTitle !== originalTitle) {
+          art.title = nextTitle;
+          art.renameTitle = true;
+          UI_RENAME_TITLE_ARTIFACTS.add(art);
+        } else {
+          delete art.title;
+          delete art.renameTitle;
+          UI_RENAME_TITLE_ARTIFACTS.delete(art);
+        }
+      } else {
+        art.title = titleInp.value;
+      }
       turn._draftPreview = null;
     });
 
     const stSel = mk('select', null, 'st-select st-draft-status-select');
-    stSel.disabled = Boolean(appliedRes || turn._draftApplying || turn._draftUndoing);
+    stSel.disabled = Boolean(appliedRes || turn._draftApplying || turn._draftUndoing || statusState.disabled);
     stSel.setAttribute('data-testid', `dialogue-draft-status-${aIdx}`);
-    const curStatus = String(art.status || 'active').trim() || 'active';
-    const effectiveStatuses = STATUS_OPTIONS.includes(curStatus)
-      ? STATUS_OPTIONS
-      : [...STATUS_OPTIONS, curStatus];
-    for (const sv of effectiveStatuses) {
+    const curStatus = statusState.curStatus;
+    if (actionKey === 'update' && statusState.keepOriginal) {
+      const keepOpt = mk('option', t('dialogue.keep_original_status'));
+      keepOpt.value = '';
+      keepOpt.selected = curStatus === '';
+      stSel.append(keepOpt);
+    }
+    for (const sv of statusState.allowedStatuses) {
       const opt = mk('option', formatHumanStatus(sv) || sv);
       opt.value = sv;
       if (curStatus === sv) opt.selected = true;
       stSel.append(opt);
     }
     stSel.addEventListener('change', () => {
-      art.status = stSel.value;
+      if (statusState.disabled) return;
+      const nextStatus = String(stSel.value ?? '').trim();
+      art.status = nextStatus;
+      if (actionKey === 'update') {
+        const origStatus = String(statusState.targetNode?.status ?? '').trim().toLowerCase();
+        if (MATURE_STATUSES.has(origStatus) && DRAFT_STATUSES.has(nextStatus.toLowerCase())) {
+          art.allowStatusDowngrade = true;
+          UI_ALLOW_DOWNGRADE_ARTIFACTS.add(art);
+        } else {
+          delete art.allowStatusDowngrade;
+          UI_ALLOW_DOWNGRADE_ARTIFACTS.delete(art);
+        }
+      }
       turn._draftPreview = null;
     });
 
@@ -363,8 +477,8 @@ export function renderDialogueArtifactDraftCard(doc, {
     listWrap.append(row);
     if ((actionKey === 'update' || actionKey === 'deprecate') && art.targetRef && art.targetRef !== displayTitle) {
       const targetNote = art.changeSummary && art.changeSummary !== displayTitle
-        ? `目标：${art.targetRef}（${art.changeSummary}）`
-        : `目标：${art.targetRef}`;
+        ? t('dialogue.art_targetref_art_changesummary', { target_ref: art.targetRef, change_summary: art.changeSummary })
+        : t('dialogue.art_targetref', { target_ref: art.targetRef });
       listWrap.append(mk('div', targetNote, 'st-muted-xs st-tabular'));
     }
   });
@@ -379,7 +493,7 @@ export function renderDialogueArtifactDraftCard(doc, {
     const chosenNow = selectedArtifacts();
     const hasMutateAction = chosenNow.some(a => a.action === 'update' || a.action === 'deprecate');
     const prevBtn = testBtn(
-      turn._draftPreviewBusy ? '预检中…' : '预览变更影响与对比',
+      turn._draftPreviewBusy ? t('dialogue.text_ui_1769') : t('dialogue.change_diff'),
       'dialogue-preview-draft-btn',
       'st-btn st-btn-xs',
       async () => {
@@ -392,7 +506,7 @@ export function renderDialogueArtifactDraftCard(doc, {
         try {
           const previewRes = await apiPost('/api/studio/artifacts/draft-preview', {
             repo: curRepoId,
-            draft: { artifacts: chosen },
+            draft: { artifacts: chosen.map(serializeDraftArtifactForApi) },
             ...(sessionIdForApi ? { sessionId: sessionIdForApi } : {}),
             ...(turnIdForApi ? { turnId: turnIdForApi } : {}),
           });
@@ -402,7 +516,7 @@ export function renderDialogueArtifactDraftCard(doc, {
           }
           previewLoaded = Boolean(previewRes?.files?.length > 0);
         } catch (err) {
-          turn._draftError = err?.message || '草案预检失败';
+          turn._draftError = resolveServerMessage(err, 'dialogue.failed');
         } finally {
           turn._draftPreviewBusy = false;
           rerenderDialogue();
@@ -417,8 +531,8 @@ export function renderDialogueArtifactDraftCard(doc, {
 
     const applyBtn = testBtn(
       turn._draftApplying
-        ? (hasMutateAction ? '应用中…' : '保存中…')
-        : (hasMutateAction ? '确认应用方案变更' : '确认保存并同步更新'),
+        ? (hasMutateAction ? t('dialogue.apply') : t('dialogue.save_ui_0349'))
+        : (hasMutateAction ? t('dialogue.confirm_apply_proposal_change') : t('dialogue.confirm_save_sync_update')),
       'dialogue-apply-draft-btn',
       'st-btn st-btn-emerald st-btn-xs',
       async () => {
@@ -431,7 +545,7 @@ export function renderDialogueArtifactDraftCard(doc, {
           const previewToken = turn._draftPreview?.previewToken || undefined;
           const res = await apiPost('/api/studio/artifacts/apply-draft', {
             repo: curRepoId,
-            draft: { artifacts: chosen },
+            draft: { artifacts: chosen.map(serializeDraftArtifactForApi) },
             ...(previewToken ? { previewToken } : {}),
             ...(sessionIdForApi ? { sessionId: sessionIdForApi } : {}),
             ...(turnIdForApi ? { turnId: turnIdForApi } : {}),
@@ -440,7 +554,7 @@ export function renderDialogueArtifactDraftCard(doc, {
               : {}),
           });
           if (res?.code === 'READONLY_HANDOFF_REQUIRED') {
-            turn._draftError = res.message || '只读模式下无法落盘';
+            turn._draftError = resolveServerMessage(res, 'dialogue.readonly_none');
             onToast?.(turn._draftError, { tone: 'amber' });
           } else {
             turn._draftAppliedResult = res;
@@ -452,15 +566,15 @@ export function renderDialogueArtifactDraftCard(doc, {
             const resTotal = (res.created || []).length + resMutated;
             onToast?.(
               resMutated > 0
-                ? `已应用 ${resTotal} 项方案变更并自动同步关联`
-                : `已确认写入 ${(res.created || []).length} 份制品并自动补齐双向关联`,
+                ? t('dialogue.apply_restotal_item_proposal_change_auto_sync', { res_total: resTotal })
+                : t('dialogue.confirmed_write_res_created_length_artifact_auto', { res: (res.created || []).length }),
               { tone: 'emerald' },
             );
             await opts.onRefreshRepo?.();
             opts.onRequirementsChanged?.();
           }
         } catch (err) {
-          turn._draftError = err?.message || '应用方案变更失败';
+          turn._draftError = resolveServerMessage(err, 'dialogue.apply_proposal_change_failed');
           onToast?.(turn._draftError, { tone: 'warn' });
         } finally {
           turn._draftApplying = false;
@@ -469,22 +583,22 @@ export function renderDialogueArtifactDraftCard(doc, {
       },
       !writable || chosenNow.length === 0 || Boolean(turn._draftApplying),
     );
-    const undoHint = mk('span', '（保存后支持一键撤销）', 'st-muted-xs');
+    const undoHint = mk('span', t('dialogue.save_undo'), 'st-muted-xs');
     actRow.append(prevBtn, applyBtn, undoHint);
   } else {
     const detApplied = mk('details', null, 'st-page-diagnostics-fold');
     detApplied.setAttribute('data-preserve-key', `dlg-draft-done-${turn.id}`);
     const appliedItems = [
-      ...appliedCreated.map(c => ({ ...c, _tag: '[新建]' })),
-      ...appliedUpdated.map(c => ({ ...c, _tag: '[修订]' })),
-      ...appliedDeprecated.map(c => ({ ...c, _tag: '[废止]' })),
+      ...appliedCreated.map(c => ({ ...c, _tag: t('dialogue.create_ui_1741') })),
+      ...appliedUpdated.map(c => ({ ...c, _tag: t('dialogue.revision_ui_1743') })),
+      ...appliedDeprecated.map(c => ({ ...c, _tag: t('dialogue.text_ui_1745') })),
     ];
     detApplied.append(
       mk(
         'summary',
         appliedHasMutate
-          ? `已应用 ${appliedItems.length} 项方案变更（点击核对编号与路径）`
-          : `已写入 ${appliedCreated.length} 份文件（点击核对编号与路径）`,
+          ? t('dialogue.apply_applieditems_length_item_proposal_change_check_path', { length: appliedItems.length })
+          : t('dialogue.write_appliedcreated_length_file_check_path', { length: appliedCreated.length }),
       ),
     );
     const b = mk('div', null, 'st-page-diagnostics-body');
@@ -496,7 +610,7 @@ export function renderDialogueArtifactDraftCard(doc, {
 
     if (appliedRes.txnId && writable) {
       const undoBtn = testBtn(
-        turn._draftUndoing ? '撤销中…' : '撤销本次应用',
+        turn._draftUndoing ? t('dialogue.undo') : t('dialogue.undo_apply'),
         'dialogue-draft-undo-btn',
         'st-btn st-btn-amber st-btn-xs',
         async () => {
@@ -510,7 +624,7 @@ export function renderDialogueArtifactDraftCard(doc, {
               txnId: appliedRes.txnId,
             });
             if (undoRes?.code === 'ROLLBACK_SUPERSEDED') {
-              turn._draftError = '无法撤销本次应用：仓库文件在之后已被其他操作修改（内容已漂移），请核对最新内容后再调整';
+              turn._draftError = t('dialogue.none_undo_apply_repo_file_action_change_check');
               onToast?.(turn._draftError, { tone: 'warn' });
             } else {
               turn._draftAppliedResult = null;
@@ -520,16 +634,16 @@ export function renderDialogueArtifactDraftCard(doc, {
                 delete ensureCleanShellState(state).requirements.dataByRepo[curRepoId];
                 state.wbCodeBackfill = null;
               }
-              onToast?.('已撤销本次方案应用并恢复仓库文件', { tone: 'emerald' });
+              onToast?.(t('dialogue.undo_proposal_apply_restore_repo_file'), { tone: 'emerald' });
               await opts.onRefreshRepo?.();
               opts.onRequirementsChanged?.();
             }
           } catch (err) {
             const { status, code } = extractErrorCodeAndStatus(err);
             if (status === 409 || code === 'ROLLBACK_SUPERSEDED') {
-              turn._draftError = '无法撤销本次应用：仓库文件在之后已被其他操作修改（内容已漂移），请核对最新内容后再调整';
+              turn._draftError = t('dialogue.none_undo_apply_repo_file_action_change_check');
             } else {
-              turn._draftError = err?.message || '撤销本次应用失败';
+              turn._draftError = resolveServerMessage(err, 'dialogue.undo_apply_failed');
             }
             onToast?.(turn._draftError, { tone: 'warn' });
           } finally {
@@ -543,7 +657,7 @@ export function renderDialogueArtifactDraftCard(doc, {
     }
 
     if (typeof opts.onOpenTab === 'function') {
-      actRow.append(testBtn('前往 ② 需求清单查看 ›', 'dialogue-draft-goto-req-btn', 'st-btn st-btn-xs', () => {
+      actRow.append(testBtn(t('dialogue.go_requirement_list'), 'dialogue-draft-goto-req-btn', 'st-btn st-btn-xs', () => {
         opts.onOpenTab('requirements');
       }));
     }
@@ -571,16 +685,16 @@ export function renderDialogueArtifactDraftCard(doc, {
       : prev.files.filter(f => f?.action === 'deprecate').length;
     const linksCnt = Number.isFinite(Number(prev.updatedLinksCount)) ? Number(prev.updatedLinksCount) : 0;
     const summaryParts = [];
-    if (createdCnt > 0 || (updatedCnt === 0 && deprecatedCnt === 0)) summaryParts.push(`新增 ${createdCnt} 份`);
-    if (updatedCnt > 0) summaryParts.push(`修订 ${updatedCnt} 份`);
-    if (deprecatedCnt > 0) summaryParts.push(`废止 ${deprecatedCnt} 份`);
-    if (linksCnt > 0 || (updatedCnt === 0 && deprecatedCnt === 0)) summaryParts.push(`同步更新关联方案 ${linksCnt} 份`);
-    prevDet.append(mk('summary', `预检结果：${summaryParts.join('，')}`));
+    if (createdCnt > 0 || (updatedCnt === 0 && deprecatedCnt === 0)) summaryParts.push(t('dialogue.createdcnt', { created_cnt: createdCnt }));
+    if (updatedCnt > 0) summaryParts.push(t('dialogue.revision_updatedcnt', { updated_cnt: updatedCnt }));
+    if (deprecatedCnt > 0) summaryParts.push(t('dialogue.deprecatedcnt', { deprecated_cnt: deprecatedCnt }));
+    if (linksCnt > 0 || (updatedCnt === 0 && deprecatedCnt === 0)) summaryParts.push(t('dialogue.sync_update_proposal_linkscnt', { links_cnt: linksCnt }));
+    prevDet.append(mk('summary', t('dialogue.summaryparts_join', { join: summaryParts.join('，') })));
     const prevBody = mk('div', null, 'st-page-diagnostics-body');
     const shownDangling = new Set();
     for (const f of prev.files) {
       const fMeta = DRAFT_ACTION_META[f?.action];
-      const actTag = fMeta ? fMeta.tag : '[更新连线]';
+      const actTag = fMeta ? fMeta.tag : t('dialogue.update');
       const fTitle = String(f?.title || '').trim();
       const fLabel = fTitle && fTitle !== f?.id ? `${f.id || ''}（${fTitle}）` : (f?.id || fTitle || '');
       prevBody.append(mk('div', `${actTag} ${fLabel} -> ${f.path || ''}`, 'st-muted-xs st-tabular'));
@@ -603,7 +717,7 @@ export function renderDialogueArtifactDraftCard(doc, {
         if (names.length > 0) {
           const warnEl = mk(
             'div',
-            `废止影响警告：以下下游条目仍引用「${fTitle || f?.id || f?.path || '该条目'}」：${names.join('、')}`,
+            t('dialogue.draft_card_deprecate_ref_warning', { target: fTitle || f?.id || f?.path || t('dialogue.draft_card_item_fallback'), names: formatList(names) }),
             'st-notice-banner is-warn',
           );
           warnEl.setAttribute('data-testid', 'dialogue-draft-dangling-warning');
@@ -618,7 +732,7 @@ export function renderDialogueArtifactDraftCard(doc, {
       if (extraNames.length > 0) {
         const topWarnEl = mk(
           'div',
-          `废止影响警告：以下下游条目仍引用拟废止内容：${extraNames.join('、')}`,
+          t('dialogue.downstream_item_extranames_join', { join: formatList(extraNames) }),
           'st-notice-banner is-warn',
         );
         topWarnEl.setAttribute('data-testid', 'dialogue-draft-dangling-warning');

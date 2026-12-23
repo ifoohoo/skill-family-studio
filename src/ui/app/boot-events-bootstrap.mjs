@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 // 工作台启动水合、首屏视图初始化与事件装配总控
 
+import { applyHtmlI18n, setLocale, t } from '../../i18n.mjs';
 import { ensureCleanShellState } from '../clean-shell-modules-ui.mjs';
 import { preloadRichTextEngine } from '../rich-content-sanitized-mount.mjs';
 import { initTooltipManager } from '../tooltips.mjs';
@@ -50,6 +51,13 @@ import { bindStudioBootDomEvents } from './boot-events-dom-bindings.mjs';
 import { setupStudioLiveSync } from './boot-events-live-sync.mjs';
 
 export async function boot() {
+  const bootQs = typeof location !== 'undefined' ? new URLSearchParams(location.search || '') : new URLSearchParams();
+  let storedLocale = '';
+  try { storedLocale = localStorage.getItem('studio.locale') || ''; } catch {}
+  const requestedLocale = bootQs.get('locale') || storedLocale;
+  if (requestedLocale) setLocale(requestedLocale);
+  if (typeof document !== 'undefined') applyHtmlI18n(document);
+
   const savedTheme = localStorage.getItem('st-theme') || 'light';
   document.documentElement.dataset.theme = savedTheme;
   initTooltipManager(document);
@@ -57,7 +65,6 @@ export async function boot() {
 
   bindStudioBootDomEvents();
 
-  const bootQs = typeof location !== 'undefined' ? new URLSearchParams(location.search || '') : new URLSearchParams();
   const bootRepoParam = bootQs.get('repo') ? `?repo=${encodeURIComponent(bootQs.get('repo'))}` : '';
   const [init, envRes, uiStateRes, releaseRes] = await Promise.all([
     apiJson(`/api/studio/state${bootRepoParam}`),
@@ -107,7 +114,7 @@ export async function boot() {
   const pointerSlices = currentRelease?.slices && typeof currentRelease.slices === 'object'
     ? Object.entries(currentRelease.slices).map(([sid, meta], idx) => createDefaultSliceState({
       sliceId: sid,
-      displayName: meta?.displayName || `模块 ${idx + 1}`,
+      displayName: meta?.displayName || t('shell.module_idx_1', { idx: idx + 1 }),
       verifiedReleaseId: meta?.verifiedReleaseId || null,
       contractVersion: Number(meta?.contractVersion) || 1,
       requiredUpstreamContracts: meta?.requiredUpstreamContracts || {},
@@ -123,7 +130,7 @@ export async function boot() {
       : [
           createDefaultSliceState({
             sliceId: normalizeSliceId(initRepoObj?.name || state.envState?.activeProjectName || 'primary-slice'),
-            displayName: initRepoObj?.displayName || state.envState?.activeProjectName || '① 主规则模块',
+            displayName: initRepoObj?.displayName || state.envState?.activeProjectName || t('shell.module'),
             verifiedReleaseId: currentRelease?.slices?.[normalizeSliceId(initRepoObj?.name || 'primary-slice')]?.verifiedReleaseId || null,
           }),
         ]);

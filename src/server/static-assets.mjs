@@ -15,12 +15,20 @@ import {
   UI_DIR,
   UI_PACK_STATIC_EXTS,
   VENDOR_ASSET_MAP,
+  resolveRequestLocale,
+  sendLocalizedJson,
   sendJson,
 } from './http-security.mjs';
 
-export async function handleStaticAssetRequest(ctx, req, res, pathname) {
+export async function handleStaticAssetRequest(ctx, req, res, pathname, url = null) {
+  const locale = resolveRequestLocale(req, url);
   if (!['GET', 'HEAD'].includes(req.method ?? 'GET')) {
-    sendJson(res, 405, { ok: false, error: '不支持的 HTTP 方法。' });
+    sendLocalizedJson(res, 405, {
+      ok: false,
+      i18nKey: 'server.error.method_not_allowed',
+      i18nParams: {},
+      locale,
+    });
     return;
   }
 
@@ -56,6 +64,8 @@ export async function handleStaticAssetRequest(ctx, req, res, pathname) {
     '/assets/graph-layout.mjs': { file: join(PKG_SRC_DIR, 'graph-layout.mjs'), type: MIME_TYPES['.mjs'] },
     '/human-semantic-summary.mjs': { file: join(PKG_SRC_DIR, 'human-semantic-summary.mjs'), type: MIME_TYPES['.mjs'] },
     '/assets/human-semantic-summary.mjs': { file: join(PKG_SRC_DIR, 'human-semantic-summary.mjs'), type: MIME_TYPES['.mjs'] },
+    '/i18n.mjs': { file: join(PKG_SRC_DIR, 'i18n.mjs'), type: MIME_TYPES['.mjs'] },
+    '/assets/i18n.mjs': { file: join(PKG_SRC_DIR, 'i18n.mjs'), type: MIME_TYPES['.mjs'] },
   };
   if (pathname === '/favicon.ico') {
     res.writeHead(204, { 'Cache-Control': 'public, max-age=86400' });
@@ -77,7 +87,13 @@ export async function handleStaticAssetRequest(ctx, req, res, pathname) {
   if (VENDOR_ASSET_MAP.has(pathname)) {
     const vendor = VENDOR_ASSET_MAP.get(pathname);
     if (!vendor.ok) {
-      sendJson(res, 500, { ok: false, code: 'VENDOR_ASSET_NOT_RESOLVED', error: vendor.error });
+      sendLocalizedJson(res, 500, {
+        ok: false,
+        code: 'VENDOR_ASSET_NOT_RESOLVED',
+        i18nKey: 'server.error.vendor_asset_unresolved_path',
+        i18nParams: { routePath: vendor.routePath || pathname },
+        locale,
+      });
       return;
     }
     const bytes = await readFile(vendor.file);
@@ -94,13 +110,25 @@ export async function handleStaticAssetRequest(ctx, req, res, pathname) {
     const relRest = pathname.slice('/runtime/ui-packs/'.length);
     const parts = relRest.split('/').filter(Boolean);
     if (parts.length < 3 || relRest.includes('\\') || relRest.includes('\0')) {
-      sendJson(res, 400, { ok: false, code: 'UI_PACK_PATH_VIOLATION', error: '非法的扩展包资源路径。' });
+      sendLocalizedJson(res, 400, {
+        ok: false,
+        code: 'UI_PACK_PATH_VIOLATION',
+        i18nKey: 'server.error.ui_pack_invalid_path',
+        i18nParams: {},
+        locale,
+      });
       return;
     }
     const [packId, version, ...assetParts] = parts;
     const safeSeg = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
     if (!safeSeg.test(packId) || !safeSeg.test(version) || assetParts.some(s => s === '.' || s === '..')) {
-      sendJson(res, 400, { ok: false, code: 'UI_PACK_PATH_VIOLATION', error: '非法的扩展包标识或相对路径段。' });
+      sendLocalizedJson(res, 400, {
+        ok: false,
+        code: 'UI_PACK_PATH_VIOLATION',
+        i18nKey: 'server.error.ui_pack_invalid_segment',
+        i18nParams: {},
+        locale,
+      });
       return;
     }
     const { baseBoundary: uiPacksBoundary, uiPacksDir } = resolveUiPacksBaseDir({
@@ -111,7 +139,13 @@ export async function handleStaticAssetRequest(ctx, req, res, pathname) {
     const targetAbs = await assertSafePathWithinBase(uiPacksDir, join(uiPacksDir, packId, version, ...assetParts));
     const ext = extname(targetAbs).toLowerCase();
     if (!UI_PACK_STATIC_EXTS.has(ext)) {
-      sendJson(res, 403, { ok: false, code: 'UI_PACK_PATH_VIOLATION', error: `不支持供给的扩展包资源后缀：${ext}` });
+      sendLocalizedJson(res, 403, {
+        ok: false,
+        code: 'UI_PACK_PATH_VIOLATION',
+        i18nKey: 'server.error.ui_pack_unsupported_ext',
+        i18nParams: { ext },
+        locale,
+      });
       return;
     }
     let st;
@@ -119,13 +153,24 @@ export async function handleStaticAssetRequest(ctx, req, res, pathname) {
       st = await lstat(targetAbs);
     } catch (err) {
       if (err?.code === 'ENOENT') {
-        sendJson(res, 404, { ok: false, error: `未找到扩展包静态资源：${pathname}` });
+        sendLocalizedJson(res, 404, {
+          ok: false,
+          i18nKey: 'server.error.ui_pack_resource_not_found',
+          i18nParams: { path: pathname },
+          locale,
+        });
         return;
       }
       throw err;
     }
     if (st.isSymbolicLink() || !st.isFile()) {
-      sendJson(res, 403, { ok: false, code: 'SYMLINK_FORBIDDEN_IN_PACK', error: '扩展包目录严禁包含符号链接。' });
+      sendLocalizedJson(res, 403, {
+        ok: false,
+        code: 'SYMLINK_FORBIDDEN_IN_PACK',
+        i18nKey: 'server.error.symlink_forbidden_in_pack',
+        i18nParams: {},
+        locale,
+      });
       return;
     }
     const bytes = await readFile(targetAbs);
@@ -167,7 +212,40 @@ export async function handleStaticAssetRequest(ctx, req, res, pathname) {
     }
   }
   if (!hit) {
-    sendJson(res, 404, { ok: false, error: `未找到请求路径：${pathname}` });
+    const i18nModuleMatch = /^(?:\/assets)?\/i18n\/([A-Za-z0-9][A-Za-z0-9._-]*\.mjs)$/.exec(pathname);
+    if (i18nModuleMatch) {
+      const i18nBaseDir = join(PKG_SRC_DIR, 'i18n');
+      const candFile = join(i18nBaseDir, i18nModuleMatch[1]);
+      try {
+        await assertSafePathWithinBase(i18nBaseDir, candFile);
+        const st = await lstat(candFile);
+        if (!st.isSymbolicLink() && st.isFile()) {
+          hit = { file: candFile, type: MIME_TYPES['.mjs'] };
+        }
+      } catch {}
+    }
+  }
+  if (!hit) {
+    const localeModuleMatch = /^(?:\/assets)?\/locales\/([A-Za-z0-9][A-Za-z0-9-]{0,31})\/([A-Za-z0-9][A-Za-z0-9._-]*\.mjs)$/.exec(pathname);
+    if (localeModuleMatch) {
+      const localesBaseDir = join(PKG_SRC_DIR, 'locales');
+      const candFile = join(localesBaseDir, localeModuleMatch[1], localeModuleMatch[2]);
+      try {
+        await assertSafePathWithinBase(localesBaseDir, candFile);
+        const st = await lstat(candFile);
+        if (!st.isSymbolicLink() && st.isFile()) {
+          hit = { file: candFile, type: MIME_TYPES['.mjs'] };
+        }
+      } catch {}
+    }
+  }
+  if (!hit) {
+    sendLocalizedJson(res, 404, {
+      ok: false,
+      i18nKey: 'server.error.not_found',
+      i18nParams: { path: pathname },
+      locale,
+    });
     return;
   }
   let bytes;
@@ -175,7 +253,12 @@ export async function handleStaticAssetRequest(ctx, req, res, pathname) {
     bytes = await readFile(hit.file);
   } catch (readErr) {
     if (readErr?.code === 'ENOENT') {
-      sendJson(res, 404, { ok: false, error: `静态资源尚未就绪：${pathname}` });
+      sendLocalizedJson(res, 404, {
+        ok: false,
+        i18nKey: 'server.error.static_asset_not_ready',
+        i18nParams: { path: pathname },
+        locale,
+      });
       return;
     }
     throw readErr;

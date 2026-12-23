@@ -19,17 +19,17 @@
 // @feature STU022
 // @design design-studio-ui-architecture
 
+import { t } from '../../i18n.mjs';
 import { createInitialFocusState } from '../focus-wizard-ui.mjs';
 import { isFrontendReviewDecisionStale } from '../clean-shell/shared-dom.mjs';
 
 export const STATUS_META = {
-  pending: { label: '待审阅', badge: 'st-badge st-badge-zinc', dot: '●', tone: 'zinc', color: 'var(--st-zinc-fg)' },
-  reviewing: { label: '审阅中', badge: 'st-badge st-badge-indigo', dot: '●', tone: 'indigo', color: 'var(--st-indigo-fg)' },
-  changes_requested: { label: '需修改', badge: 'st-badge st-badge-amber', dot: '●', tone: 'amber', color: 'var(--st-amber-fg)' },
-  approved: { label: '已通过', badge: 'st-badge st-badge-emerald', dot: '●', tone: 'emerald', color: 'var(--st-emerald-fg)' },
-  deferred: { label: '暂缓', badge: 'st-badge st-badge-purple', dot: '●', tone: 'purple', color: 'var(--st-purple-fg)' },
+  pending: { get label() { return t('common.pending_review'); }, badge: 'st-badge st-badge-zinc', dot: '●', tone: 'zinc', color: 'var(--st-zinc-fg)' },
+  reviewing: { get label() { return t('common.reviewing'); }, badge: 'st-badge st-badge-indigo', dot: '●', tone: 'indigo', color: 'var(--st-indigo-fg)' },
+  changes_requested: { get label() { return t('common.changes_requested'); }, badge: 'st-badge st-badge-amber', dot: '●', tone: 'amber', color: 'var(--st-amber-fg)' },
+  approved: { get label() { return t('common.passed'); }, badge: 'st-badge st-badge-emerald', dot: '●', tone: 'emerald', color: 'var(--st-emerald-fg)' },
+  deferred: { get label() { return t('common.deferred'); }, badge: 'st-badge st-badge-purple', dot: '●', tone: 'purple', color: 'var(--st-purple-fg)' },
 };
-
 export const state = {
   tab: 'graph',
   repoId: null,
@@ -197,16 +197,15 @@ export function adoptManagedPanel(panelId, slotEl) {
 }
 
 export const CLEAN_TAB_LABELS = Object.freeze({
-  dialogue: '① 构想与对话',
-  requirements: '需求清单',
-  graph: '制品图谱',
-  orchestration: '③ 开发与任务',
-  tests: '④ 测试与盲测',
-  release: '⑤ 试用与发布',
-  lifecycle: '全生态横展矩阵',
-  guide: '手册',
+  get dialogue() { return t('common.concept_dialogue_ui_0311'); },
+  get requirements() { return t('common.requirement_list'); },
+  get graph() { return t('common.artifact_graph'); },
+  get orchestration() { return t('common.develop_task_ui_0314'); },
+  get tests() { return t('common.tests_blind_eval'); },
+  get release() { return t('common.trial_release_ui_0316'); },
+  get lifecycle() { return t('common.ecosystem_expansion_matrix'); },
+  get guide() { return t('common.manual'); },
 });
-
 export const MACRO_STAGE_TO_CLEAN_TAB = Object.freeze({
   clarify: 'dialogue',
   design: 'requirements',
@@ -216,38 +215,34 @@ export const MACRO_STAGE_TO_CLEAN_TAB = Object.freeze({
 });
 
 export const MACRO_STAGE_SHORT_LABELS = Object.freeze({
-  clarify: '构想与对话',
-  design: '方案设计',
-  build: '开发与任务',
-  verify: '测试与盲测',
-  release: '试用与发布',
+  get clarify() { return t('common.concept_dialogue'); },
+  get design() { return t('common.proposal_design'); },
+  get build() { return t('common.develop_task'); },
+  get verify() { return t('common.tests_blind_eval_ui_0506'); },
+  get release() { return t('common.trial_release'); },
 });
-
 export const CLARIFY_DIM_FALLBACK = Object.freeze([
-  { id: 'D1', label: '1. 是什么 / 做什么' },
-  { id: 'D2', label: '2. 边界与依赖（不做什么）' },
-  { id: 'D3', label: '3. 验收标准与依据' },
-  { id: 'D4', label: '4. 做法与错例验收' },
+  { id: 'D1', get label() { return t('common.x_1'); } },
+  { id: 'D2', get label() { return t('common.x_2_boundary_dependency'); } },
+  { id: 'D3', get label() { return t('common.x_3_acceptance_criteria_basis'); } },
+  { id: 'D4', get label() { return t('common.x_4_wrong_case_acceptance'); } },
 ]);
-
 export const GUIDE_CHAPTER_META = Object.freeze([
-  { id: 'guide_visual', label: '图解操作步骤快览', targetId: 'st-guide-manual-visual-host' },
-  { id: 'guide_why', label: '解决的核心问题', targetId: 'st-guide-sec-why' },
-  { id: 'guide_start', label: '零门槛开启方式', targetId: 'st-guide-sec-start' },
-  { id: 'guide_roles', label: '按角色选择路线', targetId: 'st-guide-sec-roles' },
-  { id: 'guide_anatomy', label: '逐页界面全拆解', targetId: 'st-guide-sec-anatomy' },
-  { id: 'guide_diagrams', label: '流转图与防呆速查', targetId: 'st-guide-sec-diagrams' },
-  { id: 'guide_faq', label: '高频疑问解答', targetId: 'st-guide-sec-faq' },
+  { id: 'guide_visual', get label() { return t('common.action_step'); }, targetId: 'st-guide-manual-visual-host' },
+  { id: 'guide_why', get label() { return t('common.problem'); }, targetId: 'st-guide-sec-why' },
+  { id: 'guide_start', get label() { return t('common.threshold'); }, targetId: 'st-guide-sec-start' },
+  { id: 'guide_roles', get label() { return t('common.role_select'); }, targetId: 'st-guide-sec-roles' },
+  { id: 'guide_anatomy', get label() { return t('common.page_ui'); }, targetId: 'st-guide-sec-anatomy' },
+  { id: 'guide_diagrams', get label() { return t('common.text'); }, targetId: 'st-guide-sec-diagrams' },
+  { id: 'guide_faq', get label() { return t('common.text_ui_1005'); }, targetId: 'st-guide-sec-faq' },
 ]);
-
 export const MACRO_STAGE_COMPACT_MAP = Object.freeze({
-  clarify: { num: '①', short: '构想' },
-  design: { num: '②', short: '设计' },
-  build: { num: '③', short: '开发' },
-  verify: { num: '④', short: '测试' },
-  release: { num: '⑤', short: '发布' },
+  clarify: { num: '①', get short() { return t('common.concept'); } },
+  design: { num: '②', get short() { return t('common.design'); } },
+  build: { num: '③', get short() { return t('common.develop'); } },
+  verify: { num: '④', get short() { return t('common.tests'); } },
+  release: { num: '⑤', get short() { return t('common.release'); } },
 });
-
 export const el = (tag, text, cls) => {
   const n = document.createElement(tag);
   if (text !== undefined && text !== null) n.textContent = String(text);
@@ -347,6 +342,7 @@ function hasValidIndependentReceiptLocal(item, strictIndependent = false) {
 
 export function countRepoProgress(repo) {
   const prefix = `repo:${repo.id}:`;
+  const cachedProgress = state._reviewProgressCacheByRepo?.get(repo.id) || null;
   const rawTier = repo?.repoTier
     || repo?.tier
     || repo?.reviewSummary?.repoTier
@@ -357,6 +353,7 @@ export function countRepoProgress(repo) {
   const isSupportTier = String(rawTier).trim().toLowerCase() === 'support';
   let approved = 0, reviewing = 0, changes = 0, deferred = 0, unresolvedAnnotations = 0;
   let activeTotal = 0, baselineTotal = 0, referenceTotal = 0, activePending = 0, missingIndependentReceiptCount = 0;
+  let humanApproved = 0, humanChanges = 0, humanDeferred = 0;
 
   for (const a of state.annotations) {
     if (a?.target?.startsWith(prefix) && !a.resolved) {
@@ -365,6 +362,13 @@ export function countRepoProgress(repo) {
   }
 
   const hasSnapItems = Boolean(state.snap && state.snap.repoId === repo.id && Array.isArray(state.snap.reviewItems));
+  if (!hasSnapItems && cachedProgress && (state.repoSyncing || !state.snap || state.snap.repoId !== repo.id)) {
+    return {
+      ...cachedProgress,
+      unresolvedAnnotations,
+      hasUnreviewedBlocking: Boolean(cachedProgress.blockingCount > 0 || unresolvedAnnotations > 0),
+    };
+  }
   if (hasSnapItems) {
     const seen = new Set();
     for (const item of state.snap.reviewItems) {
@@ -388,15 +392,15 @@ export function countRepoProgress(repo) {
         continue;
       }
       activeTotal++;
+      if (s === 'approved') humanApproved++;
+      else if (s === 'changes_requested') humanChanges++;
+      else if (s === 'deferred') humanDeferred++;
       if (isSupportTier) {
         const hasStrictPass = hasValidIndependentReceiptLocal(item, true);
         if (s === 'changes_requested') changes++;
         else if (s === 'approved') {
           if (hasStrictPass) approved++;
-          else {
-            activePending++;
-            missingIndependentReceiptCount++;
-          }
+          else missingIndependentReceiptCount++;
         } else if (s === 'reviewing') reviewing++;
         else if (s === 'deferred') deferred++;
         else activePending++;
@@ -417,14 +421,20 @@ export function countRepoProgress(repo) {
       if (s === 'changes_requested') changes++;
       else if (s === 'reviewing') reviewing++;
     }
-    const blockingCount = activePending + reviewing + changes + deferred;
-    return {
+    const humanDecided = humanApproved + humanChanges + humanDeferred;
+    const humanPending = Math.max(0, activeTotal - humanDecided);
+    const decided = Math.max(approved + changes + deferred, humanDecided);
+    const blockingCount = activePending + reviewing + changes + deferred + missingIndependentReceiptCount;
+    const progressResult = {
       approved,
       reviewing,
       changes,
       deferred,
       unresolvedAnnotations,
-      decided: approved + changes + deferred,
+      decided,
+      humanApproved,
+      humanDecided,
+      humanPending,
       total: activeTotal,
       activeTotal,
       activePending,
@@ -434,6 +444,9 @@ export function countRepoProgress(repo) {
       blockingCount,
       hasUnreviewedBlocking: blockingCount > 0 || unresolvedAnnotations > 0,
     };
+    if (!state._reviewProgressCacheByRepo) state._reviewProgressCacheByRepo = new Map();
+    state._reviewProgressCacheByRepo.set(repo.id, progressResult);
+    return progressResult;
   }
 
   const targets = new Set();
@@ -460,6 +473,9 @@ export function countRepoProgress(repo) {
     deferred,
     unresolvedAnnotations,
     decided,
+    humanApproved: approved,
+    humanDecided: decided,
+    humanPending: Math.max(0, total - decided),
     total,
     activeTotal: total,
     activePending: fallbackPending,
@@ -493,21 +509,21 @@ export function formatIsoShort(iso) {
 export function sanitizeSidebarLabel(text) {
   return String(text ?? '')
     .replaceAll('\u00b7', ' / ')
-    .replace(/\bYAML\b/gi, '配置')
-    .replace(/\bJSON\b/gi, '数据')
-    .replace(/\bSchema\b/gi, '结构规范')
-    .replace(/\bAST\b/gi, '语法树')
-    .replace(/\brootDigest\b/gi, '项目摘要')
-    .replace(/\bverifiedReleaseId\b/gi, '线上版本')
-    .replace(/技能[组]/g, '技能族');
+    .replace(/\bYAML\b/gi, t('common.config'))
+    .replace(/\bJSON\b/gi, t('common.data'))
+    .replace(/\bSchema\b/gi, t('common.spec'))
+    .replace(/\bAST\b/gi, t('common.tree'))
+    .replace(/\brootDigest\b/gi, t('common.project_summary'))
+    .replace(/\bverifiedReleaseId\b/gi, t('common.online_version'))
+    .replace(/技能[组]/g, t('common.skill_family'));
 }
 
 export function normalizeUiTab(raw) {
-  const t = String(raw ?? '').trim().toLowerCase();
-  if (t === 'overview') return 'guide';
-  if (t === 'monitor') return 'runtime';
-  if (t === 'wizard' || t === 'guided') return 'workbench';
-  return ['workbench', 'lifecycle', 'guide', 'graph', 'review', 'runtime'].includes(t) ? t : 'graph';
+  const tabKey = String(raw ?? '').trim().toLowerCase();
+  if (tabKey === 'overview') return 'guide';
+  if (tabKey === 'monitor') return 'runtime';
+  if (tabKey === 'wizard' || tabKey === 'guided') return 'workbench';
+  return ['workbench', 'lifecycle', 'guide', 'graph', 'review', 'runtime'].includes(tabKey) ? tabKey : 'graph';
 }
 
 export function stopLockTicker() {

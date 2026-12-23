@@ -149,7 +149,7 @@ export function createRepoContextHelpers(ctx) {
           ok: false,
           statusCode: 404,
           code: 'REPO_NOT_FOUND',
-          error: `未找到指定仓库：${explicitRepo}`,
+          i18nKey: 'server.error.repo_not_found', i18nParams: { repo: explicitRepo }, error: `未找到指定仓库：${explicitRepo}`,
         };
       }
     }
@@ -172,6 +172,9 @@ export function createRepoContextHelpers(ctx) {
           ok: false,
           statusCode: 403,
           code: 'UNMANAGED_SOURCE_DIR_FORBIDDEN',
+          ...(err?.message
+            ? { i18nKey: 'server.error.dynamic_detail', i18nParams: { detail: err.message } }
+            : { i18nKey: 'server.error.unmanaged_source_dir_forbidden', i18nParams: { path: rawSourceTrim } }),
           error: err?.message || `已拒绝越界或未受管的源目录：${rawSourceTrim}`,
         };
       }
@@ -181,7 +184,7 @@ export function createRepoContextHelpers(ctx) {
           ok: false,
           statusCode: 403,
           code: 'UNMANAGED_SOURCE_DIR_FORBIDDEN',
-          error: `安全门禁拒绝未在生态目录注册的源目录：${rawSourceTrim}`,
+          i18nKey: 'server.error.context_helpers_repos_1', i18nParams: { p1: rawSourceTrim }, error: `安全门禁拒绝未在生态目录注册的源目录：${rawSourceTrim}`,
         };
       }
       if (targetRecord && sourceMatchedRecord.id !== targetRecord.id) {
@@ -189,7 +192,7 @@ export function createRepoContextHelpers(ctx) {
           ok: false,
           statusCode: 400,
           code: 'REPO_SOURCE_MISMATCH',
-          error: `指定仓库 (${targetRecord.id}) 与源目录 (${sourceMatchedRecord.id}) 不一致，已拒绝跨仓混用。`,
+          i18nKey: 'server.error.context_helpers_repos_2', i18nParams: { p1: targetRecord.id, p2: sourceMatchedRecord.id }, error: `指定仓库 (${targetRecord.id}) 与源目录 (${sourceMatchedRecord.id}) 不一致，已拒绝跨仓混用。`,
         };
       }
       if (!targetRecord) {

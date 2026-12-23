@@ -34,15 +34,18 @@ export async function scanReviewReceipts(repoReal, graphInfo) {
       reviewFiles: [],
       passingReviewCount: 0,
       failedReviewFileCount: 0,
+      nonIndependentReviewFileCount: 0,
       matchedDesignCount: 0,
       matchedTrackedMdCount: 0,
       matchedAllCount: 0,
       driftCount: 0,
       failedTargetCount: 0,
+      nonIndependentTargetCount: 0,
       designTotal: 0,
       trackedMdTotal: 0,
       driftedPaths: [],
       failedPaths: [],
+      nonIndependentPaths: [],
       matchedPaths: [],
       receipts: [],
       itemReceiptsByPath: {},
@@ -68,16 +71,24 @@ export async function scanReviewReceipts(repoReal, graphInfo) {
 
   let passingReviewCount = 0;
   let failedReviewFileCount = 0;
+  let nonIndependentReviewFileCount = 0;
   const targetLatestExpectation = new Map();
   const rawReceipts = [];
 
-  const recordTarget = (fileTargetMap, rawPath, rawDigest, revRel, isPassing, strictIndependent) => {
+  const recordTarget = (fileTargetMap, rawPath, rawDigest, revRel, isPassing, strictIndependent, receiptMeta = {}) => {
     const cleanP = String(rawPath ?? '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
     if (!cleanP || cleanP.startsWith('/') || cleanP.split('/').includes('..')) return;
     const m = /(?:sha256:)?([0-9a-f]{64})/i.exec(String(rawDigest ?? ''));
     const exp = isPassing
-      ? (m ? { sha256: m[1].toLowerCase(), reviewFile: revRel, isPassing: true, strictIndependent: Boolean(strictIndependent) } : null)
-      : { sha256: m ? m[1].toLowerCase() : null, reviewFile: revRel, isPassing: false, strictIndependent: Boolean(strictIndependent) };
+      ? (m ? { sha256: m[1].toLowerCase(), reviewFile: revRel, isPassing: true, strictIndependent: Boolean(strictIndependent), verdictPassing: true, nonIndependent: false } : null)
+      : {
+          sha256: m ? m[1].toLowerCase() : null,
+          reviewFile: revRel,
+          isPassing: false,
+          strictIndependent: Boolean(strictIndependent),
+          verdictPassing: receiptMeta.verdictPassing === true,
+          nonIndependent: receiptMeta.nonIndependent === true,
+        };
     if (!exp) return;
     fileTargetMap.set(cleanP, exp);
   };
@@ -102,6 +113,9 @@ export async function scanReviewReceipts(repoReal, graphInfo) {
         summary: '审阅收据 JSON 解析失败或结构无效。',
         warnings: [],
         isPassing: false,
+        verdictPassing: false,
+        gatePassing: false,
+        nonIndependent: false,
         independent: false,
         independenceStatus: 'invalid_receipt',
         legacyNoIndependentField: true,
@@ -125,37 +139,42 @@ export async function scanReviewReceipts(repoReal, graphInfo) {
     const legacyNoIndependentField = typeof doc.independent !== 'boolean';
     const explicitlyNonIndependent = doc.independent === false || isSameFamilySelfReview;
     const strictIndependent = !isSameFamilySelfReview && doc.independent === true;
-    const isPassing = rawPassing && !explicitlyNonIndependent;
+    const verdictPassing = rawPassing;
+    const gatePassing = verdictPassing && !explicitlyNonIndependent;
+    const nonIndependent = verdictPassing && explicitlyNonIndependent;
+    const isPassing = gatePassing;
+    const receiptMeta = { verdictPassing, nonIndependent };
     const rawVerdictToken = String(
       (decisionOrVerdict !== undefined && decisionOrVerdict !== null ? decisionOrVerdict : doc.status)
-      ?? (isPassing ? 'PASS' : 'FAILED'),
-    ).trim().toUpperCase() || (isPassing ? 'PASS' : 'FAILED');
+      ?? (verdictPassing ? 'PASS' : 'FAILED'),
+    ).trim().toUpperCase() || (verdictPassing ? 'PASS' : 'FAILED');
 
-    if (isPassing) passingReviewCount += 1;
+    if (gatePassing) passingReviewCount += 1;
+    else if (nonIndependent) nonIndependentReviewFileCount += 1;
     else failedReviewFileCount += 1;
 
     const fileTargetMap = new Map();
     if (Array.isArray(doc.evidence)) {
       for (const ev of doc.evidence) {
         if (ev && typeof ev === 'object') {
-          recordTarget(fileTargetMap, ev.path || ev.target || ev.file, ev.result || ev.sha256 || ev.digest, revRel, isPassing, strictIndependent);
+          recordTarget(fileTargetMap, ev.path || ev.target || ev.file, ev.result || ev.sha256 || ev.digest, revRel, isPassing, strictIndependent, receiptMeta);
         }
       }
     }
 
     const topHash = doc.sha256 || doc.digest || doc.targetSha256 || doc.result;
     if (typeof doc.target === 'string') {
-      recordTarget(fileTargetMap, doc.target, topHash, revRel, isPassing, strictIndependent);
+      recordTarget(fileTargetMap, doc.target, topHash, revRel, isPassing, strictIndependent, receiptMeta);
     } else if (doc.target && typeof doc.target === 'object') {
-      recordTarget(fileTargetMap, doc.target.path || doc.target.file, doc.target.sha256 || doc.target.digest || doc.target.result || topHash, revRel, isPassing, strictIndependent);
+      recordTarget(fileTargetMap, doc.target.path || doc.target.file, doc.target.sha256 || doc.target.digest || doc.target.result || topHash, revRel, isPassing, strictIndependent, receiptMeta);
     }
 
     if (Array.isArray(doc.targets)) {
       for (const t of doc.targets) {
         if (typeof t === 'string') {
-          recordTarget(fileTargetMap, t, topHash, revRel, isPassing, strictIndependent);
+          recordTarget(fileTargetMap, t, topHash, revRel, isPassing, strictIndependent, receiptMeta);
         } else if (t && typeof t === 'object') {
-          recordTarget(fileTargetMap, t.path || t.target || t.file, t.sha256 || t.digest || t.result || topHash, revRel, isPassing, strictIndependent);
+          recordTarget(fileTargetMap, t.path || t.target || t.file, t.sha256 || t.digest || t.result || topHash, revRel, isPassing, strictIndependent, receiptMeta);
         }
       }
     }
@@ -185,6 +204,9 @@ export async function scanReviewReceipts(repoReal, graphInfo) {
       summary: typeof doc.summary === 'string' ? redactAbsPaths(doc.summary) : null,
       warnings: rawWarnings,
       isPassing,
+      verdictPassing,
+      gatePassing,
+      nonIndependent,
       independent: strictIndependent,
       independenceStatus,
       legacyNoIndependentField,
@@ -231,21 +253,49 @@ export async function scanReviewReceipts(repoReal, graphInfo) {
   let matchedAllCount = 0;
   let driftCount = 0;
   let failedTargetCount = 0;
+  let nonIndependentTargetCount = 0;
   const driftedPaths = [];
   const failedPaths = [];
+  const nonIndependentPaths = [];
   const matchedPaths = [];
   const itemReceiptsByPath = {};
 
   for (const [targetPath, exp] of targetLatestExpectation.entries()) {
     const rMeta = receiptByFile.get(exp.reviewFile) || null;
     if (!exp.isPassing) {
+      const isNonIndependent = exp.nonIndependent === true || rMeta?.nonIndependent === true;
+      if (isNonIndependent) {
+        nonIndependentTargetCount += 1;
+        nonIndependentPaths.push(targetPath);
+        const verdict = String(rMeta?.decision || rMeta?.verdict || 'PASS').trim().toUpperCase() || 'PASS';
+        itemReceiptsByPath[targetPath] = {
+          reviewFile: exp.reviewFile,
+          fileName: exp.reviewFile.split('/').pop(),
+          decision: rMeta?.decision || rMeta?.verdict || 'PASS',
+          verdict,
+          status: 'non_independent',
+          reviewer: rMeta?.reviewer || null,
+          reviewedAt: rMeta?.reviewedAt || null,
+          summary: rMeta?.summary || null,
+          warnings: rMeta?.warnings || [],
+          isPassing: false,
+          verdictPassing: true,
+          gatePassing: false,
+          nonIndependent: true,
+          hashStatus: 'non_independent',
+          independent: false,
+          independenceStatus: rMeta?.independenceStatus || null,
+          legacyNoIndependentField: rMeta?.legacyNoIndependentField === true,
+        };
+        continue;
+      }
       failedTargetCount += 1;
       failedPaths.push(targetPath);
-      const verdict = String(rMeta?.decision || rMeta?.status || 'FAILED').trim().toUpperCase() || 'FAILED';
+      const verdict = String(rMeta?.decision || rMeta?.verdict || rMeta?.status || 'FAILED').trim().toUpperCase() || 'FAILED';
       itemReceiptsByPath[targetPath] = {
         reviewFile: exp.reviewFile,
         fileName: exp.reviewFile.split('/').pop(),
-        decision: rMeta?.decision || rMeta?.status || 'FAILED',
+        decision: rMeta?.decision || rMeta?.verdict || rMeta?.status || 'FAILED',
         verdict,
         status: 'failed',
         reviewer: rMeta?.reviewer || null,
@@ -253,6 +303,9 @@ export async function scanReviewReceipts(repoReal, graphInfo) {
         summary: rMeta?.summary || null,
         warnings: rMeta?.warnings || [],
         isPassing: false,
+        verdictPassing: false,
+        gatePassing: false,
+        nonIndependent: false,
         hashStatus: 'failed',
         independent: rMeta?.independent === true,
         independenceStatus: rMeta?.independenceStatus || null,
@@ -284,6 +337,9 @@ export async function scanReviewReceipts(repoReal, graphInfo) {
       summary: rMeta?.summary || null,
       warnings: rMeta?.warnings || [],
       isPassing: true,
+      verdictPassing: true,
+      gatePassing: true,
+      nonIndependent: false,
       hashStatus,
       independent: rMeta?.independent === true,
       independenceStatus: rMeta?.independenceStatus || null,
@@ -296,6 +352,7 @@ export async function scanReviewReceipts(repoReal, graphInfo) {
     let matchedCount = 0;
     let driftedCount = 0;
     let failedCount = 0;
+    let nonIndependentCount = 0;
     const targets = [];
     for (const [targetPath, exp] of rr.fileTargetMap.entries()) {
       const actualSha = await getActualSha(targetPath);
@@ -308,6 +365,9 @@ export async function scanReviewReceipts(repoReal, graphInfo) {
           status = 'drifted';
           driftedCount += 1;
         }
+      } else if (exp.nonIndependent === true) {
+        status = 'non_independent';
+        nonIndependentCount += 1;
       } else {
         failedCount += 1;
       }
@@ -332,6 +392,7 @@ export async function scanReviewReceipts(repoReal, graphInfo) {
       matchedCount,
       driftedCount,
       failedCount,
+      nonIndependentCount,
       targets,
     });
   }
@@ -340,15 +401,18 @@ export async function scanReviewReceipts(repoReal, graphInfo) {
     reviewFiles: rawReceipts.map(r => r.reviewFile),
     passingReviewCount,
     failedReviewFileCount,
+    nonIndependentReviewFileCount,
     matchedDesignCount,
     matchedTrackedMdCount,
     matchedAllCount,
     driftCount,
     failedTargetCount,
+    nonIndependentTargetCount,
     designTotal,
     trackedMdTotal,
     driftedPaths,
     failedPaths,
+    nonIndependentPaths,
     matchedPaths,
     receipts,
     itemReceiptsByPath,

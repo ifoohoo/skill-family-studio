@@ -1,6 +1,7 @@
 // @feature STU004
 // @feature STU005
 
+import { t } from '../../i18n.mjs';
 /**
  * Studio 多会话编排蓝图画布与契约受限编辑器 DOM 视图渲染（零 innerHTML）。
  */
@@ -35,13 +36,13 @@ export function renderBlueprintCanvasSubView(doc, state, { onStateChange = () =>
   // 1. 顶部工具栏：预设模板加载 + 校验状态 + blueprintRef 摘要 + 一键导出 JSON
   const toolbar = mk('div', null, 'st-card st-lc-matrix-toolbar');
   const leftControls = mk('div', null, 'st-graph-controls');
-  leftControls.append(mk('strong', '起步蓝图预设：'));
+  leftControls.append(mk('strong', t('orchestration.steps_blueprint_preset')));
 
   const presetSelect = mk('select', null, 'st-input');
   presetSelect.dataset.role = 'bp-preset-select';
   for (const [presetId, presetLabel] of [
-    ['triage-validate-review-hitl', '四节点业务流（分诊、校验、异构独立复核与 HITL 落盘）'],
-    ['deterministic-audit-gate', '双节点只读合规审计（静态扫描与单向专业结论复核）'],
+    ['triage-validate-review-hitl', t('orchestration.node_validate_heterogeneous_independent_review_hitl_persist')],
+    ['deterministic-audit-gate', t('orchestration.node_readonly_audit_scan_conclusion_review')],
   ]) {
     const opt = mk('option', presetLabel);
     opt.value = presetId;
@@ -62,7 +63,7 @@ export function renderBlueprintCanvasSubView(doc, state, { onStateChange = () =>
 
   leftControls.append(
     badge(
-      check.valid ? '编排拓扑与反自审门禁通过' : `检出 ${check.issues.length} 项拓扑契约违规`,
+      check.valid ? t('orchestration.topology_gate_passed') : t('orchestration.check_issues_length_items_topology_contract', { length: check.issues.length }),
       check.valid ? 'emerald' : 'rose',
     ),
     badge(`blueprintRef: sha256:${digest.slice(0, 12)}…`, 'indigo'),
@@ -71,7 +72,7 @@ export function renderBlueprintCanvasSubView(doc, state, { onStateChange = () =>
   const rightControls = mk('div', null, 'st-graph-controls');
   const toggleExportBtn = mk(
     'button',
-    state.bpShowExportJson ? '收起导出 JSON' : '预览 / 导出标准蓝图 JSON',
+    state.bpShowExportJson ? t('orchestration.collapse_export_json') : t('orchestration.preview_export_standard_blueprint_json'),
     'st-btn st-btn-primary',
   );
   toggleExportBtn.type = 'button';
@@ -88,7 +89,7 @@ export function renderBlueprintCanvasSubView(doc, state, { onStateChange = () =>
   if (!check.valid) {
     const alertCard = mk('div', null, 'st-card st-guide-section');
     alertCard.dataset.role = 'bp-validation-issues';
-    alertCard.append(mk('strong', '编排拓扑与安全门禁实时拦截项：'));
+    alertCard.append(mk('strong', t('orchestration.topology_security_gate_intercept_items')));
     const ul = mk('ul', null, 'st-lc-cap-list');
     for (const iss of check.issues) {
       ul.append(mk('li', iss));
@@ -101,8 +102,8 @@ export function renderBlueprintCanvasSubView(doc, state, { onStateChange = () =>
   const canvasCard = mk('div', null, 'st-card st-guide-section');
   const cHead = mk('div', null, 'st-repo-opt-head');
   cHead.append(
-    mk('h3', `编排拓扑画布：${draft.title}`, 'st-lc-sec-title'),
-    badge(`${draft.nodes.length} 节点 | ${draft.edges.length} 交接边 | ${draft.hitlGates.length} 人工门禁`, 'purple'),
+    mk('h3', t('orchestration.topology_canvas_draft_title', { title: draft.title }), 'st-lc-sec-title'),
+    badge(t('orchestration.draft_nodes_length_node_draft_edges_length_handoff_draft_hitlgates_length_human_gate', { length: draft.nodes.length, length_2: draft.edges.length, length_3: draft.hitlGates.length }), 'purple'),
   );
   canvasCard.append(cHead, mk('p', draft.summary, 'st-muted-xs'));
 
@@ -123,11 +124,11 @@ export function renderBlueprintCanvasSubView(doc, state, { onStateChange = () =>
       badge(node.role, node.role === 'reviewer' ? 'purple' : 'indigo'),
       badge(node.sideEffectCeiling, node.sideEffectCeiling === 'external_side_effect' ? 'amber' : 'emerald'),
     );
-    if (isEntry) top.append(badge('入口', 'indigo'));
-    if (isTerm) top.append(badge('终点', 'zinc'));
-    if (attachedGate) top.append(badge(`人工确认门禁: ${attachedGate.gateId}`, 'amber'));
+    if (isEntry) top.append(badge(t('orchestration.entry'), 'indigo'));
+    if (isTerm) top.append(badge(t('orchestration.text_ui_1567'), 'zinc'));
+    if (attachedGate) top.append(badge(t('orchestration.human_confirm_gate_attachedgate_gateid', { gate_id: attachedGate.gateId }), 'amber'));
 
-    const selectBtn = mk('button', isSel ? '✓ 当前编辑中' : '编辑节点契约', 'st-btn st-btn-xs');
+    const selectBtn = mk('button', isSel ? t('orchestration.current_edit') : t('orchestration.edit_node_contract'), 'st-btn st-btn-xs');
     selectBtn.type = 'button';
     selectBtn.dataset.selectNode = node.nodeId;
     selectBtn.addEventListener('click', () => {
@@ -138,7 +139,7 @@ export function renderBlueprintCanvasSubView(doc, state, { onStateChange = () =>
     card.append(
       top,
       mk('strong', node.title),
-      mk('div', `执行器：${node.executor} | 模型档位：${node.modelTier}`, 'st-muted-xs'),
+      mk('div', t('orchestration.execute_node_executor_model_tier_node_modeltier', { executor: node.executor, model_tier: node.modelTier }), 'st-muted-xs'),
       mk('div', node.responsibility, 'st-muted-xs'),
       selectBtn,
     );
@@ -148,7 +149,7 @@ export function renderBlueprintCanvasSubView(doc, state, { onStateChange = () =>
 
   // 交接边摘要列表
   const edgeStrip = mk('div', null, 'st-lc-planes-section');
-  edgeStrip.append(mk('div', '结构化交接边（禁止纯自由文本口头交接）', 'st-lc-subhead'));
+  edgeStrip.append(mk('div', t('orchestration.structured_handoff_forbid_handoff'), 'st-lc-subhead'));
   const edgeStack = mk('div', null, 'st-lc-flow-stack');
   for (const edge of draft.edges) {
     const row = mk('div', null, 'st-lc-pill-row');
@@ -159,7 +160,7 @@ export function renderBlueprintCanvasSubView(doc, state, { onStateChange = () =>
       mk('code', edge.handoff.contract, 'st-inline-code'),
     );
     if ((edge.handoff.requiredUpstreamEvidence || []).length > 0) {
-      row.append(badge(`前置证据: ${edge.handoff.requiredUpstreamEvidence.join(', ')}`, 'amber'));
+      row.append(badge(t('orchestration.pre_evidence_edge_handoff_requiredupstreamevidence_join', { join: edge.handoff.requiredUpstreamEvidence.join(', ') }), 'amber'));
     }
     edgeStack.append(row);
   }
@@ -172,8 +173,8 @@ export function renderBlueprintCanvasSubView(doc, state, { onStateChange = () =>
     const inspector = mk('div', null, 'st-card st-guide-section');
     inspector.dataset.role = 'bp-node-inspector';
     inspector.append(
-      mk('h3', `节点受限契约编辑器：${selectedNode.nodeId}`, 'st-lc-sec-title'),
-      mk('p', '所有关键契约字段均由 Contracts 1.23.0 权威枚举受限驱动，修改后实时重算拓扑合法性与 SHA-256 摘要：', 'st-muted-xs'),
+      mk('h3', t('orchestration.node_restricted_contract_edit_selectednode_nodeid', { node_id: selectedNode.nodeId }), 'st-lc-sec-title'),
+      mk('p', t('orchestration.all_contract_field_contracts_1_23_0_restricted_change_topology_sha_256_summary'), 'st-muted-xs'),
     );
 
     const formRow = mk('div', null, 'st-lc-cap-filters');
@@ -197,7 +198,7 @@ export function renderBlueprintCanvasSubView(doc, state, { onStateChange = () =>
     };
 
     formRow.append(
-      makeEnumField('执行器 (executor)', 'executor', BLUEPRINT_ENUMS.executor, (val) => {
+      makeEnumField(t('orchestration.execute_executor'), 'executor', BLUEPRINT_ENUMS.executor, (val) => {
         selectedNode.executor = val;
         if (val === 'deterministic_script') {
           selectedNode.modelTier = 'deterministic_no_llm';
@@ -205,13 +206,13 @@ export function renderBlueprintCanvasSubView(doc, state, { onStateChange = () =>
           selectedNode.modelTier = 'balanced_coding';
         }
       }),
-      makeEnumField('角色 (role)', 'role', BLUEPRINT_ENUMS.role, (val) => {
+      makeEnumField(t('orchestration.role'), 'role', BLUEPRINT_ENUMS.role, (val) => {
         selectedNode.role = val;
       }),
-      makeEnumField('裁决权 (decisionAuthority)', 'decisionAuthority', BLUEPRINT_ENUMS.decisionAuthority, (val) => {
+      makeEnumField(t('orchestration.decisionauthority'), 'decisionAuthority', BLUEPRINT_ENUMS.decisionAuthority, (val) => {
         selectedNode.decisionAuthority = val;
       }),
-      makeEnumField('模型档位 (modelTier)', 'modelTier', BLUEPRINT_ENUMS.modelTier, (val) => {
+      makeEnumField(t('orchestration.model_tier_modeltier'), 'modelTier', BLUEPRINT_ENUMS.modelTier, (val) => {
         selectedNode.modelTier = val;
         if (val === 'deterministic_no_llm') {
           selectedNode.executor = 'deterministic_script';
@@ -219,7 +220,7 @@ export function renderBlueprintCanvasSubView(doc, state, { onStateChange = () =>
           selectedNode.executor = 'llm_session';
         }
       }),
-      makeEnumField('副作用上限 (sideEffectCeiling)', 'sideEffectCeiling', BLUEPRINT_ENUMS.sideEffectCeiling, (val) => {
+      makeEnumField(t('orchestration.sideeffectceiling'), 'sideEffectCeiling', BLUEPRINT_ENUMS.sideEffectCeiling, (val) => {
         selectedNode.sideEffectCeiling = val;
       }),
     );
@@ -233,7 +234,7 @@ export function renderBlueprintCanvasSubView(doc, state, { onStateChange = () =>
     exportCard.dataset.role = 'bp-export-panel';
     const expHead = mk('div', null, 'st-repo-opt-head');
     expHead.append(
-      mk('strong', '可直接保存至 artifacts/design/<family>-orchestration-blueprint.json 的标准文档'),
+      mk('strong', t('orchestration.save_artifacts_design_family_orchestration_blueprint_json_standard_doc')),
       mk('code', `blueprintRef.sha256 = ${digest}`, 'st-inline-code'),
     );
     const pre = mk('pre', `${JSON.stringify(draft, null, 2)}\n`, 'st-code-block');

@@ -10,6 +10,7 @@
 // @design design-studio-ui-architecture
 // 模块 2 需求清单与方案设计主视图装配与子页签路由
 
+import { t } from '../../i18n.mjs';
 import { appActions } from '../app/state-and-dom.mjs';
 import { preserveScrollAndFocus } from '../dom-preserve.mjs';
 import { renderSlicesBoardView } from '../guided-workbench-ui.mjs';
@@ -204,12 +205,15 @@ export function renderRequirementsModuleHost(host, opts = {}, { remountRequireme
     });
     activeStripEl = stripEl || null;
     const revGate = computeActiveReviewGateState(state, snap, curRepoId);
-    const revDecided = (revGate.activeApproved || 0) + (revGate.changesCount || 0) + (revGate.activeDeferred || 0);
+    const revDecided = revGate.humanDecided ?? ((revGate.activeApproved || 0) + (revGate.changesCount || 0) + (revGate.activeDeferred || 0));
     const inlineSubTabs = renderStage2InlineSubTabs(doc, {
       activeTab: 'requirements',
       activeSubView: rq.subView || 'ledger',
       reviewDecided: revDecided,
       reviewTotal: revGate.activeTotal || 0,
+      reviewHumanDecided: revGate.humanDecided ?? 0,
+      reviewHumanPending: revGate.humanPending ?? 0,
+      reviewMissingIndependentReceiptCount: revGate.missingIndependentReceiptCount || 0,
       onSwitchTab: nextTab => {
         if (typeof opts.onOpenTab === 'function') opts.onOpenTab(nextTab);
         else appActions?.switchCleanTab?.(nextTab);
@@ -255,11 +259,11 @@ export function renderRequirementsModuleHost(host, opts = {}, { remountRequireme
       const reqRevFold = mk('details', null, 'st-card st-page-diagnostics-fold');
       reqRevFold.setAttribute('data-testid', 'req-diagnostics-fold');
       reqRevFold.setAttribute('data-preserve-key', 'req-diagnostics-fold');
-      reqRevFold.append(mk('summary', '需求台账来源与写入权限明细'));
+      reqRevFold.append(mk('summary', t('requirements.requirement_ledger_source_write_permission')));
       const foldBody = mk('div', null, 'st-page-diagnostics-body');
       foldBody.append(mk(
         'div',
-        `台账来源：${payload.ledgerPath || (isUnconfRepo ? '本机隔离台账' : 'artifacts/requirements')} | 写入权限：${payload.readonly || !writable ? '只读' : '可写'}`,
+        t('requirements.ledger_source_permission_line', { source: payload.ledgerPath || (isUnconfRepo ? t('requirements.ledger_source_isolated') : 'artifacts/requirements'), permission: (payload.readonly || !writable) ? t('requirements.ledger_source_readonly') : t('requirements.ledger_source_writable') }),
         'st-muted-xs st-tabular',
       ));
       reqRevFold.append(foldBody);
@@ -269,7 +273,7 @@ export function renderRequirementsModuleHost(host, opts = {}, { remountRequireme
       if (typeof renderReviewHost === 'function') {
         renderReviewHost(revSlot);
       } else {
-        revSlot.append(mk('div', '请在主控制台容器内查看逐篇阅读审阅树。', 'st-muted-xs'));
+        revSlot.append(mk('div', t('requirements.master_container_item_by_item_read_review'), 'st-muted-xs'));
       }
       return;
     }

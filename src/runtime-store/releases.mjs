@@ -14,6 +14,7 @@ import {
 } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { ALL_COMPLETENESS_DIMENSIONS } from 'artifact-graph';
+import { projectA2Value } from '../i18n/a2-projection.mjs';
 import {
   DEFAULT_PIPELINE_NODES,
   DIMENSION_LABELS_ZH,
@@ -721,7 +722,7 @@ export function evaluateRollbackSafety({
 /**
  * 自定义增减环节的四维完备度硬锁校验（ALL_COMPLETENESS_DIMENSIONS + 四项不可移除底线）。
  */
-export function validatePipelineAssembly(selectedNodesOrToggles) {
+export function validatePipelineAssembly(selectedNodesOrToggles, locale = null) {
   let enabledNodes = [];
 
   if (Array.isArray(selectedNodesOrToggles)) {
@@ -778,7 +779,7 @@ export function validatePipelineAssembly(selectedNodesOrToggles) {
     message = `无法保存自定义环节配置（${parts.join('；')}）。`;
   }
 
-  return {
+  return projectA2Value({
     ok,
     valid: ok,
     statusCode: ok ? 200 : 400,
@@ -788,7 +789,7 @@ export function validatePipelineAssembly(selectedNodesOrToggles) {
     missingDimensions,
     missingDimensionLabels,
     message,
-  };
+  }, locale);
 }
 
 // ─── 四维澄清树校验、反套话、前序摘要级联回滚与全七模块三态进度引擎 ───

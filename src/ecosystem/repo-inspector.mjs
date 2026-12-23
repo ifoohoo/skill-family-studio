@@ -42,6 +42,48 @@ import {
   findDanglingFrontmatterReferences,
   supplementGraphFrontmatterEdges,
 } from '../requirements-manager/symmetric-links.mjs';
+import { CREATABLE_TYPE_ORDER, pickStatusesForType } from '../requirements-manager/downstream-render.mjs';
+import { DEFAULT_FALLBACK_STATUSES, chooseInitialRequirementStatus } from '../requirements-manager/shared.mjs';
+
+function buildSnapshotArtifactMeta(schema, nodes = []) {
+  const allConfigTypes = Object.keys(schema?.types || {});
+  const orderedTypes = [
+    ...CREATABLE_TYPE_ORDER.filter(t => allConfigTypes.includes(t)),
+    ...allConfigTypes.filter(t => !CREATABLE_TYPE_ORDER.includes(t)),
+  ];
+  const seenTypes = new Set();
+  const nodeTypeSet = new Set((Array.isArray(nodes) ? nodes : []).map(n => n?.type).filter(Boolean));
+  const creatableTypes = [];
+  for (const type of orderedTypes) {
+    if (seenTypes.has(type)) continue;
+    seenTypes.add(type);
+    const tc = schema?.types?.[type] || {};
+    const paths = Array.isArray(tc.paths) ? tc.paths : [];
+    if (!paths.some(p => /\.md$/i.test(String(p)))) continue;
+    const statuses = pickStatusesForType(schema, type);
+    creatableTypes.push({
+      type,
+      displayName: tc.displayName || TYPE_LABELS[type] || type,
+      statuses,
+      defaultStatus: chooseInitialRequirementStatus(statuses),
+    });
+  }
+  if (creatableTypes.length === 0 && nodeTypeSet.size > 0) {
+    for (const type of nodeTypeSet) {
+      const statuses = pickStatusesForType(schema, type);
+      creatableTypes.push({
+        type,
+        displayName: schema?.types?.[type]?.displayName || TYPE_LABELS[type] || type,
+        statuses,
+        defaultStatus: chooseInitialRequirementStatus(statuses),
+      });
+    }
+  }
+  return {
+    creatableTypes,
+    allowedStatuses: pickStatusesForType(schema, 'requirement'),
+  };
+}
 
 async function inspectUnconfiguredRepoOverview(realPath) {
   const sheets = [];
@@ -142,6 +184,7 @@ export async function inspectProjectRepo(record, emptyScanDir, { runtimeDir = nu
         versionLock: { present: false, status: 'missing', badgeTone: 'zinc', badgeLabel: '待初始化', issueCount: 0, codeLocksCount: 0 },
         nodes: [],
         edges: [],
+        artifactMeta: { creatableTypes: [], allowedStatuses: [...DEFAULT_FALLBACK_STATUSES] },
         categories: [{ id: 'all', label: '全部审阅项', group: 'all', groupLabel: '全部', count: 0 }],
         reviewItems: [],
         archifyDiagrams: colResult.archifyDiagrams,
@@ -665,6 +708,7 @@ export async function inspectProjectRepo(record, emptyScanDir, { runtimeDir = nu
       },
       nodes: graphNodes,
       edges,
+      artifactMeta: buildSnapshotArtifactMeta(schema, graphNodes),
       categories,
       reviewItems: publicItems,
       reviewScopeSummary,

@@ -9,6 +9,7 @@
 // @scenario S-026
 // 自定义增减流水线环节弹窗（四维底线硬锁保护）
 
+import { t } from '../../i18n.mjs';
 import {
   DEFAULT_PIPELINE_NODES,
   NON_REMOVABLE_PIPELINE_NODES,
@@ -40,8 +41,8 @@ export function renderCustomizePipelineModal(doc, navState, extra, opts) {
   });
   const modal = mk('div', null, 'st-card st-v1-modal-card');
   modal.append(
-    mk('h3', '自定义增减环节（四维底线硬锁保护）', 'st-focus-h3'),
-    mk('p', '您可以自由开关可选扩展环节；但选表防泄密、边界确认、人工盲测与脱敏导出四条底线覆盖四大完备维度，缺一不可。', 'st-muted-xs'),
+    mk('h3', t('orchestration.custom_lock_protect'), 'st-focus-h3'),
+    mk('p', t('orchestration.optional_plugin_sheet_select_boundary_confirm_human_blindwalk_redact_export_items_coverage'), 'st-muted-xs'),
   );
 
   const listWrap = mk('div', null, 'st-sheet-list');
@@ -59,7 +60,7 @@ export function renderCustomizePipelineModal(doc, navState, extra, opts) {
       opts.onStateChange?.();
     });
     left.append(cb, mk('span', node.name));
-    row.append(left, badge(isBottomLine ? '四维底线' : '可选扩展', isBottomLine ? 'indigo' : 'zinc'));
+    row.append(left, badge(isBottomLine ? t('orchestration.text_ui_4645') : t('orchestration.optional_plugin'), isBottomLine ? 'indigo' : 'zinc'));
     listWrap.append(row);
   }
   modal.append(listWrap);
@@ -74,13 +75,13 @@ export function renderCustomizePipelineModal(doc, navState, extra, opts) {
   modal.append(guardBanner);
 
   const actions = mk('div', null, 'st-modal-actions');
-  const closeBtn = mk('button', '关闭', 'st-btn');
+  const closeBtn = mk('button', t('common.action.close'), 'st-btn');
   closeBtn.type = 'button';
   closeBtn.addEventListener('click', () => {
     extra.customizeModalOpen = false;
     opts.onStateChange?.();
   });
-  const saveBtn = testBtn('保存环节配置', null, 'st-btn st-btn-primary', async () => {
+  const saveBtn = testBtn(t('orchestration.save_config'), null, 'st-btn st-btn-primary', async () => {
     if (!check.valid) return;
     await callV1ApiWithFallback(
       fetchFn,
@@ -97,7 +98,7 @@ export function renderCustomizePipelineModal(doc, navState, extra, opts) {
     );
     extra.customizeModalOpen = false;
     await opts.onFlushSave?.();
-    opts.onToast?.('已保存流水线组装配置', { tone: 'emerald' });
+    opts.onToast?.(t('orchestration.saved_pipeline_config'), { tone: 'emerald' });
     opts.onStateChange?.();
   }, !check.valid);
   actions.append(closeBtn, saveBtn);

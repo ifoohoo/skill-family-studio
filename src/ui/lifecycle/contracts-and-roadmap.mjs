@@ -2,6 +2,7 @@
 // @feature STU005
 // @feature STU008
 
+import { t } from '../../i18n.mjs';
 /**
  * 生命周期契约流、架构风险体检、分阶段迁移路线与核心架构裁决子视图。
  */
@@ -19,15 +20,15 @@ export function renderContractsSubView(doc, data, state, callbacks) {
   const riskHead = mk('div', null, 'st-repo-opt-head');
   const activeRisks = (data.architecturalRisks || []).filter(r => r.detected);
   riskHead.append(
-    mk('h3', '一、架构体检：实时检出结构风险与断代漂移', 'st-lc-sec-title'),
+    mk('h3', t('release.architecture_drift'), 'st-lc-sec-title'),
     createStatusBadgeNode(
       doc,
-      activeRisks.length > 0 ? `实时检出 ${activeRisks.length} 项活跃风险` : '0 项活跃风险',
+      activeRisks.length > 0 ? t('release.activerisks_length_item_active', { length: activeRisks.length }) : t('release.x_0_item_active'),
       activeRisks.length > 0 ? 'rose' : 'emerald',
       { withDot: true },
     ),
   );
-  riskCard.append(riskHead, mk('p', '以下结论均由服务端实时只读探针扫描各仓库配置、版本钉扎与方法定义动态计算：', 'st-muted-xs'));
+  riskCard.append(riskHead, mk('p', t('release.conclusion_server_readonly_probe_scan_repo_config_version_define'), 'st-muted-xs'));
 
   const riskGrid = mk('div', null, 'st-lc-risk-grid');
   for (const risk of data.architecturalRisks || []) {
@@ -36,9 +37,9 @@ export function renderContractsSubView(doc, data, state, callbacks) {
     const left = mk('div', null, 'st-graph-controls');
     left.append(
       createStatusBadgeNode(doc, risk.liveBadgeLabel, risk.liveBadgeTone, { withDot: true }),
-      badge(`探针：${risk.probeKind}`, 'zinc'),
+      badge(t('release.probe_risk_probekind', { probe_kind: risk.probeKind }), 'zinc'),
     );
-    const stageJump = mk('button', `收敛阶段：${risk.targetStageId}`, 'st-jump-pill');
+    const stageJump = mk('button', t('release.stage_risk_targetstageid', { target_stage_id: risk.targetStageId }), 'st-jump-pill');
     stageJump.type = 'button';
     stageJump.addEventListener('click', () => {
       state.lcSubView = 'roadmap';
@@ -47,7 +48,7 @@ export function renderContractsSubView(doc, data, state, callbacks) {
     top.append(left, stageJump);
 
     const repoPills = mk('div', null, 'st-lc-pill-row');
-    repoPills.append(mk('span', '涉及组件：', 'st-muted-xs'));
+    repoPills.append(mk('span', t('release.component'), 'st-muted-xs'));
     for (const ar of risk.affectedRepos || []) {
       const matched = (data.repositories || []).find(r => r.id === ar || r.name === ar || r.publicName === ar);
       if (matched?.studioRepoId && typeof onSelectRepo === 'function') {
@@ -62,7 +63,7 @@ export function renderContractsSubView(doc, data, state, callbacks) {
 
     const liveBox = mk('div', null, 'st-lc-probe-box');
     liveBox.append(
-      mk('div', `机器探针实测：${risk.liveEvidence}`, 'st-lc-live-evidence'),
+      mk('div', t('release.probe_measured_risk_liveevidence', { live_evidence: risk.liveEvidence }), 'st-lc-live-evidence'),
       probeLine(risk.probeSource),
     );
 
@@ -70,8 +71,8 @@ export function renderContractsSubView(doc, data, state, callbacks) {
       top,
       mk('h4', risk.title, 'st-lc-card-h4'),
       repoPills,
-      mk('div', `现状缺口：${risk.currentGap}`, 'st-muted-xs'),
-      mk('div', `理想态收敛目标：${risk.remediationTarget}`, 'st-lc-ideal-target-line'),
+      mk('div', t('release.gap_risk_currentgap', { current_gap: risk.currentGap }), 'st-muted-xs'),
+      mk('div', t('release.target_risk_remediationtarget', { remediation_target: risk.remediationTarget }), 'st-lc-ideal-target-line'),
       liveBox,
     );
     riskGrid.append(box);
@@ -83,10 +84,10 @@ export function renderContractsSubView(doc, data, state, callbacks) {
   const flowCard = mk('div', null, 'st-card st-guide-section');
   const flowHead = mk('div', null, 'st-repo-opt-head');
   flowHead.append(
-    mk('h3', '二、组件间有向契约流与控制门禁', 'st-lc-sec-title'),
-    badge(`共 ${(data.contractFlows || []).length} 条核心契约边`, 'indigo'),
+    mk('h3', t('release.component_contract_gate'), 'st-lc-sec-title'),
+    badge(t('release.total_data_contractflows_length_entry_contract', { data: (data.contractFlows || []).length }), 'indigo'),
   );
-  flowCard.append(flowHead, mk('p', '明确上下游单向契约载荷与门禁边界，重点高亮待剪断的反向调用环路与版本断代边：', 'st-muted-xs'));
+  flowCard.append(flowHead, mk('p', t('release.explicit_downstream_single_contract_gate_boundary_highlight_version'), 'st-muted-xs'));
 
   const flowStack = mk('div', null, 'st-lc-flow-stack');
   for (const cf of data.contractFlows || []) {
@@ -97,7 +98,7 @@ export function renderContractsSubView(doc, data, state, callbacks) {
     const route = mk('div', null, 'st-lc-flow-route');
     route.append(
       badge(cf.fromRepo, 'indigo'),
-      mk('span', isCycle ? ' ⇄ [待剪断环路] ' : ' ──▶ ', 'st-lc-flow-arrow'),
+      mk('span', isCycle ? " " + t('release.text_ui_4491') + " " : ' ──▶ ', 'st-lc-flow-arrow'),
       mk('strong', cf.contractName),
       mk('code', cf.protocolOrSchema, 'st-inline-code'),
       mk('span', ' ──▶ ', 'st-lc-flow-arrow'),
@@ -110,9 +111,9 @@ export function renderContractsSubView(doc, data, state, callbacks) {
 
     const dual = mk('div', null, 'st-lc-dual-state-grid');
     const idBox = mk('div', null, 'st-lc-state-box is-ideal');
-    idBox.append(badge('理想态流向', 'indigo'), mk('p', cf.idealFlow, ''));
+    idBox.append(badge(t('release.text_ui_4492'), 'indigo'), mk('p', cf.idealFlow, ''));
     const curBox = mk('div', null, 'st-lc-state-box is-current');
-    curBox.append(badge('现状流向', isCycle ? 'rose' : 'amber'), mk('p', cf.currentFlow, ''));
+    curBox.append(badge(t('release.text_ui_4493'), isCycle ? 'rose' : 'amber'), mk('p', cf.currentFlow, ''));
     dual.append(idBox, curBox);
 
     row.append(top, dual);
@@ -124,20 +125,20 @@ export function renderContractsSubView(doc, data, state, callbacks) {
   // 3. 跨组件关键机制职责切分约定
   const divCard = mk('div', null, 'st-card st-guide-section');
   divCard.append(
-    mk('h3', '三、跨组件重叠机制唯一权威切分（防重复造轮）', 'st-lc-sec-title'),
-    mk('p', '针对防泄漏扫描三方协同与反伪造双核判定等跨仓衔接处，锁定唯一职责归属与越界红线：', 'st-muted-xs'),
+    mk('h3', t('release.component_round'), 'st-lc-sec-title'),
+    mk('p', t('release.leak_guard_scan_collab_fabrication_cross_repo_place_lock_redline'), 'st-muted-xs'),
   );
   const divStack = mk('div', null, 'st-lc-section-stack');
   for (const dl of data.divisionOfLabor || []) {
     const box = mk('div', null, 'st-lc-div-card');
-    box.append(mk('h4', dl.topic, 'st-lc-card-h4'), mk('p', `总则：${dl.rule}`, 'st-muted-xs'));
+    box.append(mk('h4', dl.topic, 'st-lc-card-h4'), mk('p', t('release.dl_rule', { rule: dl.rule }), 'st-muted-xs'));
     const partGrid = mk('div', null, 'st-lc-part-grid');
     for (const pt of dl.participants || []) {
       const pc = mk('div', null, 'st-lc-part-item');
       pc.append(
         badge(pt.repoId, 'indigo'),
-        mk('div', `权威职责：${pt.duty}`, 'st-lc-part-duty'),
-        mk('div', `边界红线：${pt.boundary}`, 'st-muted-xs'),
+        mk('div', t('release.pt_duty', { duty: pt.duty }), 'st-lc-part-duty'),
+        mk('div', t('release.boundary_redline_pt_boundary', { boundary: pt.boundary }), 'st-muted-xs'),
       );
       partGrid.append(pc);
     }
@@ -158,8 +159,8 @@ export function renderRoadmapSubView(doc, data, state, callbacks) {
   // 1. 四阶段迁移路线（现状 → 理想态）
   const rmCard = mk('div', null, 'st-card st-guide-section');
   rmCard.append(
-    mk('h3', '一、分阶段迁移路线（现状 → 理想态，Stage 0 至 Stage 3）', 'st-lc-sec-title'),
-    mk('p', '每项里程碑均绑定实时机器探针核验状态（probeCheck），随底层代码、契约与文档站点落地自动点亮：', 'st-muted-xs'),
+    mk('h3', t('release.stage_0_stage_3'), 'st-lc-sec-title'),
+    mk('p', t('release.item_milestone_binding_probe_verify_status_probecheck_low_level_code_contract_doc_auto'), 'st-muted-xs'),
   );
 
   const stageStack = mk('div', null, 'st-lc-section-stack');
@@ -176,9 +177,9 @@ export function renderRoadmapSubView(doc, data, state, callbacks) {
     const sTone = stg.completionPercent === 100 ? 'emerald' : (stg.passedCount > 0 ? 'indigo' : 'zinc');
     sHead.append(
       sLeft,
-      badge(`探针达成 ${stg.passedCount}/${stg.totalCount} (${stg.completionPercent}%)`, sTone),
+      badge(t('release.probe_stg_passedcount_stg_totalcount_stg_completionpercent', { passed_count: stg.passedCount, total_count: stg.totalCount, completion_percent: stg.completionPercent }), sTone),
     );
-    box.append(sHead, mk('p', `阶段主旨：${stg.theme}`, 'st-muted-xs'));
+    box.append(sHead, mk('p', t('release.stage_stg_theme', { theme: stg.theme }), 'st-muted-xs'));
 
     const msGrid = mk('div', null, 'st-lc-ms-grid');
     for (const ms of stg.milestones || []) {
@@ -187,7 +188,7 @@ export function renderRoadmapSubView(doc, data, state, callbacks) {
       const mTop = mk('div', null, 'st-repo-opt-head');
       mTop.append(
         mk('code', ms.id, 'st-inline-code'),
-        badge(ms.liveBadgeLabel || '⏳ 待建设', ms.liveBadgeTone || 'zinc'),
+        badge(ms.liveBadgeLabel || t('release.text_ui_4503'), ms.liveBadgeTone || 'zinc'),
       );
 
       const ownerRow = mk('div', null, 'st-lc-pill-row');
@@ -205,14 +206,14 @@ export function renderRoadmapSubView(doc, data, state, callbacks) {
 
       const dual = mk('div', null, 'st-lc-dual-state-grid');
       const curB = mk('div', null, 'st-lc-state-box is-current');
-      curB.append(badge('现状缺口', 'amber'), mk('p', ms.currentGap, ''));
+      curB.append(badge(t('release.gap'), 'amber'), mk('p', ms.currentGap, ''));
       const idB = mk('div', null, 'st-lc-state-box is-ideal');
-      idB.append(badge('理想态目标', 'indigo'), mk('p', ms.idealTarget, ''));
+      idB.append(badge(t('release.target'), 'indigo'), mk('p', ms.idealTarget, ''));
       dual.append(curB, idB);
 
       const pFoot = mk('div', null, 'st-lc-probe-box');
       pFoot.append(
-        mk('div', `探针实测 (${ms.probeCheck})：${ms.liveDetail || ''}`, 'st-lc-live-evidence'),
+        mk('div', t('release.probe_measured_ms_probecheck_ms_livedetail', { probe_check: ms.probeCheck, live_detail: ms.liveDetail || '' }), 'st-lc-live-evidence'),
         probeLine(ms.probeSource),
       );
 
@@ -228,8 +229,8 @@ export function renderRoadmapSubView(doc, data, state, callbacks) {
   // 2. 已审阅锁定核心架构裁决
   const adrCard = mk('div', null, 'st-card st-guide-section');
   adrCard.append(
-    mk('h3', `二、已审阅锁定的核心架构裁决 (${(data.architectureDecisions || []).length} 项)`, 'st-lc-sec-title'),
-    mk('p', '围绕执行驱动接缝、三环边界、双支柱客观计分卡与分阶段落地的权威锁定裁决：', 'st-muted-xs'),
+    mk('h3', t('release.reviewed_lock_architecture_data_architecturedecisions_length_item', { data: (data.architectureDecisions || []).length }), 'st-lc-sec-title'),
+    mk('p', t('release.execute_driver_boundary_stage_lock'), 'st-muted-xs'),
   );
   const adrGrid = mk('div', null, 'st-lc-risk-grid');
   for (const adr of data.architectureDecisions || []) {
@@ -237,16 +238,16 @@ export function renderRoadmapSubView(doc, data, state, callbacks) {
     const aTop = mk('div', null, 'st-repo-opt-head');
     aTop.append(
       badge(adr.id, 'indigo'),
-      badge(`已锁定 (${adr.decidedAt})`, 'emerald'),
+      badge(t('release.locked_adr_decidedat', { decided_at: adr.decidedAt }), 'emerald'),
     );
     const impRow = mk('div', null, 'st-lc-pill-row');
-    impRow.append(mk('span', '影响范围：', 'st-muted-xs'));
+    impRow.append(mk('span', t('release.impact_scope'), 'st-muted-xs'));
     for (const ir of adr.impactedRepos || []) impRow.append(badge(ir, 'zinc'));
     ac.append(
       aTop,
       mk('h4', adr.title, 'st-lc-card-h4'),
       mk('p', adr.summary, ''),
-      mk('div', `裁决依据：${adr.rationale}`, 'st-muted-xs'),
+      mk('div', t('release.basis_adr_rationale', { rationale: adr.rationale }), 'st-muted-xs'),
       impRow,
     );
     adrGrid.append(ac);

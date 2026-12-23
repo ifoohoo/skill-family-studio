@@ -11,6 +11,7 @@
 // @scenario S-027
 // 向导顶部步骤条（mountFocusStepper）与四格透明进度剧场（renderProgressTheater）。
 
+import { t, resolveServerMessage } from '../../i18n.mjs';
 import {
   V1_WIZARD_STEPS,
   callV1ApiWithFallback,
@@ -83,24 +84,24 @@ export function renderProgressTheater(doc, view, slice, opts) {
   const head = mk('div', null, 'st-focus-card-head');
   const titleWrap = mk('div', null, 'st-focus-title-row');
   const statusLabel = isPausing
-    ? '正在安全停机…'
+    ? t('wizard_env.in_progress_security')
     : (isPaused
-      ? '已安全暂停等待补充'
-      : (isRunning ? '自动制作与把关进行中' : '四格进展准备就绪'));
+      ? t('wizard_env.security_pause_pending_fill')
+      : (isRunning ? t('wizard_env.auto_in_progress') : t('wizard_env.prepare_ready_ui_4047')));
   titleWrap.append(
-    mk('h3', '四格透明进度剧场', 'st-focus-h3'),
+    mk('h3', t('wizard_env.progress'), 'st-focus-h3'),
     badge(statusLabel, isPaused ? 'amber' : (isRunning ? 'indigo' : 'emerald')),
   );
 
   const ctrlWrap = mk('div', null, 'st-focus-title-row');
   const pauseBtn = testBtn(
-    isPausing ? '正在安全停机…' : '暂停并补充说明',
+    isPausing ? t('wizard_env.in_progress_security') : t('wizard_env.pause_supplement_note'),
     'theater-pause-btn',
     'st-btn st-btn-rose st-btn-xs',
     async () => {
       if (isLockedConsumer || !writable || isPausing) return;
       if (slice) slice.runStatus = 'pausing';
-      view.focusLiveBroadcast = '正在安全停止后台处理并保存最近检查点…';
+      view.focusLiveBroadcast = t('wizard_env.in_progress_security_stop_background_change_count_save_checkpoint');
       onStateChange();
       try {
         const res = await callV1ApiWithFallback(
@@ -121,7 +122,7 @@ export function renderProgressTheater(doc, view, slice, opts) {
             checkpointCard: {
               stageId: view.focusRunningStage || 'reverse_and_contract',
               capturedAt: new Date().toISOString(),
-              summary: '专家把关已保留检查点：识别出特批或跨地区折算口径待补充明确。',
+              summary: t('wizard_env.retained_checkpoint_batch_baseline_pending_fill'),
             },
           }),
         );
@@ -131,18 +132,18 @@ export function renderProgressTheater(doc, view, slice, opts) {
           slice.lastCheckpointCard = res.data?.checkpointCard || {
             stageId: 'reverse_and_contract',
             capturedAt: new Date().toISOString(),
-            summary: '已安全停机并保留最近检查点。',
+            summary: t('wizard_env.security_retained_checkpoint'),
           };
           slice.draftDirty = true;
         }
         view.focusRunningStage = null;
-        view.focusLiveBroadcast = '已安全停机并回收全部子进程，请在下方输入补充说明后继续。';
+        view.focusLiveBroadcast = t('wizard_env.security_reclaim_all_subprocess_input_supplement_note_continue');
         await onFlushSave?.();
-        onToast?.('已安全停机并保留最近检查点', { tone: 'emerald' });
+        onToast?.(t('wizard_env.security_retained_checkpoint_ui_4054'), { tone: 'emerald' });
         onStateChange();
       } catch (err) {
         if (slice) slice.runStatus = 'idle';
-        onToast?.(err?.message || '暂停失败', { tone: 'warn' });
+        onToast?.(resolveServerMessage(err, 'wizard_env.pause_fail'), { tone: 'warn' });
         onStateChange();
       }
     },
@@ -161,7 +162,7 @@ export function renderProgressTheater(doc, view, slice, opts) {
     const tile = mk('div', null, `st-focus-tile is-${status}`);
     tile.dataset.theaterTile = tileDef.id;
     const tileTitle = tileDef.id === 'review' && isRework
-      ? `${tileDef.title}（等待补充/复核中）`
+      ? t('wizard_env.tiledef_title_pending_fill_review', { title: tileDef.title })
       : tileDef.title;
     const statusTone = status === 'passed'
       ? 'emerald'
@@ -169,10 +170,10 @@ export function renderProgressTheater(doc, view, slice, opts) {
         ? 'rose'
         : (isRework ? 'amber' : (status === 'active' ? 'indigo' : 'zinc')));
     const statusLabelTxt = status === 'passed'
-      ? '已通过'
+      ? t('dialogue.approved')
       : (status === 'failed'
-        ? '未通过'
-        : (isRework ? (isPaused ? '已暂停保点' : '自动修补中…') : (status === 'active' ? '进行中' : '排队中')));
+        ? t('wizard_env.failed')
+        : (isRework ? (isPaused ? t('wizard_env.paused') : t('wizard_env.auto_ui_4058')) : (status === 'active' ? t('wizard_env.in_progress') : t('wizard_env.text_ui_2058'))));
 
     const top = mk('div', null, 'st-focus-tile-top');
     const titleSpan = mk('span', null, 'st-focus-tile-title');
@@ -183,7 +184,7 @@ export function renderProgressTheater(doc, view, slice, opts) {
   }
   card.append(tilesGrid);
 
-  const broadcast = mk('div', view.focusLiveBroadcast || '正在准备下一步工作…', 'st-focus-broadcast');
+  const broadcast = mk('div', view.focusLiveBroadcast || t('wizard_env.in_progress_prepare_next'), 'st-focus-broadcast');
   broadcast.id = 'st-focus-live-broadcast';
   card.append(broadcast);
 
@@ -192,7 +193,7 @@ export function renderProgressTheater(doc, view, slice, opts) {
     const cpCard = mk('div', null, 'st-focus-checkpoint-card');
     cpCard.setAttribute('data-testid', 'theater-checkpoint-card');
     cpCard.append(
-      mk('div', `已暂停并保留检查点：${cp.summary || '已识别需要补充确认的业务口径。'}`, 'st-focus-field-lbl'),
+      mk('div', t('wizard_env.theater_paused_checkpoint', { summary: cp.summary || t('wizard_env.theater_paused_summary_fallback') }), 'st-focus-field-lbl'),
     );
     const resumeTa = mk('textarea', null, 'st-textarea');
     resumeTa.rows = 2;
@@ -200,8 +201,8 @@ export function renderProgressTheater(doc, view, slice, opts) {
     resumeTa.value = slice?.pauseSupplementDraft || '';
     resumeTa.disabled = Boolean(isLockedConsumer || !writable);
     resumeTa.placeholder = isLockedConsumer
-      ? '只读锁定包不可提交补充说明'
-      : '输入补充说明，例如：“港澳地区按境内一线城市 1.2 倍计算”…';
+      ? t('wizard_env.readonly_lock_submit_supplement_note')
+      : t('wizard_env.input_supplement_note_1_2');
     resumeTa.addEventListener('input', () => {
       if (slice) {
         slice.pauseSupplementDraft = resumeTa.value;
@@ -210,7 +211,7 @@ export function renderProgressTheater(doc, view, slice, opts) {
       onScheduleSave?.();
     });
     const resumeBtn = testBtn(
-      '带着补充说明继续',
+      t('wizard_env.supplement_note_continue'),
       'theater-resume-submit-btn',
       'st-btn st-btn-primary st-btn-xs',
       async () => {
@@ -235,7 +236,7 @@ export function renderProgressTheater(doc, view, slice, opts) {
             if (draft) {
               slice.chatMessages = [
                 ...(slice.chatMessages || []),
-                { id: `msg-${Date.now()}`, role: 'user', text: `补充说明：${draft}`, createdAt: new Date().toISOString() },
+                { id: `msg-${Date.now()}`, role: 'user', text: t('wizard_env.supplement_note_draft', { draft: draft }), createdAt: new Date().toISOString() },
               ];
             }
             slice.runStatus = 'idle';
@@ -243,16 +244,16 @@ export function renderProgressTheater(doc, view, slice, opts) {
             slice.draftDirty = true;
           }
           await onFlushSave?.();
-          onToast?.('已带着补充说明完成衔接，进入边界确认', { tone: 'emerald' });
+          onToast?.(t('wizard_env.supplement_note_complete_enter_boundary_confirm'), { tone: 'emerald' });
           onStateChange();
         } catch (err) {
-          onToast?.(err?.message || '恢复运行失败', { tone: 'warn' });
+          onToast?.(resolveServerMessage(err, 'wizard_env.restore_run_fail'), { tone: 'warn' });
         }
       },
       isLockedConsumer || !writable,
     );
     const btnRow = mk('div', null, 'st-focus-cta-bar');
-    btnRow.append(mk('span', '上次暂停的现场与手改锁定均完整保留', 'st-muted-xs'), resumeBtn);
+    btnRow.append(mk('span', t('wizard_env.pause_lock_retained'), 'st-muted-xs'), resumeBtn);
     cpCard.append(resumeTa, btnRow);
     card.append(cpCard);
   }
@@ -260,7 +261,7 @@ export function renderProgressTheater(doc, view, slice, opts) {
   const techWrap = mk('div', null, 'st-focus-tech-collapse');
   const toggleBtn = mk(
     'button',
-    view.focusTechLogExpanded ? '收起技术运行日志 ▴' : '展开技术运行日志 ▾',
+    view.focusTechLogExpanded ? t('wizard_env.collapse_run') : t('wizard_env.expand_run'),
     'st-btn st-btn-xs',
   );
   toggleBtn.type = 'button';
@@ -274,7 +275,7 @@ export function renderProgressTheater(doc, view, slice, opts) {
 
   if (view.focusTechLogExpanded) {
     const logs = Array.isArray(view.focusTechLogs) ? view.focusTechLogs : [];
-    const pre = mk('pre', logs.length > 0 ? logs.join('\n') : '暂无底层输出记录。', 'st-focus-tech-pre');
+    const pre = mk('pre', logs.length > 0 ? logs.join('\n') : t('wizard_env.none_low_level_record'), 'st-focus-tech-pre');
     pre.id = 'st-focus-tech-log-body';
     techWrap.append(pre);
   }

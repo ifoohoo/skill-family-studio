@@ -17,10 +17,14 @@
 // @feature STU020
 // @feature STU021
 // @feature STU022
+// @requirement REQ-STUDIO-031
+// @spec SPEC-STUDIO-P0P1-DOGFOOD-REMEDIATION-20261222
 // @design design-studio-ui-architecture
 // 审阅导航、草稿键、审阅结论提交与批注变更底层核心逻辑
 
+import { t, resolveServerMessage } from '../../i18n.mjs';
 import { ensureCleanShellState } from '../clean-shell-modules-ui.mjs';
+import { computeActiveReviewGateState } from '../clean-shell/shared-dom.mjs';
 import { normalizeLegacyDevTab } from '../tri-shell-state.mjs';
 import {
   STATUS_META,
@@ -41,6 +45,40 @@ import {
 
 export function getDraftKey(uid, repoId = state.repoId) {
   return uid ? `${repoId || ''}::${uid}` : '';
+}
+
+export function focusColdReviewPanel({ targetPath = null, switchToDialogue = false } = {}) {
+  const cleanDlg = ensureCleanShellState(state).dialogue;
+  const rel = String(targetPath || '').trim().replace(/\\/g, '/');
+  if (rel) cleanDlg.coldReviewTargetPath = rel;
+  cleanDlg.coldReviewFoldOpen = true;
+  if (typeof document !== 'undefined') {
+    const inlineHost = document.querySelector?.('[data-testid="stage2-cold-review-inline-host"]');
+    const inlineFold = inlineHost?.querySelector?.('[data-testid="dialogue-cold-review-fold"]');
+    if (inlineHost || inlineFold) {
+      if (inlineFold) inlineFold.open = true;
+      const focusTarget = inlineFold?.querySelector?.('summary') || inlineHost?.querySelector?.('summary');
+      const scrollTarget = inlineHost || inlineFold;
+      scrollTarget?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      focusTarget?.focus?.({ preventScroll: true });
+      return true;
+    }
+  }
+  if (!switchToDialogue) return false;
+  appActions.switchCleanTab?.('dialogue');
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => {
+      const toolsFold = document.querySelector?.('[data-testid="dialogue-tools-fold"]');
+      const coldFold = document.querySelector?.('[data-testid="dialogue-cold-review-fold"]');
+      if (toolsFold) toolsFold.open = true;
+      if (coldFold) coldFold.open = true;
+      const target = coldFold || toolsFold;
+      target?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      const focusTarget = coldFold?.querySelector?.('summary') || toolsFold?.querySelector?.('summary');
+      focusTarget?.focus?.({ preventScroll: true });
+    });
+  }
+  return false;
 }
 
 export function hasSavedDraft(uid, repoId = state.repoId) {
@@ -170,7 +208,7 @@ export function findNextPendingHumanItem(currentUid = state.selectedUid) {
 export function startGuidedReview() {
   const { item, allCompleted } = findNextPendingHumanItem(null);
   if (item) state.selectedUid = item.uid;
-  else if (allCompleted) showStudioToast('当前仓库人读审阅项已全部签收完成', { tone: 'emerald' });
+  else if (allCompleted) showStudioToast(t('requirements.current_repo_review_items_all_signoff_done'), { tone: 'emerald' });
   state.reviewMode = 'reader';
   switchTab('review');
 }
@@ -201,7 +239,7 @@ function restoreReviewScroll(snapScroll) {
 
 export async function submitDecision(rawTarget, status, note, andAdvance = false, undoContext = null) {
   if (!state.writable) {
-    showStudioToast('当前处于只读模式（--readonly），无法写入审阅结论。', { tone: 'warn' });
+    showStudioToast(t('requirements.current_places_readonly_mode_readonly_none_write_review_conclusion'), { tone: 'warn' });
     return;
   }
   const scrollSnap = andAdvance ? null : captureReviewScroll();
@@ -247,47 +285,69 @@ export async function submitDecision(rawTarget, status, note, andAdvance = false
 
     const unresolvedCount = getTargetAnnotations(rawTarget).filter(a => !a.resolved).length;
     if (status === 'pending' && unresolvedCount > 0) {
-      showStudioToast(`已清除终态结论；因当前仍有 ${unresolvedCount} 条未解决批注，状态保持为「审阅中」`, {
+      showStudioToast(t('requirements.conclusion_current_unresolvedcount_items_annotation_status_keep_reviewing', { unresolved_count: unresolvedCount }), {
         tone: 'warn',
         durationMs: 5500,
       });
     } else if (undoContext) {
       const stLbl = (STATUS_META[status] || STATUS_META.pending).label;
-      const suffix = andAdvance && finishedAll ? ' | 当前仓库人读审阅项已全部签收完成，可点「③ 导出验收结论」' : '';
-      showStudioToast(`已将「${undoContext.code}」更新为「${stLbl}」${suffix}`, {
-        tone: 'emerald',
-        durationMs: 5500,
-        actionLabel: andAdvance ? '撤销并回到该篇' : '撤销刚才操作',
-        onAction: async () => {
-          await apiJson('/api/studio/decisions', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              repo: undoContext.repoId,
-              target: undoContext.prevRawTarget,
-              status: undoContext.prevStatus,
-              note: undoContext.prevNote,
-            }),
-          });
-          await jumpToRepoAndItem(undoContext.repoId, undoContext.prevUid, state.tab === 'graph' ? 'graph' : 'review', 'reader');
-          const fresh = await apiJson('/api/studio/state');
-          state.decisions = fresh.decisions || {};
-          appActions.updateTopbarSummary();
-          appActions.syncCleanModuleTabs?.();
-          appActions.refreshCleanRequirementsSummaryStrip?.();
-          appActions.renderActiveTab();
-        },
-      });
+      const gateAfter = andAdvance && finishedAll
+        ? computeActiveReviewGateState(state, state.snap, state.repoId)
+        : null;
+      const missingIndep = Number(gateAfter?.missingIndependentReceiptCount || 0);
+      if (andAdvance && finishedAll && missingIndep > 0) {
+        showStudioToast(
+          t('requirements.all_signed_missing_independent_cold_review_hint', { missing_indep: missingIndep }),
+          {
+            tone: 'amber',
+            durationMs: 6500,
+            actionLabel: t('requirements.expand_cold_review_launcher'),
+            onAction: () => { focusColdReviewPanel({}); },
+          },
+        );
+      } else if (andAdvance && finishedAll) {
+        showStudioToast(t('requirements.all_signed_double_ready_next_stage_hint'), {
+          tone: 'emerald',
+          durationMs: 6000,
+          actionLabel: t('requirements.go_develop_task'),
+          onAction: () => appActions.switchCleanTab('orchestration'),
+        });
+      } else {
+        showStudioToast(t('requirements.reader_status_updated', { code: undoContext.code, status: stLbl }), {
+          tone: 'emerald',
+          durationMs: 5500,
+          actionLabel: andAdvance ? t('requirements.undo_docs') : t('requirements.undo_action'),
+          onAction: async () => {
+            await apiJson('/api/studio/decisions', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                repo: undoContext.repoId,
+                target: undoContext.prevRawTarget,
+                status: undoContext.prevStatus,
+                note: undoContext.prevNote,
+              }),
+            });
+            await jumpToRepoAndItem(undoContext.repoId, undoContext.prevUid, state.tab === 'graph' ? 'graph' : 'review', 'reader');
+            const fresh = await apiJson('/api/studio/state');
+            state.decisions = fresh.decisions || {};
+            appActions.updateTopbarSummary();
+            appActions.syncCleanModuleTabs?.();
+            appActions.refreshCleanRequirementsSummaryStrip?.();
+            appActions.renderActiveTab();
+          },
+        });
+      }
     }
   } catch (err) {
-    showStudioToast(`保存审阅结论失败：${err.message}`, { tone: 'error' });
+    showStudioToast(t('requirements.save_review_conclusion_failed_err_message', { message: resolveServerMessage(err, 'common.status.failed') }), { tone: 'error' });
   }
 }
 
 export async function mutateAnnotation(payload, { silentRender = false } = {}) {
   state._lastLocalReviewMutationAt = Date.now();
   if (!state.writable) {
-    showStudioToast('当前处于只读模式（--readonly），无法增改批注。', { tone: 'warn' });
+    showStudioToast(t('requirements.current_places_readonly_mode_readonly_none_annotation'), { tone: 'warn' });
     return false;
   }
   const scrollSnap = captureReviewScroll();
@@ -316,7 +376,7 @@ export async function mutateAnnotation(payload, { silentRender = false } = {}) {
     }
     return true;
   } catch (err) {
-    showStudioToast(`保存批注失败：${err.message}`, { tone: 'error' });
+    showStudioToast(t('requirements.save_annotation_failed_err_message', { message: resolveServerMessage(err, 'common.status.failed') }), { tone: 'error' });
     return false;
   }
 }

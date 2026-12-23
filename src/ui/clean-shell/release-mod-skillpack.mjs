@@ -10,6 +10,7 @@
 // @design design-studio-ui-architecture
 // 离线试用分享包导出、运行期大模型依赖声明与本机智能体客户端同步卡片
 
+import { t, resolveServerMessage } from '../../i18n.mjs';
 import { formatEntityHoverTooltip } from '../../human-semantic-summary.mjs';
 import { applyOptimisticRuntimeLlmToLifecycleProgress } from './release-runtime-llm-helpers.mjs';
 import { getReleaseSkillpackState } from './state-tree-core.mjs';
@@ -35,11 +36,11 @@ export function renderReleaseSkillpackCard({
   packCard.setAttribute('data-testid', 'clean-skillpack-card');
   const pHead = mk('div', null, 'st-focus-card-head');
   pHead.append(
-    mk('strong', '导出离线试用分享包与同步到本机客户端'),
+    mk('strong', t('release.export_offline_trial_skillpack_sync_local_client')),
     badge(
       promoteBlockedAny
-        ? '仅本地预检试用（未过准出不可同步本机客户端）'
-        : '自动剔除私有凭据与未验收草稿',
+        ? t('release.local_preflight_trial_release_gate_sync_local_client')
+        : t('release.auto_exclude_private_credential_acceptance_draft'),
       promoteBlockedAny ? 'zinc' : 'emerald',
     ),
   );
@@ -55,8 +56,8 @@ export function renderReleaseSkillpackCard({
   llmDeclBox.setAttribute('data-testid', 'release-runtime-llm-selector');
   const llmDeclHead = mk('div', null, 'st-focus-card-head');
   llmDeclHead.append(
-    mk('strong', '运行期是否依赖大模型（必填）'),
-    badge(selectedRuntimeLlm === 'required' ? '需要本机执行引擎' : '零模型依赖', selectedRuntimeLlm === 'required' ? 'amber' : 'emerald'),
+    mk('strong', t('release.runtime_dependency_model_required')),
+    badge(selectedRuntimeLlm === 'required' ? t('release.need_local_engine') : t('release.model_dependency'), selectedRuntimeLlm === 'required' ? 'amber' : 'emerald'),
   );
   llmDeclBox.append(llmDeclHead);
   const llmOptionsRow = mk('div', null, 'st-graph-controls');
@@ -113,7 +114,7 @@ export function renderReleaseSkillpackCard({
         opts.lifecycleProgress = prevOptsLp;
         remountReleaseIfActive();
       }
-      onToast?.(err?.message || '同步运行期模型依赖声明失败', { tone: 'warn' });
+      onToast?.(resolveServerMessage(err, 'release.sync_runtime_model_dependency_claim_failed'), { tone: 'warn' });
     }
   };
 
@@ -130,7 +131,7 @@ export function renderReleaseSkillpackCard({
       void persistRuntimeLlmChoice('none');
     }
   });
-  noneLbl.append(noneRadio, mk('span', '纯脚本确定性工具（零模型依赖）'));
+  noneLbl.append(noneRadio, mk('span', t('release.script_only_deterministic_tool_model_dependency')));
 
   const reqLbl = mk('label', null, 'st-wb-check-label');
   const reqRadio = mk('input');
@@ -145,20 +146,20 @@ export function renderReleaseSkillpackCard({
       void persistRuntimeLlmChoice('required');
     }
   });
-  reqLbl.append(reqRadio, mk('span', '需模型推理工具（由本机受支持执行引擎承载）'));
+  reqLbl.append(reqRadio, mk('span', t('release.model_inference_tool_local_support_engine')));
 
   llmOptionsRow.append(noneLbl, reqLbl);
   llmDeclBox.append(llmOptionsRow);
   if (!writable) {
     llmDeclBox.append(mk(
       'div',
-      '提示：当前处于只读浏览模式（--readonly），已锁定导出试用分享包、同步本机客户端、切换配置与正式启用操作。',
+      t('release.hint_current_places_readonly_mode_readonly_locked_export_trial_skillpack_sync_local_client_switch_config'),
       'st-muted-xs',
     ));
   } else if (promoteBlockedAny) {
     llmDeclBox.append(mk(
       'div',
-      '提示：当前发布门禁尚未通过；切换运行期模型依赖会同步刷新上方准出核验要求，未过门禁前已锁定正式启用与本机客户端同步。',
+      t('release.hint_current_release_gate_not_yet_passed_switch_runtime_model_dependency_sync_refresh_release_gate_verify'),
       'st-muted-xs',
     ));
   }
@@ -167,7 +168,7 @@ export function renderReleaseSkillpackCard({
     const cliGuide = mk('div', null, 'st-notice-banner is-warn');
     cliGuide.setAttribute('data-testid', 'release-runtime-llm-cli-guidance');
     cliGuide.append(
-      mk('span', '当前本机尚未检测到可用的受支持执行引擎；运行或分发需模型推理的工具时，请安装并登录 Claude Code（claude）、Codex（codex）、Kimi Code（kimi）或 DeepSeek Harness（dsh）之一。'),
+      mk('span', t('release.current_local_not_yet_support_engine_run_model_inference_tool_install_login_claude_code_claude')),
     );
     llmDeclBox.append(cliGuide);
   }
@@ -190,11 +191,11 @@ export function renderReleaseSkillpackCard({
   packIdField.style.minWidth = '240px';
   const packIdInp = mk('input', null, 'st-input');
   packIdInp.style.width = '100%';
-  packIdInp.placeholder = '例如 studio-skillpack';
+  packIdInp.placeholder = t('release.studio_skillpack');
   packIdInp.value = spState.packId || '';
   packIdInp.disabled = !writable;
   packIdInp.addEventListener('input', () => { spState.packId = packIdInp.value; });
-  packIdField.append(mk('span', '分享包名称', 'st-clean-field-lbl'), packIdInp);
+  packIdField.append(mk('span', t('release.pack_name'), 'st-clean-field-lbl'), packIdInp);
 
   const verField = mk('label', null, 'st-clean-inline-field');
   const verInp = mk('input', null, 'st-input');
@@ -206,7 +207,7 @@ export function renderReleaseSkillpackCard({
     spState.packVersionUserEdited = true;
     spState.packVersion = verInp.value;
   });
-  verField.append(mk('span', '版本号', 'st-clean-field-lbl'), verInp);
+  verField.append(mk('span', t('release.version'), 'st-clean-field-lbl'), verInp);
 
   const lockLabel = mk('label', null, 'st-wb-check-label');
   const lockChk = mk('input');
@@ -214,9 +215,9 @@ export function renderReleaseSkillpackCard({
   lockChk.checked = Boolean(relState.lockRules);
   lockChk.disabled = !writable;
   lockChk.addEventListener('change', () => { relState.lockRules = lockChk.checked; });
-  lockLabel.append(lockChk, mk('span', '锁定规则（同事仅可运行）'));
+  lockLabel.append(lockChk, mk('span', t('release.lock_rule_colleague_run')));
 
-  const exportPackBtn = testBtn(relState.skillpackBusy ? '打包中…' : '导出试用分享包', 'clean-skillpack-export-btn', 'st-btn', async () => {
+  const exportPackBtn = testBtn(relState.skillpackBusy ? t('release.pack') : t('release.export_trial_skillpack'), 'clean-skillpack-export-btn', 'st-btn', async () => {
     if (typeof apiPost !== 'function') return;
     relState.skillpackBusy = true;
     remountReleaseIfActive();
@@ -229,23 +230,23 @@ export function renderReleaseSkillpackCard({
         lockedRules: relState.lockRules,
       });
       spState.skillpackResult = res;
-      onToast?.(`已生成干净 .skillpack (${res?.bytes ?? 0} 字节 | 文件内容摘要 ${String(res?.packDigestSha256 || '').slice(0, 12)})`, { tone: 'emerald' });
+      onToast?.(t('release.generated_skillpack_res_bytes_0_byte_pack_digest_string_res_packdigestsha256_slice_0_12', { bytes: res?.bytes ?? 0, res: String(res?.packDigestSha256 || '').slice(0, 12) }), { tone: 'emerald' });
     } catch (err) {
-      onToast?.(err?.message || '导出 .skillpack 失败', { tone: 'warn' });
+      onToast?.(resolveServerMessage(err, 'release.export_skillpack_failed'), { tone: 'warn' });
     } finally {
       relState.skillpackBusy = false;
       remountReleaseIfActive();
     }
   }, relState.skillpackBusy || !writable);
   if (!writable) {
-    exportPackBtn.title = '当前处于只读浏览模式，无法导出或写入文件';
+    exportPackBtn.title = t('release.current_places_readonly_mode_none_export_write_file');
   }
   pRow.append(
     packIdField,
     verField,
     lockLabel,
     exportPackBtn,
-    testBtn(relState.syncBusy ? '同步中…' : '同步至本机客户端', 'clean-skillpack-sync-btn', 'st-btn', async () => {
+    testBtn(relState.syncBusy ? t('release.syncing') : t('release.sync_local_client'), 'clean-skillpack-sync-btn', 'st-btn', async () => {
       if (typeof apiPost !== 'function' || promoteBlockedAny) return;
       relState.syncBusy = true;
       remountReleaseIfActive();
@@ -256,9 +257,9 @@ export function renderReleaseSkillpackCard({
           runtimeLlm: selectedRuntimeLlm,
         });
         spState.syncResult = res;
-        onToast?.('已同步当前技能包至本机可用智能体客户端目录', { tone: 'emerald' });
+        onToast?.(t('release.synced_current_skill_local_agent_client_dir'), { tone: 'emerald' });
       } catch (err) {
-        onToast?.(err?.message || '同步本机客户端失败', { tone: 'warn' });
+        onToast?.(resolveServerMessage(err, 'release.sync_local_client_failed'), { tone: 'warn' });
       } finally {
         relState.syncBusy = false;
         remountReleaseIfActive();
@@ -267,7 +268,7 @@ export function renderReleaseSkillpackCard({
   );
   const syncBtnEl = pRow.querySelector?.('[data-testid="clean-skillpack-sync-btn"]');
   if (syncBtnEl && promoteBlockedAny) {
-    syncBtnEl.title = '需先补齐上方发布准出核验后，才允许同步至本机已安装智能体目录';
+    syncBtnEl.title = t('release.supplement_release_release_gate_verify_sync_local_install_agent_dir');
   }
   packCard.append(pRow);
 
@@ -279,23 +280,23 @@ export function renderReleaseSkillpackCard({
     resBox.dataset.packId = r.packId || '';
     if (r.packDigestSha256) resBox.dataset.packDigest = r.packDigestSha256;
     resBox.title = formatEntityHoverTooltip({
-      title: r.packId || '干净分享包',
-      id: r.packDigestSha256 ? `文件内容摘要: ${r.packDigestSha256}` : '',
-      extra: `${r.bytes || 0} 字节`,
+      title: r.packId || t('release.skillpack'),
+      id: r.packDigestSha256 ? t('release.skillpack_digest_hover_id', { digest: r.packDigestSha256 }) : '',
+      extra: t('release.r_bytes_0_byte', { bytes: r.bytes || 0 }),
     });
     resBox.append(
-      mk('div', `已导出干净分享包 v${verNorm}（约 ${kbApprox} KB）`, 'st-tabular st-muted-xs'),
+      mk('div', t('release.exported_skillpack_v_vernorm_kbapprox_kb', { ver_norm: verNorm, kb_approx: kbApprox }), 'st-tabular st-muted-xs'),
     );
     if (r.packDigestSha256) {
       const digestFold = mk('details', null, 'st-inline-files-fold');
       digestFold.append(
-        mk('summary', '查看校验摘要明细'),
-        mk('div', `包标识：${r.packId || 'skillpack'} | 文件内容摘要：${r.packDigestSha256}`, 'st-muted-xs st-tabular'),
+        mk('summary', t('release.view_digest_check_details')),
+        mk('div', t('release.pack_id_r_packid_skillpack_pack_digest_r_packdigestsha256', { pack_id: r.packId || 'skillpack', pack_digest_sha256: r.packDigestSha256 }), 'st-muted-xs st-tabular'),
       );
       resBox.append(digestFold);
     }
     if (r.zipBase64) {
-      const dl = mk('a', '下载 .skillpack 归档', 'st-btn st-btn-xs');
+      const dl = mk('a', t('release.download_skillpack_archive'), 'st-btn st-btn-xs');
       dl.href = `data:application/zip;base64,${r.zipBase64}`;
       dl.download = `${r.packId || 'skillpack'}-${r.version || '1.0.0'}.skillpack.zip`;
       resBox.append(dl);
@@ -303,7 +304,7 @@ export function renderReleaseSkillpackCard({
     packCard.append(resBox);
   }
   if (spState.syncResult) {
-    packCard.append(mk('div', `本机同步回执：${spState.syncResult.summary || JSON.stringify(spState.syncResult.syncedHosts || '已完成')}`, 'st-muted-xs'));
+    packCard.append(mk('div', t('release.skillpack_sync_receipt', { summary: spState.syncResult.summary || JSON.stringify(spState.syncResult.syncedHosts || t('release.skillpack_sync_completed')) }), 'st-muted-xs'));
   }
 
   return packCard;

@@ -2,6 +2,7 @@
 // @spec SPEC-STUDIO-ZERO-EXTERNAL-AGY-20261214
 // IDEA-0072 双端同构纯函数：冷读收据逐文件裁决校验、跨文档阻断归属判定与干净子集部分归档资格计算（零 Node 依赖）。
 
+const t = (key, params) => (typeof globalThis.__studioI18nT === 'function' ? globalThis.__studioI18nT(key, params) : key);
 export const VALID_REVIEW_VERDICTS = Object.freeze(['PASS', 'CONDITIONAL_PASS', 'REVISE', 'FAIL']);
 const VALID_VERDICT_SET = new Set(VALID_REVIEW_VERDICTS);
 
@@ -148,7 +149,7 @@ export function validateFileVerdictsBijection(rawFileVerdicts, targetRelPaths = 
         valid: false,
         entriesByPath: new Map(),
         errorCode: 'INCOMPLETE_OR_CONTRADICTORY_FILE_VERDICTS',
-        errorMessage: 'fileVerdicts 包含非法条目，无法执行逐文件判定。',
+        errorMessage: t('requirements.fileverdicts_item_none_execute_file'),
       };
     }
     const norm = normalizeReviewRelPath(item.path);
@@ -162,7 +163,7 @@ export function validateFileVerdictsBijection(rawFileVerdicts, targetRelPaths = 
         valid: false,
         entriesByPath: new Map(),
         errorCode: 'INCOMPLETE_OR_CONTRADICTORY_FILE_VERDICTS',
-        errorMessage: `fileVerdicts 条目无效或超出受审批次范围：${String(item.path || '')}`,
+        errorMessage: t('requirements.fileverdicts_item_none_reviewed_batch_scope_string_item_path', { item: String(item.path || '') }),
       };
     }
     if (entriesByPath.has(norm)) {
@@ -171,7 +172,7 @@ export function validateFileVerdictsBijection(rawFileVerdicts, targetRelPaths = 
         valid: false,
         entriesByPath: new Map(),
         errorCode: 'INCOMPLETE_OR_CONTRADICTORY_FILE_VERDICTS',
-        errorMessage: `fileVerdicts 存在重复文件路径：${norm}`,
+        errorMessage: t('requirements.fileverdicts_file_path_norm', { norm: norm }),
       };
     }
     entriesByPath.set(norm, { path: norm, verdict, blockingCount: Math.floor(blockingCount) });
@@ -182,7 +183,7 @@ export function validateFileVerdictsBijection(rawFileVerdicts, targetRelPaths = 
       valid: false,
       entriesByPath: new Map(),
       errorCode: 'INCOMPLETE_OR_CONTRADICTORY_FILE_VERDICTS',
-      errorMessage: `fileVerdicts 仅覆盖 ${entriesByPath.size}/${targetSet.size} 份受审文件，必须 1:1 完整覆盖全批目标。`,
+      errorMessage: t('requirements.fileverdicts_coverage_entriesbypath_size_targetset_size_copies_reviewed_file_1_coverage_batch', { size: entriesByPath.size, size_2: targetSet.size }),
     };
   }
   return { present: true, valid: true, entriesByPath, errorCode: null, errorMessage: null };
@@ -234,14 +235,14 @@ export function evaluatePartialArchiveEligibility({ receiptPayload, targetSnapsh
       for (const entry of fvCheck.entriesByPath.values()) {
         if (entry.verdict !== 'PASS' || entry.blockingCount > 0) {
           fullPassContradictionCode = 'CONTRADICTORY_FILE_VERDICTS';
-          fullPassContradictionMessage = `整批 verdict 为 PASS，但 fileVerdicts 中 "${entry.path}" 为 ${entry.verdict}（blockingCount=${entry.blockingCount}），已拒止矛盾归档。`;
+          fullPassContradictionMessage = t('requirements.batch_verdict_pass_fileverdicts_entry_path_entry_verdict_blockingcount_entry_blockingcount_archive', { path: entry.path, verdict: entry.verdict, blocking_count: entry.blockingCount });
           break;
         }
       }
     }
     if (!fullPassContradictionCode && blockingFindings.length > 0) {
       fullPassContradictionCode = 'CONTRADICTORY_FILE_VERDICTS';
-      fullPassContradictionMessage = `整批 verdict 为 PASS，但原始 findings 中仍含 ${blockingFindings.length} 条非 P2 阻断级缺陷，已拒止归档。`;
+      fullPassContradictionMessage = t('requirements.batch_verdict_pass_original_findings_blockingfindings_length_items_p2_blocking_defect_archive', { length: blockingFindings.length });
     }
   }
 
@@ -254,25 +255,25 @@ export function evaluatePartialArchiveEligibility({ receiptPayload, targetSnapsh
 
   if (verdict === 'FAIL') {
     partialErrorCode = 'PARTIAL_ARCHIVE_FORBIDDEN_ON_BATCH_FAIL';
-    partialErrorMessage = '整批裁决为 FAIL（存在系统性阻断），禁止执行部分归档。';
+    partialErrorMessage = t('requirements.batch_fail_blocking_forbid_execute_archive');
   } else if (verdict === 'PASS') {
     partialErrorCode = 'PARTIAL_ARCHIVE_UNNECESSARY_ON_PASS';
-    partialErrorMessage = '整批裁决已为 PASS，请直接执行全量归档。';
+    partialErrorMessage = t('requirements.batch_pass_execute_archive');
   } else if (!VALID_VERDICT_SET.has(verdict)) {
     partialErrorCode = 'INVALID_REVIEW_VERDICT';
-    partialErrorMessage = `无效的审阅裁决 verdict："${verdict}"。`;
+    partialErrorMessage = t('requirements.none_review_verdict', { verdict: verdict });
   } else if (targetRelPaths.length < 2) {
     partialErrorCode = 'PARTIAL_ARCHIVE_REQUIRES_MULTI_TARGET';
-    partialErrorMessage = '单文件未通过批次不可执行部分归档。';
+    partialErrorMessage = t('requirements.file_failed_batch_execute_archive');
   } else if (!hasRawFindingsArray) {
     partialErrorCode = 'MISSING_RAW_FINDINGS_FOR_PARTIAL_ARCHIVE';
-    partialErrorMessage = '非 PASS 收据缺少原始 findings 数组，无法安全核验干净子集。';
+    partialErrorMessage = t('requirements.pass_receipt_original_findings_none_security_verify');
   } else if (!fvCheck.present || !fvCheck.valid) {
     partialErrorCode = fvCheck.errorCode || 'INCOMPLETE_OR_CONTRADICTORY_FILE_VERDICTS';
-    partialErrorMessage = fvCheck.errorMessage || '部分归档要求收据包含与全批受审目标 1:1 完整对应的 fileVerdicts。';
+    partialErrorMessage = fvCheck.errorMessage || t('requirements.archive_require_receipt_batch_reviewed_1_fileverdicts');
   } else if (hasGlobalBlockingFinding) {
     partialErrorCode = 'GLOBAL_OR_UNATTRIBUTED_BLOCKER';
-    partialErrorMessage = '存在未归属到具体受审文件或跨同名歧义的全局阻断级缺陷（P0/P1），整批禁止部分归档。';
+    partialErrorMessage = t('requirements.reviewed_file_global_blocking_defect_p0_p1_batch_forbid_archive');
   } else {
     for (const [p, entry] of fvCheck.entriesByPath.entries()) {
       if (entry.verdict !== 'PASS' || entry.blockingCount > 0) {
@@ -283,10 +284,10 @@ export function evaluatePartialArchiveEligibility({ receiptPayload, targetSnapsh
     deferredPaths = targetRelPaths.filter(p => blockedPaths.has(p));
     if (passedPaths.length === 0) {
       partialErrorCode = 'NO_CLEAN_TARGETS_FOR_PARTIAL_ARCHIVE';
-      partialErrorMessage = '本批所有受审文档均存在阻断项或未通过裁决，无可先行归档的干净文档。';
+      partialErrorMessage = t('requirements.batch_all_reviewed_doc_blocking_items_failed_none_row_archive_doc');
     } else if (passedPaths.length >= targetRelPaths.length) {
       partialErrorCode = 'PARTIAL_ARCHIVE_CANNOT_LAUNDER_FULL_BATCH';
-      partialErrorMessage = `整批裁决为 ${verdict}，但全部 ${targetRelPaths.length} 份目标均标为 PASS，禁止借部分归档洗白整批裁决。`;
+      partialErrorMessage = t('requirements.batch_verdict_all_targetrelpaths_length_copies_pass_forbid_archive_batch', { verdict: verdict, length: targetRelPaths.length });
       passedPaths = [];
       deferredPaths = [...targetRelPaths];
     } else {

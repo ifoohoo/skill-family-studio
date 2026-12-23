@@ -17,6 +17,7 @@
 // @scenario S-027
 // 成组单据联审台子视图（跑批锁版、原件单锚点定位、复核签字与退回回流）
 
+import { getLocale, t } from '../../i18n.mjs';
 import {
   formatEntityHoverTooltip,
   humanizeReleaseLabel,
@@ -46,25 +47,25 @@ export function renderAuditSubView(doc, state, navState, extra, opts) {
   const batchCard = mk('div', null, 'st-card st-daily-bar-card');
   const barRow = mk('div', null, 'st-focus-card-head');
   const leftInfo = mk('div', null, 'st-focus-title-row');
-  const pinnedBadge = badge(`已验证版本 ${pinnedVer} | 本批全程锁定`, 'emerald');
+  const pinnedBadge = badge(t('release.verify_version_pinnedver_batch_whole_process_lock', { pinned_ver: pinnedVer }), 'emerald');
   pinnedBadge.setAttribute('data-testid', 'daily-pinned-release-badge');
   pinnedBadge.dataset.releaseId = String(rawPinnedVer);
   pinnedBadge.title = formatEntityHoverTooltip({
-    title: `已验证版本 ${pinnedVer}`,
+    title: t('release.verify_version_pinnedver', { pinned_ver: pinnedVer }),
     id: String(rawPinnedVer),
   });
   const progressText = cursor.batchProgress?.status === 'running'
-    ? `后台批量核对进行中 (${cursor.batchProgress.completed}/${cursor.batchProgress.total})`
+    ? t('release.background_batch_check_in_progress_cursor_batchprogress_completed_cursor_batchprogress_total', { completed: cursor.batchProgress.completed, total: cursor.batchProgress.total })
     : (cursor.batchProgress?.status === 'completed'
-      ? `本批已完成 (${cursor.batchProgress.total}/${cursor.batchProgress.total}) | 全程沿用 ${pinnedVer}`
+      ? t('release.batch_completed_cursor_batchprogress_total_cursor_batchprogress_total_whole_process_pinnedver', { total: cursor.batchProgress.total, total_2: cursor.batchProgress.total, pinned_ver: pinnedVer })
       : (opts.cleanShellMode
-        ? `当前运行项目：${opts.projectTitle || '本地项目'}（已锁定正式版 ${pinnedVer}，可拖入真实业务材料批量复核）`
-        : '当前成组单据：2026-11 华东差旅报销包（1 份主表 + 2 页发票 + 1 份合同）'));
+        ? t('release.audit_project_running_context', { project_title: opts.projectTitle || t('release.audit_local_project'), pinned_ver: pinnedVer })
+        : t('release.current_batch_bundle_2026_11_travel_expense_1_file_main_sheet_2_page_invoice_1_file')));
   leftInfo.append(pinnedBadge, mk('span', applyVocabularyGuard(progressText, navState), 'st-muted-xs'));
 
   const rightBtns = mk('div', null, 'st-focus-title-row');
   const dropzoneBtn = testBtn(
-    cursor.batchProgress?.status === 'running' ? '跑批进行中…' : '拖入成组单据开始批量复核',
+    cursor.batchProgress?.status === 'running' ? t('release.batch_run_in_progress') : t('release.drop_batch_bundle_start_batch_review'),
     'daily-bundle-dropzone',
     'st-btn st-btn-xs',
     async () => {
@@ -87,7 +88,7 @@ export function renderAuditSubView(doc, state, navState, extra, opts) {
       );
       if (res.data?.pinnedReleaseId) cursor.pinnedBatchReleaseId = res.data.pinnedReleaseId;
       await opts.onFlushSave?.();
-      opts.onToast?.(`已开启成组跑批，全程锁定版本 ${cursor.pinnedBatchReleaseId}`, { tone: 'emerald' });
+      opts.onToast?.(t('release.started_batch_batch_run_whole_process_lock_version_cursor_pinnedbatchreleaseid', { pinned_batch_release_id: cursor.pinnedBatchReleaseId }), { tone: 'emerald' });
       opts.onStateChange?.();
     },
     cursor.batchProgress?.status === 'running',
@@ -98,20 +99,20 @@ export function renderAuditSubView(doc, state, navState, extra, opts) {
   if (hasNewerRelease) {
     const latestHumanVer = humanizeReleaseLabel(latestReleaseId);
     const recheckBtn = testBtn(
-      `用新版 ${latestHumanVer} 重检本周已审单据`,
+      t('release.new_version_latesthumanver_recheck_reviewed_docs', { latest_human_ver: latestHumanVer }),
       'daily-recheck-with-new-release-btn',
       'st-btn st-btn-emerald st-btn-xs',
       async () => {
         cursor.pinnedBatchReleaseId = latestReleaseId;
         cursor.batchProgress = { completed: 0, total: 20, status: 'idle' };
         await opts.onFlushSave?.();
-        opts.onToast?.(`已切换为新版 ${latestHumanVer} 重检已审单据`, { tone: 'emerald' });
+        opts.onToast?.(t('release.switched_new_version_latesthumanver_recheck_reviewed_docs', { latest_human_ver: latestHumanVer }), { tone: 'emerald' });
         opts.onStateChange?.();
       },
     );
     recheckBtn.dataset.releaseId = latestReleaseId;
     recheckBtn.title = formatEntityHoverTooltip({
-      title: `使用新版 ${latestHumanVer} 重检本周已审单据`,
+      title: t('release.new_version_latesthumanver_recheck_reviewed_docs_ui_3460', { latest_human_ver: latestHumanVer }),
       id: latestReleaseId,
     });
     rightBtns.append(recheckBtn);
@@ -121,15 +122,15 @@ export function renderAuditSubView(doc, state, navState, extra, opts) {
   wrap.append(batchCard);
 
   // v8 同事单表单工具批量上下文栏与异步 #RET 退回控制
-  const cb = extra.colleagueBatch || { totalRows: 18420, flaggedTicketId: '#08503', targetCategory: '网络与 VPN 异常', manualOverrideDone: false };
+  const cb = extra.colleagueBatch || { totalRows: 18420, flaggedTicketId: '#08503', targetCategory: t('release.network_vpn_error'), manualOverrideDone: false };
   const retTodo = navState?.returnedSampleTodo || null;
   const cleanCount = cb.totalRows - ((retTodo || cb.manualOverrideDone) ? 1 : 0);
   const batchFileBar = mk('div', null, 'slim-banner st-daily-batch-file-bar');
   batchFileBar.setAttribute('data-testid', 'daily-batch-file-bar');
   batchFileBar.append(
-    mk('span', applyVocabularyGuard(`当前待核明细：共 ${cb.totalRows.toLocaleString()} 条，已检出 ${retTodo || cb.manualOverrideDone ? '0' : '1'} 条边界异议样本 (${cb.flaggedTicketId})`, navState), 'st-muted-xs'),
-    testBtn(isPlainLanguageMode(navState) ? '更换本月数据表格' : '更换本月表格 / 样本', 'daily-replace-sheet-btn', 'pill-btn outlined', () => {
-      opts.onToast?.('已保持原有在线正式版核对规则，可随时拖入新一期工作表', { tone: 'emerald' });
+    mk('span', applyVocabularyGuard(t('release.current_pending_review_details_total_cb_totalrows_tolocalestring_item_detected_rettodo_cb_manualoverridedone_0_1_item', { to_locale_string: cb.totalRows.toLocaleString(), ret_todo: retTodo || cb.manualOverrideDone ? '0' : '1', flagged_ticket_id: cb.flaggedTicketId }), navState), 'st-muted-xs'),
+    testBtn(isPlainLanguageMode(navState) ? t('release.data_table') : t('release.sheet_sample'), 'daily-replace-sheet-btn', 'pill-btn outlined', () => {
+      opts.onToast?.(t('release.keep_release_check_rule_drop_sheet'), { tone: 'emerald' });
     }),
   );
   wrap.append(batchFileBar);
@@ -144,7 +145,7 @@ export function renderAuditSubView(doc, state, navState, extra, opts) {
   const curPageKey = cursor.selectedDocPage || 'pdf-p1';
   const curPage = extra.docPages.find(p => p.key === curPageKey) || extra.docPages[0];
   const viewerHead = mk('div', null, 'st-focus-card-head');
-  viewerHead.append(mk('strong', '原件页码与单元格定位'), mk('span', curPage.label, 'st-muted-xs'));
+  viewerHead.append(mk('strong', t('release.source_page_cell_locate')), mk('span', curPage.label, 'st-muted-xs'));
   viewerPane.append(viewerHead);
 
   const pageTabs = mk('div', null, 'st-daily-page-tabs');
@@ -181,7 +182,7 @@ export function renderAuditSubView(doc, state, navState, extra, opts) {
     const tbl = mk('table', null, 'st-prose-table');
     const thead = mk('thead');
     const trHead = mk('tr');
-    for (const h of ['单元格', '科目', '金额']) trHead.append(mk('th', h));
+    for (const h of [t('release.cell'), t('release.text_ui_3467'), t('release.amount')]) trHead.append(mk('th', h));
     thead.append(trHead);
     const tbody = mk('tbody');
     for (const r of curPage.tableRows) {
@@ -210,8 +211,8 @@ export function renderAuditSubView(doc, state, navState, extra, opts) {
   findingsPane.setAttribute('data-testid', 'daily-findings-pane');
   const fHead = mk('div', null, 'st-focus-card-head');
   fHead.append(
-    mk('strong', '核对结论与人工签字放行台'),
-    badge(cursor.signoffStatus || '待复核', cursor.signoffStatus === '人工核实已放行' ? 'emerald' : (cursor.signoffStatus === '已驳回要求重填' ? 'rose' : 'zinc')),
+    mk('strong', t('release.check_conclusion_manual_signoff_release')),
+    badge(cursor.signoffStatus || t('release.pending_review_ui_3330'), cursor.signoffStatus === t('release.manual_approved') ? 'emerald' : (cursor.signoffStatus === t('release.rejected') ? 'rose' : 'zinc')),
   );
   findingsPane.append(fHead);
 
@@ -223,7 +224,7 @@ export function renderAuditSubView(doc, state, navState, extra, opts) {
     const rowTop = mk('div', null, 'st-focus-card-head');
     rowTop.append(mk('strong', f.title), badge(f.label, f.severity || 'zinc'));
     const targetPage = extra.docPages.find(p => p.key === f.page);
-    fBtn.append(rowTop, mk('div', `点击在左侧精准定位：${targetPage?.label || f.page}`, 'st-muted-xs'));
+    fBtn.append(rowTop, mk('div', t('release.left_locate_targetpage_label_f_page', { label: targetPage?.label || f.page }), 'st-muted-xs'));
     fBtn.addEventListener('click', () => {
       cursor.selectedFindingId = f.id;
       cursor.selectedDocPage = f.page;
@@ -234,7 +235,7 @@ export function renderAuditSubView(doc, state, navState, extra, opts) {
   findingsPane.append(findingsList);
 
   const signoffCard = mk('div', null, 'st-focus-subpanel');
-  const noteLbl = mk('label', '复核签字备注', 'st-focus-field-lbl');
+  const noteLbl = mk('label', t('release.review_signoff_note'), 'st-focus-field-lbl');
   noteLbl.setAttribute('for', 'st-daily-signoff-note');
   const noteInp = mk('input', null, 'st-input');
   noteInp.id = 'st-daily-signoff-note';
@@ -242,14 +243,14 @@ export function renderAuditSubView(doc, state, navState, extra, opts) {
   noteInp.setAttribute('data-testid', 'daily-signoff-note-input');
   noteInp.value = cursor.signoffNote || '';
   noteInp.placeholder = opts.cleanShellMode
-    ? '例如：已核对合同补充协议或业务审批依据，同意放行'
-    : '例如：已核对总裁特批邮件，同意放行';
+    ? t('release.check_supplement_protocol_approval_basis_release')
+    : t('release.check_batch_release');
   noteInp.addEventListener('input', () => { cursor.signoffNote = noteInp.value; });
 
   const signBtns = mk('div', null, 'st-focus-title-row');
   signBtns.append(
-    testBtn('核实通过并签字', 'daily-signoff-approve-btn', 'st-btn st-btn-emerald st-btn-xs', async () => {
-      cursor.signoffStatus = '人工核实已放行';
+    testBtn(t('release.passed_signoff'), 'daily-signoff-approve-btn', 'st-btn st-btn-emerald st-btn-xs', async () => {
+      cursor.signoffStatus = t('release.manual_approved');
       cursor.signoffLedger = [
         ...(cursor.signoffLedger || []),
         { bundleId: cursor.selectedBundleId, decision: 'approved', note: cursor.signoffNote || '', at: new Date().toISOString() },
@@ -271,11 +272,11 @@ export function renderAuditSubView(doc, state, navState, extra, opts) {
         () => ({ ok: true }),
       );
       await opts.onFlushSave?.();
-      opts.onToast?.('已记录复核人签字并放行本组单据', { tone: 'emerald' });
+      opts.onToast?.(t('release.recorded_review_signoff_release_bundle'), { tone: 'emerald' });
       opts.onStateChange?.();
     }),
-    testBtn('驳回并要求重填', 'daily-signoff-reject-btn', 'st-btn st-btn-rose st-btn-xs', async () => {
-      cursor.signoffStatus = '已驳回要求重填';
+    testBtn(t('release.reject_requirement_refill'), 'daily-signoff-reject-btn', 'st-btn st-btn-rose st-btn-xs', async () => {
+      cursor.signoffStatus = t('release.rejected');
       cursor.signoffLedger = [
         ...(cursor.signoffLedger || []),
         { bundleId: cursor.selectedBundleId, decision: 'rejected', note: cursor.signoffNote || '', at: new Date().toISOString() },
@@ -297,17 +298,17 @@ export function renderAuditSubView(doc, state, navState, extra, opts) {
         () => ({ ok: true }),
       );
       await opts.onFlushSave?.();
-      opts.onToast?.('已记录驳回意见与备注', { tone: 'amber' });
+      opts.onToast?.(t('release.recorded_reject_note'), { tone: 'amber' });
       opts.onStateChange?.();
     }),
-    testBtn('导出带签字留痕的汇总表格', 'daily-export-audit-excel-btn', 'st-btn st-btn-xs', async () => {
+    testBtn(t('release.export_signoff_trace_summary_sheet'), 'daily-export-audit-excel-btn', 'st-btn st-btn-xs', async () => {
       await callV1ApiWithFallback(
         fetchFn,
-        '/api/studio/daily/export-audit-excel',
+        `/api/studio/daily/export-audit-excel?locale=${encodeURIComponent(getLocale())}`,
         { method: 'GET' },
         () => ({ ok: true, rows: (cursor.signoffLedger || []).length }),
       );
-      opts.onToast?.('已导出带人工复核签字与时间戳的汇总表格', { tone: 'emerald' });
+      opts.onToast?.(t('release.exported_manual_review_signoff_timestamp_summary_sheet'), { tone: 'emerald' });
     }),
   );
 
@@ -318,9 +319,9 @@ export function renderAuditSubView(doc, state, navState, extra, opts) {
     const retCard = mk('div', null, 'st-focus-subpanel st-colleague-return-card');
     retCard.setAttribute('data-testid', 'colleague-return-receipt-card');
     retCard.append(
-      mk('strong', `已挂起退回单 ${retIdText}（样本 ${retSampleText}）`),
-      mk('div', retTodo.authorProgressText || '作者修订进度：待发布 v1.5', 'st-muted-xs'),
-      testBtn('撤回本次退回单', 'undo-colleague-return-btn', 'st-btn st-btn-xs', async () => {
+      mk('strong', t('release.suspend_return_order_retidtext_sample_retsampletext', { ret_id_text: retIdText, ret_sample_text: retSampleText })),
+      mk('div', retTodo.authorProgressText || t('release.author_revision_progress_pending_release_v1_5'), 'st-muted-xs'),
+      testBtn(t('release.undo_this_return_order'), 'undo-colleague-return-btn', 'st-btn st-btn-xs', async () => {
         const res = await callV1ApiWithFallback(
           fetchFn,
           '/api/studio/daily/return-sample',
@@ -339,7 +340,7 @@ export function renderAuditSubView(doc, state, navState, extra, opts) {
         );
         navState.returnedSampleTodo = res?.data?.returnedSampleTodo ?? null;
         await opts.onFlushSave?.();
-        opts.onToast?.('已撤回退回单，样本重新恢复待核状态', { tone: 'zinc' });
+        opts.onToast?.(t('release.undone_return_order_sample_rerun_restore_status'), { tone: 'zinc' });
         opts.onStateChange?.();
       }),
     );
@@ -347,8 +348,8 @@ export function renderAuditSubView(doc, state, navState, extra, opts) {
   } else if (cb.manualOverrideDone) {
     const ovCard = mk('div', null, 'st-focus-subpanel');
     ovCard.append(
-      mk('div', `已人工改判样本 ${cb.flaggedTicketId} 为「${cb.targetCategory}」（仅本批生效）`, 'st-muted-xs'),
-      testBtn('撤回人工改判', 'daily-undo-override-btn', 'st-btn st-btn-xs', () => {
+      mk('div', t('release.manual_override_sample_cb_flaggedticketid_cb_targetcategory_batch_active', { flagged_ticket_id: cb.flaggedTicketId, target_category: cb.targetCategory }), 'st-muted-xs'),
+      testBtn(t('release.undo_manual_override'), 'daily-undo-override-btn', 'st-btn st-btn-xs', () => {
         cb.manualOverrideDone = false;
         opts.onStateChange?.();
       }),
@@ -356,29 +357,29 @@ export function renderAuditSubView(doc, state, navState, extra, opts) {
     findingsPane.append(ovCard);
   } else {
     reflowRow.append(
-      testBtn('规则已过时？附此样本退回制作者修订', 'return-sample-to-author-btn', 'st-btn st-btn-rose st-btn-xs', () => {
+      testBtn(t('release.rule_sample_return_author_revise'), 'return-sample-to-author-btn', 'st-btn st-btn-rose st-btn-xs', () => {
         cb.returnModalOpen = true;
         extra.activeModal = 'return_sample';
         opts.onStateChange?.();
       }),
-      testBtn(`仅本单人工改判为「${cb.targetCategory}」`, 'daily-manual-override-btn', 'st-btn st-btn-xs', () => {
+      testBtn(t('release.single_manual_override_cb_targetcategory', { target_category: cb.targetCategory }), 'daily-manual-override-btn', 'st-btn st-btn-xs', () => {
         cb.manualOverrideDone = true;
-        opts.onToast?.(`已人工改判 ${cb.flaggedTicketId}，可先行导出其余无异议结果`, { tone: 'emerald' });
+        opts.onToast?.(t('release.manual_override_cb_flaggedticketid_row_export_none_dissent_result', { flagged_ticket_id: cb.flaggedTicketId }), { tone: 'emerald' });
         opts.onStateChange?.();
       }),
     );
   }
 
   reflowRow.append(
-    testBtn(`导出 ${cleanCount.toLocaleString()} 条无异议结果并签字`, 'daily-export-clean-rows-btn', 'st-btn st-btn-emerald st-btn-xs', async () => {
+    testBtn(t('release.export_cleancount_tolocalestring_item_none_dissent_result_signoff', { to_locale_string: cleanCount.toLocaleString() }), 'daily-export-clean-rows-btn', 'st-btn st-btn-emerald st-btn-xs', async () => {
       await opts.onFlushSave?.();
-      opts.onToast?.(`已导出 ${cleanCount.toLocaleString()} 条无异议核对结果`, { tone: 'emerald' });
+      opts.onToast?.(t('release.exported_cleancount_tolocalestring_item_none_dissent_check_result', { to_locale_string: cleanCount.toLocaleString() }), { tone: 'emerald' });
     }),
   );
 
   if (!isLockedConsumer && navState?.entryRole !== 'colleague') {
     reflowRow.append(
-      testBtn('判错了，涂黑底价存入部门私有校验题库', 'daily-reflow-wrong-case-btn', 'st-btn st-btn-xs', () => {
+      testBtn(t('release.redact_price_department_question_bank'), 'daily-reflow-wrong-case-btn', 'st-btn st-btn-xs', () => {
         extra.redactionMode = 'reflow';
         extra.redactedZoneIds = [];
         extra.redactionError = '';
@@ -388,7 +389,7 @@ export function renderAuditSubView(doc, state, navState, extra, opts) {
     );
   } else if (isLockedConsumer) {
     reflowRow.append(
-      testBtn('涂黑导出错题复核本反馈给制定人', 'daily-feedback-redact-btn', 'st-btn st-btn-xs', () => {
+      testBtn(t('release.redact_export_wrong_case_review_book_feedback_author'), 'daily-feedback-redact-btn', 'st-btn st-btn-xs', () => {
         extra.redactionMode = 'feedback';
         extra.redactedZoneIds = [];
         extra.redactionError = '';

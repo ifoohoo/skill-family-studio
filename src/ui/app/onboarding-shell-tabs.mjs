@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 // 洁净壳模块页签状态同步、后台测试徽标与页签切换
 
+import { t } from '../../i18n.mjs';
 import { ensureCleanShellState } from '../clean-shell-modules-ui.mjs';
 import {
   appActions,
@@ -51,8 +52,8 @@ export function syncModuleTabStageStates(lpOverride = null) {
   const stagesById = new Map((lp?.macroStages || []).map(s => [s.id, s]));
   const isExemptBlind = Boolean(lp?.threeTruthGate?.isDeterministicScriptExempt || lp?.threeTruthGate?.isPureDocsExempt);
   const snapStageLabels = state?.snap?.profileContext?.stageLabels || null;
-  const verifyLabel = lp?.stageLabels?.verify || snapStageLabels?.verify || (isExemptBlind ? '测试与验证' : '测试与盲测');
-  const releaseLabel = lp?.stageLabels?.release || snapStageLabels?.release || '试用与发布';
+  const verifyLabel = lp?.stageLabels?.verify || snapStageLabels?.verify || (isExemptBlind ? t('shell.test_verify') : t('shell.test_blind_test'));
+  const releaseLabel = lp?.stageLabels?.release || snapStageLabels?.release || t('shell.trial_release');
   const stage4LabelEl = document.getElementById('stage4TabLabel');
   if (stage4LabelEl) {
     stage4LabelEl.textContent = verifyLabel;
@@ -62,9 +63,9 @@ export function syncModuleTabStageStates(lpOverride = null) {
     stage5LabelEl.textContent = releaseLabel;
   }
   const baseLabels = {
-    clarify: '① 构想与对话',
-    design: '② 方案设计',
-    build: '③ 开发与任务',
+    clarify: t('shell.concept_dialogue_onboarding_shell_tabs'),
+    design: t('shell.design_onboarding_shell_tabs'),
+    build: t('shell.develop_task_onboarding_shell_tabs'),
     verify: `④ ${verifyLabel}`,
     release: `⑤ ${releaseLabel}`,
   };
@@ -90,11 +91,11 @@ export function syncModuleTabStageStates(lpOverride = null) {
     const glyphTxt = stState === 'completed'
       ? '✓'
       : (stState === 'rework' ? '◉' : (hasStepNum ? '○' : (stageNumById[stageId] || '○')));
-    let stateHuman = stState === 'completed' ? '已完成' : (stState === 'rework' ? '待返工核对' : '待推进');
+    let stateHuman = stState === 'completed' ? t('shell.completed') : (stState === 'rework' ? t('shell.pending_rework_check') : t('shell.pending'));
     if (stState === 'rework' && st?.reason) {
-      stateHuman = `返工中：${st.reason}`;
+      stateHuman = t('shell.rework_st_reason', { reason: st.reason });
     } else if (isForwardLocked) {
-      stateHuman = `审阅门禁锁定：本轮尚有 ${tabRevProg.blockingCount || tabRevProg.unresolvedAnnotations} 项内容未审阅，完成后方可推进`;
+      stateHuman = t('shell.review_lock_round_tabrevprog_blockingcount_tabrevprog_unresolvedannotations_item_unreviewed_only_after_complete', { blocking_count: tabRevProg.blockingCount || tabRevProg.unresolvedAnnotations });
     }
     if (glyphEl) glyphEl.textContent = glyphTxt;
     const baseLbl = baseLabels[stageId] || stageId;
@@ -109,11 +110,26 @@ export function syncModuleTabStageStates(lpOverride = null) {
   });
 }
 
+export function resolveCleanNavHighlight(state, cleanState, curReqSub) {
+  const profileReturnTab = cleanState?.dialogue?.activeToolDrawer === 'profiles'
+    && state.returnCleanTab
+    && state.returnCleanTab !== 'dialogue'
+    ? state.returnCleanTab
+    : null;
+  const highlightTab = profileReturnTab || (state.cleanTab || 'dialogue');
+  const highlightReqSub = profileReturnTab === 'requirements'
+    ? (state.returnSubView || curReqSub)
+    : curReqSub;
+  return { highlightTab, highlightReqSub, profileReturnTab };
+}
+
 export function syncCleanModuleTabs() {
   if (typeof document === 'undefined') return;
   const curTab = state.cleanTab || 'dialogue';
   document.documentElement.dataset.cleanTab = curTab;
-  const curReqSub = ensureCleanShellState(state).requirements.subView || 'ledger';
+  const cleanStateTabs = ensureCleanShellState(state);
+  const curReqSub = cleanStateTabs.requirements.subView || 'ledger';
+  const { highlightTab, highlightReqSub } = resolveCleanNavHighlight(state, cleanStateTabs, curReqSub);
   appActions.syncLifecycleTabVisibility();
 
   // 同步阶段② S1 主画布内聚四视图切换条上的实时进度计数与选中态
@@ -121,22 +137,22 @@ export function syncCleanModuleTabs() {
   if (reviewTabBtn) {
     const curRepo = state.repos.find(r => r.id === state.repoId) || null;
     const prog = curRepo ? countRepoProgress(curRepo) : { decided: 0, total: 0 };
-    reviewTabBtn.textContent = prog.total > 0 ? `逐篇文档审阅 (${prog.decided}/${prog.total})` : '逐篇文档审阅';
+    reviewTabBtn.textContent = prog.total > 0 ? t('shell.doc_count_doc_review_prog_decided_prog_total', { decided: prog.decided, total: prog.total }) : t('shell.doc_count_doc_review');
   }
 
   document.querySelectorAll('#studioModuleTabBar [data-clean-tab]').forEach(btn => {
     const isStage2Btn = btn.dataset.cleanTab === 'requirements';
     const active = isStage2Btn
-      ? (curTab === 'requirements' || curTab === 'graph')
-      : btn.dataset.cleanTab === curTab;
+      ? (highlightTab === 'requirements' || highlightTab === 'graph')
+      : btn.dataset.cleanTab === highlightTab;
     btn.classList.toggle('is-active', active);
     btn.setAttribute('aria-selected', String(active));
   });
   document.querySelectorAll('.st-stage2-inline-subtabs [data-clean-tab]').forEach(btn => {
     const subAttr = btn.dataset.stage2Sub || '';
     const active = btn.dataset.cleanTab === 'graph'
-      ? curTab === 'graph'
-      : (curTab === 'requirements' && subAttr === curReqSub);
+      ? highlightTab === 'graph'
+      : (highlightTab === 'requirements' && subAttr === highlightReqSub);
     btn.classList.toggle('is-active', active);
     btn.setAttribute('aria-selected', String(active));
   });
@@ -147,8 +163,8 @@ export function syncCleanModuleTabs() {
     const isGuide = isCleanShellActive() ? curTab === 'guide' : state.tab === 'guide';
     manualBtn.classList.toggle('is-active', isGuide);
     manualBtn.setAttribute('aria-selected', String(isGuide));
-    manualBtn.textContent = '手册';
-    manualBtn.title = isGuide ? '正在阅读操作手册（再次点击或按 Esc 返回工作台）' : '按需查阅操作手册与图例说明';
+    manualBtn.textContent = t('shell.manual');
+    manualBtn.title = isGuide ? t('shell.in_progress_read_user_manual_esc_back_workbench') : t('shell.user_manual_description');
   }
   syncFirstRunOnboardingBar();
   syncDevModeReturnBar();
@@ -170,11 +186,11 @@ export function syncTopbarBackgroundTestBadge(info = null) {
   badgeBtn.hidden = !showBg;
   if (showBg) {
     const sec = Number(curInfo?.elapsedSec ?? (tsState?.startedAtMs ? Math.max(0, Math.floor((Date.now() - tsState.startedAtMs) / 1000)) : 0));
-    const modeTxt = (curInfo?.mode || tsState?.runningMode) === 'full' ? '全量测试' : '测试';
-    badgeBtn.textContent = `后台${modeTxt}运行中 (${sec}s) | 查看`;
+    const modeTxt = (curInfo?.mode || tsState?.runningMode) === 'full' ? t('shell.test') : t('shell.test_onboarding_shell_tabs');
+    badgeBtn.textContent = t('shell.modetxt_running_sec_s', { mode_txt: modeTxt, sec: sec });
     const curLp = state.bootLoaded ? appActions.getEffectiveLifecycleProgress() : null;
-    const vLbl = curLp?.stageLabels?.verify || state?.snap?.profileContext?.stageLabels?.verify || '测试与验证';
-    badgeBtn.title = `测试仍在后台运行中，点击切回「④ ${vLbl}」查看实时终端`;
+    const vLbl = curLp?.stageLabels?.verify || state?.snap?.profileContext?.stageLabels?.verify || t('shell.test_verify');
+    badgeBtn.title = t('shell.test_running_vlbl_terminal', { v_lbl: vLbl });
   }
   if (!badgeBtn.dataset.bound) {
     badgeBtn.dataset.bound = '1';
@@ -192,7 +208,7 @@ export function switchCleanTab(nextCleanTab, { skipScrollReset = false, fromOnbo
   if (!fromOnboarding && prevTab && prevTab !== targetTab && shouldShowFirstRunOnboarding() && !state.onboardingAutoCollapsed) {
     state.onboardingAutoCollapsed = true;
   }
-  if (targetTab !== 'guide') {
+  if (targetTab !== 'guide' && !(targetTab === 'dialogue' && state.returnCleanTab && state.returnCleanTab !== 'dialogue')) {
     state.lastNonGuideCleanTab = targetTab;
   }
   state.cleanTab = targetTab;
@@ -232,7 +248,10 @@ export function switchCleanTab(nextCleanTab, { skipScrollReset = false, fromOnbo
   state.tab = legacyTabMap[targetTab] || 'graph';
   if (typeof location !== 'undefined') {
     const u = new URL(location.href);
-    u.searchParams.set('tab', targetTab);
+    const urlTab = targetTab === 'dialogue' && state.returnCleanTab && state.returnCleanTab !== 'dialogue'
+      ? state.returnCleanTab
+      : targetTab;
+    u.searchParams.set('tab', urlTab);
     u.searchParams.delete('mode');
     if (state.repoId) u.searchParams.set('repo', state.repoId);
     history.replaceState(null, '', u);

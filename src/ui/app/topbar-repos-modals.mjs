@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 // 仓库接入弹窗、元信息来源编辑弹窗与仓库切换浮层
 
+import { resolveServerMessage, t } from '../../i18n.mjs';
 import {
   GLOSSARY,
   renderEntityBrief,
@@ -53,7 +54,7 @@ export function openAddRepoModal(opts = {}) {
     || nav?.entryRole === 'colleague'
     || nav?.previewRole === 'colleague'
   ) {
-    showStudioToast('当前处于只读或受限使用模式，无法添加本地项目。', { tone: 'warn' });
+    showStudioToast(t('shell.current_change_count_readonly_restricted_none_add_local_project'), { tone: 'warn' });
     return;
   }
   closeRepoPopover();
@@ -62,8 +63,8 @@ export function openAddRepoModal(opts = {}) {
   backdrop.id = 'st-repo-modal';
   const modal = el('div', null, 'st-card st-modal');
   const head = el('div', null, 'st-repo-opt-head');
-  head.append(el('h3', allowUnconfigured ? '打开并接入本地真实项目目录' : '＋ 添加受管本地项目', ''), (() => {
-    const x = el('button', '关闭', 'st-btn');
+  head.append(el('h3', allowUnconfigured ? t('shell.open_mount_local_project_dir') : t('shell.add_managed_local_project'), ''), (() => {
+    const x = el('button', t('shell.close'), 'st-btn');
     x.type = 'button';
     x.addEventListener('click', () => backdrop.remove());
     return x;
@@ -71,8 +72,8 @@ export function openAddRepoModal(opts = {}) {
   head.firstChild.style.margin = '0';
 
   const descText = allowUnconfigured
-    ? '选择一个本地项目或业务数据文件夹（也可直接粘贴路径）。支持已有治理数据的项目仓库或普通业务文件夹（如工单分析目录），全程只读登记在工作台外部运行目录，绝不改动原文件夹内容。'
-    : '输入包含 artifact-graph.config.yaml 的本地仓库目录路径（相对当前启动目录或绝对路径均可）。所有登记仅保存在当前工作区配置文件中，不修改目标项目。';
+    ? t('shell.select_count_local_project_business_data_folder_path_governance_project_repo_folder')
+    : t('shell.input_artifact_graph_config_yaml_local_repo_dir_path_current_start');
   const desc = el('p', descText, 'st-muted-xs');
   const mkField = (lbl, ph, val = '', req = false) => {
     const box = el('label', null, 'st-field');
@@ -85,31 +86,34 @@ export function openAddRepoModal(opts = {}) {
     return { box, inp };
   };
   const fPath = mkField(
-    allowUnconfigured ? '本地项目或业务目录路径 *' : '本地仓库路径 *',
-    allowUnconfigured ? '可直接粘贴文件夹路径，或点击「选择文件夹…」' : '可直接粘贴仓库路径，或点击「选择文件夹…」',
+    allowUnconfigured ? t('shell.local_project_business_dir_path') : t('shell.local_repo_path'),
+    allowUnconfigured ? t('shell.folder_path_select_folder') : t('shell.repo_path_select_folder'),
     '',
     true,
   );
   fPath.inp.setAttribute('data-testid', 'repo-modal-path-input');
   const fTitle = mkField(
-    '自定义显示名称（可选）',
-    allowUnconfigured ? '留空则自动采用项目配置或目录名称' : '留空则自动采用 package.json / .studio-workspace.json 名称',
+    t('shell.custom_name'),
+    allowUnconfigured ? t('shell.leave_blank_auto_project_config_dir_name') : t('shell.leave_blank_auto_package_json_studio_workspace_json_name'),
     '',
   );
   fTitle.inp.setAttribute('data-testid', 'repo-modal-title-input');
-  const fGroup = mkField('所属分组标签（可选）', '例如：我的技能域（留空则自动按父目录分组）', '');
+  const fGroup = mkField(t('shell.label'), t('shell.skill_leave_blank_auto_dir'), '');
   const fDesc = mkField(
-    '自定义项目说明（可选）',
-    allowUnconfigured ? '留空则自动读取项目说明或目录概要' : '留空则自动读取 package.json#description 或 README.md 首段',
+    t('shell.custom_project_description'),
+    allowUnconfigured ? t('shell.leave_blank_auto_read_project_description_dir') : t('shell.leave_blank_auto_read_package_json_description_readme_md'),
     '',
   );
   const errEl = el('div', '', 'st-guard-error');
   errEl.hidden = true;
 
-  const browseBtn = el('button', '选择文件夹…', 'st-btn st-btn-xs');
+  const browseBtn = el('button', t('shell.select_folder'), 'st-btn st-btn-xs');
   browseBtn.type = 'button';
   browseBtn.setAttribute('data-testid', 'repo-modal-browse-btn');
-  browseBtn.setAttribute('title', '在页面内浏览本机文件夹并选择');
+  browseBtn.setAttribute('title', t('shell.page_folder_select'));
+  browseBtn.style.flex = '0 0 auto';
+  browseBtn.style.whiteSpace = 'nowrap';
+  browseBtn.style.height = '32px';
   browseBtn.addEventListener('click', ev => {
     ev.preventDefault();
     ev.stopPropagation();
@@ -124,30 +128,34 @@ export function openAddRepoModal(opts = {}) {
     });
   });
   fPath.inp.remove();
-  fPath.inp.style.flex = '1 1 auto';
-  const pathRow = el('div', null, 'st-graph-controls');
+  fPath.inp.style.flex = '1 1 0%';
+  fPath.inp.style.minWidth = '0';
+  fPath.inp.style.width = 'auto';
+  const pathRow = el('div', null, 'st-graph-controls st-repo-path-row');
+  pathRow.style.flexWrap = 'nowrap';
+  pathRow.style.alignItems = 'center';
   pathRow.append(fPath.inp, browseBtn);
   fPath.box.append(pathRow);
 
   const actions = el('div', null, 'st-graph-controls');
   actions.style.justifyContent = 'flex-end';
-  const cancelBtn = el('button', '取消', 'st-btn');
+  const cancelBtn = el('button', t('shell.cancel'), 'st-btn');
   cancelBtn.type = 'button';
   cancelBtn.addEventListener('click', () => backdrop.remove());
-  const submitLabel = allowUnconfigured ? '打开并接入工作台' : '确认添加并接入工作台';
+  const submitLabel = allowUnconfigured ? t('shell.open_mount_workbench') : t('shell.confirm_add_mount_workbench');
   const submitBtn = el('button', submitLabel, 'st-btn st-btn-primary');
   submitBtn.type = 'button';
   submitBtn.setAttribute('data-testid', 'repo-modal-submit-btn');
   submitBtn.addEventListener('click', async () => {
     errEl.hidden = true;
     if (!fPath.inp.value.trim()) {
-      errEl.textContent = '请填写要接入的本地目录路径。';
+      errEl.textContent = t('shell.mount_local_dir_path');
       errEl.hidden = false;
       fPath.inp.focus();
       return;
     }
     submitBtn.disabled = true;
-    submitBtn.textContent = '接入中…';
+    submitBtn.textContent = t('shell.mounting');
     try {
       const res = await apiJsonWithSilentCsrf('/api/studio/repos/register', {
         repoPath: fPath.inp.value.trim(),
@@ -163,16 +171,24 @@ export function openAddRepoModal(opts = {}) {
       } else if (allowUnconfigured && res.addedRepoId) {
         await appActions.openRealProjectInStudio(res.addedRepoId);
       }
-      showStudioToast('已零侵入接入本地目录（原文件夹保持只读零改动，工作状态独立保存在本机工作台副本中）', { tone: 'emerald' });
+      showStudioToast(t('shell.non_intrusive_mount_local_dir_original_folder_keep_readonly_no_change_status_separate_save_workbench_copy'), { tone: 'emerald' });
     } catch (err) {
-      errEl.textContent = err.message;
+      errEl.textContent = resolveServerMessage(err, 'shell.error_register_repo_failed');
       errEl.hidden = false;
       submitBtn.disabled = false;
       submitBtn.textContent = submitLabel;
     }
   });
   actions.append(cancelBtn, submitBtn);
-  modal.append(head, desc, fPath.box, fTitle.box, fGroup.box, fDesc.box, errEl, actions);
+  const optionalDetails = el('details', null, 'st-page-diagnostics-fold');
+  optionalDetails.setAttribute('data-testid', 'repo-modal-optional-details');
+  optionalDetails.append(
+    el('summary', t('shell.more_display_settings_leave_blank_auto_detect')),
+    fTitle.box,
+    fGroup.box,
+    fDesc.box,
+  );
+  modal.append(head, desc, fPath.box, optionalDetails, errEl, actions);
   backdrop.append(modal);
   backdrop.addEventListener('click', ev => { if (ev.target === backdrop) backdrop.remove(); });
   document.body.append(backdrop);
@@ -188,11 +204,11 @@ export function openRepoMetaModal(repo) {
   const modal = el('div', null, 'st-card st-modal');
   const head = el('div', null, 'st-repo-opt-head');
   const leftHead = el('div', null, 'st-graph-controls');
-  const metaH3 = el('h3', `项目说明与来源：${repo.displayName || repo.name}`, '');
+  const metaH3 = el('h3', t('shell.project_description_source_repo_displayname_repo_name', { display_name: repo.displayName || repo.name }), '');
   metaH3.title = GLOSSARY['repo:provenance']?.short || '';
   leftHead.append(metaH3);
   leftHead.firstChild.style.margin = '0';
-  const closeX = el('button', '关闭', 'st-btn');
+  const closeX = el('button', t('shell.close'), 'st-btn');
   closeX.type = 'button';
   closeX.addEventListener('click', () => backdrop.remove());
   head.append(leftHead, closeX);
@@ -204,12 +220,12 @@ export function openRepoMetaModal(repo) {
       const row = el('div', null, 'st-provenance-card');
       row.append(
         el('span', `${s.field}：${s.sourceFile}`, 'st-tabular'),
-        el('span', s.active ? '当前生效' : '备选来源', `st-badge ${s.active ? 'st-badge-emerald' : 'st-badge-zinc'}`),
+        el('span', s.active ? t('shell.current') : t('shell.source'), `st-badge ${s.active ? 'st-badge-emerald' : 'st-badge-zinc'}`),
       );
       srcBox.append(row);
     }
   } else {
-    srcBox.append(el('p', '当前使用仓库目录默认名称，可在下方补全中文说明。', 'st-muted-xs'));
+    srcBox.append(el('p', t('shell.current_repo_dir_default_name_description'), 'st-muted-xs'));
   }
 
   if (repo.foundationAlignment) {
@@ -219,12 +235,12 @@ export function openRepoMetaModal(repo) {
       ? fa.laggingPackages.map(p => `${p.name} ${p.current} → ${p.target}`).join('；')
       : fa.headline;
     const leftMeta = el('div');
-    const tierDisplay = repo.repoRole === 'portfolio' ? '高阶规划仓' : (fa.repoTierLabel || '业务仓');
+    const tierDisplay = repo.repoRole === 'portfolio' ? t('shell.portfolio_repo') : (fa.repoTierLabel || t('shell.business_repo'));
     leftMeta.append(
       el('div', `${tierDisplay} | ${detailTxt}`, 'st-tabular'),
-      el('div', `分层来源：${fa.repoTierSource || '默认'}`, 'st-muted-xs'),
+      el('div', t('shell.tier_source_line', { source: fa.repoTierSource || t('shell.default_tier_source') }), 'st-muted-xs'),
     );
-    faRow.append(leftMeta, createStatusBadgeNode(document, fa.badgeLabel || '底座对齐状态', fa.badgeTone || 'zinc'));
+    faRow.append(leftMeta, createStatusBadgeNode(document, fa.badgeLabel || t('shell.alignment_status'), fa.badgeTone || 'zinc'));
     srcBox.append(faRow);
   }
 
@@ -238,9 +254,9 @@ export function openRepoMetaModal(repo) {
     box.append(inp);
     return { box, inp };
   };
-  const fTitle = mkField('显示名称（自定义覆写）', repo.hasCustomMeta ? repo.displayName : '', `默认：${repo.originalName || repo.name}`);
-  const fGroup = mkField('所属分组标签', repo.hasCustomMeta ? repo.groupLabel : '', `默认：${repo.originalGroupLabel || repo.groupLabel}`);
-  const fDesc = mkField('项目简介', repo.description || '', repo.originalDescription || '填写中文项目定位或职责说明…');
+  const fTitle = mkField(t('shell.name_custom'), repo.hasCustomMeta ? repo.displayName : '', t('shell.default_repo_originalname_repo_name', { original_name: repo.originalName || repo.name }));
+  const fGroup = mkField(t('shell.label_topbar_repos_modals'), repo.hasCustomMeta ? repo.groupLabel : '', t('shell.default_repo_originalgrouplabel_repo_grouplabel', { original_group_label: repo.originalGroupLabel || repo.groupLabel }));
+  const fDesc = mkField(t('shell.project_topbar_repos_modals'), repo.description || '', repo.originalDescription || t('shell.project_description'));
   const errEl = el('div', '', 'st-guard-error');
   errEl.hidden = true;
 
@@ -251,22 +267,22 @@ export function openRepoMetaModal(repo) {
   if (canRemoveRepo) {
     let confirmPending = false;
     let confirmTimer = null;
-    const rmBtn = el('button', '从列表移除该项目', 'st-btn');
+    const rmBtn = el('button', t('shell.column_remove_project'), 'st-btn');
     rmBtn.type = 'button';
     rmBtn.setAttribute('data-testid', 'repo-meta-remove-btn');
     rmBtn.disabled = !state.writable;
     rmBtn.title = state.writable
-      ? '仅从工作台项目列表移除登记，绝不删除磁盘上的原始项目文件'
-      : '当前处于只读模式（--readonly），不可移除本地项目';
+      ? t('shell.workbench_project_column_remove_register_do_not_delete_disk_original_project_file')
+      : t('shell.current_change_count_readonly_remove_local_project');
     rmBtn.addEventListener('click', async () => {
       if (!state.writable) return;
       if (!confirmPending) {
         confirmPending = true;
-        rmBtn.textContent = '再次点击确认移除（不删原文件）';
+        rmBtn.textContent = t('shell.confirm_remove_original_file');
         rmBtn.classList.add('st-btn-amber');
         confirmTimer = setTimeout(() => {
           confirmPending = false;
-          rmBtn.textContent = '从列表移除该项目';
+          rmBtn.textContent = t('shell.column_remove_project');
           rmBtn.classList.remove('st-btn-amber');
         }, 4000);
         return;
@@ -276,9 +292,9 @@ export function openRepoMetaModal(repo) {
         const res = await apiJsonWithSilentCsrf('/api/studio/repos/unregister', { repoId: repo.id });
         backdrop.remove();
         await applyEcosystemUpdate(res.ecosystem);
-        showStudioToast(`已从当前工作台视图移除「${repo.displayName || repo.name}」（未删除磁盘文件）`, { tone: 'emerald' });
+        showStudioToast(t('shell.current_workbench_view_remove_repo_displayname_repo_name_delete_disk', { display_name: repo.displayName || repo.name }), { tone: 'emerald' });
       } catch (err) {
-        errEl.textContent = err.message;
+        errEl.textContent = resolveServerMessage(err, 'shell.error_unregister_repo_failed');
         errEl.hidden = false;
       }
     });
@@ -286,18 +302,18 @@ export function openRepoMetaModal(repo) {
   }
   const rightOps = el('div', null, 'st-graph-controls');
   if (repo.hasCustomMeta) {
-    const resetBtn = el('button', '恢复默认来源', 'st-btn');
+    const resetBtn = el('button', t('shell.restore_default_source'), 'st-btn');
     resetBtn.type = 'button';
     resetBtn.disabled = !state.writable;
     resetBtn.addEventListener('click', async () => {
       const res = await apiJsonWithSilentCsrf('/api/studio/repos/meta', { repoId: repo.id, reset: true });
       backdrop.remove();
       await applyEcosystemUpdate(res.ecosystem, repo.id);
-      showStudioToast('已恢复读取仓库原始名称与说明', { tone: 'emerald' });
+      showStudioToast(t('shell.restored_read_repo_original_name_description'), { tone: 'emerald' });
     });
     rightOps.append(resetBtn);
   }
-  const saveBtn = el('button', '保存自定义说明', 'st-btn st-btn-primary');
+  const saveBtn = el('button', t('shell.save_custom_description'), 'st-btn st-btn-primary');
   saveBtn.type = 'button';
   saveBtn.disabled = !state.writable;
   saveBtn.addEventListener('click', async () => {
@@ -311,15 +327,15 @@ export function openRepoMetaModal(repo) {
       });
       backdrop.remove();
       await applyEcosystemUpdate(res.ecosystem, repo.id);
-      showStudioToast('已保存项目自定义说明（独立保存在本机工作台副本，不修改受审仓库源码）', { tone: 'emerald' });
+      showStudioToast(t('shell.saved_project_custom_description_separate_save_workbench_copy_do_not_modify_reviewed_repo'), { tone: 'emerald' });
     } catch (err) {
-      errEl.textContent = err.message;
+      errEl.textContent = resolveServerMessage(err, 'shell.error_save_repo_meta_failed');
       errEl.hidden = false;
     }
   });
   rightOps.append(saveBtn);
   actions.append(leftOps, rightOps);
-  modal.append(head, el('div', '以下信息来源由服务端真实探测生成，不修改受审仓库源码：', 'st-muted-xs'), srcBox, fTitle.box, fGroup.box, fDesc.box, errEl, actions);
+  modal.append(head, el('div', t('shell.source_server_generate_do_not_modify_reviewed_repo_source'), 'st-muted-xs'), srcBox, fTitle.box, fGroup.box, fDesc.box, errEl, actions);
   backdrop.append(modal);
   backdrop.addEventListener('click', ev => { if (ev.target === backdrop) backdrop.remove(); });
   document.body.append(backdrop);
@@ -327,23 +343,31 @@ export function openRepoMetaModal(repo) {
 
 export function renderRepoPopover() {
   const roConsumer = Boolean(appActions.isCleanReadOnlyConsumer?.());
+  if (roConsumer) {
+    for (const authorEntryId of ['st-wizard-repo-btn', 'st-add-repo-btn']) {
+      const entryNode = document.getElementById(authorEntryId);
+      if (!entryNode) continue;
+      if (typeof entryNode.remove === 'function') entryNode.remove();
+      else entryNode.parentNode?.removeChild?.(entryNode);
+    }
+  }
   const wizRepoBtn = document.getElementById('st-wizard-repo-btn');
   if (wizRepoBtn && !roConsumer) {
     wizRepoBtn.disabled = !state.writable;
-    wizRepoBtn.title = state.writable ? '从模板向导新建项目' : '当前处于只读浏览模式（--readonly），禁止新建项目';
+    wizRepoBtn.title = state.writable ? t('shell.template_wizard_create_project') : t('shell.current_change_count_readonly_forbid_create_project');
   }
   const addRepoBtn = document.getElementById('st-add-repo-btn');
   if (addRepoBtn && !roConsumer) {
     addRepoBtn.disabled = !state.writable;
-    addRepoBtn.title = state.writable ? '打开并导入本地已有项目或目录' : '当前处于只读浏览模式（--readonly），禁止导入本地项目';
+    addRepoBtn.title = state.writable ? t('shell.open_import_local_project_dir') : t('shell.current_change_count_readonly_forbid_import_local_project');
   }
   const popTop = document.querySelector('#st-repo-popover .st-repo-pop-top');
   if (popTop && !document.getElementById('st-repo-popover-close-btn')) {
-    const closePopBtn = el('button', '关闭', 'st-btn st-btn-xs');
+    const closePopBtn = el('button', t('shell.close'), 'st-btn st-btn-xs');
     closePopBtn.type = 'button';
     closePopBtn.id = 'st-repo-popover-close-btn';
-    closePopBtn.title = '关闭项目切换弹窗 (Esc)';
-    closePopBtn.setAttribute('aria-label', '关闭项目切换弹窗');
+    closePopBtn.title = t('shell.close_project_switch_modal_esc');
+    closePopBtn.setAttribute('aria-label', t('shell.close_project_switch_modal'));
     closePopBtn.addEventListener('click', ev => {
       ev.stopPropagation();
       closeRepoPopover();
@@ -360,7 +384,7 @@ export function renderRepoPopover() {
     byGroup.get(r.groupLabel).push(r);
   }
   if (!filtered.length) {
-    host.append(el('p', '当前搜索条件下暂无匹配项目，可点右上角「＋ 添加本地项目」接入新仓库。', 'st-muted-xs'));
+    host.append(el('p', t('shell.current_search_item_count_none_project_add_local_project_mount_repo'), 'st-muted-xs'));
     return;
   }
   for (const [gLabel, list] of byGroup.entries()) {
@@ -379,10 +403,16 @@ export function renderRepoPopover() {
         title: repoHumanTitle,
         summary: r.description,
         code: r.name !== repoHumanTitle ? r.name : '',
-        typeLabel: r.isExtraRepo ? '已手动接入' : '',
+        typeLabel: r.isExtraRepo ? t('shell.manual_mount') : '',
       }, { compact: true, showPath: false, maxSummaryChars: 86 });
+      const briefSummaryNode = briefNode?.querySelector?.('.st-entity-summary')
+        || (briefNode?.children || []).find?.(child => String(child?.className || '').split(/\s+/).includes('st-entity-summary'));
+      if (briefSummaryNode) {
+        const fullDesc = String(r.description || r.summary || repoHumanTitle || '').trim();
+        if (fullDesc) briefSummaryNode.title = fullDesc;
+      }
       const badges = el('div', null, 'st-graph-controls');
-      badges.append(el('span', r.repoRoleLabel || '单项目仓', `st-badge ${roleTone}`), el('span', `已审 ${p.decided}/${p.total}`, 'st-badge st-badge-indigo'));
+      badges.append(el('span', r.repoRoleLabel || t('shell.standalone_repo'), `st-badge ${roleTone}`), el('span', t('shell.reviewed_p_decided_p_total', { decided: p.decided, total: p.total }), 'st-badge st-badge-indigo'));
       if (r.foundationAlignment && ['support_lagging', 'business_optional_upgrade'].includes(r.foundationAlignment.status)) {
         badges.append(createStatusBadgeNode(document, r.foundationAlignment.badgeLabel, r.foundationAlignment.badgeTone || 'zinc'));
       }
@@ -393,13 +423,13 @@ export function renderRepoPopover() {
       const cachedCounts = state.repoCountsCache?.get(r.id);
       const graphNodes = cachedCounts?.nodeCount ?? r.nodeCount ?? 0;
       metrics.append(
-        el('span', `图节点 ${graphNodes}`),
+        el('span', t('shell.node_graphnodes', { graph_nodes: graphNodes })),
         el('span', `| ${stripUiEmoji(r.versionLockLabel)}`),
         el('span', `| ${stripUiEmoji(r.runtimeLabel)}`),
       );
       const ops = el('div', null, 'st-repo-actions');
       if (!roConsumer) {
-        const editBtn = el('button', '说明与来源', 'st-btn st-btn-xs');
+        const editBtn = el('button', t('shell.description_source'), 'st-btn st-btn-xs');
         editBtn.type = 'button';
         editBtn.addEventListener('click', ev => { ev.stopPropagation(); openRepoMetaModal(r); });
         ops.append(editBtn);
@@ -432,15 +462,15 @@ function openLocalDirectoryBrowseModal({ initialPath = '', onPick = null } = {})
   dialog.style.width = 'min(680px, 94vw)';
   dialog.style.maxWidth = '680px';
   const head = el('div', null, 'st-repo-opt-head');
-  const title = el('h3', '选择要接入的文件夹', '');
+  const title = el('h3', t('shell.select_mount_folder'), '');
   title.style.margin = '0';
-  const closeBtn = el('button', '关闭', 'st-btn');
+  const closeBtn = el('button', t('shell.close'), 'st-btn');
   closeBtn.type = 'button';
   closeBtn.addEventListener('click', () => overlay.remove());
   head.append(title, closeBtn);
 
   const pathRow = el('div', null, 'st-graph-controls');
-  const upBtn = el('button', '↑ 上一级', 'st-btn st-btn-xs');
+  const upBtn = el('button', t('shell.text_topbar_repos_modals'), 'st-btn st-btn-xs');
   upBtn.type = 'button';
   upBtn.setAttribute('data-testid', 'local-dir-browser-up');
   upBtn.disabled = true;
@@ -448,20 +478,20 @@ function openLocalDirectoryBrowseModal({ initialPath = '', onPick = null } = {})
   cur.type = 'text';
   cur.value = initialPath || '';
   cur.setAttribute('data-testid', 'local-dir-browser-current');
-  cur.setAttribute('aria-label', '当前文件夹路径');
-  cur.placeholder = '输入或粘贴文件夹路径，然后点「转到」';
+  cur.setAttribute('aria-label', t('shell.current_folder_path'));
+  cur.placeholder = t('shell.input_folder_path');
   cur.style.flex = '1 1 auto';
   cur.style.minWidth = '0';
-  const goBtn = el('button', '转到', 'st-btn st-btn-xs');
+  const goBtn = el('button', t('shell.text_topbar_repos_modals_2'), 'st-btn st-btn-xs');
   goBtn.type = 'button';
   goBtn.setAttribute('data-testid', 'local-dir-browser-go');
   pathRow.append(upBtn, cur, goBtn);
 
   const quickRow = el('div', null, 'st-graph-controls');
-  const homeBtn = el('button', '主目录', 'st-btn st-btn-xs');
+  const homeBtn = el('button', t('shell.dir'), 'st-btn st-btn-xs');
   homeBtn.type = 'button';
   homeBtn.setAttribute('data-testid', 'local-dir-browser-home');
-  const projectBtn = el('button', '当前项目', 'st-btn st-btn-xs');
+  const projectBtn = el('button', t('shell.current_project_topbar_repos_modals'), 'st-btn st-btn-xs');
   projectBtn.type = 'button';
   projectBtn.setAttribute('data-testid', 'local-dir-browser-project');
   quickRow.append(homeBtn, projectBtn);
@@ -477,11 +507,11 @@ function openLocalDirectoryBrowseModal({ initialPath = '', onPick = null } = {})
 
   const foot = el('div', null, 'st-graph-controls');
   foot.style.justifyContent = 'flex-end';
-  const cancelBtn = el('button', '取消', 'st-btn');
+  const cancelBtn = el('button', t('shell.cancel'), 'st-btn');
   cancelBtn.type = 'button';
   cancelBtn.setAttribute('data-testid', 'local-dir-browser-cancel');
   cancelBtn.addEventListener('click', () => overlay.remove());
-  const pickBtn = el('button', '选择当前文件夹', 'st-btn st-btn-primary');
+  const pickBtn = el('button', t('shell.select_current_folder'), 'st-btn st-btn-primary');
   pickBtn.type = 'button';
   pickBtn.setAttribute('data-testid', 'local-dir-browser-select');
   pickBtn.disabled = true;
@@ -493,9 +523,9 @@ function openLocalDirectoryBrowseModal({ initialPath = '', onPick = null } = {})
   let projectRoot = '';
 
   const load = async targetPath => {
-    list.replaceChildren(el('div', '正在读取文件夹…', 'st-muted-xs'));
+    list.replaceChildren(el('div', t('shell.in_progress_read_folder'), 'st-muted-xs'));
     pickBtn.disabled = true;
-    pickBtn.textContent = '选择当前文件夹';
+    pickBtn.textContent = t('shell.select_current_folder');
     try {
       const res = await apiJsonWithSilentCsrf('/api/studio/repos/browse-directory', targetPath ? { path: targetPath } : {});
       currentPath = res.path || '';
@@ -507,11 +537,14 @@ function openLocalDirectoryBrowseModal({ initialPath = '', onPick = null } = {})
       upBtn.onclick = () => { if (res.parent) void load(res.parent); };
       list.replaceChildren();
       if (!Array.isArray(res.entries) || res.entries.length === 0) {
-        list.append(el('div', '这个文件夹下没有子文件夹，可直接选择当前文件夹。', 'st-muted-xs'));
+        list.append(el('div', t('shell.count_folder_no_subfolder_can_select_current_folder'), 'st-muted-xs'));
       } else {
         for (const entry of res.entries) {
           const isDir = entry.kind === 'dir';
-          const item = el(isDir ? 'button' : 'div', `${isDir ? '▸ ' : '  '}${entry.name}${isDir ? '' : '（文件）'}`, isDir ? 'st-btn st-btn-xs' : 'st-muted-xs');
+          const entryLabel = isDir
+            ? t('shell.local_dir_item_dir', { name: entry.name })
+            : t('shell.local_dir_item_file', { name: entry.name });
+          const item = el(isDir ? 'button' : 'div', entryLabel, isDir ? 'st-btn st-btn-xs' : 'st-muted-xs');
           item.style.display = 'block';
           item.style.width = '100%';
           item.style.textAlign = 'left';
@@ -519,21 +552,21 @@ function openLocalDirectoryBrowseModal({ initialPath = '', onPick = null } = {})
           if (isDir) {
             item.type = 'button';
             item.setAttribute('data-testid', 'local-dir-browser-entry');
-            item.title = '点击进入这个文件夹';
+            item.title = t('shell.count_folder');
             item.addEventListener('click', () => { void load(entry.path); });
           }
           list.append(item);
         }
       }
       const folderName = currentPath.split(/[\\/]/).filter(Boolean).pop() || currentPath;
-      pickBtn.textContent = `选择文件夹「${folderName}」`;
-      pickBtn.title = `将接入当前文件夹：${currentPath}`;
+      pickBtn.textContent = t('shell.select_folder_foldername', { folder_name: folderName });
+      pickBtn.title = t('shell.will_mount_current_folder_currentpath', { current_path: currentPath });
       pickBtn.disabled = false;
     } catch (err) {
       lastListing = null;
       pickBtn.disabled = true;
-      pickBtn.textContent = '选择当前文件夹';
-      list.replaceChildren(el('div', err?.message || '读取文件夹失败，请检查路径后重试。', 'st-muted-xs'));
+      pickBtn.textContent = t('shell.select_current_folder');
+      list.replaceChildren(el('div', resolveServerMessage(err, 'shell.read_folder_failed_check_path_and_retry'), 'st-muted-xs'));
     }
   };
   const go = () => { const value = String(cur.value || '').trim(); if (value) void load(value); };
@@ -549,7 +582,7 @@ function openLocalDirectoryBrowseModal({ initialPath = '', onPick = null } = {})
 
   dialog.append(
     head,
-    el('p', '仅读取文件夹与文件名用来辨认位置，不会打开任何文件内容。可直接粘贴路径，也可从列表逐级进入。', 'st-muted-xs'),
+    el('p', t('shell.read_folder_file_open_file_path_column'), 'st-muted-xs'),
     pathRow,
     quickRow,
     list,

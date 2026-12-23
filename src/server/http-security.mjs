@@ -22,6 +22,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { assertSafeObjectKeys, computeEffectiveReviewStatus, isReviewDecisionStale, splitQualifiedTargetId } from '../review-state.mjs';
 import { maskSensitiveLiterals } from '../sheet-guard.mjs';
 import { computePathDigest } from '../setup-advisor.mjs';
+import { applyResponseLocaleToBody } from './i18n-response.mjs';
+
+export {
+  resolveRequestLocale,
+  sendLocalizedJson,
+  withRequestLocaleQuery,
+} from './i18n-response.mjs';
 
 export const PKG_SRC_DIR = fileURLToPath(new URL('../', import.meta.url));
 export const UI_DIR = join(PKG_SRC_DIR, 'ui');
@@ -321,14 +328,14 @@ export async function collectDiskFilesWithOverlay({
         }
         if (!allowPredicate(relNorm)) continue;
         if (st.isSymbolicLink() || !st.isFile()) {
-          throw Object.assign(new Error(`受管发布目录禁止符号链接文件：${relNorm}`), {
+          throw Object.assign(Object.assign(new Error(`受管发布目录禁止符号链接文件：${relNorm}`), { i18nKey: 'server.error.http_security_1', i18nParams: { p1: relNorm } }), {
             statusCode: 400,
             code: 'SYMLINK_FORBIDDEN_IN_PACK',
           });
         }
         const realChild = await realpath(childAbs).catch(() => null);
         if (!realChild || (realChild !== baseResolved && !realChild.startsWith(`${baseResolved}/`) && !realChild.startsWith(`${baseResolved}\\`))) {
-          throw Object.assign(new Error(`受管文件越界：${relNorm}`), {
+          throw Object.assign(Object.assign(new Error(`受管文件越界：${relNorm}`), { i18nKey: 'server.error.http_security_2', i18nParams: { p1: relNorm } }), {
             statusCode: 403,
             code: 'PATH_ESCAPE_FORBIDDEN',
           });
@@ -574,7 +581,7 @@ function resolveVendorAssetEntry({ routePath, resolveCandidates, pkgDepthFromFil
   return {
     ok: false,
     routePath,
-    error: `未能通过 import.meta.resolve 定位受管前端依赖资源：${routePath}`,
+    i18nKey: 'server.error.http_security_3', i18nParams: { p1: routePath }, error: `未能通过 import.meta.resolve 定位受管前端依赖资源：${routePath}`,
   };
 }
 
@@ -610,7 +617,8 @@ export async function loadHandoffCollectorOptional() {
 }
 
 export function sendJson(res, statusCode, body) {
-  const bytes = Buffer.from(JSON.stringify(body), 'utf8');
+  const localizedBody = applyResponseLocaleToBody(body, res);
+  const bytes = Buffer.from(JSON.stringify(localizedBody), 'utf8');
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
@@ -688,7 +696,7 @@ export async function readJsonBody(req, maxBytes = 262144) {
   for await (const chunk of req) {
     total += chunk.length;
     if (total > maxBytes) {
-      throw Object.assign(new Error(`请求体超过大小上限（${Math.round(maxBytes / 1024)}KB）。`), { statusCode: 413 });
+      throw Object.assign(Object.assign(new Error(`请求体超过大小上限（${Math.round(maxBytes / 1024)}KB）。`), { i18nKey: 'server.error.http_security_4', i18nParams: { p1: Math.round(maxBytes / 1024) } }), { statusCode: 413 });
     }
     chunks.push(chunk);
   }
@@ -698,13 +706,13 @@ export async function readJsonBody(req, maxBytes = 262144) {
   try {
     parsed = JSON.parse(raw);
   } catch (error) {
-    throw Object.assign(new Error(`无效的 JSON 请求体：${error.message}`), { statusCode: 400 });
+    throw Object.assign(Object.assign(new Error(`无效的 JSON 请求体：${error.message}`), { i18nKey: 'server.error.http_security_5', i18nParams: { p1: error.message } }), { statusCode: 400 });
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw Object.assign(new Error('请求体顶层须为 JSON 对象。'), { statusCode: 400 });
+    throw Object.assign(Object.assign(new Error('请求体顶层须为 JSON 对象。'), { i18nKey: 'server.error.http_security_6', i18nParams: {  } }), { statusCode: 400 });
   }
   if (/"__proto__"\s*:|"constructor"\s*:|"prototype"\s*:/.test(raw)) {
-    throw Object.assign(new Error('请求体包含受保护的原型属性名，已拒绝执行。'), { statusCode: 400 });
+    throw Object.assign(Object.assign(new Error('请求体包含受保护的原型属性名，已拒绝执行。'), { i18nKey: 'server.error.http_security_7', i18nParams: {  } }), { statusCode: 400 });
   }
   assertSafeObjectKeys(parsed);
   return parsed;
@@ -725,7 +733,7 @@ export function safeDecodeUri(raw, label = '请求路径') {
   try {
     return decodeURIComponent(raw);
   } catch {
-    throw Object.assign(new Error(`非法的百分号编码${label}。`), { statusCode: 400 });
+    throw Object.assign(Object.assign(new Error(`非法的百分号编码${label}。`), { i18nKey: 'server.error.http_security_8', i18nParams: { p1: label } }), { statusCode: 400 });
   }
 }
 

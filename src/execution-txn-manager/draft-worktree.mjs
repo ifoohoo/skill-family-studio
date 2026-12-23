@@ -24,6 +24,7 @@ import {
 } from '../runtime-store/core.mjs';
 import {
   DEFAULT_SKIP_DIRS,
+  isSkippedReleaseSkillPath,
   isSkippedSnapshotFileName,
   sanitizeIdSegment,
   toPosixRelPath,
@@ -57,7 +58,7 @@ export async function removeTargetPath(rootReal, relPath) {
   await rm(targetAbs, { force: true });
 }
 
-async function copyTreeSkippingIgnored(srcRoot, dstRoot, skipDirs = DEFAULT_SKIP_DIRS) {
+async function copyTreeSkippingIgnored(srcRoot, dstRoot, skipDirs = DEFAULT_SKIP_DIRS, relPrefix = '') {
   await mkdir(dstRoot, { recursive: true });
   let entries;
   try {
@@ -67,12 +68,17 @@ async function copyTreeSkippingIgnored(srcRoot, dstRoot, skipDirs = DEFAULT_SKIP
   }
   for (const dirent of entries) {
     if (dirent.isSymbolicLink()) continue;
-    if (dirent.isDirectory() && skipDirs.has(dirent.name)) continue;
+    const relPath = relPrefix ? `${relPrefix}/${dirent.name}` : dirent.name;
+    if (dirent.isDirectory()) {
+      if (skipDirs.has(dirent.name)) continue;
+      if (isSkippedReleaseSkillPath(relPath, true)) continue;
+    }
     if (isSkippedSnapshotFileName(dirent.name)) continue;
+    if (!dirent.isDirectory() && isSkippedReleaseSkillPath(relPath, false)) continue;
     const srcAbs = join(srcRoot, dirent.name);
     const dstAbs = join(dstRoot, dirent.name);
     if (dirent.isDirectory()) {
-      await copyTreeSkippingIgnored(srcAbs, dstAbs, skipDirs);
+      await copyTreeSkippingIgnored(srcAbs, dstAbs, skipDirs, relPath);
     } else if (dirent.isFile()) {
       await mkdir(dirname(dstAbs), { recursive: true });
       await copyFile(srcAbs, dstAbs);

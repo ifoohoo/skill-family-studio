@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 // 三态壳层总编排：总览内容挂载、日常运行视图、三态路由切换、壳模式与导出抽屉。
 
+import { t } from '../../i18n.mjs';
 import { mountDailyRunPanel } from '../daily-run-ui.mjs';
 import { mountOverviewPanel } from '../overview-ui.mjs';
 import {
@@ -128,7 +129,7 @@ export function mountOverviewContentOnly() {
         await appActions.fetchRealOrchestration(state.repoId, { force: true });
       }
       showStudioToast(
-        action === 'archive' ? '已归档隐藏该探索会话' : (action === 'undo' ? '已撤回任务归属绑定' : `已将探索会话归属至 ${taskId}`),
+        action === 'archive' ? t('common.archived_hidden_explore_session') : (action === 'undo' ? t('common.undone_task_binding') : t('common.explore_session_taskid', { task_id: taskId })),
         { tone: 'emerald' },
       );
       renderTriView();
@@ -144,7 +145,7 @@ export function mountOverviewContentOnly() {
       ];
       v8.launcherAttachedFiles = allFiles.slice(0, 4).map((f, idx) => ({
         id: `real-dir-${idx}`,
-        name: typeof f === 'string' ? f : (f.name || f.relPath || f.path || `文件-${idx + 1}`),
+        name: typeof f === 'string' ? f : (f.name || f.relPath || f.path || t('common.file_idx_1', { idx: idx + 1 })),
       }));
       if (v8.launcherAttachedFiles.length === 0 && repoObj) {
         v8.launcherAttachedFiles = [{ id: 'real-dir-root', name: repoObj.displayName || repoObj.name }];
@@ -153,10 +154,10 @@ export function mountOverviewContentOnly() {
         {
           id: `real-intro-${Date.now()}`,
           role: 'assistant',
-          thought: '已只读扫描本地业务目录中的脚本、数据表、看板与说明文档，准备协助试做分析。',
+          thought: t('common.readonly_scan_local_business_dir_script_data_board_note_doc_prepare'),
           thoughtSeconds: '0.6',
           tools: [],
-          text: `已加载本地目录 **${repoObj?.displayName || repoObj?.name || '业务目录'}**（只读扫描：脚本 ${(ov.scripts || []).length} 份 | 数据表 ${(ov.spreadsheets || []).length} 份 | 看板 ${(ov.htmlReports || []).length} 份 | 文档 ${(ov.docs || []).length} 份）。\n\n您可以在下方直接描述想要整理的规则或分析目标，原始目录文件保持一字未改。`,
+          text: t('common.focus_local_dir_loaded', { repo_name: repoObj?.displayName || repoObj?.name || t('common.local_business_dir_fallback'), scripts: (ov.scripts || []).length, spreadsheets: (ov.spreadsheets || []).length, reports: (ov.htmlReports || []).length, docs: (ov.docs || []).length }),
           diffs: [],
         },
       ];
@@ -192,7 +193,7 @@ export function renderDailyRunView({ forceShowActive = false } = {}) {
     state,
     navState: nav,
     cleanShellMode: appActions.isCleanShellActive(),
-    projectTitle: curRepoObj?.displayName || curRepoObj?.name || state.repoId || '当前项目',
+    projectTitle: curRepoObj?.displayName || curRepoObj?.name || state.repoId || t('common.current_project'),
     forceShowActive: Boolean(hasReleasePtr || nav.entryRole === 'colleague' || nav.previewRole === 'colleague' || v8.dailyToolExplicitLaunch),
     fetchFn: fetchV1WithCsrf,
     csrfToken: state.csrfToken,
@@ -452,16 +453,16 @@ export async function openExportDrawer() {
   const backdrop = document.getElementById('st-export-backdrop');
   const preview = document.getElementById('st-export-preview');
   backdrop.hidden = false;
-  preview.textContent = '正在汇总当前工作区全部受管仓库审阅台账…';
+  preview.textContent = t('common.in_progress_summary_current_workspace_all_managed_repo_review_ledger');
   try {
     const sum = await apiJson('/api/studio/summary');
     const md = sum.markdown || '';
     const hasAny = Object.keys(state.decisions || {}).length > 0 || (state.annotations || []).length > 0;
     preview.textContent = hasAny
       ? md
-      : `（提示：当前各受管仓库尚未写入审阅结论或批注，以下为初始汇总模板；完成第 ② 步「按顺序逐篇审阅」后会自动填充正文清单）\n\n${md}`;
+      : t('common.hint_current_managed_repo_not_yet_write_review_conclusion_annotation_summary_template_done_steps_per_doc', { md: md });
   } catch (err) {
-    preview.textContent = `加载汇总台账失败：${err.message}`;
+    preview.textContent = t('common.load_summary_ledger_failed_err_message', { message: err.message });
   }
 }
 

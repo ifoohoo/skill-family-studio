@@ -7,6 +7,7 @@
  * 引导式审阅阅读排序、仓库进度汇总与验收单 Markdown 导出。
  */
 
+import { projectA2Value } from '../i18n/a2-projection.mjs';
 import {
   REVIEW_STATUS_META,
   computeEffectiveReviewStatus,
@@ -124,7 +125,7 @@ export function isReviewDecisionStale(dec, itemMeta) {
   return false;
 }
 
-export function buildStudioReviewSummary(store, { repos = [], generatedAt = new Date().toISOString(), itemMetaByTarget = null } = {}) {
+export function buildStudioReviewSummary(store, { repos = [], generatedAt = new Date().toISOString(), itemMetaByTarget = null, locale = null } = {}) {
   const allTargets = new Set();
   for (const k of Object.keys(store?.decisions ?? {})) allTargets.add(k);
   for (const ann of Array.isArray(store?.annotations) ? store.annotations : []) {
@@ -242,5 +243,5 @@ export function buildStudioReviewSummary(store, { repos = [], generatedAt = new 
     }
     md.push('');
   }
-  return { generatedAt, counts, repos: groupedRepos, unresolvedAnnotations: unresolvedList, markdown: md.join('\n') };
+  return projectA2Value({ generatedAt, counts, repos: groupedRepos, unresolvedAnnotations: unresolvedList, markdown: md.join('\n') }, locale);
 }

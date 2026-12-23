@@ -138,6 +138,109 @@ async function evaluateSingleExecutionReceipt(targetRepoReal, rawDoc, requiremen
   return { ok: false, reason: 'unrecognized_receipt_format' };
 }
 
+function createEmptyReceiptCoverage() {
+  return {
+    hasRequirementMapping: false,
+    mappedIds: [],
+    passedIds: [],
+    failedIds: [],
+    notExecutedIds: [],
+    requiredIds: [],
+  };
+}
+
+function addCoverageId(list, value) {
+  const id = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (id && !list.includes(id)) list.push(id);
+}
+
+function mergeReceiptDocCoverage(coverage, rawDoc, requirementsInfo) {
+  let doc = rawDoc;
+  if (Array.isArray(doc) && doc.length > 0) {
+    doc = doc[doc.length - 1];
+  } else if (isPlainObject(doc) && Array.isArray(doc.runs) && doc.runs.length > 0) {
+    doc = doc.runs[doc.runs.length - 1];
+  }
+  if (!isPlainObject(doc)) return;
+  if (Array.isArray(doc.failedIds)) doc.failedIds.forEach(v => addCoverageId(coverage.failedIds, v));
+  if (Array.isArray(doc.notExecutedIds)) doc.notExecutedIds.forEach(v => addCoverageId(coverage.notExecutedIds, v));
+  if (Array.isArray(doc.openIds)) doc.openIds.forEach(v => addCoverageId(coverage.failedIds, v));
+
+  if (Array.isArray(doc.results)) {
+    coverage.hasRequirementMapping = true;
+    for (const entry of doc.results) {
+      if (!isPlainObject(entry)) continue;
+      const id = entry.requirementId || entry.id;
+      const disposition = String(entry.disposition || '').trim().toLowerCase();
+      const passed = PASSING_EXECUTION_DISPOSITIONS.has(disposition)
+        && (entry.verdict === 'passed' || entry.passed === true);
+      if (id) addCoverageId(coverage.mappedIds, id);
+      if (passed) {
+        if (id) addCoverageId(coverage.passedIds, id);
+      } else if (disposition === 'not-executed' || disposition === 'not_executed' || disposition === 'skipped') {
+        if (id) addCoverageId(coverage.notExecutedIds, id);
+      } else if (id) {
+        addCoverageId(coverage.failedIds, id);
+      }
+    }
+  }
+  if (Array.isArray(doc.items)) {
+    for (const entry of doc.items) {
+      if (!isPlainObject(entry)) continue;
+      const hasReqId = typeof entry.requirementId === 'string' && entry.requirementId.trim() !== '';
+      if (hasReqId) coverage.hasRequirementMapping = true;
+      const id = hasReqId ? entry.requirementId : entry.id;
+      const disposition = String(entry.disposition || '').trim().toLowerCase();
+      const passed = (PASSING_EXECUTION_DISPOSITIONS.has(disposition)
+        && (entry.verdict === 'passed' || entry.passed === true))
+        || entry.status === 'passed' || entry.passed === true || entry.verdict === 'passed';
+      if (hasReqId && id) addCoverageId(coverage.mappedIds, id);
+      if (!id) continue;
+      if (passed) addCoverageId(coverage.passedIds, id);
+      else if (disposition === 'not-executed' || disposition === 'not_executed' || disposition === 'skipped' || entry.status === 'not_executed') {
+        addCoverageId(coverage.notExecutedIds, id);
+      } else {
+        addCoverageId(coverage.failedIds, id);
+      }
+    }
+  }
+  if (requirementsInfo && Array.isArray(requirementsInfo.requiredIds) && requirementsInfo.requiredIds.length > 0) {
+    coverage.hasRequirementMapping = true;
+    for (const id of requirementsInfo.requiredIds) {
+      addCoverageId(coverage.requiredIds, id);
+      addCoverageId(coverage.mappedIds, id);
+    }
+  }
+}
+
+/**
+ * 判断实测收据的需求/测试覆盖映射是否显式缺失或失败于某需求闭包。
+ */
+export function isReceiptCoverageRejectingClosure(coverage, closureIds = []) {
+  if (!coverage || typeof coverage !== 'object') return false;
+  const ids = new Set(
+    (Array.isArray(closureIds) ? closureIds : [])
+      .map(x => String(x || '').trim().toLowerCase())
+      .filter(Boolean),
+  );
+  if (ids.size === 0) return false;
+  const hitsClosure = list => Array.isArray(list) && list.some(x => ids.has(String(x || '').trim().toLowerCase()));
+  if (hitsClosure(coverage.failedIds) || hitsClosure(coverage.notExecutedIds)) return true;
+  if (coverage.hasRequirementMapping === true) {
+    const mapped = (Array.isArray(coverage.mappedIds) ? coverage.mappedIds : [])
+      .map(x => String(x || '').trim().toLowerCase())
+      .filter(Boolean);
+    const passed = new Set(
+      (Array.isArray(coverage.passedIds) ? coverage.passedIds : [])
+        .map(x => String(x || '').trim().toLowerCase())
+        .filter(Boolean),
+    );
+    const covered = mapped.some(id => ids.has(id) && passed.has(id));
+    if (!covered) return true;
+  }
+  return false;
+}
+
 export async function inspectDownstreamExecutionReceipt(targetRepoReal) {
   let reqRelPath = '.release-skill/testing/requirements.json';
   let resultRelPath = '.runs/release-testing/results.json';
@@ -236,16 +339,18 @@ export async function inspectDownstreamExecutionReceipt(targetRepoReal) {
   }
 
   let lastReason = 'sft_run_receipt_passed';
+  const coverage = createEmptyReceiptCoverage();
   for (const item of foundReceipts) {
     const evalRes = await evaluateSingleExecutionReceipt(targetRepoReal, item.json, requirementsInfo);
     if (!evalRes.ok) {
       return { passed: false, receiptPath: item.relPath, reason: evalRes.reason };
     }
     lastReason = evalRes.reason;
+    mergeReceiptDocCoverage(coverage, item.json, requirementsInfo);
   }
 
   const preferred = foundReceipts.find(r => r.relPath === 'artifacts/tests/sft-runs.json') || foundReceipts[0];
-  return { passed: true, receiptPath: preferred.relPath, reason: lastReason };
+  return { passed: true, receiptPath: preferred.relPath, reason: lastReason, coverage };
 }
 
 /**
@@ -380,6 +485,131 @@ export async function inspectDownstreamLockFreshness(targetRepoReal, verifiedRec
     mode: !hasCodeLocks ? 'incomplete_code_locks' : (executionVerified ? 'code_locks_and_receipt' : 'code_locks'),
     issueCount: staleCount + missingKinds,
   };
+}
+
+function normalizeLockRelPath(value) {
+  return String(value ?? '').trim().replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase();
+}
+
+/**
+ * 按单条需求及其已审定下游节点闭包，核验版本锁中归属该闭包的 fresh implements + verifies 双锁。
+ */
+export async function inspectRequirementClosureLocks(targetRepoReal, closureSpecs = []) {
+  const result = {};
+  const specs = Array.isArray(closureSpecs) ? closureSpecs.filter(s => s && s.reqId) : [];
+  for (const spec of specs) {
+    result[spec.reqId] = {
+      reqId: spec.reqId,
+      hasFreshImplements: false,
+      hasFreshVerifies: false,
+      hasFreshDualLocks: false,
+      freshLockCount: 0,
+      staleLockCount: 0,
+      matchedLockCount: 0,
+    };
+  }
+  if (specs.length === 0) return result;
+  const lockJson = await readJsonContainedSafe(targetRepoReal, VERSION_LOCK_PATH);
+  const locks = Array.isArray(lockJson?.locks) ? lockJson.locks : [];
+  if (locks.length === 0) return result;
+
+  const normalizedSpecs = specs.map(spec => {
+    const ids = new Set();
+    const addId = value => {
+      const raw = String(value ?? '').trim().toLowerCase();
+      if (!raw) return;
+      ids.add(raw);
+      if (raw.includes(':')) {
+        const tail = raw.split(':').pop();
+        if (tail) ids.add(tail);
+      }
+    };
+    for (const value of (Array.isArray(spec.nodeIds) ? spec.nodeIds : [])) addId(value);
+    const paths = new Set();
+    for (const value of (Array.isArray(spec.nodePaths) ? spec.nodePaths : [])) {
+      const clean = normalizeLockRelPath(value);
+      if (clean) paths.add(clean);
+    }
+    return { reqId: spec.reqId, ids, paths };
+  });
+
+  const matchClosures = lk => {
+    const candidateIds = [];
+    const candidatePaths = [];
+    const artifact = lk?.artifact && typeof lk.artifact === 'object' ? lk.artifact : null;
+    if (artifact) {
+      if (typeof artifact.id === 'string' && artifact.id.trim()) candidateIds.push(artifact.id.trim());
+      if (typeof artifact.path === 'string' && artifact.path.trim()) candidatePaths.push(artifact.path.trim());
+    }
+    if (typeof lk?.edgeId === 'string') {
+      const m = /#(?:implements|verifies)#(.+)$/.exec(lk.edgeId);
+      if (m) {
+        const token = m[1].trim();
+        candidateIds.push(token);
+        if (token.includes(':')) {
+          const tail = token.split(':').pop();
+          if (tail) candidateIds.push(tail);
+        }
+      }
+    }
+    const matched = [];
+    for (const spec of normalizedSpecs) {
+      const idHit = candidateIds.some(x => spec.ids.has(x.toLowerCase()));
+      const pathHit = candidatePaths.some(x => spec.paths.has(normalizeLockRelPath(x)));
+      if (idHit || pathHit) matched.push(spec);
+    }
+    return matched;
+  };
+
+  const getCachedSha256 = createCallScopedSha256Cache(targetRepoReal);
+  const verifyHashRef = async ref => {
+    if (
+      !ref || typeof ref !== 'object'
+      || typeof ref.path !== 'string' || !ref.path.trim()
+      || typeof ref.contentHash !== 'string' || !ref.contentHash.trim()
+    ) {
+      return false;
+    }
+    const actual = await getCachedSha256(ref.path);
+    return actual === ref.contentHash;
+  };
+
+  for (const lk of locks) {
+    if (!lk || typeof lk !== 'object') continue;
+    const matched = matchClosures(lk);
+    if (matched.length === 0) continue;
+    const kind = String(lk.kind || lk.edgeType || '').trim().toLowerCase();
+    if (kind !== 'implements' && kind !== 'verifies') continue;
+    let fresh = await verifyHashRef(lk.artifact) && await verifyHashRef(lk.source);
+    if (fresh && Array.isArray(lk.verifiedBy)) {
+      for (const vb of lk.verifiedBy) {
+        if (!(await verifyHashRef(vb))) {
+          fresh = false;
+          break;
+        }
+      }
+    }
+    for (const spec of matched) {
+      const info = result[spec.reqId];
+      if (!info) continue;
+      info.matchedLockCount += 1;
+      if (!fresh) {
+        info.staleLockCount += 1;
+        continue;
+      }
+      info.freshLockCount += 1;
+      if (kind === 'implements') {
+        info.hasFreshImplements = true;
+        if (Array.isArray(lk.verifiedBy) && lk.verifiedBy.length > 0) info.hasFreshVerifies = true;
+      } else {
+        info.hasFreshVerifies = true;
+      }
+    }
+  }
+  for (const info of Object.values(result)) {
+    info.hasFreshDualLocks = Boolean(info.hasFreshImplements && info.hasFreshVerifies);
+  }
+  return result;
 }
 
 export async function inspectInternalCodeLocks(repoReal) {

@@ -4,6 +4,7 @@
 // @scenario S-014
 // @scenario S-027
 
+import { t } from '../../i18n.mjs';
 /**
  * 入口 ①（对话 / SOP 逆推）文档扫描排序、状态初始化与表单/预演卡片装配。
  */
@@ -22,10 +23,10 @@ export function renderSopReverseView(doc, state, opts) {
   const isUninitializedRawDir = !snap?.hasConfig && !snap?.hasArtifacts;
   const normalizeRawKindLabel = (rawKind, ext) => {
     const k = String(rawKind || '').trim();
-    if (isUninitializedRawDir && (k === '规范文档' || k === '说明文档' || !k)) {
-      return ['md', 'markdown', 'txt'].includes(ext) ? '本地文档' : '业务材料';
+    if (isUninitializedRawDir && (k === t('requirements.spec_doc') || k === t('requirements.note_doc') || !k)) {
+      return ['md', 'markdown', 'txt'].includes(ext) ? t('requirements.local_doc') : t('requirements.text_ui_4425');
     }
-    return k || '本地文档';
+    return k || t('requirements.local_doc');
   };
   for (const entry of Array.isArray(treeEntries) ? treeEntries : []) {
     const rel = String(entry?.relPath || entry?.path || '').trim();
@@ -55,7 +56,7 @@ export function renderSopReverseView(doc, state, opts) {
       path: mdPath,
       name: baseName,
       displayTitle: ident?.title || baseName.replace(/\.[^.]+$/, ''),
-      kindLabel: normalizeRawKindLabel(ident?.kindLabel || '说明文档', ext),
+      kindLabel: normalizeRawKindLabel(ident?.kindLabel || t('requirements.note_doc'), ext),
       sizeBytes: 0,
       ext,
     });
@@ -70,7 +71,7 @@ export function renderSopReverseView(doc, state, opts) {
     state.wbSopInputMode = scannedFiles.length > 0 ? 'repo_file' : 'paste';
   }
   if (state.wbSopRawMarkdown === undefined) {
-    state.wbSopRawMarkdown = '# 业务规则与需求草稿示例\n\n我希望把现有业务制度与历史审核案例整理成一套可复用的自动初筛工具，便于日常快速核查并复核异常。\n\n1. 说明要核查的输入材料与必检红线条款\n2. 列出典型放行、预警与拦截案例\n3. 预览整理出的需求清单，确认后再写入项目目录\n\n注意：涉及关键金额、比例或审批红线时须保留人工确认。';
+    state.wbSopRawMarkdown = t('requirements.sop_reverse_default_example_markdown');
   }
   const recommendedFiles = scannedFiles.filter(f => scoreSopCandidateFile(f) <= 35);
   const recommendedPaths = (recommendedFiles.length > 0 ? recommendedFiles : scannedFiles.slice(0, 3))

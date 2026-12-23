@@ -10,6 +10,8 @@
 // @design design-studio-ui-architecture
 // 测试模块 Tier 3 诊断折叠区：测试脚本列表、准出准则对照收据与会话轨迹防伪核验
 
+import { resolveServerMessage, t } from '../../i18n.mjs';
+import { apiJsonWithSilentCsrf } from '../app/api-and-feedback.mjs';
 import {
   describeDocumentIdentity,
   formatEntityHoverTooltip,
@@ -26,6 +28,374 @@ import {
 } from './state-and-tree.mjs';
 import { formatDisambiguatedTestScriptDisplay } from './tests-mod-status.mjs';
 
+const APPROVAL_FAILURE_KEY_MAP = Object.freeze({
+  approval_stub_missing: 'tests.approvals.reason.stub_missing',
+  approval_stub_invalid_json: 'tests.approvals.reason.invalid_json',
+  approval_stub_unsafe_file: 'tests.approvals.reason.unsafe_file',
+  approval_stub_read_failed: 'tests.approvals.reason.read_failed',
+  approval_stub_not_object: 'tests.approvals.reason.not_object',
+  approval_stub_kind_invalid: 'tests.approvals.reason.kind_invalid',
+  approval_stub_kind_mismatch: 'tests.approvals.reason.kind_mismatch',
+  approval_stub_candidate_digest_must_be_not_applicable: 'tests.approvals.reason.relaxation_candidate_must_na',
+  approval_stub_verify_inputs_digest_must_be_not_applicable: 'tests.approvals.reason.relaxation_verify_must_na',
+  approval_stub_head_baseline_digest_invalid: 'tests.approvals.reason.head_baseline_invalid',
+  approval_stub_head_baseline_digest_mismatch: 'tests.approvals.reason.head_baseline_mismatch',
+  approval_stub_design_source_sha256_invalid: 'tests.approvals.reason.design_invalid',
+  approval_stub_design_source_sha256_mismatch: 'tests.approvals.reason.design_mismatch',
+  approval_stub_gate_code_digest_invalid: 'tests.approvals.reason.gate_invalid',
+  approval_stub_gate_code_digest_mismatch: 'tests.approvals.reason.gate_mismatch',
+  approval_stub_contract_digests_mismatch: 'tests.approvals.reason.contract_mismatch',
+  approval_stub_candidate_digest_invalid: 'tests.approvals.reason.candidate_invalid',
+  approval_stub_candidate_digest_mismatch: 'tests.approvals.reason.candidate_mismatch',
+  approval_stub_relaxation_diff_digest_invalid: 'tests.approvals.reason.relaxation_invalid',
+  approval_stub_relaxation_diff_digest_mismatch: 'tests.approvals.reason.relaxation_mismatch',
+  approval_stub_verify_inputs_digest_invalid: 'tests.approvals.reason.verify_invalid',
+  approval_stub_verify_inputs_digest_mismatch: 'tests.approvals.reason.verify_mismatch',
+  approval_stub_approved_at_invalid: 'tests.approvals.reason.approved_at_invalid',
+  approval_stub_csrf_nonce_invalid: 'tests.approvals.reason.csrf_invalid',
+});
+
+function translateApprovalFailure(code) {
+  const raw = String(code ?? '');
+  if (Object.hasOwn(APPROVAL_FAILURE_KEY_MAP, raw)) return t(APPROVAL_FAILURE_KEY_MAP[raw]);
+  if (raw.startsWith('approval_stub_missing_')) return t('tests.approvals.reason.missing_field');
+  if (raw.startsWith('approval_stub_unknown_field:') || raw.includes('_unknown_key:')) {
+    return t('tests.approvals.reason.unknown_field');
+  }
+  return t('tests.approvals.reason.generic');
+}
+
+function formatApprovalShortDigest(value) {
+  if (value === undefined || value === null || value === '') return t('tests.approvals.none');
+  const text = String(value);
+  if (text === 'not-applicable') return t('tests.approvals.not_applicable');
+  if (/^[0-9a-f]{64}$/i.test(text)) return `${text.slice(0, 12)}…`;
+  return text.length > 20 ? `${text.slice(0, 20)}…` : text;
+}
+
+function formatApprovalFullDigest(value) {
+  if (value === undefined || value === null || value === '') return t('tests.approvals.none');
+  if (value === 'not-applicable') return t('tests.approvals.not_applicable');
+  if (typeof value === 'object') {
+    try { return JSON.stringify(value); } catch { return String(value); }
+  }
+  return String(value);
+}
+
+const CONTRACT_DIGEST_LABEL_KEYS = Object.freeze({
+  entropyVariantRegistryDigest: 'tests.approvals.digest_entropy',
+  capacityContractDigest: 'tests.approvals.digest_capacity',
+  exemptionsDigest: 'tests.approvals.digest_exemptions',
+  activeProbeRulesDigest: 'tests.approvals.digest_probes',
+});
+
+const APPROVAL_DIGEST_FIELD_KEY_MAP = Object.freeze({
+  gateCodeDigest: 'tests.approvals.digest_gate_code',
+  designSourceSha256: 'tests.approvals.digest_design_source',
+  headBaselineDigest: 'tests.approvals.digest_head_baseline',
+  candidateBaselineSignoffDigest: 'tests.approvals.digest_candidate_baseline',
+  relaxationDiffDigest: 'tests.approvals.digest_relaxation_diff',
+  verifyInputsDigest: 'tests.approvals.digest_verify_inputs',
+});
+
+const APPROVAL_ACTION_RELAXATION_KEY_MAP = Object.freeze({
+  endpoint: '/api/studio/tests/contract-relaxation-approval',
+  labelKey: 'tests.approvals.action_relaxation',
+  successKey: 'tests.approvals.relaxation_done',
+  failKey: 'tests.approvals.relaxation_failed',
+  testId: 'tests-contract-relaxation-approval-btn',
+});
+const APPROVAL_ACTION_SIGNOFF_KEY_MAP = Object.freeze({
+  endpoint: '/api/studio/tests/baseline-final-signoff',
+  labelKey: 'tests.approvals.action_signoff',
+  successKey: 'tests.approvals.signoff_done',
+  failKey: 'tests.approvals.signoff_failed',
+  testId: 'tests-baseline-final-signoff-btn',
+});
+const APPROVAL_ACTION_PROMOTE_KEY_MAP = Object.freeze({
+  endpoint: '/api/studio/tests/promote-ui-baseline',
+  labelKey: 'tests.approvals.action_promote',
+  successKey: 'tests.approvals.promote_done',
+  failKey: 'tests.approvals.promote_failed',
+  testId: 'tests-promote-ui-baseline-btn',
+});
+
+export function renderUiVerifyApprovalsSection({
+  mk,
+  badge,
+  testBtn,
+  state,
+  tsState,
+  statusPayload,
+  writable,
+  apiPost,
+  onToast,
+  remountTestsIfActive,
+}) {
+  const isColleagueViewer = Boolean(
+    state?.navState?.entryRole === 'colleague'
+    || state?.navState?.previewRole === 'colleague'
+    || state?.navState?.consumerLockMode === 'locked_consumer'
+    || state?.uiPersona === 'colleague'
+    || state?.consumerLocked === true
+  );
+  if (isColleagueViewer) return null;
+
+  tsState.uiVerifyApprovalBusy ??= {};
+  tsState.uiVerifyApprovalFeedback ??= {};
+  const post = typeof apiPost === 'function' ? apiPost : apiJsonWithSilentCsrf;
+  const curRepoId = state?.repoId || statusPayload?.repoId || '';
+  const approvals = statusPayload?.threeTrackSummary?.uiVerifyApprovals || null;
+  const relaxation = approvals?.contractRelaxationApproval || null;
+  const signoff = approvals?.baselineFinalSignoff || null;
+  const liveVerifyInputs = approvals?.liveVerifyInputs && typeof approvals.liveVerifyInputs === 'object'
+    ? approvals.liveVerifyInputs
+    : null;
+  const livePresent = liveVerifyInputs?.present === true;
+  const relaxationMissing = !relaxation || relaxation.present !== true;
+  const signoffMissing = !signoff || signoff.present !== true;
+  const firstNonEmpty = (...values) => values.find(v => v !== undefined && v !== null && v !== '');
+  const liveContractDigests = livePresent
+    && liveVerifyInputs.contractDigests
+    && typeof liveVerifyInputs.contractDigests === 'object'
+    && !Array.isArray(liveVerifyInputs.contractDigests)
+    ? liveVerifyInputs.contractDigests
+    : null;
+  const relaxationDisplay = {
+    ...(relaxation || {}),
+    contractDigests: firstNonEmpty(relaxation?.contractDigests, relaxationMissing ? liveContractDigests : null) || {},
+    gateCodeDigest: firstNonEmpty(relaxation?.gateCodeDigest, relaxationMissing ? liveVerifyInputs?.gateCodeDigest : null) || null,
+    designSourceSha256: firstNonEmpty(relaxation?.designSourceSha256, relaxationMissing ? liveVerifyInputs?.designSourceSha256 : null) || null,
+    headBaselineDigest: firstNonEmpty(relaxation?.headBaselineDigest, relaxationMissing ? liveVerifyInputs?.baselineSignoffDigest : null) || null,
+    candidateBaselineSignoffDigest: firstNonEmpty(relaxation?.candidateBaselineSignoffDigest, relaxationMissing ? liveVerifyInputs?.candidateBaselineSignoffDigest : null) || null,
+    verifyInputsDigest: firstNonEmpty(relaxation?.verifyInputsDigest, relaxationMissing ? liveVerifyInputs?.verifyInputsDigest : null) || null,
+    relaxationDiffDigest: relaxation?.relaxationDiffDigest ?? null,
+  };
+  const signoffDisplay = {
+    ...(signoff || {}),
+    contractDigests: firstNonEmpty(signoff?.contractDigests, signoffMissing ? liveContractDigests : null) || {},
+    gateCodeDigest: firstNonEmpty(signoff?.gateCodeDigest, signoffMissing ? liveVerifyInputs?.gateCodeDigest : null) || null,
+    designSourceSha256: firstNonEmpty(signoff?.designSourceSha256, signoffMissing ? liveVerifyInputs?.designSourceSha256 : null) || null,
+    headBaselineDigest: firstNonEmpty(signoff?.headBaselineDigest, signoffMissing ? liveVerifyInputs?.baselineSignoffDigest : null) || null,
+    candidateBaselineSignoffDigest: firstNonEmpty(signoff?.candidateBaselineSignoffDigest, signoffMissing ? liveVerifyInputs?.candidateBaselineSignoffDigest : null) || null,
+    verifyInputsDigest: firstNonEmpty(signoff?.verifyInputsDigest, signoffMissing ? liveVerifyInputs?.verifyInputsDigest : null) || null,
+    baselineSignoffDigest: firstNonEmpty(signoff?.baselineSignoffDigest, signoffMissing ? liveVerifyInputs?.baselineSignoffDigest : null) || null,
+    relaxationDiffDigest: signoff?.relaxationDiffDigest ?? null,
+  };
+
+  const section = mk('section', null, 'st-card real-repo-panel-card');
+  section.setAttribute('data-testid', 'tests-ui-verify-approvals-card');
+  const head = mk('div', null, 'st-focus-card-head');
+  head.append(
+    mk('strong', t('tests.approvals.section_title')),
+    mk('span', t('tests.approvals.section_hint'), 'st-muted-xs'),
+  );
+  if (liveVerifyInputs) {
+    const ex = liveVerifyInputs.exemptionSummary && typeof liveVerifyInputs.exemptionSummary === 'object'
+      ? liveVerifyInputs.exemptionSummary
+      : {};
+    const exTriggered = Number.isFinite(Number(ex.triggered)) ? Number(ex.triggered) : 0;
+    const exUnused = Number.isFinite(Number(ex.unused)) ? Number(ex.unused) : 0;
+    const exTotal = Number.isFinite(Number(ex.total)) ? Number(ex.total) : (exTriggered + exUnused);
+    const modeLabel = liveVerifyInputs.bootstrapMode
+      ? t('tests.approvals.live_mode_bootstrap')
+      : t('tests.approvals.live_mode_incremental');
+    const liveBar = mk('div', null, 'st-graph-controls');
+    liveBar.setAttribute('data-testid', 'tests-ui-verify-live-verify-inputs');
+    liveBar.append(
+      badge(t('tests.approvals.live_summary_title'), 'indigo', { withDot: true }),
+      badge(t('tests.approvals.live_mode_line', { mode: modeLabel }), liveVerifyInputs.bootstrapMode ? 'amber' : 'emerald'),
+      badge(t('tests.approvals.live_exemptions_count', { total: exTotal, triggered: exTriggered, unused: exUnused }), exUnused > 0 ? 'zinc' : 'emerald'),
+    );
+    head.append(liveBar);
+    const liveCompact = mk('div', null, 'st-muted-xs st-tabular');
+    liveCompact.setAttribute('data-testid', 'tests-ui-verify-live-compact-summary');
+    liveCompact.append(
+      mk('div', t('tests.approvals.digest_line', {
+        label: t('tests.approvals.digest_candidate_baseline'),
+        value: formatApprovalShortDigest(liveVerifyInputs.candidateBaselineSignoffDigest),
+      })),
+      mk('div', t('tests.approvals.digest_line', {
+        label: t('tests.approvals.digest_verify_inputs'),
+        value: formatApprovalShortDigest(liveVerifyInputs.verifyInputsDigest),
+      })),
+    );
+    head.append(liveCompact);
+  }
+  section.append(head);
+
+  const appendApprovalBody = (container, kindLabel, entry, kindKey) => {
+    const body = mk('div', null, 'st-wb-section-stack');
+    body.setAttribute('data-testid', `tests-ui-verify-${kindKey}-summary`);
+    const statusTone = !entry ? 'amber' : (entry.valid === true ? 'emerald' : (entry.present === true ? 'rose' : 'amber'));
+    const statusLabel = !entry
+      ? t('tests.approvals.status_missing')
+      : (entry.valid === true
+        ? t('tests.approvals.status_valid')
+        : (entry.present === true ? t('tests.approvals.status_invalid') : t('tests.approvals.status_missing')));
+    const rowHead = mk('div', null, 'st-focus-card-head');
+    rowHead.append(mk('span', kindLabel, 'sidebar-section-lbl'), badge(statusLabel, statusTone, { withDot: true }));
+    body.append(rowHead);
+    if (entry?.approvedAt) {
+      body.append(mk('div', t('tests.approvals.approved_at', { time: String(entry.approvedAt) }), 'st-muted-xs'));
+    }
+    if (Array.isArray(entry?.failures) && entry.failures.length > 0) {
+      const failBox = mk('div', null, 'st-wb-section-stack');
+      failBox.setAttribute('data-testid', `tests-ui-verify-${kindKey}-failures`);
+      failBox.append(mk('div', t('tests.approvals.fail_reasons'), 'sidebar-section-lbl'));
+      for (const failureCode of entry.failures) {
+        const reasonRow = mk('div', translateApprovalFailure(failureCode), 'st-muted-xs');
+        reasonRow.dataset.reasonCode = String(failureCode || '');
+        failBox.append(reasonRow);
+      }
+      body.append(failBox);
+    }
+    return body;
+  };
+
+  const relaxationBody = appendApprovalBody(section, t('tests.approvals.kind_relaxation'), relaxation, 'relaxation');
+  const compactRelaxation = mk('div', null, 'st-muted-xs st-tabular');
+  compactRelaxation.setAttribute('data-testid', 'tests-ui-verify-relaxation-compact-list');
+  compactRelaxation.append(mk('div', t('tests.approvals.contract_details'), 'sidebar-section-lbl'));
+  const contractDigests = relaxationDisplay.contractDigests && typeof relaxationDisplay.contractDigests === 'object'
+    ? relaxationDisplay.contractDigests
+    : {};
+  for (const [digestKey, digestLabelKey] of Object.entries(CONTRACT_DIGEST_LABEL_KEYS)) {
+    const line = mk('div', t('tests.approvals.digest_line', {
+      label: t(digestLabelKey),
+      value: formatApprovalShortDigest(contractDigests[digestKey]),
+    }));
+    line.dataset.digestKey = digestKey;
+    compactRelaxation.append(line);
+  }
+  for (const extraKey of Object.keys(contractDigests)) {
+    if (Object.hasOwn(CONTRACT_DIGEST_LABEL_KEYS, extraKey)) continue;
+    compactRelaxation.append(mk('div', t('tests.approvals.digest_line', {
+      label: t('tests.approvals.digest_other', { label: extraKey }),
+      value: formatApprovalShortDigest(contractDigests[extraKey]),
+    })));
+  }
+  const compactRows = ['gateCodeDigest', 'designSourceSha256', 'headBaselineDigest', 'relaxationDiffDigest'];
+  for (const field of compactRows) {
+    compactRelaxation.append(mk('div', t('tests.approvals.digest_line', {
+      label: t(APPROVAL_DIGEST_FIELD_KEY_MAP[field]),
+      value: formatApprovalShortDigest(relaxationDisplay?.[field]),
+    })));
+  }
+  relaxationBody.append(compactRelaxation);
+
+  const signoffBody = appendApprovalBody(section, t('tests.approvals.kind_baseline'), signoff, 'signoff');
+  const compactSignoff = mk('div', null, 'st-muted-xs st-tabular');
+  compactSignoff.setAttribute('data-testid', 'tests-ui-verify-signoff-compact-list');
+  for (const field of [
+    'candidateBaselineSignoffDigest',
+    'headBaselineDigest',
+    'relaxationDiffDigest',
+    'verifyInputsDigest',
+    'gateCodeDigest',
+  ]) {
+    compactSignoff.append(mk('div', t('tests.approvals.digest_line', {
+      label: t(APPROVAL_DIGEST_FIELD_KEY_MAP[field]),
+      value: formatApprovalShortDigest(signoffDisplay?.[field]),
+    })));
+  }
+  signoffBody.append(compactSignoff);
+  section.append(relaxationBody, signoffBody);
+
+  const fullDigestFold = mk('details', null, 'st-inline-files-fold');
+  fullDigestFold.setAttribute('data-testid', 'tests-ui-verify-approvals-digests-fold');
+  fullDigestFold.open = false;
+  fullDigestFold.append(mk('summary', t('tests.approvals.full_digests')));
+  const fullDigestList = mk('div', null, 'st-muted-xs st-tabular');
+  const appendFullFields = (entry, label) => {
+    if (!entry) return;
+    const title = mk('div', label, 'sidebar-section-lbl');
+    fullDigestList.append(title);
+    for (const [key, value] of Object.entries(entry)) {
+      if (key === 'kind') continue;
+      if (key === 'contractDigests' && value && typeof value === 'object') {
+        for (const [cdKey, cdValue] of Object.entries(value)) {
+          const labelKey = Object.hasOwn(CONTRACT_DIGEST_LABEL_KEYS, cdKey)
+            ? t(CONTRACT_DIGEST_LABEL_KEYS[cdKey])
+            : t('tests.approvals.digest_other', { label: cdKey });
+          fullDigestList.append(mk('div', t('tests.approvals.digest_line', {
+            label: labelKey,
+            value: formatApprovalFullDigest(cdValue),
+          })));
+        }
+        continue;
+      }
+      if (Array.isArray(value)) {
+        fullDigestList.append(mk('div', t('tests.approvals.digest_line', {
+          label: key,
+          value: value.join(', '),
+        })));
+        continue;
+      }
+      fullDigestList.append(mk('div', t('tests.approvals.digest_line', {
+        label: key,
+        value: formatApprovalFullDigest(value),
+      })));
+    }
+  };
+  appendFullFields(relaxation, t('tests.approvals.kind_relaxation'));
+  appendFullFields(signoff, t('tests.approvals.kind_baseline'));
+  if (liveVerifyInputs) appendFullFields(liveVerifyInputs, t('tests.approvals.live_verify_inputs'));
+  fullDigestFold.append(fullDigestList);
+
+  const actions = mk('div', null, 'st-graph-controls');
+  actions.setAttribute('data-testid', 'tests-ui-verify-approvals-actions');
+  const actionDefinitions = [
+    { key: 'relaxation', ...APPROVAL_ACTION_RELAXATION_KEY_MAP },
+    { key: 'signoff', ...APPROVAL_ACTION_SIGNOFF_KEY_MAP },
+    { key: 'promote', ...APPROVAL_ACTION_PROMOTE_KEY_MAP },
+  ];
+  const runApprovalAction = async (def) => {
+    const busyNow = Boolean(tsState.uiVerifyApprovalBusy[def.key]);
+    if (busyNow || !writable) return;
+    tsState.uiVerifyApprovalBusy[def.key] = true;
+    tsState.uiVerifyApprovalFeedback[def.key] = null;
+    remountTestsIfActive?.();
+    try {
+      await post(def.endpoint, { repo: curRepoId, hitlConfirmed: true });
+      const successText = t(def.successKey);
+      tsState.uiVerifyApprovalFeedback[def.key] = { tone: 'emerald', text: successText };
+      onToast?.(successText, { tone: 'emerald' });
+    } catch (err) {
+      const failureReasons = Array.isArray(err?.failures) && err.failures.length > 0
+        ? ` ${t('tests.approvals.failure_detail', { reasons: err.failures.map(translateApprovalFailure).join(' / ') })}`
+        : '';
+      const failText = `${resolveServerMessage(err, def.failKey)}${failureReasons}`;
+      tsState.uiVerifyApprovalFeedback[def.key] = { tone: 'warn', text: failText };
+      onToast?.(failText, { tone: 'warn' });
+    } finally {
+      tsState.uiVerifyApprovalBusy[def.key] = false;
+      remountTestsIfActive?.();
+    }
+  };
+  for (const def of actionDefinitions) {
+    const busy = Boolean(tsState.uiVerifyApprovalBusy[def.key]);
+    const btn = testBtn(
+      busy ? t('tests.approvals.action_busy') : t(def.labelKey),
+      def.testId,
+      'st-btn st-btn-xs',
+      () => { void runApprovalAction(def); },
+      !writable || busy,
+    );
+    btn.dataset.apiEndpoint = def.endpoint;
+    if (!writable) btn.title = t('tests.approvals.readonly_disabled');
+    actions.append(btn);
+    const feedback = tsState.uiVerifyApprovalFeedback[def.key];
+    if (feedback?.text) {
+      const fbEl = mk('div', feedback.text, feedback.tone === 'emerald' ? 'st-muted-xs' : 'st-notice-banner is-warn');
+      fbEl.setAttribute('data-testid', `tests-ui-verify-approval-feedback-${def.key}`);
+      actions.append(fbEl);
+    }
+  }
+  section.append(actions, fullDigestFold);
+  return section;
+}
+
 export function renderTestsDiagnosticsFold({
   doc,
   mk,
@@ -39,6 +409,8 @@ export function renderTestsDiagnosticsFold({
   effectiveRunItems,
   specLinksRow,
   writable,
+  apiPost,
+  onToast,
   startTestRun,
   onOpenExecutionDrawer,
   onLoadStb,
@@ -49,38 +421,51 @@ export function renderTestsDiagnosticsFold({
   diagFold.setAttribute('data-preserve-key', 'tests-diagnostics-fold');
   diagFold.append(mk(
     'summary',
-    `底层测试脚本 (${testFiles.length} 个)、执行收据 (${effectiveRunItems.length} 条) 与会话轨迹防伪核验`,
+    t('tests.low_level_tests_script_testfiles_length_items_execute_receipt_effectiverunitems_length_items_session_trace_anticounterfeit', { length: testFiles.length, length_2: effectiveRunItems.length }),
   ));
   const diagBody = mk('div', null, 'st-wb-section-stack st-page-diagnostics-body');
 
   const lockVerifyBar = mk('div', null, 'st-focus-card-head');
   lockVerifyBar.append(
-    mk('span', `准出验收准则 ${normalizedSuite.planCriteria.length} 条 | 版本锁核对`, 'st-muted-xs'),
-    testBtn('核验测试计划锁', 'tests-validate-plan-btn', 'st-btn st-btn-xs', () => {
+    mk('span', t('tests.acceptance_normalizedsuite_plancriteria_length_items_version_lock_check', { length: normalizedSuite.planCriteria.length }), 'st-muted-xs'),
+    testBtn(t('tests.verify_tests_lock'), 'tests-validate-plan-btn', 'st-btn st-btn-xs', () => {
       onOpenExecutionDrawer?.({ actionId: 'sft_validate_plan' });
     }),
   );
   diagBody.append(lockVerifyBar);
+  const uiVerifyApprovalsSection = renderUiVerifyApprovalsSection({
+    mk,
+    badge,
+    testBtn,
+    state,
+    tsState,
+    statusPayload,
+    writable,
+    apiPost,
+    onToast,
+    remountTestsIfActive,
+  });
+  if (uiVerifyApprovalsSection) diagBody.append(uiVerifyApprovalsSection);
   if (statusPayload?.threeTrackSummary?.eligible) {
     const tt = statusPayload.threeTrackSummary;
-    const uiHashShort = tt.currentUiSourceDigest ? tt.currentUiSourceDigest.slice(0, 12) : '无';
-    const shotHashShort = tt.currentSignoffScreenshotsDigest ? tt.currentSignoffScreenshotsDigest.slice(0, 12) : '无';
+    const uiHashShort = tt.currentUiSourceDigest ? tt.currentUiSourceDigest.slice(0, 12) : t('tests.diagnostics.none');
+    const shotHashShort = tt.currentSignoffScreenshotsDigest ? tt.currentSignoffScreenshotsDigest.slice(0, 12) : t('tests.diagnostics.none');
     const ttDiag = mk('div', null, 'st-muted-xs');
     ttDiag.setAttribute('data-testid', 'tests-three-track-diagnostics');
-    ttDiag.textContent = `三轨底层定位：版面巡检收据 .runs/release-testing/visual-signoff-receipt.json | 复核结论仓外存储 runtimeDir/three-track | UI 源码指纹 ${uiHashShort} | 实拍截图指纹 ${shotHashShort}`;
+    ttDiag.textContent = t('tests.three_track_low_level_locate_receipt_runs_release_testing_visual_signoff_receipt_json_review_conclusion_repo', { ui_hash_short: uiHashShort, shot_hash_short: shotHashShort });
     diagBody.append(ttDiag);
   }
   if ((specLinksRow?.children?.length ?? specLinksRow?.childNodes?.length ?? 0) > 0) {
     const specLinksBar = mk('div', null, 'st-focus-card-head');
-    specLinksBar.append(mk('span', '验证规格原文文档', 'st-muted-xs'), specLinksRow);
+    specLinksBar.append(mk('span', t('tests.verify_spec_doc'), 'st-muted-xs'), specLinksRow);
     diagBody.append(specLinksBar);
   }
 
   const scriptsCard = mk('section', null, 'st-card real-repo-panel-card');
   scriptsCard.setAttribute('data-testid', 'real-repo-test-files-card');
-  scriptsCard.append(mk('strong', `仓库可执行测试脚本列表 (${testFiles.length} 个脚本 | 点击右侧按钮立即运行)`));
+  scriptsCard.append(mk('strong', t('tests.repo_execute_tests_script_column_testfiles_length_items_script_button_immediate_run', { length: testFiles.length })));
   if (testFiles.length === 0) {
-    scriptsCard.append(mk('div', '未扫描到关联测试脚本文件。', 'st-muted-xs'));
+    scriptsCard.append(mk('div', t('tests.scan_link_tests_script_file'), 'st-muted-xs'));
   } else {
     const fList = mk('div', null, 'real-repo-case-list clean-test-scripts-scroll');
     fList.setAttribute('data-preserve-scroll', 'clean-test-scripts-scroll');
@@ -98,34 +483,34 @@ export function renderTestsDiagnosticsFold({
       left.append(
         mk('strong', tfLabel, 'st-primary-title'),
         ...(isPythonFile ? [badge('Python', 'zinc')] : []),
-        mk('span', disp.secondaryMeta || tf.suiteGroup || tf.moduleArea || tfIdentity.moduleArea || '自动化验证脚本', 'st-muted-xs'),
+        mk('span', disp.secondaryMeta || tf.suiteGroup || tf.moduleArea || tfIdentity.moduleArea || t('tests.automated_verify_script'), 'st-muted-xs'),
       );
       const right = mk('div', null, 'st-focus-title-row st-case-row-right');
       const vc = Number(tf.verifiersCount) || 0;
       if (isPythonFile) {
         const rr = statusPayload?.remoteReceipt || null;
         right.append(
-          badge(rr?.verifiedIndirect ? '远端实测通过' : '待远端执行', rr?.verifiedIndirect ? 'indigo' : 'zinc'),
-          badge(`验证锁 ${vc} 条`, vc > 0 ? 'emerald' : 'zinc'),
+          badge(rr?.verifiedIndirect ? t('tests.remote_measured_passed') : t('tests.remote_execute'), rr?.verifiedIndirect ? 'indigo' : 'zinc'),
+          badge(t('tests.verify_lock_vc_items', { vc: vc }), vc > 0 ? 'emerald' : 'zinc'),
         );
-        const pyBtn = testBtn('仅远端执行', `tests-run-single-btn-${idx}`, 'st-btn st-btn-xs', () => {}, true);
-        pyBtn.title = 'Python 测试需在远端工作站或隔离环境执行并导入收据，本机 Studio 已禁用直接拉起';
+        const pyBtn = testBtn(t('tests.remote_execute_ui_3085'), `tests-run-single-btn-${idx}`, 'st-btn st-btn-xs', () => {}, true);
+        pyBtn.title = t('tests.python_tests_remote_isolated_env_execute_import_receipt_local_studio_disable');
         right.append(pyBtn);
       } else {
         const isThisRunning = tsState.runStatus === 'running' && tsState.runningMode === 'single' && tsState.runningTestFile === filePath;
         const singleRes = tsState.singleRunResults[filePath] || statusPayload?.scriptStatuses?.[filePath] || null;
         if (isThisRunning) {
-          right.append(badge('运行中…', 'indigo', { withDot: true }));
+          right.append(badge(t('tests.running_ui_3087'), 'indigo', { withDot: true }));
         } else if (singleRes) {
           right.append(badge(
-            singleRes.status === 'passed' ? `通过（${formatHumanDurationMs(singleRes.durationMs)}）` : `失败（${singleRes.exitCode}）`,
+            singleRes.status === 'passed' ? t('tests.passed_formathumandurationms_singleres_durationms', { format_human_duration_ms: formatHumanDurationMs(singleRes.durationMs) }) : t('tests.failed_singleres_exitcode', { exit_code: singleRes.exitCode }),
             singleRes.status === 'passed' ? 'emerald' : 'rose',
             { withDot: true },
           ));
         }
         right.append(
-          badge(`验证锁 ${vc} 条`, vc > 0 ? 'emerald' : 'zinc'),
-          testBtn('单脚本试跑', `tests-run-single-btn-${idx}`, 'st-btn st-btn-xs', () => {
+          badge(t('tests.verify_lock_vc_items', { vc: vc }), vc > 0 ? 'emerald' : 'zinc'),
+          testBtn(t('tests.single_script_trial'), `tests-run-single-btn-${idx}`, 'st-btn st-btn-xs', () => {
             void startTestRun({ mode: 'single', testFile: filePath });
           }, tsState.runStatus === 'running' || !filePath || !writable),
         );
@@ -139,10 +524,10 @@ export function renderTestsDiagnosticsFold({
 
   const recCard = mk('section', null, 'st-card real-repo-panel-card');
   recCard.setAttribute('data-testid', 'real-repo-run-receipts-card');
-  recCard.append(mk('strong', `准出验收准则与实测执行收据对照 (${effectiveRunItems.length} 条收据 / ${normalizedSuite.planCriteria.length} 条准则)`));
+  recCard.append(mk('strong', t('tests.acceptance_measured_execute_receipt_effectiverunitems_length_items_receipt_normalizedsuite_plancriteria_length_items', { length: effectiveRunItems.length, length_2: normalizedSuite.planCriteria.length })));
   const normForDedup = s => String(s || '')
-    .replace(/按范围显式跳过/g, '按范围跳过')
-    .replace(/显式跳过/g, '已跳过')
+    .replace(/按范围显式跳过/g, t('tests.skipped_by_scope'))
+    .replace(/显式跳过/g, t('tests.skipped'))
     .replace(/[。；;，,\s]+/g, '')
     .trim();
   const runsByReqId = new Map();
@@ -156,22 +541,22 @@ export function renderTestsDiagnosticsFold({
   const pairList = mk('div', null, 'st-criteria-receipt-list');
   const hdrRow = mk('div', null, 'st-criteria-receipt-head');
   hdrRow.append(
-    mk('div', '准出验收准则', 'sidebar-section-lbl'),
-    mk('div', '对应实测执行收据', 'sidebar-section-lbl'),
+    mk('div', t('tests.acceptance'), 'sidebar-section-lbl'),
+    mk('div', t('tests.measured_execute_receipt'), 'sidebar-section-lbl'),
   );
   pairList.append(hdrRow);
   const buildReceiptCell = (r, fallbackCritTitle = '') => {
     const cell = mk('div', null, 'st-criteria-receipt-cell');
     if (!r) {
       cell.append(
-        badge('尚无实测收据', 'zinc'),
-        mk('div', '运行上方冒烟或全量测试后将自动关联本条准则收据。', 'st-muted-xs'),
+        badge(t('tests.none_measured_receipt'), 'zinc'),
+        mk('div', t('tests.run_smoke_full_tests_auto_link_items_receipt'), 'st-muted-xs'),
       );
       return cell;
     }
     const outcome = classifyRunItemOutcome(r);
-    const cleanReason = r.reason ? sanitizeRealInspectorCopy(r.reason, state.navState).replace(/按范围显式跳过/g, '按范围跳过').replace(/显式跳过/g, '已跳过') : '';
-    const rawTitle = r.displayTitle || r.title || (cleanReason && /[\u4e00-\u9fff]/.test(cleanReason) ? cleanReason.split(/[。；;\n]/)[0].trim() : '') || fallbackCritTitle || '实测验收条目';
+    const cleanReason = r.reason ? sanitizeRealInspectorCopy(r.reason, state.navState).replace(/按范围显式跳过/g, t('tests.skipped_by_scope')).replace(/显式跳过/g, t('tests.skipped')) : '';
+    const rawTitle = r.displayTitle || r.title || (cleanReason && /[\u4e00-\u9fff]/.test(cleanReason) ? cleanReason.split(/[。；;\n]/)[0].trim() : '') || fallbackCritTitle || t('tests.measured_acceptance_item');
     const humanTitle = sanitizeRealInspectorCopy(rawTitle, state.navState);
     const shortRunTitle = summarizeShortCriterionTitle(humanTitle, 88);
     cell.dataset.runId = r.id || '';
@@ -193,11 +578,11 @@ export function renderTestsDiagnosticsFold({
   };
 
   if (normalizedSuite.planCriteria.length === 0 && effectiveRunItems.length === 0) {
-    pairList.append(mk('div', '暂无结构化验收准则与实测运行收据，点击上方「运行冒烟集」或「运行全量测试」生成真实记录。', 'st-muted-xs'));
+    pairList.append(mk('div', t('tests.none_structured_acceptance_measured_run_receipt_run_smoke_run_full_tests_generate_record'), 'st-muted-xs'));
   } else {
     for (const p of normalizedSuite.planCriteria) {
       const critFull = sanitizeRealInspectorCopy(
-        p.displayTitle || stripLeadingMachineIdPrefix(p.description || '') || p.description || '行为验收准则',
+        p.displayTitle || stripLeadingMachineIdPrefix(p.description || '') || p.description || t('tests.row_acceptance'),
         state.navState,
       );
       const critShort = summarizeShortCriterionTitle(critFull, 88);
@@ -212,7 +597,7 @@ export function renderTestsDiagnosticsFold({
       const cTop = mk('div', null, 'st-focus-card-head');
       cTop.append(
         mk('strong', critShort, 'st-primary-title'),
-        badge(p.requireDirectBehavior ? '端到端行为验证' : '常规覆盖', p.requireDirectBehavior ? 'indigo' : 'zinc'),
+        badge(p.requireDirectBehavior ? t('tests.row_verify') : t('tests.coverage'), p.requireDirectBehavior ? 'indigo' : 'zinc'),
       );
       critCell.append(cTop);
       if (critFull.length > critShort.length + 2) {
@@ -225,10 +610,10 @@ export function renderTestsDiagnosticsFold({
     for (const r of unmatchedRuns) {
       const row = mk('div', null, 'real-repo-receipt-row st-criteria-receipt-row');
       const leftCell = mk('div', null, 'st-criteria-receipt-cell');
-      const label = sanitizeRealInspectorCopy(r.displayTitle || r.title || '独立实测套件收据', state.navState);
+      const label = sanitizeRealInspectorCopy(r.displayTitle || r.title || t('tests.independent_measured_suite_receipt'), state.navState);
       leftCell.append(
         mk('strong', summarizeShortCriterionTitle(label, 88), 'st-primary-title'),
-        mk('div', r.requirementId ? `关联准则：${r.requirementId}` : '套件级实测执行记录', 'st-muted-xs'),
+        mk('div', r.requirementId ? t('tests.link_r_requirementid', { requirement_id: r.requirementId }) : t('tests.suite_measured_execute_record'), 'st-muted-xs'),
       );
       row.append(leftCell, buildReceiptCell(r, label));
       pairList.append(row);
@@ -241,7 +626,7 @@ export function renderTestsDiagnosticsFold({
   stbFold.setAttribute('data-testid', 'tests-stb-reconciliation-fold');
   stbFold.setAttribute('data-preserve-key', 'tests-stb-fold');
   stbFold.open = Boolean(tsState.stbOpen);
-  stbFold.append(mk('summary', '会话轨迹防伪核验（展开核验实测轨迹与独立证据签名）'));
+  stbFold.append(mk('summary', t('tests.session_trace_anticounterfeit_verify_expand_verify_measured_trace_independent_evidence_signature')));
   const stbBody = mk('div');
   stbFold.addEventListener('toggle', () => {
     tsState.stbOpen = stbFold.open;

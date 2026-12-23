@@ -1,6 +1,7 @@
 // @feature STU008
 // @scenario S-013
 
+import { t, resolveServerMessage } from '../i18n.mjs';
 import {
   createStatusBadgeNode,
 } from './tri-shell-state.mjs';
@@ -32,7 +33,7 @@ export function mountTemplateWizardPanel(host, {
   if (isModal) {
     root.setAttribute('role', 'dialog');
     root.setAttribute('aria-modal', 'true');
-    root.setAttribute('aria-label', '从模板新建项目');
+    root.setAttribute('aria-label', t('wizard_env.template_create_project'));
   }
 
   const templates = Array.isArray(catalog?.templates) ? catalog.templates : [];
@@ -43,7 +44,7 @@ export function mountTemplateWizardPanel(host, {
     templateKind: 'skill',
     templateId: templates[0]?.id || 'triage-validate-review-hitl',
     projectId: 'my-domain-skill',
-    projectName: '示例领域技能族',
+    projectName: t('wizard_env.skill_family'),
     parentDir: catalog?.defaultParentDir || '..',
     licensingKey: licensingProfiles[0]?.key || 'open-source/default',
     seedArtifactGraph: true,
@@ -56,38 +57,52 @@ export function mountTemplateWizardPanel(host, {
     submitting: false,
   };
 
-  const headBar = mkEl(doc, 'div', null, 'st-card st-wizard-hero');
+  let previewReqSeq = 0;
+  let previewDebounceTimer = null;
+  const clearPreviewDebounce = () => {
+    if (previewDebounceTimer) {
+      clearTimeout(previewDebounceTimer);
+      previewDebounceTimer = null;
+    }
+  };
+
+  const headBar = mkEl(doc, 'div', null, 'st-wizard-hero');
   const headLeft = mkEl(doc, 'div');
   const titleRow = mkEl(doc, 'div', null, 'st-graph-controls');
   titleRow.append(
-    mkEl(doc, 'span', '模板起步', 'st-badge st-badge-indigo'),
-    mkEl(doc, 'h3', '从模板新建项目', 'st-lc-detail-title'),
-    mkEl(doc, 'span', `工程骨架规范 v${catalog?.foundationVersion || '0.39.2'}`, 'st-badge st-badge-emerald'),
+    mkEl(doc, 'span', t('wizard_env.template'), 'st-badge st-badge-indigo'),
+    mkEl(doc, 'h3', t('wizard_env.template_create_project'), 'st-lc-detail-title'),
   );
   headLeft.append(
     titleRow,
     mkEl(
       doc,
       'p',
-      '支持一键创建技能族项目或通用软件工程项目，仅允许写入空目录并经摘要确认后原子落盘。',
+      t('wizard_env.skill_family_project_software_engineering_project_write_dir_digest_confirm_engineering_skeleton_spec', { foundation_version: catalog?.foundationVersion || '0.39.2' }),
       'st-muted-xs',
     ),
   );
   headBar.append(headLeft);
   if (isModal && typeof onCancel === 'function') {
-    const closeBtn = mkEl(doc, 'button', '关闭', 'st-btn');
+    const closeBtn = mkEl(doc, 'button', t('dialogue.close_ui_0093'), 'st-btn');
     closeBtn.type = 'button';
-    closeBtn.addEventListener('click', () => onCancel());
+    closeBtn.addEventListener('click', () => {
+      clearPreviewDebounce();
+      previewReqSeq += 1;
+      onCancel();
+    });
     headBar.append(closeBtn);
   }
   root.append(headBar);
 
   const mainGrid = mkEl(doc, 'div', null, 'st-wizard-grid');
-  const leftCol = mkEl(doc, 'div', null, 'st-card st-wizard-col');
-  const rightCol = mkEl(doc, 'div', null, 'st-card st-wizard-col');
+  const leftCol = mkEl(doc, 'div', null, 'st-wizard-col');
+  const rightCol = mkEl(doc, 'div', null, 'st-wizard-col');
 
   const triggerPreview = async () => {
     if (typeof apiJson !== 'function') return;
+    clearPreviewDebounce();
+    const reqSeq = ++previewReqSeq;
     const [licId, licVariant] = String(wizState.licensingKey || 'open-source/default').split('/');
     wizState.previewLoading = true;
     wizState.errorMsg = '';
@@ -108,14 +123,26 @@ export function mountTemplateWizardPanel(host, {
           initGitRepo: wizState.initGitRepo,
         }),
       });
+      if (reqSeq !== previewReqSeq) return;
       wizState.preview = res;
     } catch (err) {
+      if (reqSeq !== previewReqSeq) return;
       wizState.preview = null;
-      wizState.errorMsg = err?.message || '生成预览失败';
+      wizState.errorMsg = resolveServerMessage(err, 'wizard_env.generate_fail');
     } finally {
-      wizState.previewLoading = false;
-      renderRightPreview();
+      if (reqSeq === previewReqSeq) {
+        wizState.previewLoading = false;
+        renderRightPreview();
+      }
     }
+  };
+
+  const schedulePreview = () => {
+    if (previewDebounceTimer) clearTimeout(previewDebounceTimer);
+    previewDebounceTimer = setTimeout(() => {
+      previewDebounceTimer = null;
+      void triggerPreview();
+    }, 250);
   };
 
   const renderLeftForm = () => {
@@ -128,17 +155,18 @@ export function mountTemplateWizardPanel(host, {
         const b = mkEl(doc, 'button', labelText, `st-btn st-btn-xs${wizState.templateKind === kindVal ? ' is-active' : ''}`);
         b.type = 'button';
         b.dataset.testid = testId;
+        b.setAttribute('aria-pressed', String(wizState.templateKind === kindVal));
         b.addEventListener('click', () => {
           if (wizState.templateKind === kindVal) return;
           wizState.templateKind = kindVal;
           if (kindVal === 'software') {
             wizState.templateId = softwareTemplates[0]?.id || 'software-web-starter';
             if (wizState.projectId === 'my-domain-skill') wizState.projectId = 'my-web-app';
-            if (wizState.projectName === '示例领域技能族') wizState.projectName = '示例业务软件项目';
+            if (wizState.projectName === t('wizard_env.skill_family')) wizState.projectName = t('wizard_env.software_project');
           } else {
             wizState.templateId = templates[0]?.id || 'triage-validate-review-hitl';
             if (wizState.projectId === 'my-web-app') wizState.projectId = 'my-domain-skill';
-            if (wizState.projectName === '示例业务软件项目') wizState.projectName = '示例领域技能族';
+            if (wizState.projectName === t('wizard_env.software_project')) wizState.projectName = t('wizard_env.skill_family');
           }
           wizState.preview = null;
           wizState.hitlChecked = false;
@@ -148,13 +176,13 @@ export function mountTemplateWizardPanel(host, {
         return b;
       };
       kindBar.append(
-        mkKindBtn('skill', '技能族项目', 'wizard-kind-skill-btn'),
-        mkKindBtn('software', '软件工程项目（通用开发）', 'wizard-kind-software-btn'),
+        mkKindBtn('skill', t('wizard_env.skill_family_project'), 'wizard-kind-skill-btn'),
+        mkKindBtn('software', t('wizard_env.software_engineering_project_develop'), 'wizard-kind-software-btn'),
       );
       leftCol.append(kindBar);
     }
 
-    leftCol.append(mkEl(doc, 'h4', isSoftware ? '① 选择软件工程起步骨架' : '① 选择起步编排蓝图模板', 'st-stb-subtitle'));
+    leftCol.append(mkEl(doc, 'h4', isSoftware ? t('wizard_env.select_software_engineering_skeleton') : t('wizard_env.select_blueprint_template'), 'st-stb-subtitle'));
 
     const activeTemplates = isSoftware ? softwareTemplates : templates;
     const tplList = mkEl(doc, 'div', null, 'st-wizard-tpl-list');
@@ -166,12 +194,12 @@ export function mountTemplateWizardPanel(host, {
       const top = mkEl(doc, 'div', null, 'st-repo-opt-head');
       top.append(
         mkEl(doc, 'strong', tpl.title),
-        mkEl(doc, 'span', tpl.badge || '模板', active ? 'st-badge st-badge-indigo' : 'st-badge st-badge-zinc'),
+        mkEl(doc, 'span', tpl.badge || t('wizard_env.template_ui_5010'), active ? 'st-badge st-badge-indigo' : 'st-badge st-badge-zinc'),
       );
       card.append(
         top,
         mkEl(doc, 'div', tpl.summary || '', 'st-muted-xs'),
-        mkEl(doc, 'div', `适用场景：${tpl.recommendedFor || (isSoftware ? '通用软件工程' : '通用技能族')}`, 'st-wizard-rec-line'),
+        mkEl(doc, 'div', t('wizard_env.template_recommended_for', { scenario: tpl.recommendedFor || (isSoftware ? t('wizard_env.template_recommended_software') : t('wizard_env.template_recommended_skill_family')) }), 'st-wizard-rec-line'),
       );
       card.addEventListener('click', () => {
         wizState.templateId = tpl.id;
@@ -182,7 +210,7 @@ export function mountTemplateWizardPanel(host, {
     }
     leftCol.append(tplList);
 
-    leftCol.append(mkEl(doc, 'h4', isSoftware ? '② 填写项目身份与空目标位置' : '② 填写项目身份、许可画像与空目标位置', 'st-stb-subtitle'));
+    leftCol.append(mkEl(doc, 'h4', t('wizard_env.project'), 'st-stb-subtitle'));
     const formGrid = mkEl(doc, 'div', null, 'st-wizard-form-grid');
 
     const mkInputField = (label, key, placeholder, testId) => {
@@ -197,62 +225,79 @@ export function mountTemplateWizardPanel(host, {
         wizState[key] = inp.value;
         wizState.preview = null;
         wizState.hitlChecked = false;
+        previewReqSeq += 1;
+        wizState.previewLoading = false;
         renderRightPreview();
+        schedulePreview();
       });
       wrap.append(inp);
       return wrap;
     };
 
     const projectIdField = mkInputField(
-      isSoftware ? '项目目录标识（小写英文与连字符）*' : '产品短标识（小写英文与连字符，勿加 -workspace 后缀）*',
+      isSoftware ? t('wizard_env.project_dir') : t('wizard_env.text_ui_5014'),
       'projectId',
-      isSoftware ? '例如：order-portal' : '例如：cost-audit-helper',
+      isSoftware ? t('wizard_env.order_portal') : t('wizard_env.cost_audit_helper'),
       'wizard-project-id',
     );
-    const projectIdHint = mkEl(
-      doc,
-      'span',
-      isSoftware
-        ? '系统将在指定父目录下创建同名空文件夹，并自动写入对应技术栈骨架与领域追溯配置。'
-        : '仅填写不带 -workspace 后缀的产品短标识；系统会自动落盘为 <projectId>-workspace 目录，并对应私有父仓 <owner>/<projectId>-workspace 与公开插件仓 <owner>/<projectId>。',
-      'st-muted-xs',
-    );
+    const projectIdHint = mkEl(doc, 'details', null, 'st-wizard-hint-fold');
     projectIdHint.dataset.testid = 'wizard-project-id-hint';
+    projectIdHint.append(
+      mkEl(
+        doc,
+        'summary',
+        isSoftware ? t('wizard_env.dir_folder') : t('wizard_env.workspace'),
+        'st-muted-xs',
+      ),
+      mkEl(
+        doc,
+        'div',
+        isSoftware
+          ? t('wizard_env.dir_folder_auto_write_skeleton_trace_config')
+          : t('wizard_env.workspace_auto_projectid_workspace_dir_repo_owner_projectid_workspace_repo_owner_projectid'),
+        'st-muted-xs st-wizard-hint-body',
+      ),
+    );
     projectIdField.append(projectIdHint);
 
     formGrid.append(
       projectIdField,
-      mkInputField('项目中文名称 *', 'projectName', isSoftware ? '例如：订单管理后台' : '例如：成本合规辅助技能族', 'wizard-project-name'),
-      mkInputField('父目录路径（相对当前工作区）*', 'parentDir', '默认 .. （同级目录新建空文件夹）', 'wizard-parent-dir'),
+      mkInputField(t('wizard_env.project_name'), 'projectName', isSoftware ? t('wizard_env.background') : t('wizard_env.skill_family_ui_5023'), 'wizard-project-name'),
+      mkInputField(t('wizard_env.dir_path_current'), 'parentDir', t('wizard_env.default_dir_create_folder'), 'wizard-parent-dir'),
     );
 
+    let licField = null;
     if (!isSoftware) {
-      const licField = mkEl(doc, 'label', null, 'st-field');
-      licField.style.gridColumn = '1 / -1';
-      licField.append(mkEl(doc, 'span', '开源/商业许可画像', 'st-field-label'));
+      licField = mkEl(doc, 'label', null, 'st-field');
+      licField.append(mkEl(doc, 'span', t('wizard_env.license_profile'), 'st-field-label'));
       const licSel = mkEl(doc, 'select', null, 'st-input');
       licSel.disabled = !writable;
       licSel.dataset.testid = 'wizard-licensing-select';
       for (const lp of licensingProfiles) {
-        const opt = mkEl(doc, 'option', `${lp.label}（署名：${(lp.authors || []).join(' / ')}）`);
+        const opt = mkEl(doc, 'option', t('wizard_env.lp_label_lp_authors_join', { label: lp.label, lp: (lp.authors || []).join(' / ') }));
         opt.value = lp.key;
         if (lp.key === wizState.licensingKey) opt.selected = true;
         licSel.append(opt);
       }
       const licSelText = () => String(licSel.options?.[licSel.selectedIndex]?.textContent || '');
-      const licHint = mkEl(doc, 'span', `当前许可画像：${licSelText()}`, 'st-muted-xs');
+      const licHint = mkEl(doc, 'span', t('wizard_env.current_license_profile_licseltext', { lic_sel_text: licSelText() }), 'st-muted-xs');
       licHint.dataset.testid = 'wizard-licensing-hint';
       licSel.title = licSelText();
       licSel.addEventListener('change', () => {
         wizState.licensingKey = licSel.value;
         licSel.title = licSelText();
-        licHint.textContent = `当前许可画像：${licSel.title}`;
+        licHint.textContent = t('wizard_env.current_license_profile_licsel_title', { title: licSel.title });
         triggerPreview();
       });
       licField.append(licSel, licHint);
-      formGrid.append(licField);
     }
     leftCol.append(formGrid);
+
+    const advancedDetails = mkEl(doc, 'details', null, 'st-page-diagnostics-fold');
+    advancedDetails.dataset.testid = 'wizard-advanced-options-details';
+    advancedDetails.append(mkEl(doc, 'summary', t('wizard_env.engineering_item_default_recommended_config'), 'st-muted-xs'));
+    const advancedBody = mkEl(doc, 'div', null, 'st-wizard-advanced-body');
+    if (licField) advancedBody.append(licField);
 
     const optStack = mkEl(doc, 'div', null, 'st-wizard-check-stack');
     const mkCheck = (key, labelText, testId) => {
@@ -273,17 +318,19 @@ export function mountTemplateWizardPanel(host, {
       mkCheck(
         'seedArtifactGraph',
         isSoftware
-          ? '同步初始化项目领域画像与最小追溯图谱配置（推荐，创建后立即可管理需求、图谱与门禁）'
-          : '同步初始化最小 artifact-graph 制品图谱种子并执行闭世界重锁（推荐，创建后可直接审阅图谱）',
+          ? t('wizard_env.sync_initialize_project_profile_trace_graph_config_recommended_immediate_requirement_graph')
+          : t('wizard_env.sync_initialize_artifact_graph_artifact_graph_row_lock_recommended_review_graph'),
         'wizard-seed-graph',
       ),
-      ...(isSoftware ? [mkCheck('initGitRepo', '同步在新建目录执行纯本地 git init（零远端操作，便于后续验证与交付概览）', 'wizard-init-git')] : []),
-      mkCheck('registerInStudio', '创建完成后自动挂载至当前 Studio 工作台项目列表并切换视图', 'wizard-auto-register'),
+      ...(isSoftware ? [mkCheck('initGitRepo', t('wizard_env.sync_create_dir_row_local_git_init_action_verify_delivery'), 'wizard-init-git')] : []),
+      mkCheck('registerInStudio', t('wizard_env.complete_auto_current_studio_workbench_project_column_switch_view'), 'wizard-auto-register'),
     );
-    leftCol.append(optStack);
+    advancedBody.append(optStack);
+    advancedDetails.append(advancedBody);
+    leftCol.append(advancedDetails);
 
     const previewBtnRow = mkEl(doc, 'div', null, 'st-graph-controls');
-    const prevBtn = mkEl(doc, 'button', '预览将创建什么（不会写入磁盘）', 'st-btn');
+    const prevBtn = mkEl(doc, 'button', t('wizard_env.write_disk'), 'st-btn');
     prevBtn.type = 'button';
     prevBtn.dataset.testid = 'wizard-preview-btn';
     prevBtn.addEventListener('click', () => triggerPreview());
@@ -293,10 +340,10 @@ export function mountTemplateWizardPanel(host, {
 
   const renderRightPreview = () => {
     rightCol.replaceChildren();
-    rightCol.append(mkEl(doc, 'h4', '③ 创建前确认（不会改动现有文件）', 'st-stb-subtitle'));
+    rightCol.append(mkEl(doc, 'h4', t('wizard_env.confirm_file_suffix'), 'st-stb-subtitle'));
 
     if (wizState.previewLoading) {
-      rightCol.append(mkEl(doc, 'p', '正在计算将创建的文件与内容摘要…', 'st-muted-xs'));
+      rightCol.append(mkEl(doc, 'p', t('wizard_env.in_progress_file_digest'), 'st-muted-xs'));
       return;
     }
 
@@ -312,28 +359,41 @@ export function mountTemplateWizardPanel(host, {
         mkEl(
           doc,
           'p',
-          '修改左侧项目标识或模板后，点击「预览将创建什么」即可查看完整拟生成文件清单与目标空目录状态。',
+          t('wizard_env.change_left_project_template_generate_file_list_dir_status'),
           'st-muted-xs',
         ),
       );
       return;
     }
 
-    const summaryStrip = mkEl(doc, 'div', null, 'st-stb-kpi-grid');
+    const summaryStrip = mkEl(doc, 'div', null, 'st-stb-kpi-grid st-wizard-kpi-primary');
     const targetOk = Boolean(pv.target?.ready);
     for (const [k, v, tone] of [
-      ['将创建到哪里', targetOk ? `可安全创建 (${pv.target.displayPath})` : `非空或不可用 (${pv.target?.state})`, targetOk ? 'emerald' : 'rose'],
-      ['将创建文件', `${pv.counts?.totalFiles ?? 0} 个文件`, 'indigo'],
-      ['平台配置 / 项目文件', `受管 ${pv.counts?.foundationManaged ?? 0} | 手写 ${pv.counts?.handwritten ?? 0}`, 'zinc'],
-      ['内容校验摘要', `sha256:${shortDigest(pv.planDigest, 16)}`, 'indigo'],
+      [t('wizard_env.text_ui_5039'), targetOk ? t('wizard_env.security_pv_target_displaypath', { display_path: pv.target.displayPath }) : t('wizard_env.pv_target_state', { state: pv.target?.state }), targetOk ? 'emerald' : 'rose'],
+      [t('wizard_env.file_ui_5042'), t('wizard_env.pv_counts_totalfiles_0_count_file', { total_files: pv.counts?.totalFiles ?? 0 }), 'indigo'],
     ]) {
       const item = mkEl(doc, 'div', null, `st-stb-kpi-item is-${tone}`);
       item.append(mkEl(doc, 'div', k, 'st-muted-xs'));
-      if (k === '目标路径状态') item.append(createStatusBadgeNode(doc, v, tone, { withDot: true }));
+      if (k === t('wizard_env.path_status')) item.append(createStatusBadgeNode(doc, v, tone, { withDot: true }));
       else item.append(mkEl(doc, 'div', v, 'st-stb-kpi-val'));
       summaryStrip.append(item);
     }
     rightCol.append(summaryStrip);
+
+    const techDetails = mkEl(doc, 'details', null, 'st-page-diagnostics-fold');
+    techDetails.dataset.testid = 'wizard-tech-details';
+    techDetails.append(mkEl(doc, 'summary', t('wizard_env.engineering_skeleton_verify_details'), 'st-muted-xs'));
+
+    const techKpiGrid = mkEl(doc, 'div', null, 'st-stb-kpi-grid st-wizard-kpi-secondary');
+    for (const [k, v, tone] of [
+      [t('wizard_env.config_project_file'), t('wizard_env.managed_pv_counts_foundationmanaged_0_pv_counts_handwritten_0', { foundation_managed: pv.counts?.foundationManaged ?? 0, handwritten: pv.counts?.handwritten ?? 0 }), 'zinc'],
+      [t('wizard_env.verify_digest'), `sha256:${shortDigest(pv.planDigest, 16)}`, 'indigo'],
+    ]) {
+      const item = mkEl(doc, 'div', null, `st-stb-kpi-item is-${tone}`);
+      item.append(mkEl(doc, 'div', k, 'st-muted-xs'), mkEl(doc, 'div', v, 'st-stb-kpi-val'));
+      techKpiGrid.append(item);
+    }
+    techDetails.append(techKpiGrid);
 
     const isSoftwarePv = pv.templateKind === 'software' || wizState.templateKind === 'software';
     const wsDir = pv.workspaceDirName
@@ -346,36 +406,36 @@ export function mountTemplateWizardPanel(host, {
       const repoBox = mkEl(doc, 'div', null, 'st-lc-probe-box');
       repoBox.dataset.testid = 'wizard-repo-conventions';
       repoBox.append(
-        mkEl(doc, 'strong', isSoftwarePv ? `拟创建工程目录：${wsDir}` : `拟创建工作区目录与双仓坐标：${wsDir}`),
+        mkEl(doc, 'strong', isSoftwarePv ? t('wizard_env.engineering_dir_wsdir', { ws_dir: wsDir }) : t('wizard_env.dir_repo_wsdir', { ws_dir: wsDir })),
         mkEl(
           doc,
           'div',
           isSoftwarePv
-            ? `领域画像：${(pv.template?.profileSpecs || []).join(' + ') || '通用工程'} | 本地 Git：${pv.initGitRepo !== false ? '同步初始化' : '暂不初始化'}`
-            : `私有开发父仓：${privRepo} | 公开镜像/插件仓：${pubRepo}`,
+            ? t('wizard_env.preview_profile_git', { profiles: (pv.template?.profileSpecs || []).join(' + ') || t('wizard_env.profile_generic_engineering'), git_mode: pv.initGitRepo !== false ? t('wizard_env.git_init_sync') : t('wizard_env.git_init_skip') })
+            : t('wizard_env.develop_repo_privrepo_repo_pubrepo', { priv_repo: privRepo, pub_repo: pubRepo }),
           'st-lc-probe-source st-tabular',
         ),
       );
-      rightCol.append(repoBox);
+      techDetails.append(repoBox);
     }
 
     if (pv.template?.blueprintDigestSha256) {
       const bpBar = mkEl(doc, 'div', null, 'st-lc-probe-box');
       bpBar.append(
-        mkEl(doc, 'strong', `已绑定编排蓝图：${pv.template.title}`),
-        mkEl(doc, 'div', `蓝图校验摘要：sha256:${shortDigest(pv.template.blueprintDigestSha256, 20)}`, 'st-lc-probe-source st-tabular'),
+        mkEl(doc, 'strong', t('wizard_env.blueprint_pv_template_title', { title: pv.template.title })),
+        mkEl(doc, 'div', t('wizard_env.blueprint_verify_digest_sha256_shortdigest_pv_template_blueprintdigestsha256_20', { short_digest: shortDigest(pv.template.blueprintDigestSha256, 20) }), 'st-lc-probe-source st-tabular'),
       );
-      rightCol.append(bpBar);
+      techDetails.append(bpBar);
     }
 
     const filesFold = mkEl(doc, 'details', null, 'st-page-diagnostics-fold');
     filesFold.dataset.testid = 'wizard-files-preview-details';
-    filesFold.append(mkEl(doc, 'summary', `查看拟生成文件清单（共 ${(pv.files || []).length} 项）`, 'st-muted-xs'));
+    filesFold.append(mkEl(doc, 'summary', t('wizard_env.generate_file_list_total_pv_files_length_item', { pv: (pv.files || []).length }), 'st-muted-xs'));
     const tblWrap = mkEl(doc, 'div', null, 'st-wizard-file-scroll');
     const tbl = mkEl(doc, 'table', null, 'st-stb-table');
     const thead = mkEl(doc, 'thead');
     const hr = mkEl(doc, 'tr');
-    for (const h of ['拟生成相对路径', '文件类别', '来源层', '内容校验前缀']) {
+    for (const h of [t('wizard_env.generate_path'), t('wizard_env.file_ui_5057'), t('wizard_env.source'), t('wizard_env.verify_ui_5059')]) {
       hr.append(mkEl(doc, 'th', h));
     }
     thead.append(hr);
@@ -383,11 +443,11 @@ export function mountTemplateWizardPanel(host, {
     for (const f of pv.files || []) {
       const tr = mkEl(doc, 'tr');
       const srcLabel = f.source === 'foundation-scaffold'
-        ? '官方工程骨架'
-        : (f.source === 'software-starter' ? '软件起步骨架' : (f.source === 'workbench-profile-apply' ? '领域画像配置' : '蓝图与图谱种子'));
+        ? t('wizard_env.engineering_skeleton')
+        : (f.source === 'software-starter' ? t('wizard_env.software_skeleton') : (f.source === 'workbench-profile-apply' ? t('wizard_env.profile_config') : t('wizard_env.blueprint_graph')));
       tr.append(
         mkEl(doc, 'td', f.path, 'st-tabular'),
-        mkEl(doc, 'td', f.fileClass === 'managed' ? '受管配置' : '手写源文件'),
+        mkEl(doc, 'td', f.fileClass === 'managed' ? t('wizard_env.managed_config') : t('wizard_env.file_ui_5065')),
         mkEl(doc, 'td', srcLabel),
         mkEl(doc, 'td', shortDigest(f.sha256, 14), 'st-tabular'),
       );
@@ -396,7 +456,8 @@ export function mountTemplateWizardPanel(host, {
     tbl.append(thead, tbody);
     tblWrap.append(tbl);
     filesFold.append(tblWrap);
-    rightCol.append(filesFold);
+    techDetails.append(filesFold);
+    rightCol.append(techDetails);
 
     const hitlBox = mkEl(doc, 'div', null, 'st-wizard-hitl-box');
     const hitlLabel = mkEl(doc, 'label', null, 'st-wizard-check-row');
@@ -408,7 +469,7 @@ export function mountTemplateWizardPanel(host, {
     const submitBtn = mkEl(
       doc,
       'button',
-      wizState.submitting ? '正在执行脚手架与版本锁对齐…' : '确认创建项目骨架',
+      wizState.submitting ? t('wizard_env.in_progress_row_version_lock_alignment') : t('wizard_env.confirm_project_skeleton'),
       'st-btn st-btn-primary',
     );
     submitBtn.type = 'button';
@@ -424,7 +485,7 @@ export function mountTemplateWizardPanel(host, {
       mkEl(
         doc,
         'span',
-        `【人工确认】我已核对目标空路径 (${pv.target.displayPath}) 与预演摘要 sha256:${shortDigest(pv.planDigest, 16)}，确认授权在本地创建骨架。`,
+        t('wizard_env.human_confirm_check_path_pv_target_displaypath_digest_sha256_shortdigest_pv_plandigest', { display_path: pv.target.displayPath, short_digest: shortDigest(pv.planDigest, 16) }),
       ),
     );
 
@@ -458,7 +519,7 @@ export function mountTemplateWizardPanel(host, {
         });
         await onCreated?.(created);
       } catch (err) {
-        wizState.errorMsg = err?.message || '创建项目骨架失败';
+        wizState.errorMsg = resolveServerMessage(err, 'wizard_env.project_skeleton_fail');
         wizState.submitting = false;
         renderRightPreview();
       }
@@ -467,9 +528,13 @@ export function mountTemplateWizardPanel(host, {
     const actRow = mkEl(doc, 'div', null, 'st-graph-controls');
     actRow.style.justifyContent = 'flex-end';
     if (isModal && typeof onCancel === 'function') {
-      const cBtn = mkEl(doc, 'button', '取消', 'st-btn');
+      const cBtn = mkEl(doc, 'button', t('dialogue.cancel_ui_0162'), 'st-btn');
       cBtn.type = 'button';
-      cBtn.addEventListener('click', () => onCancel());
+      cBtn.addEventListener('click', () => {
+        clearPreviewDebounce();
+        previewReqSeq += 1;
+        onCancel();
+      });
       actRow.append(cBtn);
     }
     actRow.append(submitBtn);
@@ -496,7 +561,7 @@ export async function openTemplateWizardModal({
   const backdrop = mkEl(doc, 'div', null, 'st-modal-backdrop');
   backdrop.id = 'st-wizard-modal';
   const modalShell = mkEl(doc, 'div', null, 'st-card st-modal st-wizard-modal');
-  modalShell.append(mkEl(doc, 'p', '正在加载 Foundation 许可画像与 Hub 模板目录…', 'st-muted-xs'));
+  modalShell.append(mkEl(doc, 'p', t('wizard_env.in_progress_load_foundation_license_profile_hub_template_dir'), 'st-muted-xs'));
   backdrop.append(modalShell);
   const closeBackdrop = () => {
     doc.removeEventListener('keydown', onEscClose);
@@ -530,7 +595,7 @@ export async function openTemplateWizardModal({
     });
   } catch (err) {
     modalShell.replaceChildren(
-      mkEl(doc, 'div', `加载模板向导失败：${err?.message || '未知错误'}`, 'st-guard-error'),
+      mkEl(doc, 'div', t('wizard_env.template_wizard_load_failed', { message: resolveServerMessage(err, 'wizard_env.unknown_error') }), 'st-guard-error'),
     );
   }
 }

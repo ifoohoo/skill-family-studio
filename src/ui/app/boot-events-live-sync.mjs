@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 // 跨标签页同步与 SSE 事件流订阅
 
+import { resolveServerMessage, t } from '../../i18n.mjs';
 import {
   createResilientEventSource,
   createStudioTabSync,
@@ -59,7 +60,7 @@ export function setupStudioLiveSync() {
         const hasConflict = msg.type === 'review-mutated' ? hasUnsavedReviewDraft : hasUnsavedComposer;
         if (hasConflict) {
           if (document.body) document.body.dataset.studioTabConflict = '1';
-          showStudioToast('其他标签页刚刚保存了变更，已保留你当前未保存的草稿，请核对后再提交', { tone: 'warn', durationMs: 5500 });
+          showStudioToast(t('shell.tab_save_retained_current_unsaved_draft_check'), { tone: 'warn', durationMs: 5500 });
           return;
         }
         if (document.body?.dataset?.studioTabConflict) {
@@ -77,7 +78,7 @@ export function setupStudioLiveSync() {
               appActions.renderActiveTab();
             }
           }
-          showStudioToast('已同步其他标签页的最新审阅变更', { tone: 'zinc', durationMs: 2500 });
+          showStudioToast(t('shell.synced_tab_review'), { tone: 'zinc', durationMs: 2500 });
           return;
         }
         if (msg.type === 'ui-state-saved') {
@@ -93,7 +94,7 @@ export function setupStudioLiveSync() {
               appActions.renderTriView();
             }
           }
-          showStudioToast('已同步其他标签页保存的工作台状态', { tone: 'zinc', durationMs: 2500 });
+          showStudioToast(t('shell.synced_tab_save_workbench_status'), { tone: 'zinc', durationMs: 2500 });
         }
       },
     });
@@ -192,16 +193,24 @@ export function setupStudioLiveSync() {
   setupRuntimeFreshnessMonitor();
 }
 
-function setupRuntimeFreshnessMonitor() {
+export function setupRuntimeFreshnessMonitor() {
   if (typeof document === 'undefined' || typeof window === 'undefined') return;
   const restartBtn = document.getElementById('topbarRuntimeRestartBtn');
-  if (!restartBtn) return;
+  const staleBadge = document.getElementById('topbarRuntimeStaleBadge');
+  if (!restartBtn && !staleBadge) return;
 
   const updateRestartBtnLabel = info => {
+    if (!restartBtn) return;
     const narrow = window.innerWidth < 1440;
-    restartBtn.textContent = narrow ? '重启新版' : '有新版 | 重启';
+    restartBtn.textContent = narrow ? t('shell.restart_boot_events_live_sync') : t('shell.restart');
     const changedCnt = Number(info?.changedCount || 0);
-    restartBtn.title = `检测到工作台源码已更新（${changedCnt} 个文件变化），点击安全释放端口并平滑重启加载最新版`;
+    restartBtn.title = t('shell.workbench_source_update_changedcnt_count_file_changes_security_graceful_restart_load', { changed_cnt: changedCnt });
+  };
+  const updateStaleBadgeLabel = info => {
+    if (!staleBadge) return;
+    const changedCnt = Number(info?.changedCount || 0);
+    staleBadge.textContent = t('shell.source_updated_count_please_restart', { changed_cnt: changedCnt });
+    staleBadge.title = t('shell.source_updated_restart_required_hint', { changed_cnt: changedCnt });
   };
 
   let latestFreshness = null;
@@ -213,15 +222,39 @@ function setupRuntimeFreshnessMonitor() {
     const rf = h?.runtimeFreshness || null;
     latestFreshness = rf;
     const isColleague = appActions.isCleanReadOnlyConsumer?.();
-    const show = Boolean(rf?.stale && rf?.canRestart && !isColleague);
-    restartBtn.hidden = !show;
-    if (show) updateRestartBtnLabel(rf);
+    const showRestart = Boolean(rf?.stale && rf?.canRestart && !isColleague);
+    const showStaleBadge = Boolean(rf?.stale && !rf?.canRestart && !isColleague);
+    if (restartBtn) {
+      restartBtn.hidden = !showRestart;
+      if (showRestart) updateRestartBtnLabel(rf);
+    }
+    if (staleBadge) {
+      staleBadge.hidden = !showStaleBadge;
+      if (showStaleBadge) updateStaleBadgeLabel(rf);
+    }
   };
 
-  if (!restartBtn.dataset.boundFreshness) {
+  if (staleBadge && !staleBadge.dataset.boundFreshness) {
+    staleBadge.dataset.boundFreshness = '1';
+    staleBadge.addEventListener('click', async () => {
+      const rootVal = state.activeRoot || '.';
+      const portVal = (typeof location !== 'undefined' && location.port) ? location.port : '57630';
+      const cmd = `skill-family-studio serve --root "${rootVal}" --port ${portVal}`;
+      try {
+        await navigator.clipboard?.writeText(cmd);
+        showStudioToast(t('shell.copied_manual_restart_command'), { tone: 'emerald' });
+      } catch {
+        showStudioToast(cmd, { tone: 'warn' });
+      }
+    });
+  }
+
+  if (restartBtn && !restartBtn.dataset.boundFreshness) {
     restartBtn.dataset.boundFreshness = '1';
     window.addEventListener('resize', () => {
-      if (!restartBtn.hidden && latestFreshness) updateRestartBtnLabel(latestFreshness);
+      if (!latestFreshness) return;
+      if (restartBtn && !restartBtn.hidden) updateRestartBtnLabel(latestFreshness);
+      if (staleBadge && !staleBadge.hidden) updateStaleBadgeLabel(latestFreshness);
     });
     const showRecoveryNotice = (portVal, rootVal) => {
       const existing = document.getElementById('st-restart-recovery-banner');
@@ -232,27 +265,27 @@ function setupRuntimeFreshnessMonitor() {
       banner.setAttribute('data-testid', 'runtime-restart-timeout-banner');
       const cmd = `skill-family-studio serve --root "${rootVal || '.'}" --port ${portVal || location.port || 57630}`;
       const txt = document.createElement('span');
-      txt.textContent = `重启等待超时（15 秒未连上新实例）。可点击重新检测，或手动在终端运行：${cmd}`;
+      txt.textContent = t('shell.restart_timeout_15_manual_terminal_run_cmd', { cmd: cmd });
       const retryBtn = document.createElement('button');
       retryBtn.type = 'button';
       retryBtn.className = 'st-btn st-btn-xs';
-      retryBtn.textContent = '重新检测连接';
+      retryBtn.textContent = t('shell.connect');
       retryBtn.addEventListener('click', async () => {
         const h = await apiJson('/api/health').catch(() => null);
         if (h?.ok) {
           location.reload();
         } else {
-          showStudioToast('仍未检测到服务响应，请执行恢复命令后再试', { tone: 'warn' });
+          showStudioToast(t('shell.undetected_row_restore_command'), { tone: 'warn' });
         }
       });
       const copyBtn = document.createElement('button');
       copyBtn.type = 'button';
       copyBtn.className = 'st-btn st-btn-xs';
-      copyBtn.textContent = '复制重启命令';
+      copyBtn.textContent = t('shell.copy_restart_command');
       copyBtn.addEventListener('click', async () => {
         try {
           await navigator.clipboard?.writeText(cmd);
-          showStudioToast('已复制手动重启命令', { tone: 'emerald' });
+          showStudioToast(t('shell.copied_manual_restart_command'), { tone: 'emerald' });
         } catch {}
       });
       banner.append(txt, retryBtn, copyBtn);
@@ -265,7 +298,7 @@ function setupRuntimeFreshnessMonitor() {
         await new Promise(r => setTimeout(r, 500));
         const h = await apiJson('/api/health').catch(() => null);
         if (h?.ok && ((prevPid && h.pid && h.pid !== prevPid) || (prevDigest && h.runtimeFreshness?.bootDigest && h.runtimeFreshness.bootDigest !== prevDigest))) {
-          showStudioToast('已平滑切换至最新工作台版本，正在刷新页面…', { tone: 'emerald' });
+          showStudioToast(t('shell.graceful_switch_workbench_version_in_progress_refresh_page'), { tone: 'emerald' });
           setTimeout(() => location.reload(), 200);
           return;
         }
@@ -279,31 +312,31 @@ function setupRuntimeFreshnessMonitor() {
     restartBtn.addEventListener('click', async () => {
       if (restarting) return;
       const ok = typeof window.confirm === 'function'
-        ? window.confirm('确认平滑重启当前工作台以加载最新代码？重启期间会短暂重连约 2 至 5 秒。')
+        ? window.confirm(t('shell.confirm_graceful_restart_current_workbench_load_code_restart_reconnect_2'))
         : true;
       if (!ok) return;
       restarting = true;
       restartBtn.disabled = true;
-      restartBtn.textContent = '正在重启…';
+      restartBtn.textContent = t('shell.in_progress_restart');
       try {
         const res = await apiJsonWithSilentCsrf('/api/studio/runtime/restart', { confirm: true });
-        showStudioToast('工作台正在平滑重启，请稍候自动重连…', { tone: 'indigo', durationMs: 6000 });
+        showStudioToast(t('shell.workbench_in_progress_graceful_restart_auto_reconnect'), { tone: 'indigo', durationMs: 6000 });
         await pollUntilRestarted(res?.previousPid, res?.bootDigest, res?.port, state.activeRoot || '.');
       } catch (err) {
         if (err?.code === 'ACTIVE_WORK_IN_PROGRESS' && typeof window.confirm === 'function') {
-          const forceOk = window.confirm(`${err.message}\n\n是否强制中断在途任务并立即重启？`);
+          const forceOk = window.confirm(t('shell.err_message_n_force_interrupt_in_progress_task_immediate_restart', { message: err.message }));
           if (forceOk) {
             try {
               const res2 = await apiJsonWithSilentCsrf('/api/studio/runtime/restart', { confirm: true, force: true });
-              showStudioToast('已确认强制平滑重启，正在重连…', { tone: 'indigo', durationMs: 6000 });
+              showStudioToast(t('shell.confirmed_force_graceful_restart_in_progress_reconnect'), { tone: 'indigo', durationMs: 6000 });
               await pollUntilRestarted(res2?.previousPid, res2?.bootDigest, res2?.port, state.activeRoot || '.');
               return;
             } catch (err2) {
-              showStudioToast(err2?.message || '重启工作台失败', { tone: 'warn' });
+              showStudioToast(resolveServerMessage(err2, 'shell.restart_workbench_failed'), { tone: 'warn' });
             }
           }
         } else {
-          showStudioToast(err?.message || '重启工作台失败', { tone: 'warn' });
+          showStudioToast(resolveServerMessage(err, 'shell.restart_workbench_failed'), { tone: 'warn' });
         }
         restarting = false;
         restartBtn.disabled = false;

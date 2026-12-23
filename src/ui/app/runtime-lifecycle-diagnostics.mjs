@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 // 运行态底层诊断子视图：排他写锁雷达、事件溯源哈希链、受管子进程轨迹与范围工具条。
 
+import { t } from '../../i18n.mjs';
 import {
   formatEntityHoverTooltip,
   formatHumanStatus,
@@ -47,17 +48,17 @@ function renderLockRadarSubpanel(host, scopedTargets, lockWarnMs) {
   const head = el('div', null, 'st-graph-toolbar');
   head.style.padding = '0 0 10px 0';
   const left = el('div', null, 'st-graph-controls');
-  const h3 = el('h3', '活跃排他文件锁雷达', '');
+  const h3 = el('h3', t('common.active_file_lock'), '');
   h3.title = GLOSSARY['rt:tokenLock']?.short || '';
-  left.append(h3, el('span', `活跃排他锁 ${activeCount} 把`, 'st-badge st-badge-indigo'));
+  left.append(h3, el('span', t('common.active_exclusive_lock_activecount_lock_unit', { active_count: activeCount }), 'st-badge st-badge-indigo'));
   left.firstChild.style.margin = '0';
   head.append(left);
   card.append(head);
-  card.append(el('p', '说明：本雷达仅观测运行时并发写集排他锁（静态 traceability-version-lock.json 请见「需求清单 / 审阅与对齐」）。演练沙箱锁可在右上角释放，真实项目磁盘锁仅供只读监测预警。', 'st-muted-xs'));
+  card.append(el('p', t('common.note_observability_run_exclusive_lock_traceability_version_lock_json_requirement_list_review_and_align_drill_sandbox_lock_release'), 'st-muted-xs'));
 
   if (!allLocks.length) {
     card.classList.add('is-empty-diag-card');
-    card.append(el('p', '当前范围内暂无活跃排他文件锁，没有并发智能体写锁阻塞。', 'st-muted-xs'));
+    card.append(el('p', t('common.current_scope_none_active_file_lock_no_agent_lock_blocked'), 'st-muted-xs'));
     host.append(card);
     return;
   }
@@ -69,22 +70,22 @@ function renderLockRadarSubpanel(host, scopedTargets, lockWarnMs) {
     const top = el('div', null, 'st-repo-opt-head');
     top.append(el('strong', lk.name || 'lock'), el('span', lk.lockKind || 'lock', 'st-badge st-badge-zinc'));
     const statusBadge = isWarn
-      ? createStatusBadgeNode(document, '持锁超时预警', 'amber', { withDot: true })
-      : createStatusBadgeNode(document, '活跃持锁中', 'indigo', { withDot: true });
+      ? createStatusBadgeNode(document, t('common.lock_timeout'), 'amber', { withDot: true })
+      : createStatusBadgeNode(document, t('common.active_lock'), 'indigo', { withDot: true });
 
     const metaRow = el('div', null, 'st-repo-opt-head');
-    metaRow.append(el('span', `持有者：${lk.owner || 'unknown'}`, 'st-muted-xs'), statusBadge);
+    metaRow.append(el('span', t('common.lk_owner_unknown', { owner: lk.owner || 'unknown' }), 'st-muted-xs'), statusBadge);
 
     const timeRow = el('div', null, 'st-repo-opt-head');
-    const durSpan = el('span', lk.isActive ? `已持锁 ${formatDurationMs(lk.ageMs)}` : `更新于 ${formatIsoShort(lk.acquiredAt)}`, 'st-tabular st-muted-xs');
+    const durSpan = el('span', lk.isActive ? t('common.lock_formatdurationms_lk_agems', { format_duration_ms: formatDurationMs(lk.ageMs) }) : t('common.update_formatisoshort_lk_acquiredat', { format_iso_short: formatIsoShort(lk.acquiredAt) }), 'st-tabular st-muted-xs');
     if (lk.isActive && lk.acquiredAt) {
       durSpan.dataset.lockAcquiredAt = lk.acquiredAt;
       durSpan.dataset.lockWarnMs = String(lockWarnMs);
     }
-    timeRow.append(el('span', `获取：${formatIsoShort(lk.acquiredAt)}`, 'st-muted-xs'), durSpan);
+    timeRow.append(el('span', t('common.formatisoshort_lk_acquiredat', { format_iso_short: formatIsoShort(lk.acquiredAt) }), 'st-muted-xs'), durSpan);
 
     lc.append(top, el('div', lk.displayPath || lk.path || '', 'st-muted-xs st-tabular'), metaRow, timeRow);
-    if (lk.targetTitles?.length > 1) lc.append(el('div', `关联监控源：${lk.targetTitles.join(' | ')}`, 'st-muted-xs'));
+    if (lk.targetTitles?.length > 1) lc.append(el('div', t('common.link_monitor_source_lk_targettitles_join', { join: lk.targetTitles.join(' | ') }), 'st-muted-xs'));
     if (lk.summary) lc.append(el('div', lk.summary, 'st-muted-xs'));
     grid.append(lc);
   }
@@ -97,16 +98,16 @@ function renderEventChainSubpanel(host, scopedTargets) {
   const stores = scopedTargets.map(t => ({ targetTitle: t.title, store: t.stateStore })).filter(x => x.store?.isStateStore);
   const head = el('div', null, 'st-repo-opt-head');
   const left = el('div', null, 'st-graph-controls');
-  const chainH3 = el('h3', '事件溯源哈希链 (state-store)', '');
+  const chainH3 = el('h3', t('common.event_trace_hash_chain_state_store'), '');
   chainH3.title = GLOSSARY['rt:stateStore']?.short || '';
   left.append(chainH3);
   left.firstChild.style.margin = '0';
-  head.append(left, el('span', `状态库 ${stores.length} 个`, 'st-badge st-badge-indigo'));
+  head.append(left, el('span', t('common.state_store_stores_length_count_unit', { length: stores.length }), 'st-badge st-badge-indigo'));
   card.append(head);
 
   if (!stores.length) {
     card.classList.add('is-empty-diag-card');
-    card.append(el('p', '当前范围内暂无初始化的 state-store 状态目录。', 'st-muted-xs'));
+    card.append(el('p', t('common.current_scope_none_init_state_store_state_dir'), 'st-muted-xs'));
     host.append(card);
     return;
   }
@@ -120,25 +121,25 @@ function renderEventChainSubpanel(host, scopedTargets) {
       chainTargetEl.dataset.storePath = store.displayPath;
       chainTargetEl.title = formatEntityHoverTooltip({ title: targetTitle, path: store.displayPath });
     }
-    const chainBadgeEl = el('span', `${formatHumanStatus(store.integrity || 'NONE')} | 序号 #${store.lastSequence ?? 0} | 纪元 #${store.fencing ?? 0}`, `st-badge st-badge-${tone}`);
+    const chainBadgeEl = el('span', t('common.formathumanstatus_store_integrity_none_sequence_store_lastsequence_0_epoch_store_fencing_0', { format_human_status: formatHumanStatus(store.integrity || 'NONE'), last_sequence: store.lastSequence ?? 0, fencing: store.fencing ?? 0 }), `st-badge st-badge-${tone}`);
     chainBadgeEl.dataset.integrity = String(store.integrity || 'NONE');
-    chainBadgeEl.title = `${store.integrity || 'NONE'}${store.displayPath ? `\n位置：${store.displayPath}` : ''}`;
+    chainBadgeEl.title = `${store.integrity || 'NONE'}${store.displayPath ? t('common.runtime_lifecycle_location', { display_path: store.displayPath }) : ''}`;
     stHead.append(
       chainTargetEl,
       chainBadgeEl,
     );
     box.append(stHead);
-    if (store.integrityError) box.append(el('p', `异常提示：${store.integrityError}`, 'st-muted-xs'));
+    if (store.integrityError) box.append(el('p', t('common.anomaly_hint_store_integrityerror', { integrity_error: store.integrityError }), 'st-muted-xs'));
 
     const events = store.events || [];
     if (events.length === 0) {
-      box.append(el('p', '事件日志为空。', 'st-muted-xs'));
+      box.append(el('p', t('common.event_log'), 'st-muted-xs'));
     } else {
       const tblWrap = el('div', null, 'st-table-wrap');
       const tbl = el('table', null, 'st-prose-table');
       const thead = el('thead');
       const hr = el('tr');
-      for (const [h, tip] of [['序号', null], ['事件类型 (eventType)', null], ['产生者 (producer)', null], ['时间戳', null], ['recordDigest 摘要', null], ['链接校验', 'col:chainVer']]) {
+      for (const [h, tip] of [[t('common.sequence'), null], [t('common.event_type_eventtype'), null], [t('common.producer'), null], [t('common.timestamp'), null], [t('common.recorddigest_summary'), null], [t('common.link_verify'), 'col:chainVer']]) {
         const th = el('th', h);
         if (tip && GLOSSARY[tip]?.short) th.title = GLOSSARY[tip].short;
         hr.append(th);
@@ -149,7 +150,7 @@ function renderEventChainSubpanel(host, scopedTargets) {
         const tr = el('tr');
         const dig = ev.recordDigest ? `${String(ev.recordDigest).slice(0, 18)}…` : '—';
         const tdVer = el('td');
-        tdVer.append(createStatusBadgeNode(document, ev.digestVerified !== false ? '链校验通过' : '链断裂', ev.digestVerified !== false ? 'emerald' : 'rose', { withDot: true }));
+        tdVer.append(createStatusBadgeNode(document, ev.digestVerified !== false ? t('common.chain_ok') : t('common.chain_broken'), ev.digestVerified !== false ? 'emerald' : 'rose', { withDot: true }));
         tr.append(
           el('td', `#${String(ev.sequence).padStart(6, '0')}`, 'st-tabular'),
           el('td', ev.eventType || '—'),
@@ -174,16 +175,16 @@ function renderProcessSubpanel(host, scopedTargets) {
   const procs = scopedTargets.flatMap(t => (t.processes || []).map(p => ({ ...p, targetTitle: t.title })));
   const head = el('div', null, 'st-repo-opt-head');
   const left = el('div', null, 'st-graph-controls');
-  const procH3 = el('h3', '受管子进程监督轨迹 (supervise-process)', '');
+  const procH3 = el('h3', t('common.managed_process_supervise_trace_supervise_process'), '');
   procH3.title = GLOSSARY['rt:processStatus']?.short || '';
   left.append(procH3);
   left.firstChild.style.margin = '0';
-  head.append(left, el('span', `共 ${procs.length} 条调用记录`, 'st-badge st-badge-indigo'));
+  head.append(left, el('span', t('common.total_procs_length_entry_record', { length: procs.length }), 'st-badge st-badge-indigo'));
   card.append(head);
 
   if (!procs.length) {
     card.classList.add('is-empty-diag-card');
-    card.append(el('p', '当前范围内暂无受管子进程监督记录（invocation.json / *.watchdog.json）。', 'st-muted-xs'));
+    card.append(el('p', t('common.current_scope_none_managed_process_supervise_record_invocation_json_watchdog_json'), 'st-muted-xs'));
     host.append(card);
     return;
   }
@@ -192,7 +193,7 @@ function renderProcessSubpanel(host, scopedTargets) {
   const tbl = el('table', null, 'st-prose-table');
   const thead = el('thead');
   const hr = el('tr');
-  for (const [h, tip] of [['日志来源 / 文件', null], ['PID', null], ['命令/脚本', null], ['状态', 'rt:processStatus'], ['退出码', null], ['耗时', null], ['保护标记', 'col:procGuard']]) {
+  for (const [h, tip] of [[t('common.log_source_file'), null], ['PID', null], [t('common.command_script'), null], [t('common.status'), 'rt:processStatus'], [t('common.exit_code'), null], [t('common.duration'), null], [t('common.protect_mark'), 'col:procGuard']]) {
     const th = el('th', h);
     if (tip && GLOSSARY[tip]?.short) th.title = GLOSSARY[tip].short;
     hr.append(th);
@@ -208,8 +209,8 @@ function renderProcessSubpanel(host, scopedTargets) {
     stBadgeEl.title = String(p.processStatus || '');
     tdSt.append(stBadgeEl);
     const tdGuard = el('td');
-    if (p.timedOut) tdGuard.append(createStatusBadgeNode(document, `超时强杀 (${p.killSignal || 'SIGKILL'})`, 'amber', { withDot: true }));
-    else tdGuard.append(el('span', p.ok ? '正常受控退出' : '异常退出', 'st-muted-xs'));
+    if (p.timedOut) tdGuard.append(createStatusBadgeNode(document, t('common.timeout_kill_p_killsignal_sigkill', { kill_signal: p.killSignal || 'SIGKILL' }), 'amber', { withDot: true }));
+    else tdGuard.append(el('span', p.ok ? t('common.controlled_exit') : t('common.abnormal_exit'), 'st-muted-xs'));
 
     tr.append(
       el('td', `${p.targetTitle} | ${p.label}`, 'st-muted-xs'),
@@ -243,13 +244,13 @@ export function renderDiagnosticsView(host, scopedTargets, lockWarnMs, { onEditT
     el(
       'span',
       warnTotal === 0
-        ? '底层运行健康：0 把超时排他锁 | 0 条损坏哈希链 | 0 个超时强杀进程'
-        : `发现 ${warnTotal} 项底层告警：超时锁 ${staleLocks.length} 把 | 链异常 ${brokenChains.length} 处 | 超时强杀进程 ${timedOutProcs.length} 个`,
+        ? t('common.low_level_run_health_0_lock_unit_timeout_exclusive_lock_0_entry_broken_hash_chain_0_count_unit_timeout_kill')
+        : t('common.warntotal_item_low_level_warning_stale_lock_stalelocks_length_lock_unit_anomaly_brokenchains_length_place_timeout_kill_process', { warn_total: warnTotal, length: staleLocks.length, length_2: brokenChains.length, length_3: timedOutProcs.length }),
     ),
   );
   healthBar.append(
     healthLead,
-    el('span', `监控目标 ${scopedTargets.length} 个`, 'st-muted-xs'),
+    el('span', t('common.monitor_target_scopedtargets_length_count_unit', { length: scopedTargets.length }), 'st-muted-xs'),
   );
   diagWrap.append(healthBar);
 
@@ -264,10 +265,10 @@ export function renderDiagnosticsView(host, scopedTargets, lockWarnMs, { onEditT
   if (allThreeEmpty) diagWrap.append(cardsHost);
 
   const secCard = el('div', null, 'st-card st-guide-section');
-  secCard.append(el('h3', state.rtScope === 'repo' ? '当前项目运行源明细' : '全工作区运行源明细', ''));
+  secCard.append(el('h3', state.rtScope === 'repo' ? t('common.current_project_runtime_source_details') : t('common.workspace_runtime_source_details'), ''));
   secCard.firstChild.style.marginTop = '0';
   if (!scopedTargets.length) {
-    secCard.append(el('p', '当前范围暂无运行源。', 'st-muted-xs'));
+    secCard.append(el('p', t('common.current_scope_none_runtime_source'), 'st-muted-xs'));
   } else {
     secCard.append(wrapProseTable(buildRuntimeTargetsTable(scopedTargets, document, {
       writable: state.writable,
@@ -297,14 +298,14 @@ export function renderRuntimeScopeToolbar(targetHost, {
   const bar = el('div', null, 'st-rt-scope-row');
   const leftBar = el('div', null, 'st-graph-controls');
   if (returnRepo?.id && returnRepo.id !== curRepo?.id && typeof onReturnRepo === 'function') {
-    const retBtn = el('button', `↩ 切回原仓库（${returnRepo.name}）`, 'st-jump-pill');
+    const retBtn = el('button', t('common.back_to_repo_returnrepo_name', { name: returnRepo.name }), 'st-jump-pill');
     retBtn.type = 'button';
     retBtn.dataset.action = 'return-prev-repo';
     retBtn.addEventListener('click', onReturnRepo);
     leftBar.append(retBtn);
   }
   const scopeSwitch = el('div', null, 'st-view-switch');
-  const bRepo = el('button', `聚焦当前项目 (${curRepo?.name || '当前仓'} | ${repoTargets.length})`, `st-btn st-btn-xs${state.rtScope === 'repo' ? ' is-active' : ''}`);
+  const bRepo = el('button', t('common.runtime_focus_current_project', { repo_name: curRepo?.name || t('common.current_repo_short'), target_count: repoTargets.length }), `st-btn st-btn-xs${state.rtScope === 'repo' ? ' is-active' : ''}`);
   bRepo.type = 'button';
   bRepo.addEventListener('click', () => {
     state.rtScope = 'repo';
@@ -312,7 +313,7 @@ export function renderRuntimeScopeToolbar(targetHost, {
     if (typeof onPaintSync === 'function') onPaintSync();
     else onFallbackRefresh?.({ forceRefresh: false });
   });
-  const bAll = el('button', `全工作区监控源聚合 (${allTargets.length} 源)`, `st-btn st-btn-xs${state.rtScope === 'workspace' ? ' is-active' : ''}`);
+  const bAll = el('button', t('common.workspace_monitor_source_aggregate_alltargets_length_source', { length: allTargets.length }), `st-btn st-btn-xs${state.rtScope === 'workspace' ? ' is-active' : ''}`);
   bAll.type = 'button';
   bAll.addEventListener('click', () => {
     state.rtScope = 'workspace';
@@ -323,15 +324,15 @@ export function renderRuntimeScopeToolbar(targetHost, {
   scopeSwitch.append(bRepo, bAll);
 
   const srcSelect = el('select', null, 'st-select st-select-compact');
-  srcSelect.setAttribute('aria-label', '运行源范围筛选');
+  srcSelect.setAttribute('aria-label', t('common.runtime_scope_filter'));
   srcSelect.style.width = 'auto';
-  const optAll = el('option', `全部范围运行源 (${scopeBaseTargets.length})`);
+  const optAll = el('option', t('common.all_scope_sources_scopebasetargets_length', { length: scopeBaseTargets.length }));
   optAll.value = '__all__';
   srcSelect.append(optAll);
-  for (const t of scopeBaseTargets) {
-    const o = el('option', `${t.title} [${t.badge}]`);
-    o.value = t.id;
-    if (state.rtSelectedTargetId === t.id) o.selected = true;
+  for (const target of scopeBaseTargets) {
+    const o = el('option', `${target.title} [${target.badge}]`);
+    o.value = target.id;
+    if (state.rtSelectedTargetId === target.id) o.selected = true;
     srcSelect.append(o);
   }
   srcSelect.addEventListener('change', () => {
@@ -344,11 +345,11 @@ export function renderRuntimeScopeToolbar(targetHost, {
   const customTargets = scopeBaseTargets.filter(t => t.isUserRegistered);
   for (const ct of customTargets) {
     leftBar.append(el('span', `${ct.title} (${ct.id})`, 'st-badge st-badge-zinc'));
-    const edBtn = el('button', '编辑', 'st-btn st-btn-xs');
+    const edBtn = el('button', t('common.edit'), 'st-btn st-btn-xs');
     edBtn.type = 'button';
     edBtn.disabled = !state.writable;
     edBtn.addEventListener('click', () => onEditTarget?.(ct));
-    const rmBtn = el('button', '移除', 'st-btn st-btn-xs');
+    const rmBtn = el('button', t('common.remove'), 'st-btn st-btn-xs');
     rmBtn.type = 'button';
     rmBtn.disabled = !state.writable;
     rmBtn.addEventListener('click', () => onRemoveTarget?.(ct));
@@ -357,7 +358,7 @@ export function renderRuntimeScopeToolbar(targetHost, {
 
   const rightBar = el('div', null, 'st-graph-controls');
   if (!hideMountCta) {
-    const mountBtn = el('button', '+ 添加日志来源', 'st-btn st-btn-xs');
+    const mountBtn = el('button', t('common.add_log_source'), 'st-btn st-btn-xs');
     mountBtn.type = 'button';
     mountBtn.disabled = !state.writable;
     mountBtn.addEventListener('click', () => openRegisterRuntimeModal(() => (onMountSync ? onMountSync() : onFallbackRefresh?.({ forceRefresh: true }))));

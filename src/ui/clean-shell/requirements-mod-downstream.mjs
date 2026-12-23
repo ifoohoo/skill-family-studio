@@ -1,9 +1,12 @@
+// @requirement REQ-STUDIO-031
+// @spec SPEC-STUDIO-P0P1-DOGFOOD-REMEDIATION-20261222
 // @requirement REQ-STUDIO-026
 // @feature STU027
 // @scenario S-032
 // @design design-studio-ui-architecture
 // 阶段②下游制品直接新建与单需求一键联动拆解（含双向边自动对称补齐与验证预检）
 
+import { t, formatList, resolveServerMessage } from '../../i18n.mjs';
 import { formatHumanStatus, humanizeDocumentBaseTitle } from '../../human-semantic-summary.mjs';
 import { state } from '../app/state-and-dom.mjs';
 import { createDom } from './shared-dom.mjs';
@@ -11,30 +14,39 @@ import { normalizeRequirementsPayload } from './requirements-mod-shared.mjs';
 import {
   CORE_LINK_DEFS,
   EXTENDED_LINK_DEFS,
+  isLegalArtifactRelation,
   resolveExtendedLinkGroups,
   buildDownstreamLinksPayload,
 } from './requirements-mod-downstream-links.mjs';
+import { setActiveStage2Drawer } from './requirements-mod-drawer-host.mjs';
+import { mergeOptimisticArtifactIntoPayload, scheduleBackgroundRepoRefresh } from '../app/repo-refresh.mjs';
 
 const DECOMPOSE_TYPES = Object.freeze([
-  ['user_story', '用户故事'],
-  ['feature', '功能特性'],
-  ['scenario', '验收场景'],
-  ['decision', '架构决策'],
+  ['user_story', t('requirements.user_story_ui_1732')],
+  ['feature', t('requirements.feature')],
+  ['scenario', t('requirements.acceptance_scenario')],
+  ['decision', t('requirements.text_ui_1735')],
 ]);
 
-export async function refreshLedgerAfterArtifactWrite(ctx) {
+export async function refreshLedgerAfterArtifactWrite(ctx, opts = {}) {
   ctx?.state?.docCache?.clear?.();
   ctx?.docCache?.clear?.();
   state?.docCache?.clear?.();
   const { rq, curRepoId, snap, apiJson, triggerLoadRequirements, onRefreshRepo } = ctx;
-  delete rq.dataByRepo[curRepoId];
-  if (typeof apiJson === 'function') {
-    const fresh = await apiJson(`/api/studio/requirements?repo=${encodeURIComponent(curRepoId)}`).catch(() => null);
-    if (fresh) rq.dataByRepo[curRepoId] = normalizeRequirementsPayload(fresh, snap);
-  } else {
-    triggerLoadRequirements(true);
+  if (opts.optimisticArtifact && rq?.dataByRepo?.[curRepoId]) {
+    mergeOptimisticArtifactIntoPayload(rq.dataByRepo[curRepoId], opts.optimisticArtifact);
   }
-  await onRefreshRepo?.();
+  const runBackgroundRefresh = async () => {
+    if (typeof apiJson === 'function') {
+      const fresh = await apiJson(`/api/studio/requirements?repo=${encodeURIComponent(curRepoId)}`).catch(() => null);
+      if (fresh) rq.dataByRepo[curRepoId] = normalizeRequirementsPayload(fresh, ctx.state?.snap || snap);
+    } else {
+      triggerLoadRequirements(true);
+    }
+    await onRefreshRepo?.();
+  };
+  await scheduleBackgroundRepoRefresh(`requirements-write:${curRepoId || 'default'}`, runBackgroundRefresh);
+  return { scheduled: true, refreshed: true };
 }
 
 export function renderStage2DownstreamCreateCard(doc, ctx) {
@@ -88,6 +100,18 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
   if (!Array.isArray(form.designIds)) {
     form.designIds = form.designId ? [form.designId] : [];
   }
+  const relationSnap = {
+    ...(ctx.snap || {}),
+    artifactMeta: artMeta,
+    ...(artMeta?.relationFields ? { relationFields: artMeta.relationFields } : {}),
+    ...(Array.isArray(artMeta?.allowedEdges) ? { allowedEdges: artMeta.allowedEdges } : {}),
+  };
+  const relationConfig = relationSnap.relationFields && typeof relationSnap.relationFields === 'object' ? relationSnap.relationFields : null;
+  const isLegalLinkType = (formType, targetType) => {
+    if (isLegalArtifactRelation(formType, targetType, relationSnap)) return true;
+    if (targetType !== 'design') return false;
+    return !relationConfig || !Object.hasOwn(relationConfig, 'design');
+  };
 
   if (creatable.length > 0 && !creatable.some(c => c.type === form.type)) {
     form.type = creatable[0].type;
@@ -108,18 +132,18 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
 
   const head = mk('div', null, 'st-focus-card-head');
   head.append(
-    mk('h3', '新建下游制品与建立追溯关系', 'st-wb-h3'),
-    badge(writable ? '保存后自动补齐关联并刷新图谱' : '只读模式（仅生成草案预览）', writable ? 'indigo' : 'amber'),
+    mk('h3', t('requirements.create_downstream_artifact_trace_relation'), 'st-wb-h3'),
+    badge(writable ? t('requirements.save_auto_link_refresh_graph') : t('requirements.readonly_mode_generate_preview'), writable ? 'indigo' : 'amber'),
   );
   card.append(head);
 
   const row1 = mk('div', null, 'grid-2');
   const typeBox = mk('label', null, 'st-field');
-  typeBox.append(mk('span', '下游制品类型 *', 'st-field-label'));
+  typeBox.append(mk('span', t('requirements.downstream_artifact'), 'st-field-label'));
   const typeSel = mk('select', null, 'st-select');
   typeSel.setAttribute('data-testid', 'downstream-type-select');
   if (creatable.length === 0 && rq.loadingByRepo?.[curRepoId]) {
-    const loadingOpt = mk('option', '正在加载可建制品类型...');
+    const loadingOpt = mk('option', t('requirements.in_progress_load_artifact'));
     loadingOpt.value = '';
     loadingOpt.disabled = true;
     loadingOpt.selected = true;
@@ -134,14 +158,34 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
     }
   }
   typeSel.addEventListener('change', () => {
-    form.type = typeSel.value;
+    const nextType = typeSel.value;
+    const drawerBody = doc.querySelector?.('.st-stage2-drawer-body');
+    const prevScrollTop = drawerBody?.scrollTop || rq._stage2DrawerScrollTop || 0;
+    rq._stage2DrawerScrollTop = prevScrollTop;
+    const removedLabels = [];
+    for (const def of [...CORE_LINK_DEFS, ...EXTENDED_LINK_DEFS]) {
+      if (isLegalLinkType(nextType, def.type)) continue;
+      let hadSelection = false;
+      for (const key of [...new Set([def.formField, def.linksKey, ...(def.aliases || [])].filter(Boolean))]) {
+        if (Array.isArray(form[key]) && form[key].length > 0) { form[key] = []; hadSelection = true; }
+        else if (typeof form[key] === 'string' && form[key]) { form[key] = ''; hadSelection = true; }
+      }
+      if (def.legacyField && form[def.legacyField]) { form[def.legacyField] = ''; hadSelection = true; }
+      if (hadSelection) { removedLabels.push(def.label); if (def.type === 'design') form.autoLinkDesign = false; }
+    }
+    form.type = nextType;
+    rq.downstreamLinkNotice = removedLabels.length > 0
+      ? t('requirements.link_filtered_removed_notice', { count: removedLabels.length, labels: formatList(removedLabels) })
+      : null;
     rq.downstreamPreview = null;
     remountRequirementsIfActive();
+    const nextBody = doc.querySelector?.('.st-stage2-drawer-body');
+    if (nextBody && prevScrollTop > 0) nextBody.scrollTop = prevScrollTop;
   });
   typeBox.append(typeSel);
 
   const stBox = mk('label', null, 'st-field');
-  stBox.append(mk('span', '初始状态 *', 'st-field-label'));
+  stBox.append(mk('span', t('requirements.status_ui_2698'), 'st-field-label'));
   const stSel = mk('select', null, 'st-select');
   stSel.setAttribute('data-testid', 'downstream-status-select');
   for (const sv of statuses) {
@@ -159,26 +203,26 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
 
   const row2 = mk('div', null, 'grid-2');
   const titleBox = mk('label', null, 'st-field');
-  titleBox.append(mk('span', '制品业务标题 *', 'st-field-label'));
+  titleBox.append(mk('span', t('requirements.artifact_title'), 'st-field-label'));
   const titleInp = mk('input', null, 'st-input');
   titleInp.value = form.title || '';
-  titleInp.placeholder = '例如：支持导出结构化校验报告';
+  titleInp.placeholder = t('requirements.export_structured_validate_report');
   titleInp.setAttribute('data-testid', 'downstream-title-input');
   titleInp.addEventListener('input', () => { form.title = titleInp.value; rq.downstreamPreview = null; });
   titleBox.append(titleInp);
 
   const idBox = mk('label', null, 'st-field');
-  idBox.append(mk('span', '自定义编号（留空自动顺延）', 'st-field-label'));
+  idBox.append(mk('span', t('requirements.custom_id_leave_blank_auto'), 'st-field-label'));
   const idInp = mk('input', null, 'st-input');
   idInp.value = form.customId || '';
-  idInp.placeholder = typeMeta?.nextAutoId ? `留空顺延（如 ${typeMeta.nextAutoId}）` : '留空由系统自动生成';
+  idInp.placeholder = typeMeta?.nextAutoId ? t('requirements.leave_blank_typemeta_nextautoid', { next_auto_id: typeMeta.nextAutoId }) : t('requirements.leave_blank_auto_generate');
   idInp.setAttribute('data-testid', 'downstream-id-input');
   idInp.addEventListener('input', () => { form.customId = idInp.value; rq.downstreamPreview = null; });
   idBox.append(idInp);
   row2.append(titleBox, idBox);
 
   const rowLinks = mk('div', null, 'grid-2');
-  const mkRefSelect = (labelTxt, testId, list, currentVal, onChange, emptyTxt = '（暂不关联）') => {
+  const mkRefSelect = (labelTxt, testId, list, currentVal, onChange, emptyTxt = t('requirements.link_ui_2704')) => {
     const box = mk('label', null, 'st-field');
     box.append(mk('span', labelTxt, 'st-field-label'));
     const sel = mk('select', null, 'st-select');
@@ -204,7 +248,7 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
   const mkMultiRefPicker = (labelTxt, testId, list, selectedArr, onChange) => {
     const box = mk('div', null, 'st-field');
     const selectedSet = new Set(Array.isArray(selectedArr) ? selectedArr.filter(Boolean) : []);
-    const countSpan = mk('span', selectedSet.size > 0 ? `已选 ${selectedSet.size} 项` : '未选择（可多选）', 'st-muted-xs st-tabular');
+    const countSpan = mk('span', selectedSet.size > 0 ? t('requirements.selected_selectedset_size_items', { size: selectedSet.size }) : t('requirements.unselected'), 'st-muted-xs st-tabular');
     const lblRow = mk('div', null, 'st-focus-card-head');
     lblRow.append(mk('span', labelTxt, 'st-field-label'), countSpan);
     const picker = mk('div', null, 'st-multi-ref-picker');
@@ -212,7 +256,7 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
     picker.setAttribute('role', 'group');
     picker.setAttribute('aria-label', labelTxt);
     if (!list || list.length === 0) {
-      picker.append(mk('span', '当前暂无可选关联条目', 'st-muted-xs'));
+      picker.append(mk('span', t('requirements.current_none_optional_link_item'), 'st-muted-xs'));
     } else {
       for (const it of list) {
         const id = it.id || it.code || '';
@@ -230,7 +274,7 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
           if (cb.checked) selectedSet.add(id);
           else selectedSet.delete(id);
           const next = [...selectedSet];
-          countSpan.textContent = next.length > 0 ? `已选 ${next.length} 项` : '未选择（可多选）';
+          countSpan.textContent = next.length > 0 ? t('requirements.selected_next_length_items', { length: next.length }) : t('requirements.unselected');
           onChange(next);
         });
         lbl.append(cb, mk('span', `${id}：${human}`));
@@ -243,80 +287,22 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
 
   const emptyRelNames = [];
   const populatedRelBoxes = [];
-  populatedRelBoxes.push(
-    mkMultiRefPicker('关联上游需求（可多选）', 'downstream-link-req-select', items, form.parentReqIds, nextIds => {
-      form.parentReqIds = nextIds;
-      form.parentReqId = nextIds[0] || '';
-      rq.downstreamPreview = null;
-    }),
-  );
-  const optionalLinkDefs = [
-    {
-      label: '架构决策',
-      items: existingByType.decision || [],
-      render: () => mkMultiRefPicker('关联架构决策（可多选）', 'downstream-link-decision-select', existingByType.decision || [], form.decisionIds, nextIds => {
-        form.decisionIds = nextIds;
-        form.decisionId = nextIds[0] || '';
-        rq.downstreamPreview = null;
-      }),
-    },
-    {
-      label: '功能特性',
-      items: existingByType.feature || [],
-      render: () => mkMultiRefPicker('关联功能特性（可多选）', 'downstream-link-feature-select', existingByType.feature || [], form.featureIds, nextIds => {
-        form.featureIds = nextIds;
-        form.featureId = nextIds[0] || '';
-        rq.downstreamPreview = null;
-      }),
-    },
-    {
-      label: '验收场景',
-      items: existingByType.scenario || [],
-      render: () => mkMultiRefPicker('关联验收场景（可多选）', 'downstream-link-scenario-select', existingByType.scenario || [], form.scenarioIds, nextIds => {
-        form.scenarioIds = nextIds;
-        form.scenarioId = nextIds[0] || '';
-        rq.downstreamPreview = null;
-      }),
-    },
-    {
-      label: '设计文档',
-      items: designItems,
-      render: () => mkMultiRefPicker('关联设计文档（可多选）', 'downstream-link-design-select', designItems, form.designIds, nextIds => {
-        form.designIds = nextIds;
-        form.designId = nextIds[0] || '';
-        form.autoLinkDesign = nextIds.length > 0;
-        rq.downstreamPreview = null;
-      }),
-    },
-    {
-      label: '实施规格',
-      items: existingByType.spec || [],
-      render: () => mkMultiRefPicker('关联实施规格（可多选）', 'downstream-link-spec-select', existingByType.spec || [], form.specIds, nextIds => {
-        form.specIds = nextIds;
-        rq.downstreamPreview = null;
-      }),
-    },
-  ];
-  for (const def of optionalLinkDefs) {
-    if (def.items.length > 0) populatedRelBoxes.push(def.render());
-    else emptyRelNames.push(def.label);
+  const relItemsForDef = def => (def.type === 'requirement' ? items : (existingByType[def.type] || []));
+  const makeDefPicker = (def, list) => mkMultiRefPicker(def.label, def.testId, list, form[def.formField] || [], nextIds => {
+    form[def.formField] = nextIds;
+    if (def.legacyField) form[def.legacyField] = nextIds[0] || '';
+    if (def.type === 'design') form.autoLinkDesign = nextIds.length > 0;
+    rq.downstreamPreview = null;
+  });
+  for (const def of CORE_LINK_DEFS) {
+    const list = relItemsForDef(def);
+    if (def.type !== 'requirement' && !isLegalLinkType(form.type, def.type)) continue;
+    if (list.length === 0 && def.type !== 'requirement') { emptyRelNames.push(def.label); continue; }
+    populatedRelBoxes.push(makeDefPicker(def, list));
   }
-  const relGrid = mk('div', null, populatedRelBoxes.length > 1 ? 'grid-2' : 'st-focus-stack');
-  for (const b of populatedRelBoxes) relGrid.append(b);
-  const emptyRelSummary = emptyRelNames.length > 0
-    ? mk(
-        'div',
-        emptyRelNames.length >= 2
-          ? `其余类型（${emptyRelNames.join('、')}）暂无现成条目，后续可随时补链。`
-          : `当前仓库暂无可关联的${emptyRelNames[0]}，后续可随时补链。`,
-        'st-muted-xs st-empty-rel-summary',
-      )
-    : null;
-  if (emptyRelSummary) emptyRelSummary.setAttribute('data-testid', 'downstream-empty-relations-summary');
-
   const extendedGroups = resolveExtendedLinkGroups({
     formType: form.type,
-    snap: ctx.snap || null,
+    snap: relationSnap,
     nodesByType: existingByType,
   });
   let moreLinksFold = null;
@@ -324,48 +310,56 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
     moreLinksFold = mk('details', null, 'st-page-diagnostics-fold');
     moreLinksFold.setAttribute('data-testid', 'downstream-more-links-fold');
     moreLinksFold.setAttribute('data-preserve-key', 'downstream-more-links-fold');
-    moreLinksFold.append(mk('summary', `更多关联契约与上游节点（${extendedGroups.length} 类可用）`));
+    moreLinksFold.append(mk('summary', t('requirements.more_link_contract_upstream_node_extendedgroups_length', { length: extendedGroups.length })));
     for (const group of extendedGroups) {
       const field = group.formField;
       if (!Array.isArray(form[field])) {
-        const inherited = [field, ...(group.aliases || [])]
-          .flatMap(k => (Array.isArray(form[k]) ? form[k] : []))
-          .filter(Boolean);
+        const inherited = [field, ...(group.aliases || [])].flatMap(k => (Array.isArray(form[k]) ? form[k] : [])).filter(Boolean);
         form[field] = [...new Set(inherited)];
       }
-      moreLinksFold.append(mkMultiRefPicker(
-        group.label,
-        group.testId,
-        group.items,
-        form[field],
-        nextIds => {
-          form[field] = nextIds;
-          rq.downstreamPreview = null;
-        },
-      ));
+      moreLinksFold.append(makeDefPicker(group, group.items));
     }
   }
+  const relGrid = mk('div', null, populatedRelBoxes.length > 1 ? 'grid-2' : 'st-focus-stack');
+  for (const b of populatedRelBoxes) relGrid.append(b);
+  const emptyRelSummary = emptyRelNames.length > 0
+    ? mk(
+        'div',
+        emptyRelNames.length >= 2
+          ? t('requirements.emptyrelnames_join_none_item', { join: formatList(emptyRelNames) })
+          : t('requirements.current_repo_none_link_emptyrelnames_0', { empty_rel_names: emptyRelNames[0] }),
+        'st-muted-xs st-empty-rel-summary',
+      )
+    : null;
+  if (emptyRelSummary) emptyRelSummary.setAttribute('data-testid', 'downstream-empty-relations-summary');
+  const filteredLinksNotice = rq.downstreamLinkNotice
+    ? (() => {
+        const note = mk('div', rq.downstreamLinkNotice, 'st-notice-banner is-warn');
+        note.setAttribute('data-testid', 'downstream-link-filter-notice');
+        return note;
+      })()
+    : null;
 
   const isDecisionType = form.type === 'decision';
   const summaryBox = mk('label', null, 'st-field');
-  summaryBox.append(mk('span', isDecisionType ? '决策背景摘要 / 一句话摘要（可选）' : '一句话摘要（可选）', 'st-field-label'));
+  summaryBox.append(mk('span', isDecisionType ? t('requirements.summary_optional') : t('requirements.summary_optional_ui_2715'), 'st-field-label'));
   const summaryInp = mk('input', null, 'st-input');
   summaryInp.value = form.summary || '';
   summaryInp.placeholder = isDecisionType
-    ? '简述问题背景或取舍原因（留空将自动生成不与结论重复的背景段落）'
-    : '简要概括本制品目标与适用边界，便于检索与审阅';
+    ? t('requirements.reason_leave_blank_auto_generate_conclusion')
+    : t('requirements.artifact_boundary_review');
   summaryInp.setAttribute('data-testid', 'downstream-summary-input');
   summaryInp.addEventListener('input', () => { form.summary = summaryInp.value; rq.downstreamPreview = null; });
   summaryBox.append(summaryInp);
 
   const contentBox = mk('label', null, 'st-field');
-  contentBox.append(mk('span', isDecisionType ? '决策结论 / 正文描述' : '核心能力 / 正文描述与验收条件', 'st-field-label'));
+  contentBox.append(mk('span', isDecisionType ? t('requirements.conclusion_body') : t('requirements.capability_body_acceptance_condition'), 'st-field-label'));
   const contentTa = mk('textarea', null, 'st-textarea');
   contentTa.rows = 2;
   contentTa.value = form.content || '';
   contentTa.placeholder = isDecisionType
-    ? '输入最终采用的技术方案与约束结论（将仅写入「决策结论」，不再重复写入背景）…'
-    : '输入核心说明、触发步骤或决策依据（留空将基于标题生成标准模板正文）…';
+    ? t('requirements.input_proposal_constraint_conclusion_write_conclusion_write')
+    : t('requirements.input_note_trigger_step_leave_blank_title_generate_standard_template_body');
   contentTa.setAttribute('data-testid', 'downstream-content-input');
   contentTa.addEventListener('input', () => { form.content = contentTa.value; });
   contentBox.append(contentTa);
@@ -373,6 +367,7 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
   card.append(
     row1,
     row2,
+    ...(filteredLinksNotice ? [filteredLinksNotice] : []),
     summaryBox,
     relGrid,
     ...(emptyRelSummary ? [emptyRelSummary] : []),
@@ -383,9 +378,9 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
   if (typeMeta?.idPattern || typeMeta?.nextAutoId) {
     const ruleDet = mk('details', null, 'st-page-diagnostics-fold');
     ruleDet.setAttribute('data-preserve-key', 'downstream-id-rule-fold');
-    ruleDet.append(mk('summary', '编号与保存目录预览（点击查看）'));
+    ruleDet.append(mk('summary', t('requirements.id_save_dir_preview')));
     const b = mk('div', null, 'st-page-diagnostics-body');
-    b.append(mk('div', `目标目录：${typeMeta?.dirBase || 'artifacts'} | 下一可用编号：${typeMeta?.nextAutoId || '-'} | 正则：${typeMeta?.idPattern || '默认'}`, 'st-muted-xs st-tabular'));
+    b.append(mk('div', t('requirements.downstream_type_meta_line', { dir: typeMeta?.dirBase || 'artifacts', next: typeMeta?.nextAutoId || '-', pattern: typeMeta?.idPattern || t('requirements.downstream_type_meta_default_pattern') }), 'st-muted-xs st-tabular'));
     ruleDet.append(b);
     card.append(ruleDet);
   }
@@ -409,10 +404,12 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
     pvDet.setAttribute('data-testid', 'downstream-preview-details');
     pvDet.setAttribute('data-preserve-key', 'downstream-preview-details');
     pvDet.open = true;
-    pvDet.append(mk('summary', `写盘与双向关联预览：新增 ${rq.downstreamPreview.createdCount} 份，补齐反向边 ${rq.downstreamPreview.updatedLinksCount} 份（问题 ${rq.downstreamPreview.validationIssues?.length || 0} 项）`));
+    pvDet.append(mk('summary', t('requirements.link_preview_add_rq_downstreampreview_createdcount_copies_rq_downstreampreview_updatedlinkscount_copies_rq', { created_count: rq.downstreamPreview.createdCount, updated_links_count: rq.downstreamPreview.updatedLinksCount, length: rq.downstreamPreview.validationIssues?.length || 0 })));
     const pvBody = mk('div', null, 'st-page-diagnostics-body');
     for (const f of rq.downstreamPreview.files) {
-      pvBody.append(mk('div', `${f.action === 'create' ? '[新建]' : '[补齐反向边]'} ${f.id} -> ${f.path}`, 'st-muted-xs st-tabular'));
+      pvBody.append(mk('div', f.action === 'create'
+        ? t('requirements.downstream_file_created', { id: f.id, path: f.path })
+        : t('requirements.downstream_file_backfilled', { id: f.id, path: f.path }), 'st-muted-xs st-tabular'));
     }
     const pvIssues = Array.isArray(rq.downstreamPreview.validationIssues) ? rq.downstreamPreview.validationIssues : [];
     const severityOf = iss => String(
@@ -435,7 +432,7 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
       blockingBox.setAttribute('role', 'alert');
       for (const iss of blockingIssues) {
         const code = typeof iss === 'object' && iss?.code ? `[${iss.code}] ` : '';
-        blockingBox.append(mk('div', `[图谱阻断] ${code}${issueText(iss)}`, 'st-muted-xs'));
+        blockingBox.append(mk('div', t('requirements.graph_blocking_code_issuetext_iss', { code: code, issue_text: issueText(iss) }), 'st-muted-xs'));
       }
       pvBody.append(blockingBox);
     }
@@ -450,10 +447,10 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
       }
       const warnFold = mk('details', null, 'st-page-diagnostics-fold');
       warnFold.setAttribute('data-testid', 'downstream-preview-warnings-fold');
-      warnFold.append(mk('summary', `非阻断提醒共 ${warningIssues.length} 条（${warnGroups.size} 类，默认折叠）`));
+      warnFold.append(mk('summary', t('requirements.blocking_warning_total_warningissues_length_items_warngroups_size_default', { length: warningIssues.length, size: warnGroups.size })));
       const warnBody = mk('div', null, 'st-page-diagnostics-body');
       for (const group of warnGroups.values()) {
-        const sampleText = group.samples.length > 0 ? `（示例：${group.samples.join('；')}）` : '';
+        const sampleText = group.samples.length > 0 ? t('requirements.group_samples_join', { join: group.samples.join('；') }) : '';
         warnBody.append(mk('div', `${group.code} ×${group.count}${sampleText}`, 'st-muted-xs'));
       }
       warnFold.append(warnBody);
@@ -470,12 +467,12 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
   const actRow = mk('div', null, 'st-wb-action-bar');
   actRow.append(
     testBtn(
-      '预览编号与双向关联',
+      t('requirements.preview_id_link'),
       'downstream-preview-btn',
       'st-btn',
       async () => {
         if (!form.title?.trim()) {
-          rq.downstreamError = '请先填写制品业务标题。';
+          rq.downstreamError = t('requirements.artifact_title_ui_2730');
           remountRequirementsIfActive();
           return;
         }
@@ -489,7 +486,7 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
             artifacts: [buildArtifactPayload()],
           });
         } catch (err) {
-          rq.downstreamError = err?.message || '关联预览失败';
+          rq.downstreamError = resolveServerMessage(err, 'requirements.link_preview_failed');
         } finally {
           rq.downstreamBusy = false;
           remountRequirementsIfActive();
@@ -498,12 +495,12 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
       rq.downstreamBusy,
     ),
     testBtn(
-      rq.downstreamBusy ? '创建中…' : '确认创建并建立关联',
+      rq.downstreamBusy ? t('requirements.text_ui_2732') : t('requirements.confirm_link'),
       'downstream-submit-btn',
       'st-btn st-btn-emerald',
       async () => {
         if (!form.title?.trim()) {
-          rq.downstreamError = '请先填写制品业务标题。';
+          rq.downstreamError = t('requirements.artifact_title_ui_2730');
           remountRequirementsIfActive();
           return;
         }
@@ -512,17 +509,21 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
         rq.downstreamError = null;
         remountRequirementsIfActive();
         try {
+          const submitted = buildArtifactPayload();
           const res = await apiPost('/api/studio/artifacts/create', {
             repo: curRepoId,
-            artifact: buildArtifactPayload(),
+            artifact: submitted,
           });
           if (res?.code === 'READONLY_HANDOFF_REQUIRED') {
             rq.downstreamPreview = res.preview || null;
-            onToast?.('当前为只读模式，已生成下游制品预览', { tone: 'amber' });
+            onToast?.(t('requirements.current_readonly_mode_generated_downstream_artifact_preview'), { tone: 'amber' });
           } else {
             const newItem = res?.created?.[0] || null;
             const newId = newItem?.id || '';
             const targetReviewUid = newItem?.reviewUid || newItem?.uid || '';
+            const optimisticArtifact = newItem
+              ? { ...newItem, links: submitted.links || {} }
+              : { id: submitted.customId || '', type: submitted.type, title: submitted.title, status: submitted.status, links: submitted.links || {} };
             form.title = '';
             form.customId = '';
             form.summary = '';
@@ -546,20 +547,24 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
               }
             }
             rq.downstreamPreview = null;
-            rq.downstreamCreateOpen = false;
-            await refreshLedgerAfterArtifactWrite(ctx);
+            rq.downstreamBusy = false;
+            setActiveStage2Drawer(rq, null);
+            if (optimisticArtifact.id) mergeOptimisticArtifactIntoPayload(rq.dataByRepo?.[curRepoId], optimisticArtifact);
             onToast?.(
-              `已创建下游制品${newId ? ` ${newId}` : ''} 并自动补齐追溯关联`,
+              t('requirements.downstream_artifact_newid_auto_traceability_link', { new_id: newId ? ` ${newId}` : '' }),
               {
                 tone: 'emerald',
                 ...(targetReviewUid && typeof ctx.onOpenReviewArtifact === 'function'
-                  ? { actionLabel: '前往逐篇审阅 ›', onAction: () => ctx.onOpenReviewArtifact(targetReviewUid) }
+                  ? { actionLabel: t('requirements.go_item_by_item_review'), onAction: () => ctx.onOpenReviewArtifact(targetReviewUid) }
                   : {}),
               },
             );
+            remountRequirementsIfActive();
+            void refreshLedgerAfterArtifactWrite(ctx, { optimisticArtifact });
+            return;
           }
         } catch (err) {
-          rq.downstreamError = err?.message || '创建下游制品失败';
+          rq.downstreamError = resolveServerMessage(err, 'requirements.downstream_artifact_failed');
           onToast?.(rq.downstreamError, { tone: 'warn' });
         } finally {
           rq.downstreamBusy = false;
@@ -568,8 +573,8 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
       },
       !writable || rq.downstreamBusy,
     ),
-    testBtn('收起', 'downstream-cancel-btn', 'st-btn', () => {
-      rq.downstreamCreateOpen = false;
+    testBtn(t('requirements.collapse'), 'downstream-cancel-btn', 'st-btn', () => {
+      setActiveStage2Drawer(rq, null);
       remountRequirementsIfActive();
     }),
   );
@@ -601,8 +606,8 @@ export function renderReqDecomposeInlinePanel(doc, req, reqHumanTitle, ctx) {
 
   const head = mk('div', null, 'st-focus-card-head');
   head.append(
-    mk('strong', `拆解「${reqHumanTitle}」为下游追溯制品`),
-    badge(draftState.preview ? `待创建 ${draftState.selected.filter(Boolean).length} 项` : '按需求生成并补齐双向边', draftState.preview ? 'emerald' : 'indigo'),
+    mk('strong', t('requirements.reqhumantitle_downstream_traceability_artifact', { req_human_title: reqHumanTitle })),
+    badge(draftState.preview ? t('requirements.draftstate_selected_filter_boolean_length_items', { filter: draftState.selected.filter(Boolean).length }) : t('requirements.requirement_generate'), draftState.preview ? 'emerald' : 'indigo'),
   );
   panel.append(head);
 
@@ -641,7 +646,7 @@ export function renderReqDecomposeInlinePanel(doc, req, reqHumanTitle, ctx) {
       draftState.preview = res;
       draftState.selected = (res?.draft?.artifacts || []).map(() => true);
     } catch (err) {
-      draftState.error = err?.message || '生成下游拆解草案失败';
+      draftState.error = resolveServerMessage(err, 'requirements.generate_downstream_failed');
     } finally {
       rq.decomposeBusyByReqId[reqId] = false;
       remountRequirementsIfActive();
@@ -651,7 +656,7 @@ export function renderReqDecomposeInlinePanel(doc, req, reqHumanTitle, ctx) {
   const genRow = mk('div', null, 'st-graph-controls');
   genRow.append(
     testBtn(
-      busy ? '生成草案中…' : '按需求预填四联草案',
+      busy ? t('requirements.generate') : t('requirements.requirement_ui_2743'),
       'req-decompose-template-btn',
       'st-btn st-btn-xs',
       () => { void runDecomposePreview('template'); },
@@ -659,7 +664,7 @@ export function renderReqDecomposeInlinePanel(doc, req, reqHumanTitle, ctx) {
     ),
   );
   const agentBtn = testBtn(
-    busy ? '智能体拆解中…' : '受控智能体一键生成下游草案',
+    busy ? t('requirements.agent') : t('requirements.controlled_agent_generate_downstream'),
     'req-decompose-agent-btn',
     'st-btn st-btn-xs',
     () => { void runDecomposePreview('agent'); },
@@ -695,10 +700,12 @@ export function renderReqDecomposeInlinePanel(doc, req, reqHumanTitle, ctx) {
 
     const detFiles = mk('details', null, 'st-page-diagnostics-fold');
     detFiles.setAttribute('data-preserve-key', `decompose-files-${reqId}`);
-    detFiles.append(mk('summary', `预览即将写入与补链的文件（新增 ${draftState.preview.createdCount || artifacts.length} 份 / 反向补链 ${draftState.preview.updatedLinksCount || 0} 份）`));
+    detFiles.append(mk('summary', t('requirements.preview_write_file_add_draftstate_preview_createdcount_artifacts_length_copies_draftstate_preview', { created_count: draftState.preview.createdCount || artifacts.length, updated_links_count: draftState.preview.updatedLinksCount || 0 })));
     const body = mk('div', null, 'st-page-diagnostics-body');
     for (const f of draftState.preview.files || []) {
-      body.append(mk('div', `${f.action === 'create' ? '[新建]' : '[更新双向边]'} ${f.id} -> ${f.path}`, 'st-muted-xs st-tabular'));
+      body.append(mk('div', f.action === 'create'
+          ? t('requirements.downstream_file_created', { id: f.id, path: f.path })
+          : t('requirements.decompose_file_updated', { id: f.id, path: f.path }), 'st-muted-xs st-tabular'));
     }
     detFiles.append(body);
     panel.append(detFiles);
@@ -706,7 +713,7 @@ export function renderReqDecomposeInlinePanel(doc, req, reqHumanTitle, ctx) {
     const applyAct = mk('div', null, 'st-graph-controls');
     applyAct.append(
       testBtn(
-        busy ? '落盘写链中…' : '确认创建并自动补齐双向边',
+        busy ? t('requirements.persist') : t('requirements.confirm_auto'),
         'req-decompose-apply-btn',
         'st-btn st-btn-emerald st-btn-xs',
         async () => {
@@ -721,15 +728,15 @@ export function renderReqDecomposeInlinePanel(doc, req, reqHumanTitle, ctx) {
               draft: { artifacts: chosen },
             });
             if (res?.code === 'READONLY_HANDOFF_REQUIRED') {
-              draftState.error = res.message || '只读模式下无法落盘';
+              draftState.error = resolveServerMessage(res, 'requirements.readonly_mode_none_persist');
             } else {
               rq.decomposeOpenReqId = null;
               delete rq.decomposeDraftByReqId[reqId];
               await refreshLedgerAfterArtifactWrite(ctx);
-              onToast?.(`已为「${reqHumanTitle}」创建 ${(res.created || []).length} 份下游制品并补齐双向关联`, { tone: 'emerald' });
+              onToast?.(t('requirements.reqhumantitle_res_created_length_copies_downstream_artifact_link', { req_human_title: reqHumanTitle, res: (res.created || []).length }), { tone: 'emerald' });
             }
           } catch (err) {
-            draftState.error = err?.message || '应用拆解草案失败';
+            draftState.error = resolveServerMessage(err, 'requirements.apply_failed');
           } finally {
             rq.decomposeBusyByReqId[reqId] = false;
             remountRequirementsIfActive();
@@ -737,7 +744,7 @@ export function renderReqDecomposeInlinePanel(doc, req, reqHumanTitle, ctx) {
         },
         !writable || busy,
       ),
-      testBtn('收起拆解', `req-decompose-close-${reqId}`, 'st-btn st-btn-xs', () => {
+      testBtn(t('requirements.collapse_ui_2752'), `req-decompose-close-${reqId}`, 'st-btn st-btn-xs', () => {
         rq.decomposeOpenReqId = null;
         remountRequirementsIfActive();
       }),

@@ -2,6 +2,7 @@
 // @feature STU003
 // 多智能体编队共享工具、安全 Markdown DOM 渲染与树形节点布局
 
+import { t } from '../../i18n.mjs';
 export const SVG_NS = 'http://www.w3.org/2000/svg';
 export const HUE_PALETTE = [
   '#4f46e5', // 0: 主控 indigo
@@ -216,7 +217,7 @@ export function renderSafeMarkdownToDom(markdown, doc = document) {
     wrap.append(p);
     i++;
   }
-  if (!wrap.children.length) wrap.append(mk(doc, 'p', '（暂无文本内容）', 'st-muted-xs'));
+  if (!wrap.children.length) wrap.append(mk(doc, 'p', t('orchestration.none_ui_3779'), 'st-muted-xs'));
   return wrap;
 }
 

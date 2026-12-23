@@ -8,7 +8,7 @@
 import { lstat, open, readdir, readFile, realpath } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { matchesConfiguredArtifactPath } from 'artifact-graph';
-import { computeDisambiguatedLabels, describeDocumentIdentity, extractPathDisambiguator } from '../human-semantic-summary.mjs';
+import { classifyWorkspaceFileGroup, computeDisambiguatedLabels, describeDocumentIdentity, extractPathDisambiguator } from '../human-semantic-summary.mjs';
 import { extractArtifactBrief, renderMarkdownToHtml, sanitizePublicText, stripYamlFrontmatter } from '../markdown-render.mjs';
 import {
   SKIP_CLONE_DIR_RE,
@@ -290,7 +290,34 @@ function resolveDirectoryTreeGraphLayer(entry, { isConfigured, typeEntries }) {
     return { graphLayer: `dir:${topDir}`, graphLayerLabel: `${topDir}/` };
   }
 
-  // 1. 优先依据 artifact-graph.config.yaml 声明的 types.paths 归入对应制品层
+  // 1. 统一共享分类：artifacts/* 与共享源码/测试/说明三组契约
+  const groupLabel = classifyWorkspaceFileGroup(rel, { separateTestAndConfig: false });
+  if (groupLabel.startsWith('制品层：')) {
+    const ARTIFACT_LAYER_KEYS = {
+      '制品层：需求与目标': 'artifacts:requirement',
+      '制品层：用户故事': 'artifacts:story',
+      '制品层：产品特性': 'artifacts:feature',
+      '制品层：功能特性': 'artifacts:feature',
+      '制品层：架构与设计': 'artifacts:design',
+      '制品层：架构设计': 'artifacts:design',
+      '制品层：实施规格': 'artifacts:spec',
+      '制品层：执行规格': 'artifacts:spec',
+      '制品层：业务场景': 'artifacts:scenario',
+      '制品层：场景验收': 'artifacts:scenario',
+      '制品层：验证与测试': 'artifacts:test',
+      '制品层：测试验证': 'artifacts:test',
+      '制品层：接口契约': 'artifacts:contract',
+      '制品层：架构决策': 'artifacts:decision',
+      '制品层：领域模型': 'artifacts:domain',
+      '制品层：技能定义': 'artifacts:skill',
+      '制品层：测试方案': 'artifacts:test_plan',
+      '制品层：审阅记录': 'artifacts:review',
+      '制品层：追溯基线': 'artifacts:traceability',
+    };
+    return { graphLayer: ARTIFACT_LAYER_KEYS[groupLabel] || 'artifacts:general', graphLayerLabel: groupLabel };
+  }
+
+  // 2. 自定义配置路径（不在 artifacts/ 下）仍按 schema 类型归入制品层
   if (Array.isArray(typeEntries) && typeEntries.length > 0) {
     for (const [tName, tDef] of typeEntries) {
       if (matchesConfiguredArtifactPath(rel, { types: { [tName]: tDef } })) {
@@ -304,29 +331,9 @@ function resolveDirectoryTreeGraphLayer(entry, { isConfigured, typeEntries }) {
     }
   }
 
-  // 2. artifacts/ 目录兜底细分
-  if (topDir === 'artifacts') {
-    const sub = String(segs[1] || '').toLowerCase();
-    const ARTIFACT_SUB_LABELS = {
-      requirements: ['artifacts:requirement', '制品层：需求与目标'],
-      stories: ['artifacts:story', '制品层：用户故事'],
-      prd: ['artifacts:feature', '制品层：产品特性'],
-      features: ['artifacts:feature', '制品层：产品特性'],
-      design: ['artifacts:design', '制品层：架构与设计'],
-      specs: ['artifacts:spec', '制品层：实施规格'],
-      scenarios: ['artifacts:scenario', '制品层：业务场景'],
-      e2e: ['artifacts:test', '制品层：验证与测试'],
-      tests: ['artifacts:test', '制品层：验证与测试'],
-      reviews: ['artifacts:review', '制品层：审阅记录'],
-    };
-    const hit = ARTIFACT_SUB_LABELS[sub];
-    if (hit) return { graphLayer: hit[0], graphLayerLabel: hit[1] };
-    return { graphLayer: 'artifacts:general', graphLayerLabel: '制品层：图谱与基线' };
-  }
-
-  // 3. 源码与技能目录（packages/ | skills/ | scripts/ | src/ | bin/ | test/）
-  if (['packages', 'skills', 'scripts', 'src', 'bin', 'test', 'tests'].includes(topDir)) {
-    return { graphLayer: 'code_and_skills', graphLayerLabel: '源码与技能实现' };
+  // 3. 源码与技能实现（含共享测试与代码后缀集合）
+  if (groupLabel === '源码与技能实现') {
+    return { graphLayer: 'code_and_skills', graphLayerLabel: groupLabel };
   }
 
   // 4. 业务样表与说明文件

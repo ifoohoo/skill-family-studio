@@ -1,3 +1,5 @@
+// @requirement REQ-STUDIO-031
+// @spec SPEC-STUDIO-P0P1-DOGFOOD-REMEDIATION-20261222
 // @requirement REQ-STUDIO-026
 // @feature STU027
 // @scenario S-032
@@ -111,6 +113,8 @@ export async function inspectRepoArtifactMeta({ repoRecord, draftFilesOverlayDir
       creatableTypes: [],
       existingArtifactsByType: {},
       allowedStatuses: [...DEFAULT_FALLBACK_STATUSES],
+      relationFields: {},
+      allowedEdges: [],
     };
   }
 
@@ -168,6 +172,8 @@ export async function inspectRepoArtifactMeta({ repoRecord, draftFilesOverlayDir
     creatableTypes,
     existingArtifactsByType: byType,
     allowedStatuses: pickStatusesForType(schema, 'requirement'),
+    relationFields: schema.relationFields && typeof schema.relationFields === 'object' ? schema.relationFields : {},
+    allowedEdges: Array.isArray(schema.allowedEdges) ? schema.allowedEdges : [],
   };
 }
 
@@ -366,6 +372,44 @@ export async function buildMultiArtifactDraftPreview({
     addDirectedEdge(nodeB, nodeA);
   };
 
+  const relationFieldIssues = [];
+  const pushRelationIssue = (desc, targetType, fieldKey, message) => {
+    const key = `${desc.uid}|${targetType}|${fieldKey}`;
+    if (relationFieldIssues.some(iss => iss._dedupeKey === key)) return;
+    relationFieldIssues.push({
+      _dedupeKey: key,
+      code: 'UNSUPPORTED_RELATION_FIELD',
+      severity: 'warning',
+      node: desc.uid,
+      path: desc.relPath || '',
+      targetType,
+      field: fieldKey,
+      message,
+    });
+  };
+  const knownLinkKeys = new Set([
+    'requirements', 'parentRequirement', 'parent_requirement',
+    'stories', 'userStories', 'related_stories',
+    'features', 'related_features',
+    'scenarios', 'related_scenarios',
+    'decisions', 'related_decisions',
+    'designDocs', 'design_docs', 'related_design_docs',
+    'domainModels', 'domain_models', 'related_domain_models',
+    'apiContracts', 'api_contracts', 'related_api_contracts',
+    'uiContracts', 'ui_contracts', 'related_ui_contracts',
+    'cliContracts', 'cli_contracts', 'related_cli_contracts',
+    'dataContracts', 'data_contracts', 'related_data_contracts',
+    'skills', 'agentSkills', 'related_skills',
+    'testPlans', 'related_tests', 'related_test_plans',
+    'specs', 'carried_into',
+  ]);
+  const pairCanLink = (fromType, toType) => {
+    const forward = isEdgePermitted(schema, fromType, toType) && Boolean(findConfiguredRelationField(schema, fromType, toType));
+    if (fromType === 'e2e_test' || toType === 'e2e_test') return forward;
+    const reverse = isEdgePermitted(schema, toType, fromType) && Boolean(findConfiguredRelationField(schema, toType, fromType));
+    return forward || reverse;
+  };
+
   for (const desc of draftDescriptors) {
     const links = desc.rawLinks || {};
     const groupSpecs = [
@@ -384,6 +428,12 @@ export async function buildMultiArtifactDraftPreview({
       ['skill_test_plan', normalizeStringList(links.testPlans ?? links.related_tests ?? links.related_test_plans)],
       ['spec', normalizeStringList(links.specs ?? links.carried_into)],
     ];
+    for (const [rawKey, rawVal] of Object.entries(links)) {
+      if (knownLinkKeys.has(rawKey)) continue;
+      const hasAny = Array.isArray(rawVal) ? rawVal.some(v => String(v ?? '').trim()) : Boolean(String(rawVal ?? '').trim());
+      if (!hasAny) continue;
+      pushRelationIssue(desc, '*', rawKey, `第 ${desc.index + 1} 项草案制品「${desc.id}」收到不支持的关联字段 ${rawKey}，已忽略且未写入图谱。`);
+    }
 
     let hasDesign = false;
     for (const [prefType, tokens] of groupSpecs) {
@@ -391,6 +441,15 @@ export async function buildMultiArtifactDraftPreview({
         const target = resolveLinkToken(tok, prefType);
         if (!target) continue;
         if (target.type === 'design') hasDesign = true;
+        if (!pairCanLink(desc.type, target.type)) {
+          pushRelationIssue(
+            desc,
+            target.type,
+            prefType,
+            `第 ${desc.index + 1} 项草案制品「${desc.id}」(${desc.type}) 不支持与 ${target.type}「${target.id}」建立关联，请检查 relationFields / allowedEdges 配置。`,
+          );
+          continue;
+        }
         registerPair({ ...desc, isDraft: true }, target);
       }
     }
@@ -519,7 +578,7 @@ export async function buildMultiArtifactDraftPreview({
     newFiles.some(nf => i.node === nf.uid || i.path === nf.path)
     || patchPlanFiles.some(pf => i.node === pf.uid || i.path === pf.path)
     || [...touchedExistingIds].some(eid => i.node?.endsWith(`:${eid}`))
-  ));
+  )).concat(relationFieldIssues.map(({ _dedupeKey, ...rest }) => rest));
 
   const allFiles = [...newFiles, ...patchPlanFiles, ...patchedFiles];
   const updatedCount = patchPlanFiles.filter(f => f.action === 'update').length;

@@ -4,6 +4,7 @@
 // @scenario S-014
 // @scenario S-027
 
+import { t } from '../../i18n.mjs';
 /**
  * 单窗操作向导主面板装配器，统一调度四大业务入口子视图。
  */
@@ -35,22 +36,22 @@ export function mountGuidedWorkbenchPanel(host, opts = {}) {
     const hLeft = mk('div');
     const hTitleRow = mk('div', null, 'st-graph-controls');
     hTitleRow.append(
-      badge('单窗操作向导', 'indigo'),
-      mk('h2', '零经验引导向导（单窗操作）', 'st-wb-hero-title'),
+      badge(t('requirements.action_wizard'), 'indigo'),
+      mk('h2', t('requirements.guided_wizard_action'), 'st-wb-hero-title'),
     );
     hLeft.append(
       hTitleRow,
-      mk('p', '无需记忆文件路径或命令参数：从对话/SOP 草稿逆推、初始化项目追溯配置或存量体检队列任选入口，在同窗口完成执行与双检。', 'st-muted-xs'),
+      mk('p', t('requirements.none_file_path_command_dialogue_sop_draft_reverse_initialize_project_trace_config_column_entry'), 'st-muted-xs'),
     );
     const hRight = mk('div', null, 'st-graph-controls');
     if (typeof onRefreshWorkbench === 'function') {
-      const refBtn = mk('button', '刷新向导数据', 'st-btn');
+      const refBtn = mk('button', t('requirements.refresh_wizard'), 'st-btn');
       refBtn.type = 'button';
       refBtn.addEventListener('click', () => onRefreshWorkbench());
       hRight.append(refBtn);
     }
     if (typeof onOpenExecutionDrawer === 'function') {
-      const drwBtn = mk('button', '打开工序执行抽屉', 'st-btn st-btn-primary');
+      const drwBtn = mk('button', t('requirements.open_step_exec_drawer'), 'st-btn st-btn-primary');
       drwBtn.type = 'button';
       drwBtn.id = 'st-wb-open-drawer-btn';
       drwBtn.addEventListener('click', () => onOpenExecutionDrawer({ actionId: state.execActionId || 'artifact_validate' }));

@@ -11,7 +11,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { resolve, sep } from 'node:path';
+import { relative, resolve } from 'node:path';
 
 export const TXN_SCHEMA_VERSION = 1;
 
@@ -25,7 +25,6 @@ export const DEFAULT_SKIP_DIRS = new Set([
   '.skill-family-studio',
   '.artifact-graph',
   '.artifacts',
-  '.release-skill',
   '__pycache__',
   '.pytest_cache',
   '.mypy_cache',
@@ -48,8 +47,73 @@ export const DERIVED_PROTECTED_REL_PATHS = new Set([
   'artifacts/upstream-bindings.json',
 ]);
 
+export const RELEASE_SKILL_DIR = '.release-skill';
+
+export const RELEASE_SKILL_RUNTIME_SUBDIRS = new Set([
+  'runs',
+  'cache',
+  'plans',
+  'staging',
+  'locks',
+  'lock-audit',
+  'approvals',
+  'transactions',
+  'ships',
+  'postpublish-bundles',
+  'tmp',
+]);
+
+export const RELEASE_SKILL_RUNTIME_FILES = new Set([
+  'lock',
+  'FROZEN',
+  'release-plan.json',
+  'approval-record.json',
+]);
+
 export function toPosixRelPath(relPath) {
-  return String(relPath || '').split(sep).join('/').replace(/^\.\//, '');
+  const raw = String(relPath || '').replace(/\\/g, '/').replace(/\/+/g, '/');
+  const stripped = raw.replace(/^(?:\.\/)+/, '');
+  return stripped === '.' ? '' : stripped;
+}
+
+export function isSkippedReleaseSkillPath(relPath, isDirectory = false) {
+  const norm = toPosixRelPath(relPath);
+  if (!norm || !norm.startsWith(`${RELEASE_SKILL_DIR}/`)) return false;
+  const rest = norm.slice(RELEASE_SKILL_DIR.length + 1);
+  if (!rest) return false;
+  const segments = rest.split('/').filter(Boolean);
+  if (segments.length === 0) return false;
+  if (isDirectory) {
+    return segments.length === 1
+      && (RELEASE_SKILL_RUNTIME_SUBDIRS.has(segments[0]) || segments[0] === 'lock');
+  }
+  return segments.length === 1 && (RELEASE_SKILL_RUNTIME_FILES.has(segments[0]) || segments[0].endsWith('.tmp'));
+}
+
+/**
+ * 将 L1 工具事件中的触碰路径规范化为相对仓库根的 POSIX 相对路径；越界或空路径返回空字符串。
+ */
+export function normalizeTouchedRelPath(rawPath, rootReal) {
+  const s = String(rawPath || '').trim();
+  if (!s) return '';
+  const root = resolve(String(rootReal || process.cwd()));
+  const slash = s.replace(/\\/g, '/');
+  if (slash.startsWith('/') || /^[A-Za-z]:\//.test(slash)) {
+    const rel = toPosixRelPath(relative(root, resolve(slash)));
+    if (!rel || rel.startsWith('..')) return '';
+    return rel;
+  }
+  const parts = [];
+  for (const seg of toPosixRelPath(slash).split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      if (parts.length === 0) return '';
+      parts.pop();
+      continue;
+    }
+    parts.push(seg);
+  }
+  return parts.join('/');
 }
 
 export function sha256Hex(bufferOrText) {

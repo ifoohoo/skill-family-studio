@@ -4,6 +4,7 @@
 // @scenario S-014
 // @scenario S-027
 
+import { t } from '../../i18n.mjs';
 /**
  * 切片看板单元状态分类、符号图例与选中单元格明细渲染辅助模块。
  */
@@ -29,8 +30,8 @@ export function classifySliceCellMeta(cell, boardStates = {}) {
       isAnomaly: true,
       isDanger: true,
       glyph: '⊘',
-      shortLabel: '阻塞',
-      humanLabel: cleanLabel || '已阻塞',
+      shortLabel: t('requirements.blocked'),
+      humanLabel: cleanLabel || t('requirements.blocked_ui_4299'),
       tone: 'rose',
     };
   }
@@ -41,8 +42,8 @@ export function classifySliceCellMeta(cell, boardStates = {}) {
       isAnomaly: true,
       isDanger: true,
       glyph: '✕',
-      shortLabel: '失败',
-      humanLabel: cleanLabel || '未通过',
+      shortLabel: t('requirements.failed_ui_3219'),
+      humanLabel: cleanLabel || t('requirements.failed'),
       tone: 'rose',
     };
   }
@@ -59,8 +60,8 @@ export function classifySliceCellMeta(cell, boardStates = {}) {
       isAnomaly: true,
       isDanger: false,
       glyph: '△',
-      shortLabel: '需改',
-      humanLabel: cleanLabel || '需修改',
+      shortLabel: t('requirements.text_ui_4300'),
+      humanLabel: cleanLabel || t('requirements.changes_requested'),
       tone: 'amber',
     };
   }
@@ -78,7 +79,7 @@ export function classifySliceCellMeta(cell, boardStates = {}) {
       isDanger: false,
       glyph: '✓',
       shortLabel: '',
-      humanLabel: cleanLabel || '已核验',
+      humanLabel: cleanLabel || t('requirements.verified'),
       tone: 'emerald',
     };
   }
@@ -96,7 +97,7 @@ export function classifySliceCellMeta(cell, boardStates = {}) {
       isDanger: false,
       glyph: '↻',
       shortLabel: '',
-      humanLabel: cleanLabel || '待增量同步',
+      humanLabel: cleanLabel || t('requirements.sync'),
       tone: 'amber',
     };
   }
@@ -114,7 +115,7 @@ export function classifySliceCellMeta(cell, boardStates = {}) {
       isDanger: false,
       glyph: '◇',
       shortLabel: '',
-      humanLabel: cleanLabel || '待复审',
+      humanLabel: cleanLabel || t('requirements.text_ui_4303'),
       tone: 'purple',
     };
   }
@@ -131,7 +132,7 @@ export function classifySliceCellMeta(cell, boardStates = {}) {
       isDanger: false,
       glyph: '◐',
       shortLabel: '',
-      humanLabel: cleanLabel || '进行中',
+      humanLabel: cleanLabel || t('requirements.in_progress'),
       tone: 'indigo',
     };
   }
@@ -142,7 +143,7 @@ export function classifySliceCellMeta(cell, boardStates = {}) {
     isDanger: false,
     glyph: '○',
     shortLabel: '',
-    humanLabel: cleanLabel || '规划中',
+    humanLabel: cleanLabel || t('requirements.text_ui_4304'),
     tone: 'zinc',
   };
 }
@@ -150,11 +151,11 @@ export function classifySliceCellMeta(cell, boardStates = {}) {
 export function renderSliceGlyphLegend(mk) {
   const legendBar = mk('div', null, 'st-wb-slice-glyph-legend');
   for (const [glyph, lbl, tone] of [
-    ['○', '规划中', 'zinc'],
-    ['◐', '进行中', 'indigo'],
-    ['◇', '待复审', 'purple'],
-    ['✓', '已核验', 'emerald'],
-    ['↻', '待同步', 'amber'],
+    ['○', t('requirements.text_ui_4304'), 'zinc'],
+    ['◐', t('requirements.in_progress'), 'indigo'],
+    ['◇', t('requirements.text_ui_4303'), 'purple'],
+    ['✓', t('requirements.verified'), 'emerald'],
+    ['↻', t('requirements.pending_sync'), 'amber'],
   ]) {
     const item = mk('span', null, 'st-wb-glyph-legend-item');
     const gEl = mk('span', glyph, 'st-slice-glyph');
@@ -183,7 +184,7 @@ export function renderSliceSelectedDetail(doc, state, board, tbl, opts = {}) {
     path: slice.path || '',
   });
   const detHead = mk('div', null, 'st-graph-controls');
-  const closeDetBtn = mk('button', '收起明细', 'st-btn st-btn-xs st-btn-ghost');
+  const closeDetBtn = mk('button', t('requirements.collapse_ui_4306'), 'st-btn st-btn-xs st-btn-ghost');
   closeDetBtn.type = 'button';
   closeDetBtn.setAttribute('data-testid', 'slice-cell-close-detail-btn');
   closeDetBtn.addEventListener('click', () => {
@@ -195,7 +196,7 @@ export function renderSliceSelectedDetail(doc, state, board, tbl, opts = {}) {
     triggerEl?.focus?.({ preventScroll: true });
   });
   detHead.append(
-    mk('strong', `切片明细：「${sliceHumanTitle}」— ${colLabel}`),
+    mk('strong', t('requirements.slice_slicehumantitle_collabel', { slice_human_title: sliceHumanTitle, col_label: colLabel })),
     createStatusBadgeNode(doc, cellMeta.humanLabel, cell?.tone || cellMeta.tone || 'zinc', { withDot: true }),
     closeDetBtn,
   );
@@ -210,7 +211,7 @@ export function renderSliceSelectedDetail(doc, state, board, tbl, opts = {}) {
       code: '',
       path: p,
       title: humanizeDocumentBaseTitle(p, ''),
-      typeLabel: '关联文件',
+      typeLabel: t('requirements.link_file'),
       statusLabel: '',
     }));
   if (cellItems.length > 0) {
@@ -225,9 +226,10 @@ export function renderSliceSelectedDetail(doc, state, board, tbl, opts = {}) {
         id: it.code || it.uid || '',
         path: it.path || '',
       });
-      const itSpan = mk('span', `${it.typeLabel || '受管制品'}：${it.title}`, 'st-primary-title');
-      itSpan.dataset.fullLabel = `${it.typeLabel || '受管制品'}：${it.title}`;
-      itSpan.setAttribute('data-full-label', `${it.typeLabel || '受管制品'}：${it.title}`);
+      const itemLabel = t('requirements.slice_item_label', { type: it.typeLabel || t('requirements.slice_item_default_type'), title: it.title });
+      const itSpan = mk('span', itemLabel, 'st-primary-title');
+      itSpan.dataset.fullLabel = itemLabel;
+      itSpan.setAttribute('data-full-label', itemLabel);
       iRow.append(itSpan);
       if (it.statusLabel) iRow.append(badge(it.statusLabel, 'zinc'));
       itemStack.append(iRow);
@@ -236,7 +238,7 @@ export function renderSliceSelectedDetail(doc, state, board, tbl, opts = {}) {
   }
   if ((cell?.paths || []).length > 0) {
     const pathFold = mk('details', null, 'st-inline-files-fold');
-    pathFold.append(mk('summary', `查看涉及的 ${cell.paths.length} 个文件路径`));
+    pathFold.append(mk('summary', t('requirements.cell_paths_length_items_file_path', { length: cell.paths.length })));
     const pRow = mk('div', null, 'st-wb-chip-row');
     for (const p of cell.paths) pRow.append(mk('code', p, 'st-inline-code'));
     pathFold.append(pRow);
@@ -244,7 +246,7 @@ export function renderSliceSelectedDetail(doc, state, board, tbl, opts = {}) {
   }
   if (typeof onOpenExecutionDrawer === 'function') {
     const actionId = SLICE_COL_ACTION_MAP[col.id] || 'artifact_validate';
-    const runBtn = mk('button', '在执行抽屉运行该工序', 'st-btn st-btn-xs');
+    const runBtn = mk('button', t('requirements.exec_drawer_run_step'), 'st-btn st-btn-xs');
     runBtn.type = 'button';
     runBtn.setAttribute('data-testid', 'slice-cell-open-exec-drawer-btn');
     runBtn.addEventListener('click', () => {

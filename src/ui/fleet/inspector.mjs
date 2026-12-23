@@ -2,6 +2,7 @@
 // @feature STU003
 // 编队监控底部全宽「事件检查」左右分栏详情器
 
+import { t } from '../../i18n.mjs';
 import {
   cleanFleetUiLabel,
   fmtDateTimeFull,
@@ -30,9 +31,9 @@ export function createFleetEventInspector({
   let paintEvents = () => {};
   const inspLeftHead = mk(doc, 'div', null, 'st-graph-controls');
   const inspCountSpan = mk(doc, 'span', '', 'st-muted-xs');
-  inspLeftHead.append(mk(doc, 'strong', '事件检查'), inspCountSpan);
+  inspLeftHead.append(mk(doc, 'strong', t('orchestration.event_check')), inspCountSpan);
   const inspTools = mk(doc, 'div', null, 'st-graph-controls');
-  for (const [ek, elLbl] of [['all', '全部'], ['message', '消息'], ['report', '回报'], ['delegation', '委派']]) {
+  for (const [ek, elLbl] of [['all', t('orchestration.all')], ['message', t('orchestration.message')], ['report', t('orchestration.text_ui_3724')], ['delegation', t('orchestration.text_ui_3725')]]) {
     const b = mk(doc, 'button', `${elLbl} ${kindCounts[ek]}`, `st-btn${(state.rtFleetEventKind || 'all') === ek ? ' is-active' : ''}`);
     b.type = 'button';
     b.dataset.evKind = ek;
@@ -42,7 +43,7 @@ export function createFleetEventInspector({
   const evSearchInp = mk(doc, 'input', null, 'st-input');
   evSearchInp.type = 'search';
   evSearchInp.style.width = '180px';
-  evSearchInp.placeholder = '搜索事件内容…';
+  evSearchInp.placeholder = t('orchestration.search_event');
   evSearchInp.value = state.rtFleetEventQuery || '';
   inspTools.append(evSearchInp);
   inspHead.append(inspLeftHead, inspTools);
@@ -54,7 +55,7 @@ export function createFleetEventInspector({
   const paintEventDetail = curEv => {
     evDetailCol.replaceChildren();
     if (!curEv) {
-      evDetailCol.append(mk(doc, 'p', '点击左侧任意事件查看完整委派路由与简报内容。', 'st-muted-xs'));
+      evDetailCol.append(mk(doc, 'p', t('orchestration.left_event_view_full'), 'st-muted-xs'));
       return;
     }
     const fromAg = agentMap.get(curEv.from);
@@ -64,7 +65,7 @@ export function createFleetEventInspector({
     dMetaLeft.append(
       mk(doc, 'span', curEv.kindLabel || curEv.kind, 'st-badge st-badge-amber'),
       mk(doc, 'span', fmtDateTimeFull(curEv.time), 'st-muted-xs st-tabular'),
-      mk(doc, 'span', `序号 #${curEv.seq ?? '—'}`, 'st-muted-xs st-tabular'),
+      mk(doc, 'span', t('orchestration.curev_seq', { seq: curEv.seq ?? '—' }), 'st-muted-xs st-tabular'),
     );
     dMeta.append(dMetaLeft);
     evDetailCol.append(dMeta);
@@ -75,7 +76,7 @@ export function createFleetEventInspector({
     const route = mk(doc, 'div', null, 'st-fleet-ev-route');
     const mkParty = (ag, fallbackId) => {
       const sp = mk(doc, 'span', null, 'st-graph-controls');
-      const av = mk(doc, 'span', ag?.roleShort || '智', 'st-fleet-avatar st-fleet-avatar-sm');
+      const av = mk(doc, 'span', ag?.roleShort || t('orchestration.fleet.avatar_fallback'), 'st-fleet-avatar st-fleet-avatar-sm');
       av.style.setProperty('--st-fleet-hue', hueFor(ag?.hueIndex ?? 0));
       sp.append(av, mk(doc, 'strong', cleanFleetUiLabel(ag?.name) || fallbackId));
       return sp;
@@ -89,37 +90,37 @@ export function createFleetEventInspector({
     const fields = mk(doc, 'div', null, 'st-fleet-ev-fields');
     if (!dutyDuplicatesBody && cleanDuty) {
       fields.append(
-        mk(doc, 'div', '委派职责', 'st-muted-xs'),
+        mk(doc, 'div', t('orchestration.text_ui_3729'), 'st-muted-xs'),
         mk(doc, 'div', cleanDuty, 'st-fleet-ev-val'),
       );
     }
     fields.append(
-      mk(doc, 'div', '执行模式', 'st-muted-xs'),
+      mk(doc, 'div', t('orchestration.execute_mode'), 'st-muted-xs'),
       mk(doc, 'div', curEv.executionMode || '—', 'st-fleet-ev-val'),
     );
     evDetailCol.append(fields);
 
     const bodyHead = mk(doc, 'div', null, 'st-repo-opt-head');
     bodyHead.style.marginTop = '10px';
-    bodyHead.append(mk(doc, 'span', curEv.kind === 'report' ? '回报正文' : '任务简报', 'st-muted-xs'));
+    bodyHead.append(mk(doc, 'span', curEv.kind === 'report' ? t('orchestration.body') : t('orchestration.task'), 'st-muted-xs'));
     const modeTools = mk(doc, 'div', null, 'st-graph-controls');
     const isRich = state.rtFleetRichMode !== false;
-    const rawBtn = mk(doc, 'button', '原文', `st-btn${!isRich ? ' is-active' : ''}`);
+    const rawBtn = mk(doc, 'button', t('orchestration.text_ui_3733'), `st-btn${!isRich ? ' is-active' : ''}`);
     rawBtn.type = 'button';
     rawBtn.addEventListener('click', () => { state.rtFleetRichMode = false; paintEventDetail(curEv); });
     const mdBtn = mk(doc, 'button', 'Markdown', `st-btn${isRich ? ' is-active' : ''}`);
     mdBtn.type = 'button';
     mdBtn.addEventListener('click', () => { state.rtFleetRichMode = true; paintEventDetail(curEv); });
-    const copyBtn = mk(doc, 'button', '复制', 'st-btn');
+    const copyBtn = mk(doc, 'button', t('orchestration.copy'), 'st-btn');
     copyBtn.type = 'button';
     copyBtn.addEventListener('click', async () => {
       try {
         await navigator.clipboard?.writeText(curEv.body || '');
-        copyBtn.textContent = '✓ 已复制';
-        setTimeout(() => { copyBtn.textContent = '复制'; }, 1200);
+        copyBtn.textContent = t('orchestration.copied');
+        setTimeout(() => { copyBtn.textContent = t('orchestration.copy'); }, 1200);
       } catch {
-        copyBtn.textContent = '复制受限';
-        setTimeout(() => { copyBtn.textContent = '复制'; }, 1500);
+        copyBtn.textContent = t('orchestration.copy_restricted');
+        setTimeout(() => { copyBtn.textContent = t('orchestration.copy'); }, 1500);
       }
     });
     modeTools.append(rawBtn, mdBtn, copyBtn);
@@ -127,7 +128,7 @@ export function createFleetEventInspector({
 
     const bodyBox = mk(doc, 'div', null, 'st-fleet-ev-body');
     if (isRich) bodyBox.append(renderSafeMarkdownToDom(curEv.body || '', doc));
-    else bodyBox.append(mk(doc, 'pre', curEv.body || '（暂无内容）', 'st-code-block'));
+    else bodyBox.append(mk(doc, 'pre', curEv.body || t('orchestration.none'), 'st-code-block'));
     evDetailCol.append(bodyHead, bodyBox);
   };
 
@@ -142,7 +143,7 @@ export function createFleetEventInspector({
       if (evQuery && !`${e.summary} ${e.body} ${e.duty} ${agentMap.get(e.from)?.name || ''} ${agentMap.get(e.to)?.name || ''}`.toLowerCase().includes(evQuery)) return false;
       return true;
     });
-    inspCountSpan.textContent = `显示 ${filteredEvs.length} / ${scopedEvents.length} 条`;
+    inspCountSpan.textContent = t('orchestration.filteredevs_length_scopedevents_length_items', { length: filteredEvs.length, length_2: scopedEvents.length });
 
     const curEv = filteredEvs.find(e => e.id === state.rtFleetSelectedEventId) || filteredEvs[0] || null;
     if (curEv) state.rtFleetSelectedEventId = curEv.id;
@@ -150,8 +151,8 @@ export function createFleetEventInspector({
     const prevListTop = evListCol.scrollTop;
     evListCol.replaceChildren();
     if (!filteredEvs.length) {
-      evListCol.append(mk(doc, 'p', '当前筛选条件下暂无交互事件。', 'st-muted-xs'));
-      const clearEvBtn = mk(doc, 'button', '清空筛选条件', 'st-btn');
+      evListCol.append(mk(doc, 'p', t('orchestration.current_items_none_event'), 'st-muted-xs'));
+      const clearEvBtn = mk(doc, 'button', t('orchestration.clear_items'), 'st-btn');
       clearEvBtn.type = 'button';
       clearEvBtn.addEventListener('click', () => {
         state.rtFleetEventKind = 'all';

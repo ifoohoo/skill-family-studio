@@ -9,6 +9,7 @@
 // @scenario S-026
 // 槽位 3「全局总览」主画布挂载入口（双游标隔离、组合看板、传递闭包卡片与开发者详情）
 
+import { t, formatList, resolveServerMessage } from '../../i18n.mjs';
 import { preserveScrollAndFocus } from '../dom-preserve.mjs';
 import {
   callV1ApiWithFallback,
@@ -49,8 +50,8 @@ export function mountOverviewPanel(host, opts = {}) {
     emptyRoot.setAttribute('data-testid', 'real-project-empty-overview');
     const card = mk('section', null, 'st-card st-focus-card real-repo-panel-card');
     card.append(
-      mk('h2', '当前未打开本地项目目录', 'st-focus-h2'),
-      mk('div', '当前工作区共有 0 个任务与 0 条关联会话；请先从左侧打开或导入本地项目目录。', 'st-muted-xs'),
+      mk('h2', t('orchestration.current_open_local_project_dir'), 'st-focus-h2'),
+      mk('div', t('orchestration.current_workspace_total_0_items_task_0_items_link_session_left_open_import_local_project'), 'st-muted-xs'),
     );
     emptyRoot.append(card);
     preserveScrollAndFocus(host, () => { host.replaceChildren(emptyRoot); }, { doc: emptyDoc });
@@ -88,14 +89,17 @@ export function mountOverviewPanel(host, opts = {}) {
     const cascadeBar = mk('div', null, 'st-notice-banner is-warn');
     cascadeBar.setAttribute('data-testid', 'cascade-reverify-banner');
     cascadeBar.append(
-      mk('span', `上游口径已变动，以下 ${reverifySlices.length} 个关联模块待重新核对：${reverifySlices.map(s => s.displayName).join('、')}`),
+      mk('span', t('orchestration.overview.reverify_banner', {
+        count: reverifySlices.length,
+        modules: formatList(reverifySlices.map(s => s.displayName)),
+      })),
       (() => {
-        const clearBtn = mk('button', '标记已完成全部复测', 'st-btn st-btn-xs');
+        const clearBtn = mk('button', t('orchestration.completed_all'), 'st-btn st-btn-xs');
         clearBtn.type = 'button';
         clearBtn.addEventListener('click', async () => {
           for (const s of reverifySlices) s.needsReverify = false;
           await opts.onFlushSave?.();
-          opts.onToast?.('全部下游模块已完成重新核对', { tone: 'emerald' });
+          opts.onToast?.(t('orchestration.all_downstream_module_completed_recheck'), { tone: 'emerald' });
           onStateChange();
         });
         return clearBtn;
@@ -108,16 +112,16 @@ export function mountOverviewPanel(host, opts = {}) {
   const headBar = mk('div', null, 'st-focus-subbar');
   const titleLeft = mk('div');
   titleLeft.append(
-    mk('h1', '全局模块总览与依赖影响图', 'st-focus-h2'),
-    mk('div', '在这里点选任意模块卡片或查看上下游影响，不会打断您在「规则向导」正在编辑的草稿。', 'st-muted-xs'),
+    mk('h1', t('orchestration.global_module_overview_dependency_impact'), 'st-focus-h2'),
+    mk('div', t('orchestration.module_card_view_downstream_impact_interrupt_rule_wizard_in_progress_edit_draft'), 'st-muted-xs'),
   );
   const headActions = mk('div', null, 'st-focus-title-row');
   headActions.append(
-    testBtn('自定义增减环节', 'overview-customize-pipeline-btn', 'st-btn st-btn-xs', () => {
+    testBtn(t('orchestration.custom'), 'overview-customize-pipeline-btn', 'st-btn st-btn-xs', () => {
       extra.customizeModalOpen = true;
       onStateChange();
     }),
-    testBtn('正式发布门禁预检', 'l3-release-open-btn', `st-btn st-btn-xs${extra.l3Open ? ' st-btn-primary' : ''}`, async () => {
+    testBtn(t('orchestration.official_publish_gate'), 'l3-release-open-btn', `st-btn st-btn-xs${extra.l3Open ? ' st-btn-primary' : ''}`, async () => {
       if (fleetBlockers.releaseBlocked) return;
       extra.l3Open = !extra.l3Open;
       onStateChange();
@@ -130,7 +134,7 @@ export function mountOverviewPanel(host, opts = {}) {
             ok: true,
             signingReady: true,
             cleanroomOk: true,
-            summary: '署名配置完整 | 隐私防泄漏核验通过 | 仅个人或部门内部分享免此步骤。',
+            summary: t('orchestration.config_full_privacy_verify_passed_items_internal_step'),
           }),
         );
         extra.l3Result = res.data;
@@ -150,8 +154,10 @@ export function mountOverviewPanel(host, opts = {}) {
     preflightBar.setAttribute('data-testid', 'l3-release-preflight-bar');
     if (extra.l3Result) preflightBar.dataset.preflightLoaded = '1';
     preflightBar.append(
-      mk('span', `正式发布门禁预检：${extra.l3Result?.summary || '就绪，支持执行本地双主题说明书与打包模拟演练。'}`),
-      testBtn('本地模拟发版演练', 'l3-release-dry-run-btn', 'st-btn st-btn-primary st-btn-xs', async () => {
+      mk('span', t('orchestration.overview.release_preflight', {
+        summary: extra.l3Result?.summary || t('orchestration.overview.release_preflight_ready'),
+      })),
+      testBtn(t('orchestration.local'), 'l3-release-dry-run-btn', 'st-btn st-btn-primary st-btn-xs', async () => {
         try {
           await callV1ApiWithFallback(
             fetchFn,
@@ -166,9 +172,9 @@ export function mountOverviewPanel(host, opts = {}) {
             },
             () => ({ ok: true, themesPreviewed: ['light', 'dark'] }),
           );
-          opts.onToast?.('已完成本地模拟发版演练与浅深双主题说明页预览（零远端写入）', { tone: 'emerald' });
+          opts.onToast?.(t('orchestration.completed_local_note_preview_remote_write'), { tone: 'emerald' });
         } catch (err) {
-          opts.onToast?.(err?.message || '模拟发版预检被拦截', { tone: 'warn' });
+          opts.onToast?.(resolveServerMessage(err, 'orchestration.intercept'), { tone: 'warn' });
         }
       }),
     );
@@ -178,30 +184,30 @@ export function mountOverviewPanel(host, opts = {}) {
   // Portfolio readonly summary table
   const portfolioCard = mk('section', null, 'st-card st-focus-card');
   const pHead = mk('div', null, 'st-focus-card-head');
-  pHead.append(mk('strong', '组合资源分配只读看板'), badge('只读概览 | 自动统计', 'zinc'));
+  pHead.append(mk('strong', t('orchestration.readonly_board')), badge(t('orchestration.readonly_summary_auto'), 'zinc'));
   portfolioCard.append(pHead);
 
   const tbl = mk('table', null, 'st-prose-table');
   const thead = mk('thead');
   const hRow = mk('tr');
-  for (const h of ['模块名称', '形态', '当前线上版本', '上游依赖', '状态']) hRow.append(mk('th', h));
+  for (const h of [t('orchestration.module_name'), t('orchestration.text_ui_4621'), t('orchestration.current_online_version'), t('orchestration.upstream_dependency'), t('orchestration.status')]) hRow.append(mk('th', h));
   thead.append(hRow);
   const tbody = mk('tbody');
   for (const s of visibleSlices) {
     const tr = mk('tr');
     const depsText = (s.dependsOnSliceIds || []).length > 0
-      ? s.dependsOnSliceIds.map(id => slicesById[id]?.displayName || id).join('、')
-      : '无上游依赖';
+      ? formatList(s.dependsOnSliceIds.map(id => slicesById[id]?.displayName || id))
+      : t('orchestration.none_upstream_dependency');
     const stateLabel = s.needsReverify
-      ? '待重新核对'
-      : (s.runStatus === 'paused' ? '已暂停待补充' : (s.draftDirty ? '草稿未启用' : '稳定就绪'));
+      ? t('orchestration.recheck')
+      : (s.runStatus === 'paused' ? t('orchestration.paused_pending_fill') : (s.draftDirty ? t('orchestration.draft_disabled') : t('orchestration.ready')));
     const stateTone = s.needsReverify ? 'amber' : (s.runStatus === 'paused' ? 'indigo' : (s.draftDirty ? 'zinc' : 'emerald'));
     const tdState = mk('td');
     tdState.append(badge(stateLabel, stateTone, { withDot: true }));
     tr.append(
       mk('td', s.displayName),
       mk('td', getArtifactKindLabel(s.artifactKind)),
-      mk('td', s.verifiedReleaseId || '未启用'),
+      mk('td', s.verifiedReleaseId || t('orchestration.disabled')),
       mk('td', depsText),
       tdState,
     );
@@ -216,10 +222,10 @@ export function mountOverviewPanel(host, opts = {}) {
   const cHead = mk('div', null, 'st-focus-card-head');
   const legend = mk('div', null, 'st-focus-title-row');
   legend.append(
-    badge('蓝框：本模块依赖的上游', 'indigo'),
-    badge('黄框：受本模块影响的全部下游', 'amber'),
+    badge(t('orchestration.module_dependency_upstream'), 'indigo'),
+    badge(t('orchestration.module_impact_all_downstream'), 'amber'),
   );
-  cHead.append(mk('strong', '点击模块卡片查看正逆向依赖传递闭包（不改动向导草稿）'), legend);
+  cHead.append(mk('strong', t('orchestration.module_card_view_dependency_wizard_draft')), legend);
   cardsSection.append(cHead);
 
   const grid = mk('div', null, 'st-overview-bento-grid');
@@ -241,15 +247,18 @@ export function mountOverviewPanel(host, opts = {}) {
     cardTop.append(
       mk('strong', s.displayName),
       badge(
-        isInspected ? '正在总览查看' : (isUp ? '依赖的上游' : (isDown ? '受影响的下游' : (s.needsReverify ? '待复测' : '稳定'))),
+        isInspected ? t('orchestration.in_progress_overview_view') : (isUp ? t('orchestration.dependency_upstream') : (isDown ? t('orchestration.impact_downstream') : (s.needsReverify ? t('orchestration.text_ui_1218') : t('orchestration.text_ui_4636')))),
         isInspected ? 'zinc' : (isUp ? 'indigo' : (isDown || s.needsReverify ? 'amber' : 'emerald')),
       ),
     );
-    const metaLine = mk('div', `形态：${getArtifactKindLabel(s.artifactKind)} | 线上版：${s.verifiedReleaseId || '未启用'}`, 'st-muted-xs');
-    const statusBadge = badge(s.needsReverify ? '待重新核对' : (s.draftDirty ? '有未启用草稿' : '口径一致'), s.needsReverify ? 'amber' : 'emerald', { withDot: true });
+    const metaLine = mk('div', t('orchestration.overview.slice_meta', {
+      kind: getArtifactKindLabel(s.artifactKind),
+      release: s.verifiedReleaseId || t('orchestration.overview.release_not_enabled'),
+    }), 'st-muted-xs');
+    const statusBadge = badge(s.needsReverify ? t('orchestration.recheck') : (s.draftDirty ? t('orchestration.disabled_draft') : t('orchestration.baseline')), s.needsReverify ? 'amber' : 'emerald', { withDot: true });
 
     const cardFoot = mk('div', null, 'st-focus-title-row');
-    const editBtn = testBtn('在向导中继续编辑 →', 'overview-edit-in-wizard-btn', 'st-btn st-btn-xs', ev => {
+    const editBtn = testBtn(t('orchestration.wizard_continue_edit'), 'overview-edit-in-wizard-btn', 'st-btn st-btn-xs', ev => {
       ev?.stopPropagation?.();
       if (typeof onEditSliceInWizard === 'function') {
         onEditSliceInWizard(s.sliceId);
@@ -273,12 +282,12 @@ export function mountOverviewPanel(host, opts = {}) {
     const devHeader = mk('div', null, 'st-focus-card-head');
     const devInfo = mk('div');
     devInfo.append(
-      mk('strong', '开发者详情'),
-      mk('span', ' 默认收起；包含审阅与对齐、制品图谱、全周期协同、运行监控与手册面板（快捷键 ⌘E）', 'st-muted-xs'),
+      mk('strong', t('orchestration.dev_details')),
+      mk('span', ` ${t('orchestration.overview.developer_details_hint')}`, 'st-muted-xs'),
     );
     const isDevExpanded = Boolean(safeNav?.developerDetailsExpanded);
     const toggleBtn = testBtn(
-      isDevExpanded ? '收起开发者详情 ▴' : '展开开发者详情 ▾',
+      isDevExpanded ? t('orchestration.collapse_dev_details') : t('orchestration.expand_dev_details'),
       'overview-dev-details-toggle',
       'st-btn st-btn-xs',
       () => {
@@ -308,12 +317,12 @@ export function mountOverviewPanel(host, opts = {}) {
       const devTabs = mk('div', null, 'st-focus-title-row');
       const activeDevTab = safeNav?.overviewCursor?.devDetailsActiveTab || 'workbench';
       for (const [tabId, lbl] of [
-        ['workbench', '引导向导'],
-        ['lifecycle', '全周期协同'],
-        ['review', '审阅与对齐'],
-        ['graph', '制品图谱'],
-        ['runtime', '运行监控'],
-        ['guide', '操作手册'],
+        ['workbench', t('orchestration.guided_wizard')],
+        ['lifecycle', t('orchestration.full_lifecycle_collab')],
+        ['review', t('orchestration.review_and_align')],
+        ['graph', t('orchestration.artifact_graph')],
+        ['runtime', t('orchestration.runtime_monitor')],
+        ['guide', t('orchestration.user_manual')],
       ]) {
         const tb = mk('button', lbl, `st-btn st-btn-xs${activeDevTab === tabId ? ' is-active st-btn-primary' : ''}`);
         tb.type = 'button';
@@ -327,7 +336,7 @@ export function mountOverviewPanel(host, opts = {}) {
         });
         devTabs.append(tb);
       }
-      const diagNote = mk('div', '只读诊断摘要：单实例租约锁正常持有，跨重启布局状态保存在本地独立受管目录。', 'st-muted-xs');
+      const diagNote = mk('div', t('orchestration.readonly_diagnostic_summary_lock_restart_status_save_local_independent_managed_dir'), 'st-muted-xs');
       devPanel.append(devTabs, diagNote);
       devCard.append(devPanel);
     }

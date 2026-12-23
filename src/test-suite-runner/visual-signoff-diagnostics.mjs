@@ -41,6 +41,7 @@ export function createVisualSignoffDiagnostics({
   axeResults = [],
   videoPath = null,
   traceDir = null,
+  verifyInputsDigest = null,
 } = {}) {
   const frameManifest = frames.map(frame => ({
     stateId: frame.stateId,
@@ -61,6 +62,7 @@ export function createVisualSignoffDiagnostics({
     receiptDigest: receipt?.receiptDigest || null,
     receiptSha256,
     immutableReceiptPath,
+    verifyInputsDigest: typeof verifyInputsDigest === 'string' && verifyInputsDigest.trim() ? verifyInputsDigest.trim() : null,
     actualUiSourceDigest: receipt?.actualUiSourceDigest || null,
     frameCount: frames.length,
     frameManifest,
@@ -118,10 +120,16 @@ export function inspectVisualSignoffDiagnostics({
   diagnostics,
   currentFrames = null,
   currentUiSourceDigest = null,
+  expectedVerifyInputsDigest = null,
 } = {}) {
   const failures = [];
   if (!visualReceipt || visualReceipt.ok !== true) failures.push('official_receipt_not_passed');
   if (!diagnostics || diagnostics.kind !== 'studio.visual-signoff-diagnostics') failures.push('diagnostics_missing');
+  if (expectedVerifyInputsDigest !== null && expectedVerifyInputsDigest !== undefined) {
+    const expected = String(expectedVerifyInputsDigest).trim().toLowerCase();
+    const actual = typeof diagnostics?.verifyInputsDigest === 'string' ? diagnostics.verifyInputsDigest.trim().toLowerCase() : '';
+    if (!actual || actual !== expected) failures.push('verify_inputs_digest_mismatch');
+  }
   if (diagnostics && diagnostics.ok !== true) failures.push('diagnostics_not_passed');
   if (!visualReceipt || !diagnostics) return { ok: false, failures };
   if (!diagnostics.receiptDigest || diagnostics.receiptDigest !== visualReceipt.receiptDigest) failures.push('receipt_digest_mismatch');

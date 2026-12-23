@@ -2,6 +2,7 @@
 // @feature STU005
 // @feature STU008
 
+import { t } from '../../i18n.mjs';
 /**
  * 生命周期八阶段 × 三环泳道矩阵视图与右侧契约/探针明细面板。
  */
@@ -33,25 +34,25 @@ function renderMatrixDetailPanel(doc, data, state, { onSelectRepo }) {
     if (!plane) return panel;
     const head = mk('div', null, 'st-repo-opt-head');
     const titleWrap = mk('div', null, 'st-graph-controls');
-    titleWrap.append(badge('常驻横切平面 | P1→P8', 'indigo'), mk('h3', plane.title, 'st-lc-detail-title'));
+    titleWrap.append(badge(t('release.persistent_p1_p8'), 'indigo'), mk('h3', plane.title, 'st-lc-detail-title'));
     head.append(titleWrap);
     panel.append(head, mk('p', plane.summary, 'st-muted-xs'));
 
     const metaRow = mk('div', null, 'st-lc-pill-row');
-    metaRow.append(mk('span', '核心支柱：', 'st-muted-xs'));
+    metaRow.append(mk('span', t('release.text_ui_4513'), 'st-muted-xs'));
     for (const pil of plane.pillars || []) metaRow.append(badge(pil, 'purple'));
     panel.append(metaRow);
 
     const compareGrid = mk('div', null, 'st-lc-dual-state-grid');
     const idealBox = mk('div', null, 'st-lc-state-box is-ideal');
-    idealBox.append(badge('理想态', 'indigo'), mk('p', plane.idealState, ''));
+    idealBox.append(badge(t('release.text_ui_4514'), 'indigo'), mk('p', plane.idealState, ''));
     const curBox = mk('div', null, 'st-lc-state-box is-current');
-    curBox.append(badge('现状', 'amber'), mk('p', plane.currentState, ''));
+    curBox.append(badge(t('release.text_ui_4515'), 'amber'), mk('p', plane.currentState, ''));
     compareGrid.append(idealBox, curBox);
     panel.append(compareGrid);
 
     const probeBox = mk('div', null, 'st-lc-probe-box');
-    probeBox.append(mk('strong', '承载组件实时机器探针核验'));
+    probeBox.append(mk('strong', t('release.component_probe_verify')));
     for (const ownerKey of plane.ownerRepos || []) {
       const r = repoById.get(ownerKey);
       if (!r) continue;
@@ -59,13 +60,13 @@ function renderMatrixDetailPanel(doc, data, state, { onSelectRepo }) {
       const left = mk('div', null, 'st-graph-controls');
       left.append(
         mk('strong', r.publicName),
-        badge(r.ringBadge?.label || '内环核心', r.ringBadge?.tone || 'indigo'),
+        badge(r.ringBadge?.label || t('release.core_ring'), r.ringBadge?.tone || 'indigo'),
         badge(`v${r.live?.sourceVersion?.version || '—'}`, 'zinc'),
-        badge(`底座 ${r.live?.foundation?.foundationTrackActual || '—'}`, r.live?.foundation?.hasLegacy022 ? 'rose' : 'emerald'),
-        badge(r.live?.locksAndReceipt?.badgeLabel || '未建锁', r.live?.locksAndReceipt?.badgeTone || 'zinc'),
+        badge(t('release.base_r_live_foundation_foundationtrackactual', { foundation_track_actual: r.live?.foundation?.foundationTrackActual || '—' }), r.live?.foundation?.hasLegacy022 ? 'rose' : 'emerald'),
+        badge(r.live?.locksAndReceipt?.badgeLabel || t('release.lock'), r.live?.locksAndReceipt?.badgeTone || 'zinc'),
       );
       if (r.studioRepoId && typeof onSelectRepo === 'function') {
-        const jb = mk('button', '↗ 在工作台打开', 'st-jump-pill');
+        const jb = mk('button', t('release.workbench_open'), 'st-jump-pill');
         jb.type = 'button';
         jb.addEventListener('click', () => onSelectRepo(r.studioRepoId));
         left.append(jb);
@@ -92,44 +93,44 @@ function renderMatrixDetailPanel(doc, data, state, { onSelectRepo }) {
     mk('h3', cellRepo ? `${phase.title} × ${cellRepo.publicName}` : phase.title, 'st-lc-detail-title'),
   );
   if (cellRepo) {
-    titleWrap.append(badge(cellRepo.ringBadge?.label || '内环核心', cellRepo.ringBadge?.tone || 'indigo'));
+    titleWrap.append(badge(cellRepo.ringBadge?.label || t('release.core_ring'), cellRepo.ringBadge?.tone || 'indigo'));
     if (cellData) {
       const rm = ROLE_LABELS[cellData.role] || { label: cellData.role, tone: 'zinc' };
       const mm = MATURITY_META[cellData.maturity] || MATURITY_META.planned;
-      titleWrap.append(badge(`职责：${rm.label}`, rm.tone), createStatusBadgeNode(doc, mm.label, mm.tone, { withDot: true }));
+      titleWrap.append(badge(t('release.rm_label', { label: rm.label }), rm.tone), createStatusBadgeNode(doc, mm.label, mm.tone, { withDot: true }));
     }
   }
-  const gateBadge = badge(`准出门禁：${phase.gateAuthority}`, 'amber');
+  const gateBadge = badge(t('release.release_gate_gate_phase_gateauthority', { gate_authority: phase.gateAuthority }), 'amber');
   head.append(titleWrap, gateBadge);
   panel.append(head, mk('p', phase.summary, 'st-muted-xs'));
 
   if (cellRepo && cellData) {
     const cellDual = mk('div', null, 'st-lc-dual-state-grid');
     const cIdeal = mk('div', null, 'st-lc-state-box is-ideal');
-    cIdeal.append(badge(`${cellRepo.publicName} | 理想态职责`, 'indigo'), mk('p', cellData.ideal, ''));
+    cIdeal.append(badge(t('release.cellrepo_publicname', { public_name: cellRepo.publicName }), 'indigo'), mk('p', cellData.ideal, ''));
     const cCur = mk('div', null, 'st-lc-state-box is-current');
-    cCur.append(badge(`${cellRepo.publicName} | 现状落位`, cellData.maturity === 'risk_drift' ? 'rose' : 'amber'), mk('p', cellData.current, ''));
+    cCur.append(badge(t('release.cellrepo_publicname_ui_4522', { public_name: cellRepo.publicName }), cellData.maturity === 'risk_drift' ? 'rose' : 'amber'), mk('p', cellData.current, ''));
     cellDual.append(cIdeal, cCur);
     panel.append(cellDual);
   }
 
   const phaseDual = mk('div', null, 'st-lc-dual-state-grid');
   const pIdeal = mk('div', null, 'st-lc-state-box is-ideal');
-  pIdeal.append(badge(`${phase.id} 阶段整体理想态`, 'indigo'), mk('p', phase.idealState, ''));
+  pIdeal.append(badge(t('release.phase_id_stage_full', { id: phase.id }), 'indigo'), mk('p', phase.idealState, ''));
   const pCur = mk('div', null, 'st-lc-state-box is-current');
-  pCur.append(badge(`${phase.id} 阶段整体现状`, 'amber'), mk('p', phase.currentState, ''));
+  pCur.append(badge(t('release.phase_id_stage_full_ui_4524', { id: phase.id }), 'amber'), mk('p', phase.currentState, ''));
   phaseDual.append(pIdeal, pCur);
   panel.append(phaseDual);
 
   const ioGrid = mk('div', null, 'st-lc-io-grid');
   const inBox = mk('div', null, 'st-lc-io-card');
-  inBox.append(mk('strong', '阶段输入契约 (inputContracts)'));
+  inBox.append(mk('strong', t('release.stage_input_contract_inputcontracts')));
   const inPills = mk('div', null, 'st-lc-pill-row');
   for (const ic of phase.inputContracts || []) inPills.append(badge(ic, 'zinc'));
   inBox.append(inPills);
 
   const outBox = mk('div', null, 'st-lc-io-card');
-  outBox.append(mk('strong', '阶段输出契约与证据 (outputContracts)'));
+  outBox.append(mk('strong', t('release.stage_output_contract_evidence_outputcontracts')));
   const outPills = mk('div', null, 'st-lc-pill-row');
   for (const oc of phase.outputContracts || []) outPills.append(badge(oc, 'emerald'));
   outBox.append(outPills);
@@ -137,7 +138,7 @@ function renderMatrixDetailPanel(doc, data, state, { onSelectRepo }) {
   panel.append(ioGrid);
 
   const capBox = mk('div', null, 'st-lc-io-card');
-  capBox.append(mk('strong', `本阶段核心能力清单 (${(phase.capabilities || []).length} 项)`));
+  capBox.append(mk('strong', t('release.stage_capability_list_phase_capabilities_length_item', { phase: (phase.capabilities || []).length })));
   const capUl = mk('ul', null, 'st-lc-cap-list');
   for (const c of phase.capabilities || []) capUl.append(mk('li', c));
   capBox.append(capUl);
@@ -148,25 +149,25 @@ function renderMatrixDetailPanel(doc, data, state, { onSelectRepo }) {
     : (phase.ownerRepos || []).map(k => repoById.get(k)).filter(Boolean);
   if (probeTargets.length > 0) {
     const probeBox = mk('div', null, 'st-lc-probe-box');
-    probeBox.append(mk('strong', '阶段责任仓实时机器探针与来源核验'));
+    probeBox.append(mk('strong', t('release.stage_repo_probe_source_verify')));
     for (const r of probeTargets) {
       const row = mk('div', null, 'st-lc-owner-probe-row');
       const top = mk('div', null, 'st-graph-controls');
       top.append(
         mk('strong', r.publicName),
-        badge(r.ringBadge?.label || '内环核心', r.ringBadge?.tone || 'indigo'),
-        badge(`版本 ${r.live?.sourceVersion?.version || '未检出'}`, 'zinc'),
+        badge(r.ringBadge?.label || t('release.core_ring'), r.ringBadge?.tone || 'indigo'),
+        badge(t('release.version_label', { version: r.live?.sourceVersion?.version || t('release.version_not_detected') }), 'zinc'),
         badge(
-          `Foundation ${r.live?.foundation?.foundationTrackActual || '—'} (期望 ${r.expectedFoundationTrack})`,
+          t('release.foundation_r_live_foundation_foundationtrackactual_expected_r_expectedfoundationtrack', { foundation_track_actual: r.live?.foundation?.foundationTrackActual || '—', expected_foundation_track: r.expectedFoundationTrack }),
           r.live?.foundation?.hasLegacy022 ? 'rose' : (r.live?.foundation?.alignedWithExpected ? 'emerald' : 'amber'),
         ),
-        badge(r.live?.locksAndReceipt?.badgeLabel || '未建锁', r.live?.locksAndReceipt?.badgeTone || 'zinc'),
+        badge(r.live?.locksAndReceipt?.badgeLabel || t('release.lock'), r.live?.locksAndReceipt?.badgeTone || 'zinc'),
       );
       if (r.live?.git?.latestGitTag) {
         top.append(badge(`Tag ${r.live.git.latestGitTag}${r.live.git.aheadCommits ? ` +${r.live.git.aheadCommits}` : ''}`, 'zinc'));
       }
       if (r.studioRepoId && typeof onSelectRepo === 'function') {
-        const jb = mk('button', `↗ 切换至 ${r.publicName}`, 'st-jump-pill');
+        const jb = mk('button', t('release.switch_r_publicname', { public_name: r.publicName }), 'st-jump-pill');
         jb.type = 'button';
         jb.addEventListener('click', () => onSelectRepo(r.studioRepoId));
         top.append(jb);
@@ -204,8 +205,8 @@ export function renderMatrixSubView(doc, data, state, callbacks) {
   const leftBar = mk('div', null, 'st-graph-controls');
   const segWrap = mk('div', null, 'st-lc-state-seg');
   segWrap.setAttribute('role', 'tablist');
-  segWrap.setAttribute('aria-label', '理想态与现状视图切换');
-  for (const [modeKey, modeLbl] of [['ideal', '理想态（目标蓝图）'], ['current', '现状（机器探针实测）']]) {
+  segWrap.setAttribute('aria-label', t('release.view_switch'));
+  for (const [modeKey, modeLbl] of [['ideal', t('release.target_blueprint')], ['current', t('release.probe_measured_ui_4534')]]) {
     const b = mk('button', modeLbl, `st-lc-seg-btn${state.lcStateMode === modeKey ? ' is-active' : ''}`);
     b.type = 'button';
     b.dataset.stateMode = modeKey;
@@ -218,13 +219,13 @@ export function renderMatrixSubView(doc, data, state, callbacks) {
   }
   leftBar.append(
     segWrap,
-    badge(`内环核心组件 ${coreRows.length} 个`, 'indigo'),
-    badge(`中环 AMR 可插拔方法 ${methodRows.length} 个`, 'emerald'),
+    badge(t('release.core_ring_component_corerows_length_count_unit', { length: coreRows.length }), 'indigo'),
+    badge(t('release.middle_ring_amr_pluggable_method_methodrows_length_count_unit', { length: methodRows.length }), 'emerald'),
   );
 
   const rightBar = mk('div', null, 'st-graph-controls');
   rightBar.append(
-    mk('span', '点击任意阶段表头、泳道单元格或横切平面带可展开契约明细与机器探针来源', 'st-muted-xs'),
+    mk('span', t('release.stage_lane_cell_expand_contract_details_probe_source'), 'st-muted-xs'),
   );
   toolbar.append(leftBar, rightBar);
   wrap.append(toolbar);
@@ -237,7 +238,7 @@ export function renderMatrixSubView(doc, data, state, callbacks) {
 
   const thead = mk('thead');
   const headTr = mk('tr');
-  const cornerTh = mk('th', '三环边界 / 承载组件', 'st-lc-sticky-col');
+  const cornerTh = mk('th', t('release.boundary_component'), 'st-lc-sticky-col');
   headTr.append(cornerTh);
 
   const sel = state.lcSelectedDetail || { kind: 'phase', phaseId: phases[0]?.id || 'P1' };
@@ -247,7 +248,7 @@ export function renderMatrixSubView(doc, data, state, callbacks) {
     thBtn.type = 'button';
     thBtn.dataset.phaseId = ph.id;
     const topLine = mk('div', null, 'st-repo-opt-head');
-    topLine.append(badge(ph.id, 'indigo'), mk('span', `${(ph.capabilities || []).length} 项能力`, 'st-muted-xs'));
+    topLine.append(badge(ph.id, 'indigo'), mk('span', t('release.ph_capabilities_length_item_capability', { ph: (ph.capabilities || []).length }), 'st-muted-xs'));
     const titleLine = mk('div', ph.shortTitle || ph.title, 'st-lc-phase-short');
     const statePreview = mk(
       'div',
@@ -275,12 +276,12 @@ export function renderMatrixSubView(doc, data, state, callbacks) {
     const nameRow = mk('div', null, 'st-graph-controls');
     nameRow.append(
       mk('strong', repo.publicName),
-      badge(repo.ringBadge?.label || (rowKind === 'core' ? '内环核心' : '可插拔方法'), repo.ringBadge?.tone || (rowKind === 'core' ? 'indigo' : 'emerald')),
+      badge(repo.ringBadge?.label || (rowKind === 'core' ? t('release.core_ring') : t('release.pluggable_method')), repo.ringBadge?.tone || (rowKind === 'core' ? 'indigo' : 'emerald')),
     );
     if (repo.studioRepoId && typeof onSelectRepo === 'function') {
       const jumpBtn = mk('button', '↗', 'st-btn st-btn-xs');
       jumpBtn.type = 'button';
-      jumpBtn.title = `切换当前工作台仓库至 ${repo.publicName}`;
+      jumpBtn.title = t('release.switch_current_workbench_repo_publicname', { public_name: repo.publicName });
       jumpBtn.addEventListener('click', () => onSelectRepo(repo.studioRepoId));
       nameRow.append(jumpBtn);
     }
@@ -310,7 +311,7 @@ export function renderMatrixSubView(doc, data, state, callbacks) {
         const cHead = mk('div', null, 'st-repo-opt-head');
         const matSpan = mk('span', null, 'st-lc-cell-maturity');
         if (isIdeal) {
-          matSpan.textContent = '目标职责';
+          matSpan.textContent = t('release.target_ui_4542');
         } else {
           matSpan.append(createStatusDotNode(doc, mm.tone), mk('span', mm.label));
         }
@@ -338,7 +339,7 @@ export function renderMatrixSubView(doc, data, state, callbacks) {
   const mgHeadTd = mk('td', null, 'st-lc-sticky-col st-lc-repo-cell');
   const mgBtn = mk(
     'button',
-    `${state.lcMethodExpanded ? '▾' : '▸'} 中环可插拔方法 | AMR 挂载 (${methodRows.length} 个提供方)`,
+    t('release.state_lcmethodexpanded_middle_ring_pluggable_method_amr_mount_methodrows_length_count_unit', { lc_method_expanded: state.lcMethodExpanded ? '▾' : '▸', length: methodRows.length }),
     'st-lc-method-toggle-btn',
   );
   mgBtn.type = 'button';
@@ -350,7 +351,7 @@ export function renderMatrixSubView(doc, data, state, callbacks) {
   });
   mgHeadTd.append(
     mgBtn,
-    mk('div', state.lcMethodExpanded ? '已展开独立方法提供方泳道（经 AMR 按槽位契约解耦挂载）' : '点击展开查看各方法提供方在阶段槽位的挂载明细', 'st-muted-xs'),
+    mk('div', state.lcMethodExpanded ? t('release.expand_independent_lane_amr_contract_mount') : t('release.expand_view_stage_mount_details'), 'st-muted-xs'),
   );
   methodGroupTr.append(mgHeadTd);
 
@@ -363,7 +364,7 @@ export function renderMatrixSubView(doc, data, state, callbacks) {
       const slotBtn = mk('button', null, 'st-lc-cell-btn tone-emerald');
       slotBtn.type = 'button';
       slotBtn.append(
-        badge(`AMR 槽位 ×${activeMethods.length}`, 'emerald'),
+        badge(t('release.amr_activemethods_length', { length: activeMethods.length }), 'emerald'),
         mk('div', activeMethods.map(m => m.publicName).join(' | '), 'st-lc-cell-text'),
       );
       slotBtn.addEventListener('click', () => {
@@ -389,7 +390,7 @@ export function renderMatrixSubView(doc, data, state, callbacks) {
 
   // 底部 4 条横切平面常驻带（贯穿 P1..P8）
   const planesBox = mk('div', null, 'st-lc-planes-section');
-  planesBox.append(mk('div', '常驻四横切平面带（从 P1 立项起全程贯穿至 P8 运维治理）', 'st-lc-subhead'));
+  planesBox.append(mk('div', t('release.persistent_p1_item_whole_process_p8_governance'), 'st-lc-subhead'));
   const planesStack = mk('div', null, 'st-lc-planes-stack');
   for (const pl of data.crossCuttingPlanes || []) {
     const isPlSel = sel.kind === 'plane' && sel.planeId === pl.id;
@@ -398,7 +399,7 @@ export function renderMatrixSubView(doc, data, state, callbacks) {
     band.dataset.planeId = pl.id;
     const bTop = mk('div', null, 'st-repo-opt-head');
     const bLeft = mk('div', null, 'st-graph-controls');
-    bLeft.append(badge('P1 ──▶ P8 横切平面', 'purple'), mk('strong', pl.title));
+    bLeft.append(badge(t('release.p1_p8'), 'purple'), mk('strong', pl.title));
     const bRight = mk('div', null, 'st-lc-pill-row');
     for (const p of (pl.pillars || []).slice(0, 4)) bRight.append(badge(p, 'zinc'));
     bTop.append(bLeft, bRight);
@@ -415,7 +416,7 @@ export function renderMatrixSubView(doc, data, state, callbacks) {
 
   // 3 条显式受控回流流程呼出卡（FB-1..FB-3）
   const fbSection = mk('div', null, 'st-lc-planes-section');
-  fbSection.append(mk('div', '显式受控回流流程（防黑箱死循环护栏）', 'st-lc-subhead'));
+  fbSection.append(mk('div', t('release.controlled_process_rail'), 'st-lc-subhead'));
   const fbGrid = mk('div', null, 'st-lc-feedback-grid');
   for (const fb of data.feedbackLoops || []) {
     const card = mk('div', null, 'st-lc-feedback-card');
@@ -427,9 +428,9 @@ export function renderMatrixSubView(doc, data, state, callbacks) {
     card.append(
       fHead,
       mk('strong', fb.title),
-      mk('div', `触发条件：${fb.trigger}`, 'st-muted-xs'),
-      mk('div', `受控动作：${fb.action}`, 'st-muted-xs'),
-      mk('div', `防失控护栏：${fb.guardrail}`, 'st-lc-guardrail-line'),
+      mk('div', t('release.trigger_condition_fb_trigger', { trigger: fb.trigger }), 'st-muted-xs'),
+      mk('div', t('release.controlled_fb_action', { action: fb.action }), 'st-muted-xs'),
+      mk('div', t('release.rail_fb_guardrail', { guardrail: fb.guardrail }), 'st-lc-guardrail-line'),
     );
     fbGrid.append(card);
   }
@@ -440,10 +441,10 @@ export function renderMatrixSubView(doc, data, state, callbacks) {
   const footerStrip = mk('div', null, 'st-lc-boundary-footer');
   footerStrip.dataset.role = 'swimlane-boundary-footer';
   footerStrip.append(
-    badge('三环泳道边界隔离', 'zinc'),
+    badge(t('release.lane_boundary_isolated'), 'zinc'),
     mk(
       'span',
-      `外环「下游消费样本」共 ${excl.consumerCount} 个仓、「已退役归并」共 ${excl.retiredCount} 个仓、「外部工具依赖」共 ${excl.externalToolCount} 项已按边界规则严格排除在元生命周期泳道之外（下游承接进度请见「需求清单」）。`,
+      t('release.downstream_sample_total_excl_consumercount_count_unit_repo_total_excl_retiredcount_count_unit_repo_tool_dependency', { consumer_count: excl.consumerCount, retired_count: excl.retiredCount, external_tool_count: excl.externalToolCount }),
       'st-muted-xs',
     ),
   );

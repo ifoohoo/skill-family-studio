@@ -1,6 +1,7 @@
 // @feature STU005
 // 横展追踪矩阵 7 列独立评估器（双宿主挂载、图谱画像、四问、诉求故事场景、中文表达、测试收据、独立审阅）。
 
+import { projectA2Value } from '../i18n/a2-projection.mjs';
 import { readdir } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { VERSION_LOCK_PATH } from 'artifact-graph';
@@ -16,7 +17,7 @@ import {
   walkRepoRelFiles,
 } from './shared.mjs';
 
-export async function evaluateDualHostMount(repoReal, publicName, skillDiscovery, homeDir, archetype) {
+async function evaluateDualHostMountCore(repoReal, publicName, skillDiscovery, homeDir, archetype) {
   const { skills, sourceNativeReady, candidatePluginNames, nativePluginDirs } = skillDiscovery;
   if (skills.length === 0) {
     return makeCell({
@@ -137,7 +138,7 @@ export async function evaluateDualHostMount(repoReal, publicName, skillDiscovery
   });
 }
 
-export function evaluateActiveProfileClean(repoReal, graphInfo, lockPresentFromLive) {
+function evaluateActiveProfileCleanCore(repoReal, graphInfo, lockPresentFromLive) {
   if (!repoReal) {
     return makeCell({
       columnId: 'active_profile_clean',
@@ -201,7 +202,7 @@ export function evaluateActiveProfileClean(repoReal, graphInfo, lockPresentFromL
   });
 }
 
-export function evaluateSkillFourQuestions(skillDiscovery) {
+function evaluateSkillFourQuestionsCore(skillDiscovery) {
   const { skills } = skillDiscovery;
   const total = skills.length;
   if (total === 0) {
@@ -265,7 +266,7 @@ export function evaluateSkillFourQuestions(skillDiscovery) {
   });
 }
 
-export async function evaluateStoryScenarioChain(repoReal, graphInfo) {
+async function evaluateStoryScenarioChainCore(repoReal, graphInfo) {
   let req = 0;
   let st = 0;
   let gwt = 0;
@@ -345,7 +346,7 @@ export async function evaluateStoryScenarioChain(repoReal, graphInfo) {
   });
 }
 
-export async function evaluateChineseExpression(repoReal, graphInfo, reviewSummary) {
+async function evaluateChineseExpressionCore(repoReal, graphInfo, reviewSummary) {
   const total = graphInfo.files.length;
   let clean = 0;
   const issuePaths = [];
@@ -417,7 +418,7 @@ export async function evaluateChineseExpression(repoReal, graphInfo, reviewSumma
   });
 }
 
-export async function evaluateTestDesignReceipt(repoReal, archetype, liveLocksAndReceipt) {
+async function evaluateTestDesignReceiptCore(repoReal, archetype, liveLocksAndReceipt) {
   if (!repoReal) {
     return makeCell({
       columnId: 'test_design_receipt',
@@ -517,7 +518,7 @@ export async function evaluateTestDesignReceipt(repoReal, archetype, liveLocksAn
   });
 }
 
-export function evaluateIndependentReview(reviewSummary) {
+function evaluateIndependentReviewCore(reviewSummary) {
   const {
     reviewFiles,
     failedReviewFileCount,
@@ -586,4 +587,32 @@ export function evaluateIndependentReview(reviewSummary) {
     },
     evidencePaths: [...driftedPaths.slice(0, 4), ...failedPaths.slice(0, 3), ...reviewFiles.slice(0, 3), ...matchedPaths.slice(0, 3)],
   });
+}
+
+export async function evaluateDualHostMount(repoReal, publicName, skillDiscovery, homeDir, archetype, locale = null) {
+  return projectA2Value(await evaluateDualHostMountCore(repoReal, publicName, skillDiscovery, homeDir, archetype), locale);
+}
+
+export function evaluateActiveProfileClean(repoReal, graphInfo, lockPresentFromLive, locale = null) {
+  return projectA2Value(evaluateActiveProfileCleanCore(repoReal, graphInfo, lockPresentFromLive), locale);
+}
+
+export function evaluateSkillFourQuestions(skillDiscovery, locale = null) {
+  return projectA2Value(evaluateSkillFourQuestionsCore(skillDiscovery), locale);
+}
+
+export async function evaluateStoryScenarioChain(repoReal, graphInfo, locale = null) {
+  return projectA2Value(await evaluateStoryScenarioChainCore(repoReal, graphInfo), locale);
+}
+
+export async function evaluateChineseExpression(repoReal, graphInfo, reviewSummary, locale = null) {
+  return projectA2Value(await evaluateChineseExpressionCore(repoReal, graphInfo, reviewSummary), locale);
+}
+
+export async function evaluateTestDesignReceipt(repoReal, archetype, liveLocksAndReceipt, locale = null) {
+  return projectA2Value(await evaluateTestDesignReceiptCore(repoReal, archetype, liveLocksAndReceipt), locale);
+}
+
+export function evaluateIndependentReview(reviewSummary, locale = null) {
+  return projectA2Value(evaluateIndependentReviewCore(reviewSummary), locale);
 }

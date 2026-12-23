@@ -4,6 +4,7 @@
 // @scenario S-014
 // @scenario S-027
 
+import { t } from '../../i18n.mjs';
 /**
  * 单窗引导向导共享常量、人类可读文本清洗器与 DOM 辅助函数。
  */
@@ -43,20 +44,18 @@ export const SLICE_COL_ACTION_MAP = Object.freeze({
 });
 
 export const SLICE_COL_ORDER = [
-  { id: 'story_req', title: '诉求与故事' },
-  { id: 'scenario_design', title: '场景与设计' },
-  { id: 'impl_skill', title: '实现与技能' },
-  { id: 'test_receipt', title: '测试与收据' },
-  { id: 'review_lock', title: '独立审阅锁' },
+  { id: 'story_req', get title() { return t('requirements.story'); } },
+  { id: 'scenario_design', get title() { return t('requirements.scenario_design'); } },
+  { id: 'impl_skill', get title() { return t('requirements.implementation_skill'); } },
+  { id: 'test_receipt', get title() { return t('requirements.test_receipt'); } },
+  { id: 'review_lock', get title() { return t('requirements.independent_review_lock'); } },
 ];
-
 export const ENTRY_TABS = [
-  { id: 'sop-reverse', label: '① 对话/SOP 逆推', desc: '粘贴探索对话或选中现有 SKILL.md，一键拆成需求、故事与 GWT 场景' },
-  { id: 'profiles', label: '② 问答式画像选型', desc: '回答 2 个大白话问题，自动拼装 4D 产物清单并应用项目画像' },
-  { id: 'remediation', label: '③ 存量体检与整改队列', desc: '按依赖顺序列出“为什么要做 / AI 怎么帮 / 点亮哪一格”，一键在抽屉执行' },
-  { id: 'slices', label: '模块拆分进度与变更影响', desc: '查看每个需求模块的拆分推进状态，一键识别纯文字润色可免重审的改动' },
+  { id: 'sop-reverse', get label() { return t('requirements.dialogue_sop_reverse'); }, get desc() { return t('requirements.paste_explore_dialogue_skill_md_requirement_story_gwt_scenario'); } },
+  { id: 'profiles', get label() { return t('requirements.profile'); }, get desc() { return t('requirements.x_2_items_auto_4d_list_apply_project_profile'); } },
+  { id: 'remediation', get label() { return t('requirements.remediation_column_ui_4283'); }, get desc() { return t('requirements.column_ai_cells_drawer_execute'); } },
+  { id: 'slices', get label() { return t('requirements.module_progress_change_impact'); }, get desc() { return t('requirements.items_requirement_module_status_polish_re_review'); } },
 ];
-
 export function formatRepoMdOptions(snap) {
   const nodes = snap?.nodes || [];
   const candidates = nodes
@@ -147,7 +146,7 @@ export function sanitizeRolePhraseForHumans(rawRole) {
     .replace(/^[\s「『"“'‘【\[]+|[\s」』"”'’】\]：:；;，,。.]+$/g, '')
     .trim();
   if (!text || /^待(?:确认|补充)(?:执行)?角色/.test(text)) {
-    return '待补充角色（原文未明确指定业务角色）';
+    return t('requirements.pending_fill_role');
   }
   const stripped = text.replace(/^(?:作为|由)\s*/, '').replace(/[：:；;，,。.]+$/, '').trim();
   if (
@@ -156,7 +155,7 @@ export function sanitizeRolePhraseForHumans(rawRole) {
     || INVALID_PREVIEW_ROLE_RE.test(stripped)
     || INVALID_PREVIEW_ROLE_RE.test(text)
   ) {
-    return '待补充角色（原文未明确指定业务角色）';
+    return t('requirements.pending_fill_role');
   }
   return stripped;
 }
@@ -183,22 +182,22 @@ export function sanitizePreviewLineForHumans(rawText, { stepCount = null } = {})
     .replace(/\[prohibited\]\s*/gi, '')
     .replace(/^OPEN-CAND-\d+\s*[:：]?\s*/i, '')
     .replace(/\b(?:ORIG-CAND|REQ-CAND|US-CAND|S-CAND)-[A-Za-z0-9_-]+\s*(?:\/|[:：|-])?\s*/gi, '')
-    .replace(/[（(]\s*出处\s*[:：]\s*L(\d+)(?:\s*[-~]\s*L?(\d+))?\s*[）)]/gi, (_, a, b) => (b ? `（原文第 ${a} 至 ${b} 行）` : `（原文第 ${a} 行）`))
-    .replace(/来源\s+SRC-\d+\s*[（(]\s*([^）)]+)\s*[）)]/gi, (_, src) => `来源文档：${String(src).replace(/\.md$/i, '')}`)
+    .replace(/[（(]\s*出处\s*[:：]\s*L(\d+)(?:\s*[-~]\s*L?(\d+))?\s*[）)]/gi, (_, a, b) => (b ? t('requirements.a_b_row', { a: a, b: b }) : t('requirements.a_row', { a: a })))
+    .replace(/来源\s+SRC-\d+\s*[（(]\s*([^）)]+)\s*[）)]/gi, (_, src) => t('requirements.source_doc_string_src_replace_md_i', { src: String(src).replace(/\.md$/i, '') }))
     .replace(/\bSRC-\d+\b\s*/gi, '')
     .replace(/[（(]\s*[）)]/g, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
   if (/严禁把[^。]*脑补为[^。]*/.test(text)) {
     text = text
-      .replace(/[，,；;]?\s*严禁把[^。]*脑补为[^。]*。?/g, '，待业务负责人确认是否需要补充限制边界。')
+      .replace(/[，,；;]?\s*严禁把[^。]*脑补为[^。]*。?/g, t('requirements.confirm_supplement_boundary'))
       .replace(/^[，,；;]+/, '')
       .trim();
   }
   if (stepCount === 0 && /原始草稿主要记录操作步骤/.test(text)) {
     text = text.replace(
       /原始草稿主要记录操作步骤[^）)。]*/g,
-      '当前文档未提取到明确的操作步骤与预期收益，请确认是否选错文档或在对话中补充目标收益',
+      t('requirements.current_doc_action_step_confirm_doc_dialogue_supplement'),
     );
   }
   return text;
@@ -246,7 +245,7 @@ export function parseStructuredPreviewCards(rawMarkdown, fallbackItems = [], san
   const flush = () => {
     if (curTitle || curBullets.length > 0) {
       sections.push({
-        title: curTitle || '业务条目',
+        title: curTitle || t('requirements.item'),
         items: curBullets.filter(Boolean),
       });
     }
@@ -254,27 +253,27 @@ export function parseStructuredPreviewCards(rawMarkdown, fallbackItems = [], san
     curBullets = [];
   };
   for (const rawLine of lines) {
-    const t = rawLine.trim();
-    if (!t || /^---+$/.test(t) || /^```/.test(t)) continue;
-    if (/^#{1,4}\s+/.test(t)) {
+    const lineText = rawLine.trim();
+    if (!lineText || /^---+$/.test(lineText) || /^```/.test(lineText)) continue;
+    if (/^#{1,4}\s+/.test(lineText)) {
       flush();
       curTitle = sanitizePreviewLineForHumans(
-        t
+        lineText
           .replace(/^#{1,4}\s+/, '')
           .replace(/\b(?:ORIG-CAND|REQ-CAND|US-CAND|S-CAND)-[A-Za-z0-9_-]+\s*[:：|-]?\s*/g, '')
-          .replace(/Given\s*\/\s*When\s*\/\s*Then|Given-When-Then/gi, '前提 / 动作 / 预期')
+          .replace(/Given\s*\/\s*When\s*\/\s*Then|Given-When-Then/gi, t('requirements.text_ui_4294'))
           .trim(),
         sanitizeOpts,
       );
       continue;
     }
-    const cleanedRaw = t
+    const cleanedRaw = lineText
       .replace(/^[-*•]\s+/, '')
       .replace(/\*\*([^*]+)\*\*/g, '$1')
       .replace(/`([^`]+)`/g, '$1')
-      .replace(/^\s*Given\s*[:：]/i, '前提条件：')
-      .replace(/^\s*When\s*[:：]/i, '触发动作：')
-      .replace(/^\s*Then\s*[:：]/i, '预期结果：')
+      .replace(/^\s*Given\s*[:：]/i, t('requirements.items'))
+      .replace(/^\s*When\s*[:：]/i, t('requirements.trigger'))
+      .replace(/^\s*Then\s*[:：]/i, t('requirements.result'))
       .trim();
     if (!cleanedRaw) continue;
     if (/^(?:id|status|related_features|related_scenarios|parent_requirement|source_file|origin_id|tags|schema_version)\s*:/i.test(cleanedRaw)) continue;

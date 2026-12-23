@@ -19,6 +19,7 @@
 // @feature STU022
 // @design design-studio-ui-architecture
 
+import { getLocale, t } from '../../i18n.mjs';
 import {
   buildReviewStatusFlowSvg,
   buildTriLayerLockSvg,
@@ -70,15 +71,15 @@ function renderGuideFallbackCard(visualSec) {
   const card = el('div', null, 'st-reading-step');
   card.setAttribute('data-testid', 'guide-text-fallback-card');
   card.append(
-    el('p', '按照顶部五个阶段从左到右推进即可完成完整流程；常规阶段右侧常驻准出体检单，逐篇文档审阅页改由内嵌右栏承载签收与退回，操作手册页收起右栏以留出宽敞阅读区。', 'st-muted-xs'),
+    el('p', t('dialogue.count_stage_complete_flow_stage_persistent_doc_count_doc_review_right_rail_user_manual_collapse'), 'st-muted-xs'),
   );
   const grid = el('div', null, 'st-guide-visual-grid');
   for (const step of [
-    { idx: '①', title: '连好执行引擎并理清四维澄清体检', desc: '在「① 构想与对话」确认已连上本机执行引擎与工作流扩展，再通过对话或从文档提取需求理清业务目标与红线。' },
-    { idx: '②', title: '管清需求清单、逐篇审阅与制品图谱', desc: '在「② 方案设计」的二级四视图中核对需求清单、三栏逐篇文档审阅签收、查看拆分进度与制品图谱依赖。' },
-    { idx: '③', title: '跟进开发任务与多会话协作', desc: '在「③ 开发与任务」查看左侧规格任务与右侧多宿主会话进度，在隔离草稿里调试不干扰线上版本。' },
-    { idx: '④', title: '跑通自动化测试与样例验证', desc: '在「④ 测试与验证」通过右上方工具栏运行冒烟或全量自动化测试，并用真实业务样例完成验收集。' },
-    { idx: '⑤', title: '核验准出后启用正式版或分享试用', desc: '审阅、测试与隐私预检全部通过后，在「⑤ 试用与发布」启用正式版，也可随时预检导出离线试用分享包。' },
+    { idx: '①', title: t('dialogue.engine_ui_0392'), desc: t('dialogue.concept_dialogue_confirm_engine_plugin_pass_dialogue_doc_requirement') },
+    { idx: '②', title: t('dialogue.requirement_list_doc_count_review_artifact_graph'), desc: t('dialogue.proposal_design_view_check_requirement_list_rail_doc_count_doc_review_progress_artifact_graph') },
+    { idx: '③', title: t('dialogue.develop_task_session_collab'), desc: t('dialogue.develop_task_left_spec_task_host_session_progress_isolated_draft_online_version') },
+    { idx: '④', title: t('dialogue.automated_test_sample_verify'), desc: t('dialogue.test_verify_pass_toolbar_run_automated_test_sample_complete_acceptance') },
+    { idx: '⑤', title: t('dialogue.verify_enable_stable_trial'), desc: t('dialogue.review_test_privacy_all_pass_trial_publish_enable_stable_export_trial') },
   ]) {
     const c = el('div', null, 'st-guide-visual-card');
     c.append(el('span', step.idx, 'st-badge st-badge-indigo'), el('strong', step.title), el('div', step.desc, 'st-muted-xs'));
@@ -86,7 +87,7 @@ function renderGuideFallbackCard(visualSec) {
   }
   card.append(grid);
   visualSec.replaceChildren(
-    el('h2', '二、五步操作流程速览', ''),
+    el('h2', t('dialogue.action_flow'), ''),
     card,
   );
 }
@@ -107,12 +108,12 @@ function openGuideShotLightbox(src, title) {
   backdrop.id = 'st-guide-shot-lightbox';
   backdrop.setAttribute('role', 'dialog');
   backdrop.setAttribute('aria-modal', 'true');
-  backdrop.setAttribute('aria-label', title || '操作指引大图预览');
+  backdrop.setAttribute('aria-label', title || t('dialogue.action_ui_0403'));
 
   const frame = el('div', null, 'st-guide-shot-lightbox-inner');
   const head = el('div', null, 'st-guide-shot-lightbox-head');
-  const cap = el('strong', title || '界面步骤高清大图');
-  const closeBtn = el('button', '关闭', 'st-btn st-btn-xs');
+  const cap = el('strong', title || t('dialogue.ui_step'));
+  const closeBtn = el('button', t('dialogue.close_ui_0093'), 'st-btn st-btn-xs');
   closeBtn.type = 'button';
   closeBtn.addEventListener('click', () => backdrop.remove());
   head.append(cap, closeBtn);
@@ -120,9 +121,9 @@ function openGuideShotLightbox(src, title) {
   const fullImg = document.createElement('img');
   fullImg.className = 'st-guide-shot-lightbox-img';
   fullImg.src = src;
-  fullImg.alt = title || '操作指引大图预览';
+  fullImg.alt = title || t('dialogue.action_ui_0403');
 
-  const hint = el('div', '点击空白处或按 Escape 键关闭放大预览', 'st-guide-shot-lightbox-hint');
+  const hint = el('div', t('dialogue.change_count_escape_close'), 'st-guide-shot-lightbox-hint');
   frame.append(head, fullImg, hint);
   frame.addEventListener('click', ev => ev.stopPropagation());
   backdrop.addEventListener('click', () => backdrop.remove());
@@ -135,7 +136,10 @@ function mountGuideManualVisualSection(visualSec) {
   renderGuideFallbackCard(visualSec);
   if (typeof fetch !== 'function') return;
 
-  void fetch('/api/studio/manual-assets/manual-manifest.json', { cache: 'no-store' })
+  void fetch('/api/studio/manual-assets/manual-manifest.json', {
+    cache: 'no-store',
+    headers: { 'X-Studio-Locale': getLocale() },
+  })
     .then(async res => {
       if (!res || !res.ok) return null;
       return res.json().catch(() => null);
@@ -150,27 +154,27 @@ function mountGuideManualVisualSection(visualSec) {
         return;
       }
 
-      const hdr = el('h2', '二、图解操作步骤快览', '');
+      const hdr = el('h2', t('dialogue.action_step'), '');
       const intro = el(
         'p',
-        '顺着下方分步实拍图从上往下操作即可；每张图已标出重点操作顺序。注：截图中深色色块为自动隐私打码示意，用于保护本机访问口令与敏感样本不外泄；点击任意配图可放大查看原图。',
+        t('dialogue.action_dark_auto_privacy_protect_sensitive_sample'),
         'st-muted-xs',
       );
       const grid = el('div', null, 'st-guide-visual-grid');
 
       let renderedShots = 0;
       const sanitizeManualManifestCopy = rawStr => String(rawStr || '')
-        .replace(/多智能体\s*CLI\s*池/g, '本机执行引擎')
-        .replace(/本机\s*CLI\s*池/g, '本机执行引擎')
-        .replace(/多\s*CLI\s*池/g, '本机执行引擎')
-        .replace(/\bCLI\s*池/g, '本机执行引擎')
-        .replace(/通过\s*1A\s*交接[、,，]\s*1B\s*导入目录(?:或|与)\s*1C\s*空白新建/g, '通过承接交接、导入目录或空白新建')
-        .replace(/\b1A\s*交接\b/g, '承接交接')
-        .replace(/\b1B\s*导入目录\b/g, '导入目录')
-        .replace(/\b1C\s*空白新建\b/g, '空白新建')
+        .replace(/多智能体\s*CLI\s*池/g, t('dialogue.engine_ui_0408'))
+        .replace(/本机\s*CLI\s*池/g, t('dialogue.engine_ui_0408'))
+        .replace(/多\s*CLI\s*池/g, t('dialogue.engine_ui_0408'))
+        .replace(/\bCLI\s*池/g, t('dialogue.engine_ui_0408'))
+        .replace(/通过\s*1A\s*交接[、,，]\s*1B\s*导入目录(?:或|与)\s*1C\s*空白新建/g, t('dialogue.pass_handoff_import_dir_create'))
+        .replace(/\b1A\s*交接\b/g, t('dialogue.handoff_ui_0410'))
+        .replace(/\b1B\s*导入目录\b/g, t('dialogue.import_dir'))
+        .replace(/\b1C\s*空白新建\b/g, t('dialogue.create_ui_0412'))
         .replace(/\bDSH\b/g, 'DeepSeek Harness')
-        .replace(/左下角胶囊转为健康绿态/g, '左下角执行引擎显示绿点就绪状态')
-        .replace(/左下角引擎胶囊/g, '左下角执行引擎面板');
+        .replace(/左下角胶囊转为健康绿态/g, t('dialogue.engine_ready_status'))
+        .replace(/左下角引擎胶囊/g, t('dialogue.engine_panel'));
       const liveGuideStepById = new Map(
         (Array.isArray(state.guide?.manualSteps) ? state.guide.manualSteps : [])
           .filter(s => s && s.stepId)
@@ -187,8 +191,8 @@ function mountGuideManualVisualSection(visualSec) {
         const card = el('div', null, 'st-guide-visual-card');
         const head = el('div', null, 'st-focus-card-head');
         head.append(
-          el('strong', sanitizeManualManifestCopy(step.title || step.stepTitle || step.name || `步骤 ${idx + 1}`)),
-          el('span', sanitizeManualManifestCopy(step.moduleLabel || `步骤 ${idx + 1}`), 'st-badge st-badge-indigo'),
+          el('strong', sanitizeManualManifestCopy(step.title || step.stepTitle || step.name || t('dialogue.step_idx_1', { idx: idx + 1 }))),
+          el('span', sanitizeManualManifestCopy(step.moduleLabel || t('dialogue.step_idx_1', { idx: idx + 1 })), 'st-badge st-badge-indigo'),
         );
         card.append(head);
 
@@ -201,10 +205,10 @@ function mountGuideManualVisualSection(visualSec) {
           line.append(el('strong', `${label}：`), document.createTextNode(text));
           card.append(line);
         };
-        addMetaLine('适用场景', scenarioText);
-        addMetaLine('操作步骤（看哪点哪）', actionText);
+        addMetaLine(t('dialogue.scenario_ui_0416'), scenarioText);
+        addMetaLine(t('dialogue.action_step_ui_0417'), actionText);
         if (changeText && changeText !== scenarioText && changeText !== actionText) {
-          addMetaLine('完成后界面变化', changeText);
+          addMetaLine(t('dialogue.complete_ui'), changeText);
         } else if (!scenarioText && !actionText && step.summary) {
           card.append(el('div', String(step.summary), 'st-muted-xs'));
         }
@@ -212,11 +216,11 @@ function mountGuideManualVisualSection(visualSec) {
         const img = document.createElement('img');
         img.className = 'st-guide-shot-img';
         img.setAttribute('data-testid', 'guide-inline-annotated-shot');
-        img.alt = step.title || `操作指引图 ${idx + 1}`;
-        img.title = '点击放大查看高清原图';
+        img.alt = step.title || t('dialogue.action_idx_1', { idx: idx + 1 });
+        img.title = t('dialogue.text_ui_0420');
         img.loading = 'lazy';
         img.src = imgSrc;
-        img.addEventListener('click', () => openGuideShotLightbox(imgSrc, step.title || `步骤 ${idx + 1}`));
+        img.addEventListener('click', () => openGuideShotLightbox(imgSrc, step.title || t('dialogue.step_idx_1', { idx: idx + 1 })));
         img.addEventListener('error', () => {
           if (mySeq === guideVisualSeq && visualSec.isConnected !== false) {
             renderGuideFallbackCard(visualSec);
@@ -245,7 +249,7 @@ export function renderGuidePanel() {
   const g = state.guide;
   if (!g) return;
 
-  const LEGACY_TAB_LABELS = { workbench: '引导向导', lifecycle: '全周期协同', review: '审阅与对齐', graph: '制品图谱', runtime: '运行监控', guide: '手册' };
+  const LEGACY_TAB_LABELS = { workbench: t('dialogue.guided_wizard'), lifecycle: t('dialogue.full_lifecycle_collab'), review: t('dialogue.review_and_align'), graph: t('dialogue.artifact_graph_ui_0089'), runtime: t('dialogue.runtime_monitor'), guide: t('dialogue.manual_ui_0421') };
   const inClean = appActions.isCleanShellActive();
   const prevTab = inClean
     ? (state.lastNonGuideCleanTab && state.lastNonGuideCleanTab !== 'guide' ? state.lastNonGuideCleanTab : 'dialogue')
@@ -262,14 +266,14 @@ export function renderGuidePanel() {
   escBar.setAttribute('data-testid', 'guide-escape-bar');
   const backBtn = el(
     'button',
-    roConsumerGuide ? '← 返回使用工作台' : `← 返回工作台（回到「${prevTabTitle}」）`,
+    roConsumerGuide ? t('dialogue.back_workbench') : t('dialogue.back_workbench_prevtabtitle', { prev_tab_title: prevTabTitle }),
     'st-btn st-btn-primary',
   );
   backBtn.type = 'button';
   backBtn.setAttribute('data-testid', 'guide-back-to-workbench-btn');
   backBtn.addEventListener('click', onExitGuide);
   const rightWrap = el('div', null, 'st-guide-escape-bar-right');
-  const hint = el('span', '按 Esc 随时返回', 'st-muted-xs');
+  const hint = el('span', t('dialogue.esc_back'), 'st-muted-xs');
   rightWrap.append(hint);
   escBar.append(backBtn, rightWrap);
   host.append(escBar);
@@ -277,9 +281,9 @@ export function renderGuidePanel() {
   if (roConsumerGuide) {
     const cBanner = el('div', null, 'st-guided-banner');
     const cbLeft = el('div');
-    const cH1 = el('h1', '同事日常使用说明', '');
+    const cH1 = el('h1', t('dialogue.colleague_note'), '');
     cH1.style.margin = '0 0 4px 0';
-    const cSub = el('p', '当前处于同事只读使用模式：只需安心运行作者已发布的正式工具，任何点击都不会误改底层规则或配置。', 'st-muted-xs');
+    const cSub = el('p', t('dialogue.current_change_count_colleague_readonly_run_author_published_official_tool_low_level_rule_config'), 'st-muted-xs');
     cSub.style.margin = '0';
     cbLeft.append(cH1, cSub);
     cBanner.append(cbLeft);
@@ -289,21 +293,21 @@ export function renderGuidePanel() {
     howCard.setAttribute('data-testid', 'colleague-guide-overview-card');
     const howList = el('ol', null, 'st-guide-onboarding-list');
     for (const [lead, body] of [
-      ['如何开始使用：', '作者发布正式版本后，主页面会自动显示可运行的日常工具；按页面提示放入待检查的文件或录入内容，点击运行即可查看结果。'],
-      ['发现结果不准确怎么办：', '在结果列表里可直接标记不符项并填写原因，一键导出脱敏反馈交回作者修正；原始敏感数据不会外泄。'],
-      ['提示「等待作者发布正式版」怎么办：', '说明制作人还在完成测试与盲测把关；你可以通知制作人完成后点击页面上的「刷新检查发布状态」按钮，无需自己配置任何环境。'],
+      [t('dialogue.start'), t('dialogue.author_publish_stable_page_auto_run_tool_page_check_file_run_result')],
+      [t('dialogue.result'), t('dialogue.result_column_item_reason_export_redact_author_original_sensitive')],
+      [t('dialogue.author_publish_stable'), t('dialogue.note_complete_test_blind_eval_complete_page_refresh_check_publish_status_button_none')],
     ]) {
       const li = el('li');
       li.append(el('strong', lead), document.createTextNode(body));
       howList.append(li);
     }
-    howCard.append(el('h2', '三步上手日常使用', ''), howList);
+    howCard.append(el('h2', t('dialogue.text_ui_0433'), ''), howList);
     host.append(howCard);
 
     const safeCard = el('section', null, 'st-card st-guide-section');
     safeCard.append(
-      el('h2', '只读安全保护说明', ''),
-      el('p', '工作台已自动隐藏所有研发、需求修改和发布配置入口，左侧仅保留侧栏展开按钮与浅色、深色外观切换。无需安装任何插件或工具，随时点击顶部「返回使用工作台」或按 Esc 即可回到日常运行界面。', 'st-muted-xs'),
+      el('h2', t('dialogue.readonly_security_protect_note'), ''),
+      el('p', t('dialogue.workbench_auto_all_requirement_change_publish_config_left_retained_sidebar_expand_button'), 'st-muted-xs'),
     );
     host.append(safeCard);
     return;
@@ -320,10 +324,10 @@ export function renderGuidePanel() {
   subP.style.margin = '0 0 10px 0';
   const obList = el('ul', null, 'st-guide-onboarding-list');
   for (const [lead, body] of [
-    ['左栏（新建、导入、项目、引擎、外观与组件）：', '管理已有项目、新建或导入本地目录；左下角独立提供「引擎」（查看本机智能体连通状态与隐私脱敏档位）、「外观」（浅色与深色主题切换）与「组件」（界面扩展能力开关）入口。'],
-    ['顶栏（五步主线与独立二级栏）：', '固定按 ① 构想与对话、② 方案设计（二级栏并列：需求清单、逐篇文档审阅、拆分进度与制品图谱）、③ 开发与任务、④ 测试与验证、⑤ 试用与发布依次推进。'],
-    ['中区（当前阶段主画布）：', '① 实时对话与从文档提取需求预演；② 需求清单、三栏逐篇文档审阅（左目录 + 中正文 + 右签收退回）、拆分进度与制品图谱；③ 任务清单与会话进度；④ 运行自动化测试与查看用例；⑤ 发布准出核验与离线试用分享。'],
-    ['右栏（动态进度与人工返工退回单）：', '在常规阶段展示当前待办体检单与人工返工退回提醒；在逐篇文档审阅页改由内嵌右栏承载签收与「本地返工清单」，操作手册页收起右栏以留出宽敞阅读区。'],
+    [t('dialogue.left_rail_create_import_project_engine_theme_component'), t('dialogue.project_create_import_local_dir_independent_engine_agent_status_privacy_redact_theme_dark')],
+    [t('dialogue.topbar_independent_rail'), t('dialogue.concept_dialogue_proposal_design_rail_column_requirement_list_doc_count_doc_review_progress')],
+    [t('dialogue.current_stage_canvas'), t('dialogue.dialogue_doc_requirement_list_rail_doc_count_doc_review_dir_progress_artifact_graph_task')],
+    [t('dialogue.right_rail_progress_human_rework'), t('dialogue.stage_current_todo_human_rework_doc_count_doc_review_right_rail_local_rework_list')],
   ]) {
     const li = el('li');
     li.append(el('strong', lead), document.createTextNode(body));
@@ -333,16 +337,16 @@ export function renderGuidePanel() {
   replayRow.setAttribute('data-testid', 'guide-onboarding-replay-card');
   replayRow.style.marginTop = '10px';
   replayRow.append(
-    el('span', '想在真实界面重温五步引导？随时点击右侧按钮重播，不影响现有数据。', 'st-muted-xs'),
+    el('span', t('dialogue.ui_guide_button'), 'st-muted-xs'),
     (() => {
-      const rb = el('button', '重新看新手引导', 'st-btn st-btn-xs');
+      const rb = el('button', t('dialogue.onboarding'), 'st-btn st-btn-xs');
       rb.type = 'button';
       rb.setAttribute('data-testid', 'onboarding-replay-btn');
       rb.addEventListener('click', () => { void appActions.startReplayOnboarding(); });
       return rb;
     })(),
   );
-  guideHeader.append(h1, subP, el('h2', '一、一分钟看懂工作台分区', ''), obList, replayRow);
+  guideHeader.append(h1, subP, el('h2', t('dialogue.workbench'), ''), obList, replayRow);
 
   // F-09 + B-P0-1 + B-P1-6: 左侧单一真源目录 + 实时搜索框 + 右侧内容双栏手册布局
   const guideShell = el('div', null, 'st-guide-shell');
@@ -351,12 +355,12 @@ export function renderGuidePanel() {
   const guideSearchWrap = el('div', null, 'st-guide-search-wrap');
   const guideSearchInp = el('input', null, 'st-input');
   guideSearchInp.type = 'search';
-  guideSearchInp.placeholder = '搜索手册章节或关键词…';
+  guideSearchInp.placeholder = t('dialogue.search_manual');
   guideSearchInp.setAttribute('data-testid', 'guide-search-input');
   const clearSearchBtn = el('button', '×', 'st-guide-search-clear');
   clearSearchBtn.type = 'button';
   clearSearchBtn.hidden = true;
-  clearSearchBtn.setAttribute('aria-label', '清空搜索关键词');
+  clearSearchBtn.setAttribute('aria-label', t('dialogue.clear_search'));
   clearSearchBtn.setAttribute('data-testid', 'guide-search-clear-btn');
   guideSearchWrap.append(guideSearchInp, clearSearchBtn);
 
@@ -365,9 +369,9 @@ export function renderGuidePanel() {
   guideHitBadge.setAttribute('data-testid', 'guide-search-hit-badge');
 
   const guideTocList = el('div', null, 'st-guide-toc-list');
-  const guideEmptyMatch = el('div', '没有匹配该关键词的手册章节，请换一个词试试。', 'st-muted-xs');
+  const guideEmptyMatch = el('div', t('dialogue.no_manual_count'), 'st-muted-xs');
   guideEmptyMatch.hidden = true;
-  guideTocAside.append(el('strong', '手册目录'), guideSearchWrap, guideHitBadge, guideTocList);
+  guideTocAside.append(el('strong', t('dialogue.manual_dir')), guideSearchWrap, guideHitBadge, guideTocList);
 
   const guideMain = el('div', null, 'st-guide-main-col');
   guideMain.append(guideHeader, guideEmptyMatch);
@@ -387,7 +391,7 @@ export function renderGuidePanel() {
   // 三、这款工具解决什么问题
   const whyCard = el('div', null, 'st-card st-guide-section');
   whyCard.id = 'st-guide-sec-why';
-  whyCard.append(el('h2', '三、这款工具解决什么问题', ''));
+  whyCard.append(el('h2', t('dialogue.tool_ui_0451'), ''));
   for (const p of g.whyItExists || []) whyCard.append(elRich('p', p));
   sectionHost.append(whyCard);
 
@@ -396,11 +400,11 @@ export function renderGuidePanel() {
     const cs = g.conversationalStart;
     const csCard = el('div', null, 'st-card st-guide-section');
     csCard.id = 'st-guide-sec-start';
-    csCard.append(el('h2', '四、零门槛开启方式', ''), elRich('p', cs.intro));
+    csCard.append(el('h2', t('dialogue.threshold_ui_0452'), ''), elRich('p', cs.intro));
     const tbl = el('table', null, 'st-prose-table');
     const th = el('thead');
     const htr = el('tr');
-    htr.append(el('th', '想做什么'), el('th', '对智能体说的一句话示例'));
+    htr.append(el('th', t('dialogue.text_ui_0453')), el('th', t('dialogue.agent_ui_0454')));
     th.append(htr);
     const tb = el('tbody');
     for (const sp of cs.samplePrompts || []) {
@@ -421,7 +425,7 @@ export function renderGuidePanel() {
         card.append(
           el('span', mode.audience, 'st-badge st-badge-indigo'),
           el('h3', mode.title, ''),
-          elRich('p', `何时选用：${mode.whenToUse}`, 'st-muted-xs'),
+          elRich('p', t('dialogue.mode_whentouse', { when_to_use: mode.whenToUse }), 'st-muted-xs'),
           elRich('p', mode.howItWorks, ''),
         );
         card.querySelector('h3').style.margin = '4px 0';
@@ -436,7 +440,7 @@ export function renderGuidePanel() {
   if (Array.isArray(g.roleRoutes) && g.roleRoutes.length > 0) {
     const rSec = el('div', null, 'st-card st-guide-section');
     rSec.id = 'st-guide-sec-roles';
-    rSec.append(el('h2', '五、按角色选择操作路线', ''));
+    rSec.append(el('h2', t('dialogue.role_select_action'), ''));
     for (const route of g.roleRoutes) {
       const rBox = el('div', null, 'st-reading-step');
       rBox.style.marginBottom = '12px';
@@ -448,7 +452,7 @@ export function renderGuidePanel() {
         const card = el('div', null, 'st-card st-guide-step');
         const top = el('div');
         top.append(
-          el('span', `步骤 ${s.step}`, 'st-badge st-badge-indigo'),
+          el('span', t('dialogue.step_s_step', { step: s.step }), 'st-badge st-badge-indigo'),
           el('h4', s.title, ''),
           elRich('p', s.detail, 'st-muted-xs'),
         );
@@ -458,7 +462,7 @@ export function renderGuidePanel() {
           act.type = 'button';
           if (noRepos && repoActionIds.has(s.actionId)) {
             act.disabled = true;
-            act.title = '当前工作区未发现受管仓库';
+            act.title = t('dialogue.current_managed_repo');
           }
           act.addEventListener('click', () => triggerGuideAction(s.actionId));
           card.append(top, act);
@@ -477,7 +481,7 @@ export function renderGuidePanel() {
   if (Array.isArray(g.perPageAnatomy) && g.perPageAnatomy.length > 0) {
     const pCard = el('div', null, 'st-card st-guide-section');
     pCard.id = 'st-guide-sec-anatomy';
-    pCard.append(el('h2', '六、逐页界面全拆解', ''));
+    pCard.append(el('h2', t('dialogue.ui'), ''));
     const pGrid = el('div', null, 'st-mode-grid');
     for (const page of g.perPageAnatomy) {
       const box = el('div', null, 'st-reading-step');
@@ -485,7 +489,7 @@ export function renderGuidePanel() {
       box.style.flexDirection = 'column';
       box.style.justifyContent = 'space-between';
       const inner = el('div');
-      inner.append(el('h3', page.page, ''), elRich('p', `何时看这里：${page.when}`, 'st-muted-xs'));
+      inner.append(el('h3', page.page, ''), elRich('p', t('dialogue.page_when', { when: page.when }), 'st-muted-xs'));
       inner.firstChild.style.margin = '0 0 4px 0';
       const ul = el('ul');
       for (const a of page.areas || []) ul.append(elRich('li', a));
@@ -498,7 +502,7 @@ export function renderGuidePanel() {
         goBtn.style.marginTop = '8px';
         if (noRepos && repoActionIds.has(page.actionId)) {
           goBtn.disabled = true;
-          goBtn.title = '当前工作区未发现受管仓库';
+          goBtn.title = t('dialogue.current_managed_repo');
         }
         goBtn.addEventListener('click', () => triggerGuideAction(page.actionId));
         box.append(goBtn);
@@ -512,8 +516,8 @@ export function renderGuidePanel() {
   // 七、状态流转图与防呆速查
   const diagCard = el('div', null, 'st-card st-guide-section');
   diagCard.id = 'st-guide-sec-diagrams';
-  diagCard.append(el('h2', '七、状态流转图与防呆速查', ''));
-  diagCard.append(el('h3', '1. 审阅五态流转图（自动感知与手动签收）', ''));
+  diagCard.append(el('h2', t('dialogue.status'), ''));
+  diagCard.append(el('h3', t('dialogue.x_1_review_auto_manual'), ''));
   const svgWrap1 = el('div', null, 'st-guide-svg-wrap');
   svgWrap1.append(buildReviewStatusFlowSvg(document));
   diagCard.append(svgWrap1);
@@ -521,7 +525,7 @@ export function renderGuidePanel() {
   const tbl = el('table', null, 'st-prose-table st-guide-kv-table');
   const thead = el('thead');
   const headTr = el('tr');
-  for (const h of ['状态标识', '触发与自动感知条件', '业务含义']) headTr.append(el('th', h));
+  for (const h of [t('dialogue.status_ui_0462'), t('dialogue.auto_item_count'), t('dialogue.text_ui_0464')]) headTr.append(el('th', h));
   thead.append(headTr);
   const tbody = el('tbody');
   for (const r of g.statusRules || []) {
@@ -535,20 +539,20 @@ export function renderGuidePanel() {
   diagCard.append(wrapProseTable(tbl));
 
   if (g.alignmentGuide) {
-    diagCard.append(el('h3', '2. 需求、设计与代码测试双向核对图', ''));
+    diagCard.append(el('h3', t('dialogue.x_2_requirement_design_code_test_check'), ''));
     const svgWrap2 = el('div', null, 'st-guide-svg-wrap');
     svgWrap2.append(buildTriLayerLockSvg(document));
     diagCard.append(svgWrap2);
 
     const engDet = el('details', null, 'st-details-box');
     engDet.setAttribute('data-testid', 'guide-eng-alignment-codes-fold');
-    engDet.append(el('summary', '展开开发者工程状态与告警码对照表（日常业务审阅可跳过）'));
+    engDet.append(el('summary', t('dialogue.expand_developer_engineering_status_alert_review_skipped')));
     const engBody = el('div', null, 'st-details-body');
 
     const satTbl = el('table', null, 'st-prose-table st-guide-kv-table');
     const satHead = el('thead');
     const satHr = el('tr');
-    satHr.append(el('th', '满足状态'), el('th', '判定条件与业务含义'));
+    satHr.append(el('th', t('dialogue.status_ui_0467')), el('th', t('dialogue.item_count_ui_0468')));
     satHead.append(satHr);
     const satBody = el('tbody');
     for (const st of g.alignmentGuide.satisfactionStates || []) {
@@ -563,7 +567,7 @@ export function renderGuidePanel() {
     const driftTbl = el('table', null, 'st-prose-table st-guide-kv-table');
     const dHead = el('thead');
     const dHr = el('tr');
-    dHr.append(el('th', '告警标识与工程码'), el('th', '识别到什么问题'), el('th', '推荐处理动作'));
+    dHr.append(el('th', t('dialogue.alert_engineering')), el('th', t('dialogue.text_ui_0470')), el('th', t('dialogue.recommended_change_count')));
     dHead.append(dHr);
     const dBody = el('tbody');
     for (const dr of g.alignmentGuide.driftChecks || []) {
@@ -581,11 +585,11 @@ export function renderGuidePanel() {
     diagCard.append(engDet);
   }
   if (Array.isArray(g.shortcutsAndGuards) && g.shortcutsAndGuards.length > 0) {
-    diagCard.append(el('h3', '3. 常用操作防呆与快捷键速查', ''));
+    diagCard.append(el('h3', t('dialogue.x_3_action'), ''));
     const scTbl = el('table', null, 'st-prose-table st-guide-shortcuts-table');
     const scHead = el('thead');
     const scHr = el('tr');
-    scHr.append(el('th', '快捷键与触发行为'), el('th', '精确结果与防呆保护'));
+    scHr.append(el('th', t('dialogue.row_ui_0473')), el('th', t('dialogue.result_protect')));
     scHead.append(scHr);
     const scBody = el('tbody');
     for (const row of g.shortcutsAndGuards) {
@@ -604,7 +608,7 @@ export function renderGuidePanel() {
   if (Array.isArray(g.faq) && g.faq.length > 0) {
     const fCard = el('div', null, 'st-card st-guide-section');
     fCard.id = 'st-guide-sec-faq';
-    fCard.append(el('h2', '八、高频疑问解答', ''));
+    fCard.append(el('h2', t('dialogue.eight'), ''));
     for (const f of g.faq) {
       const fBox = el('div', null, 'st-reading-step');
       fBox.style.marginBottom = '8px';
@@ -613,24 +617,24 @@ export function renderGuidePanel() {
       fCard.append(fBox);
     }
     const cliDet = el('details', null, 'st-details-box');
-    cliDet.append(elRich('summary', '附录：脚本自动化命令行与 `.studio-workspace.json` 配置参考（日常由智能体代劳，按需展开）'));
+    cliDet.append(elRich('summary', t('dialogue.script_automated_command_row_studio_workspace_json_config_reference_agent_expand')));
     const cliBody = el('div', null, 'st-details-body');
   const cliLines = [
-    '# 只读探测当前仓库角色（单仓、高阶仓或子技能项目）与推荐启动参数',
+    t('dialogue.readonly_current_repo_role_single_repo_repo_subproject_repo_recommended_start'),
     'npx skill-family-studio inspect-setup --root /absolute/project/path --json',
-    '# 按单仓或关联套组安全生成 .studio-workspace.json',
+    t('dialogue.single_repo_anchor_security_generate_studio_workspace_json'),
     'npx skill-family-studio init-workspace --root /absolute/project/path --mode related',
-    '# 幂等守护启动或复用单端口控制台（未收录当前仓时自动隔离分配空闲端口）',
+    t('dialogue.start_current_repo_auto_isolated'),
     'npx skill-family-studio ensure --root /absolute/project/path --port 57630',
-    '# 离线导出设计态、双向对齐与运行态快照，并核验本地 Node 与离线资产',
+    t('dialogue.export_design_alignment_run_verify_local_node'),
     'npx skill-family-studio snapshot --root /absolute/project/path && npx skill-family-studio doctor --root /absolute/project/path',
   ].join('\n');
   const wsExample = JSON.stringify({
     schemaVersion: '1.0',
     role: 'portfolio',
-    title: '我的业务域规划工作区',
+    title: t('dialogue.text_ui_0481'),
     scanRoots: ['..', '../sub-skills'],
-    groupLabels: { 'my-domain': '业务域技能族' },
+    groupLabels: { 'my-domain': t('dialogue.skill_family') },
     collections: [
       { id: 'domain-stories', kind: 'lifecycle-story-pack', storiesJson: 'artifacts/stories/stories.json', explanationsDir: 'artifacts/stories/explanations' },
       { id: 'business-diagrams', kind: 'archify-model-scenes', manifestJson: 'artifacts/diagrams/model-and-scenes.json' },
@@ -638,7 +642,7 @@ export function renderGuidePanel() {
   }, null, 2);
   cliBody.append(
     el('pre', cliLines, 'st-code-block'),
-    elRich('p', '声明式多仓配置 `.studio-workspace.json` 示例（可放在高阶规划仓根目录，或等价写入 `artifact-graph.config.yaml` 顶层 `studio` 节）：', 'st-muted-xs'),
+    elRich('p', t('dialogue.multi_repo_config_studio_workspace_json_portfolio_repo_dir_write_artifact_graph_config_yaml'), 'st-muted-xs'),
     el('pre', wsExample, 'st-code-block'),
   );
     cliDet.append(cliBody);
@@ -673,7 +677,7 @@ export function renderGuidePanel() {
     }
   };
   allGuideSections.forEach((sec, idx) => {
-    const lbl = (sec.querySelector('h2')?.textContent || `章节 ${idx + 1}`).trim();
+    const lbl = (sec.querySelector('h2')?.textContent || t('dialogue.idx_1', { idx: idx + 1 })).trim();
     const btn = el('button', lbl, `st-guide-toc-btn${idx === 0 ? ' is-active' : ''}`);
     btn.type = 'button';
     btn.dataset.targetId = sec.id || '';
@@ -768,7 +772,7 @@ export function renderGuidePanel() {
     });
     tocButtons.forEach((btn, idx) => btn.classList.toggle('is-active', idx === firstVisibleTocIdx));
     guideHitBadge.hidden = !q;
-    guideHitBadge.textContent = q ? (visibleCnt > 0 ? `命中 ${visibleCnt} 节` : '未命中章节') : '';
+    guideHitBadge.textContent = q ? (visibleCnt > 0 ? t('dialogue.visiblecnt', { visible_cnt: visibleCnt }) : t('dialogue.text_ui_0486')) : '';
     guideEmptyMatch.hidden = visibleCnt > 0;
     const mc = document.getElementById('st-main-canvas');
     if (mc) mc.scrollTop = 0;

@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 // 右侧进展导航栏生命周期进度树构建、五阶段归并与环境告警计算
 
+import { t } from '../../i18n.mjs';
 import { deriveVersionLockRailNodeState } from '../../human-semantic-summary/version-lock-rail.mjs';
 import { ensureCleanShellState } from '../clean-shell-modules-ui.mjs';
 import {
@@ -82,14 +83,14 @@ export function buildFallbackSubpathTrees() {
     || envPre?.pluginClosure?.status === 'missing_recommended';
   const envStatus = hasAvailHost ? 'completed' : 'pending';
   const envReadinessLabel = hasAvailHost
-    ? (hasMissingOptionalExt ? '执行引擎已连通（有扩展待装）' : '执行引擎与凭据连通')
-    : '执行引擎待安装连通';
+    ? (hasMissingOptionalExt ? t('dialogue.engine_plugin') : t('dialogue.engine'))
+    : t('dialogue.engine_install');
   const isNonSkillProfile = state.snap?.profileContext?.hasSkillFamilyPack === false;
   const engDimLabels = {
-    C1: '项目目标与核心场景',
-    C2: '架构约束与数据事实',
-    C3: '交付范围与非目标',
-    C4: '验收标准与质量门禁',
+    C1: t('dialogue.project_scenario'),
+    C2: t('dialogue.constraint'),
+    C3: t('dialogue.delivery_scope'),
+    C4: t('dialogue.acceptance_criteria'),
   };
   const dimNodes = CLARIFY_DIM_FALLBACK.map(meta => {
     const raw = draft?.dimensions?.[meta.id] || null;
@@ -198,30 +199,30 @@ export function buildFallbackSubpathTrees() {
     ? 'rework'
     : (hasLocalPass ? 'completed' : 'pending');
   const testsRunLabel = dirty
-    ? '代码变更后待重跑全量实测'
+    ? t('dialogue.code_change_measured')
     : (lastRunFailed
-      ? '最近一次实测存在失败项'
+      ? t('dialogue.measured_failed_item')
       : (hasLocalPass && visualStale
-        ? '单测已过，版面巡检待重跑'
+        ? t('dialogue.text_ui_0273')
         : (hasLocalPass
-          ? '全套脚本实测通过'
+          ? t('dialogue.measured_pass')
           : (singlePassedOnly
-            ? '单脚本抽测已过（待跑全量）'
-            : (sftHasPassingReceipt ? '待本机复验解锁（历史收据有效）' : '待运行全套实测验证')))));
+            ? t('dialogue.text_ui_0275')
+            : (sftHasPassingReceipt ? t('dialogue.unlock_history_receipt') : t('dialogue.run_measured_verify'))))));
   const testsDirtyZeroLabel = dirty
-    ? '存在代码变动待重跑验证'
+    ? t('dialogue.code_changed_verify')
     : (hasLocalPass
-      ? '无待重跑改动项'
+      ? t('dialogue.none_item')
       : (singlePassedOnly
-        ? '源码未改动（待跑全量）'
-        : (needsLocalReverify || sftHasPassingReceipt ? '待首次本机全量实测核验' : '无待重跑改动项（首次实测通过后生效）')));
+        ? t('dialogue.source')
+        : (needsLocalReverify || sftHasPassingReceipt ? t('dialogue.measured_verify') : t('dialogue.none_item_measured_pass_active'))));
   const hasArchifyDiagrams = Array.isArray(state.snap?.archifyDiagrams) && state.snap.archifyDiagrams.length > 0;
   const blindCalStatus = blindAllCalibrated ? 'completed' : 'pending';
   const blindSandboxStatus = blindRunPassed ? 'completed' : 'pending';
   return {
     dialogue: {
       moduleId: 'dialogue',
-      title: '本页核对：构想与边界',
+      title: t('dialogue.check_concept'),
       remainingQuestionsCount: draft?.remainingQuestionsCount ?? (unconfirmedDims + openSubs),
       nodes: [
         { id: 'env_readiness', label: envReadinessLabel, status: envStatus, symbol: railStatusSymbol(envStatus) },
@@ -230,57 +231,57 @@ export function buildFallbackSubpathTrees() {
     },
     requirements: {
       moduleId: 'requirements',
-      title: '本页核对：需求与审阅',
+      title: t('dialogue.check_requirement_review'),
       nodes: [
-        { id: 'req_intake_dedup', label: `需求查重无冲突 (${reqCount} 条)`, status: reqCount > 0 ? 'completed' : 'pending', symbol: railStatusSymbol(reqCount > 0 ? 'completed' : 'pending') },
+        { id: 'req_intake_dedup', label: t('dialogue.requirement_none_reqcount_item_count', { req_count: reqCount }), status: reqCount > 0 ? 'completed' : 'pending', symbol: railStatusSymbol(reqCount > 0 ? 'completed' : 'pending') },
         {
           id: 'req_slice_split',
           label: slicesList && slicesList.length > 0
-            ? `需求交付进度 ${slicesList.filter(s => s?.overallState === 'verified').length}/${slicesList.length}`
-            : '功能模块拆分就绪',
+            ? t('dialogue.rail_progress_requirement_delivery', { verified: slicesList.filter(s => s?.overallState === 'verified').length, total: slicesList.length })
+            : t('dialogue.module_ready'),
           status: reqSliceStatus,
           symbol: railStatusSymbol(reqSliceStatus),
         },
-        { id: 'req_review_mark', label: `逐篇审阅通过 ${rp.approved}/${rp.total}`, status: reqReviewStatus, symbol: railStatusSymbol(reqReviewStatus) },
+        { id: 'req_review_mark', label: t('dialogue.doc_count_review_pass_rp_approved_rp_total', { approved: rp.approved, total: rp.total }), status: reqReviewStatus, symbol: railStatusSymbol(reqReviewStatus) },
       ],
     },
     graph: {
       moduleId: 'graph',
-      title: '本页核对：图谱与对齐',
+      title: t('dialogue.check_graph_alignment'),
       nodes: [
         {
           id: 'graph_topology',
           label: !hasGraph
-            ? '依赖拓扑连通 (0 项)'
+            ? t('dialogue.x_0_item')
             : (hasTopologyGap
-              ? `存在 ${isolatedCount || graphErrorCount} 个孤立节点，待拆解补链`
-              : `依赖拓扑连通 (${snapNodes.length} 项)`),
+              ? t('dialogue.isolatedcount_grapherrorcount_count_node', { isolated_count: isolatedCount || graphErrorCount })
+              : t('dialogue.snapnodes_length_item', { length: snapNodes.length })),
           status: hasGraph ? (hasTopologyGap ? 'rework' : 'completed') : 'pending',
           symbol: railStatusSymbol(hasGraph ? (hasTopologyGap ? 'rework' : 'completed') : 'pending'),
-          reason: hasTopologyGap ? '存在孤立节点，请前往阶段②「需求清单」或「拆分进度」补齐关联' : null,
+          reason: hasTopologyGap ? t('dialogue.node_go_stage_requirement_list_progress') : null,
         },
-        { id: 'graph_archify', label: hasArchifyDiagrams ? '业务架构视图已核对' : '业务架构视图未生成（可选）', status: hasArchifyDiagrams ? 'completed' : 'pending', symbol: railStatusSymbol(hasArchifyDiagrams ? 'completed' : 'pending') },
+        { id: 'graph_archify', label: hasArchifyDiagrams ? t('dialogue.view_check') : t('dialogue.view_generate'), status: hasArchifyDiagrams ? 'completed' : 'pending', symbol: railStatusSymbol(hasArchifyDiagrams ? 'completed' : 'pending') },
         { id: 'graph_version_lock', label: graphLockNode.label, status: graphLockStatus, symbol: railStatusSymbol(graphLockStatus), reason: graphLockNode.reason },
       ],
     },
     tests: {
       moduleId: 'tests',
-      title: '本页核对：测试与盲测',
+      title: t('dialogue.check_test_blind_eval'),
       nodes: [
         { id: 'tests_suite_run', label: testsRunLabel, status: testsRunStatus, symbol: railStatusSymbol(testsRunStatus) },
         {
           id: 'blind_eval_calibrate',
-          label: `盲测样本已定标 ${evalCases.filter(c => c.humanExpectedVerdict === 'allow' || c.humanExpectedVerdict === 'block').length}/${evalCases.length}`,
+          label: t('dialogue.rail_progress_blind_calibration', { calibrated: evalCases.filter(c => c.humanExpectedVerdict === 'allow' || c.humanExpectedVerdict === 'block').length, total: evalCases.length }),
           status: blindCalStatus,
           symbol: railStatusSymbol(blindCalStatus),
         },
-        { id: 'tests_blind_sandbox', label: '沙箱样例与盲测核验', status: blindSandboxStatus, symbol: railStatusSymbol(blindSandboxStatus) },
+        { id: 'tests_blind_sandbox', label: t('dialogue.sample_blind_eval_verify'), status: blindSandboxStatus, symbol: railStatusSymbol(blindSandboxStatus) },
         { id: 'tests_dirty_zero', label: testsDirtyZeroLabel, status: testsRunStatus, symbol: railStatusSymbol(testsRunStatus) },
       ],
     },
     orchestration: {
       moduleId: 'orchestration',
-      title: '本页核对：开发与会话',
+      title: t('dialogue.check_develop_session'),
       nodes: (() => {
         const hasOrchTasks = Array.isArray(state.realOrchestration?.tasks)
           ? state.realOrchestration.tasks.length > 0
@@ -294,41 +295,41 @@ export function buildFallbackSubpathTrees() {
           )
         ));
         return [
-          { id: 'orch_spec_split', label: '变更规格任务已拆解', status: hasOrchTasks ? 'completed' : 'pending', symbol: railStatusSymbol(hasOrchTasks ? 'completed' : 'pending') },
+          { id: 'orch_spec_split', label: t('dialogue.change_spec_task'), status: hasOrchTasks ? 'completed' : 'pending', symbol: railStatusSymbol(hasOrchTasks ? 'completed' : 'pending') },
           {
             id: 'orch_session_bind',
-            label: '执行会话已归属绑定',
+            label: t('dialogue.row_session'),
             status: hasBoundSess ? 'completed' : 'pending',
             symbol: railStatusSymbol(hasBoundSess ? 'completed' : 'pending'),
           },
-          { id: 'orch_orphan_recover', label: '游离未完成任务清零', status: 'pending', symbol: '○' },
+          { id: 'orch_orphan_recover', label: t('dialogue.complete_task'), status: 'pending', symbol: '○' },
         ];
       })(),
     },
     release: {
       moduleId: 'release',
-      title: '本页核对：试用与发布',
+      title: t('dialogue.check_trial_release'),
       nodes: [
         ...(hasLive
           ? [
-              { id: 'release_live_verify', label: '线上正式版稳定可用', status: 'completed', symbol: railStatusSymbol('completed') },
-              { id: 'release_draft_track', label: '新版隔离草稿预检就绪', status: 'completed', symbol: railStatusSymbol('completed') },
+              { id: 'release_live_verify', label: t('dialogue.online_stable'), status: 'completed', symbol: railStatusSymbol('completed') },
+              { id: 'release_draft_track', label: t('dialogue.isolate_draft_ready'), status: 'completed', symbol: railStatusSymbol('completed') },
             ]
           : []),
-        { id: 'release_pack_export', label: '发布准出检查全过', status: hasLive && !dirty ? 'completed' : (dirty ? 'rework' : 'pending'), symbol: railStatusSymbol(hasLive && !dirty ? 'completed' : (dirty ? 'rework' : 'pending')) },
+        { id: 'release_pack_export', label: t('dialogue.release_check'), status: hasLive && !dirty ? 'completed' : (dirty ? 'rework' : 'pending'), symbol: railStatusSymbol(hasLive && !dirty ? 'completed' : (dirty ? 'rework' : 'pending')) },
       ],
     },
     lifecycle: {
       moduleId: 'lifecycle',
-      title: '本页核对：多仓协同与基线',
+      title: t('dialogue.check_multi_repo_collab_baseline'),
       nodes: [
-        { id: 'lifecycle_baseline_align', label: '多仓基线依赖对齐', status: state.lifecycleSummary?.available ? 'completed' : 'pending', symbol: railStatusSymbol(state.lifecycleSummary?.available ? 'completed' : 'pending') },
-        { id: 'lifecycle_risk_zero', label: '跨仓风险与退回清零', status: dirty ? 'rework' : 'pending', symbol: railStatusSymbol(dirty ? 'rework' : 'pending') },
+        { id: 'lifecycle_baseline_align', label: t('dialogue.multi_repo_baseline_alignment'), status: state.lifecycleSummary?.available ? 'completed' : 'pending', symbol: railStatusSymbol(state.lifecycleSummary?.available ? 'completed' : 'pending') },
+        { id: 'lifecycle_risk_zero', label: t('dialogue.cross_repo'), status: dirty ? 'rework' : 'pending', symbol: railStatusSymbol(dirty ? 'rework' : 'pending') },
       ],
     },
     guide: {
       moduleId: 'guide',
-      title: '操作手册章节导览',
+      title: t('dialogue.user_manual'),
       nodes: GUIDE_CHAPTER_META.map((ch, idx) => {
         const chSt = guideState.visitedIds[ch.id] ? 'completed' : 'pending';
         return {
@@ -370,10 +371,10 @@ export function getEffectiveLifecycleProgress() {
     const fbEnvNode = fallbackTrees.dialogue?.nodes?.find(n => n.id === 'env_readiness');
     const isNonSkillProfileMerged = state.snap?.profileContext?.hasSkillFamilyPack === false;
     const engDimMapMerged = {
-      C1: '项目目标与核心场景',
-      C2: '架构约束与数据事实',
-      C3: '交付范围与非目标',
-      C4: '验收标准与质量门禁',
+      C1: t('dialogue.project_scenario'),
+      C2: t('dialogue.constraint'),
+      C3: t('dialogue.delivery_scope'),
+      C4: t('dialogue.acceptance_criteria'),
     };
     if (mergedTrees.dialogue?.nodes) {
       mergedTrees.dialogue = {
@@ -423,7 +424,7 @@ export function getEffectiveLifecycleProgress() {
               label: fb.label,
               status: 'pending',
               symbol: railStatusSymbol('pending'),
-              reason: n.id === 'tests_suite_run' ? '单脚本抽测已通过，尚需运行全量测试以解锁发布' : null,
+              reason: n.id === 'tests_suite_run' ? t('dialogue.approved_run_test_unlock_release') : null,
             };
           }
           if (fb.status === 'rework' || (n?.status === 'pending' && fb.status === 'completed')) {
@@ -484,7 +485,7 @@ export function getEffectiveLifecycleProgress() {
           ...st,
           status: 'rework',
           symbol: railStatusSymbol('rework'),
-          reason: st.reason || `图谱校验发现 ${graphErrorCount} 项拓扑结构问题`,
+          reason: st.reason || t('dialogue.graph_grapherrorcount_item', { graph_error_count: graphErrorCount }),
         };
       }
       return st;
@@ -513,10 +514,10 @@ export function getEffectiveLifecycleProgress() {
           n?.id === 'graph_topology'
             ? {
                 ...n,
-                label: `存在 ${isolatedCount || graphErrorCount} 个孤立节点，待拆解补链`,
+                label: t('dialogue.isolatedcount_grapherrorcount_count_node', { isolated_count: isolatedCount || graphErrorCount }),
                 status: 'rework',
                 symbol: railStatusSymbol('rework'),
-                reason: '存在孤立节点，请前往阶段②「需求清单」或「拆分进度」补齐关联',
+                reason: t('dialogue.node_go_stage_requirement_list_progress'),
               }
             : n
         )),
@@ -525,7 +526,7 @@ export function getEffectiveLifecycleProgress() {
     return {
       ...backendLp,
       macroStages: normalizedMacro,
-      liveReleaseBadge: backendLp.liveReleaseBadge || (hasFallbackLive ? { hasLiveRelease: true, label: '线上正式版：稳定运行 ✓', draftIsolated: false } : null),
+      liveReleaseBadge: backendLp.liveReleaseBadge || (hasFallbackLive ? { hasLiveRelease: true, label: t('dialogue.online_stable_run'), draftIsolated: false } : null),
       subpathTreesByModule: mergedTrees,
     };
   }
@@ -557,14 +558,14 @@ export function getEffectiveLifecycleProgress() {
   }
   const releaseSt = hasFallbackLive ? 'completed' : 'pending';
   return {
-    liveReleaseBadge: hasFallbackLive ? { hasLiveRelease: true, label: '线上正式版：稳定运行 ✓', draftIsolated: false } : { hasLiveRelease: false },
+    liveReleaseBadge: hasFallbackLive ? { hasLiveRelease: true, label: t('dialogue.online_stable_run'), draftIsolated: false } : { hasLiveRelease: false },
     activeTrack: 'release',
     macroStages: [
-      { id: 'clarify', label: '① 构想与对话', status: clarifySt, symbol: railStatusSymbol(clarifySt) },
-      { id: 'design', label: '② 方案设计', status: designSt, symbol: railStatusSymbol(designSt), reason: graphErrorCount > 0 ? `图谱校验发现 ${graphErrorCount} 项拓扑结构问题` : (lockDrifted ? '版本锁漂移，待刷新' : null) },
-      { id: 'build', label: '③ 开发与任务', status: buildSt, symbol: railStatusSymbol(buildSt), reason: lockDrifted ? '版本锁漂移，待刷新' : null },
-      { id: 'verify', label: '④ 测试与盲测', status: 'pending', symbol: '○' },
-      { id: 'release', label: '⑤ 试用与发布', status: releaseSt, symbol: railStatusSymbol(releaseSt) },
+      { id: 'clarify', label: t('dialogue.concept_dialogue'), status: clarifySt, symbol: railStatusSymbol(clarifySt) },
+      { id: 'design', label: t('dialogue.proposal_design_ui_0312'), status: designSt, symbol: railStatusSymbol(designSt), reason: graphErrorCount > 0 ? t('dialogue.graph_grapherrorcount_item', { graph_error_count: graphErrorCount }) : (lockDrifted ? t('dialogue.version_lock_stale') : null) },
+      { id: 'build', label: t('dialogue.develop_task_ui_0314'), status: buildSt, symbol: railStatusSymbol(buildSt), reason: lockDrifted ? t('dialogue.version_lock_stale') : null },
+      { id: 'verify', label: t('dialogue.test_blind_eval'), status: 'pending', symbol: '○' },
+      { id: 'release', label: t('dialogue.trial_release_ui_0316'), status: releaseSt, symbol: railStatusSymbol(releaseSt) },
     ],
     subpathTreesByModule: fallbackTrees,
     reworkReasons: [],
@@ -581,7 +582,7 @@ export function computeEnvRailWarning() {
     ? Boolean(pre.hasAvailableCli)
     : hosts.some(h => h && h.available);
   if (!hasAvail) {
-    return '未检测到可用的本机执行引擎，请安装并登录 Claude Code、Codex、Kimi Code 或 DeepSeek Harness 后点击重新检测。';
+    return t('dialogue.undetected_engine_install_claude_code_codex_kimi_code_deepseek_harness');
   }
   return null;
 }

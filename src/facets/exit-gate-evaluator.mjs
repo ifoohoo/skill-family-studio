@@ -5,6 +5,7 @@
 
 import { STATE_SYMBOLS } from '../runtime-store/clarify-draft.mjs';
 import { deriveVersionLockRailNodeState } from '../human-semantic-summary/version-lock-rail.mjs';
+import { projectA2Value } from '../i18n/a2-projection.mjs';
 
 function makeNode(id, label, status, reason = null, extra = {}) {
   const norm = (status === 'completed' || status === 'rework' || status === 'pending' || status === 'inactive')
@@ -145,7 +146,7 @@ function evaluateUnitIntegrationGate({ gate, evidence }) {
  * 方案 D 非技能族门禁评估与生命周期覆盖计算。
  * 当 profileContext 缺失或策略为 skill-family-three-truth 时返回 null（完全保留原技能族三真值逻辑）。
  */
-export function evaluateProfileExitGates({ profileContext = null, evidence = {} } = {}) {
+function evaluateProfileExitGatesCore({ profileContext = null, evidence = {}, locale = null } = {}) {
   const policy = profileContext?.exitGatePolicy || null;
   if (!policy || policy === 'skill-family-three-truth') {
     return null;
@@ -277,6 +278,7 @@ export function evaluateProfileExitGates({ profileContext = null, evidence = {} 
         lockStatus: evidence.versionLockStatus ?? null,
         lockDrifted: Boolean(evidence.hasLockDrift),
         issueCount: Number(evidence.lockIssuesCount || 0),
+        locale,
       });
       status = vl.isFresh ? 'completed' : vl.status;
       evidenceKind = vl.isFresh ? 'deterministic_cli' : 'none';
@@ -411,6 +413,11 @@ export function evaluateProfileExitGates({ profileContext = null, evidence = {} 
   };
 }
 
+export function evaluateProfileExitGates(options = {}) {
+  const locale = options?.locale ?? null;
+  return projectA2Value(evaluateProfileExitGatesCore(options), locale);
+}
+
 /**
  * 将方案 D 门禁评估结果安全叠加到基础生命周期推导结果上。
  * - 当未传 profileContext 或策略为 skill-family-three-truth 时，100% 保留原有三真值门禁语义，仅附加 exitGatePolicy 与 stageLabels。
@@ -421,6 +428,7 @@ export function applyProfileExitGatesToLifecycle({
   profileContext = null,
   evidence = {},
   validActiveModule = 'dialogue',
+  locale = null,
 } = {}) {
   const ttg = baseResult?.threeTruthGate || {};
   const ttgD = ttg.details || {};
@@ -442,7 +450,7 @@ export function applyProfileExitGatesToLifecycle({
     ttg.isPureDocsExempt
     || ttg.isDeterministicScriptExempt,
   );
-  const evalRes = evaluateProfileExitGates({ profileContext, evidence: mergedEvidence });
+  const evalRes = evaluateProfileExitGates({ profileContext, evidence: mergedEvidence, locale });
   if (!evalRes) {
     const legacyResult = {
       ...baseResult,
@@ -454,7 +462,7 @@ export function applyProfileExitGatesToLifecycle({
       profileExitGates: null,
     };
     const threeTrack = mergedEvidence.threeTrackSummary;
-    if (!threeTrack?.uiBootstrapRequired) return legacyResult;
+    if (!threeTrack?.uiBootstrapRequired) return projectA2Value(legacyResult, locale);
     const checks = [
       { id: 'e2e_visual', label: '真实交互、无障碍与实拍巡检', passed: threeTrack.track1?.passed === true && threeTrack.track1?.visualPassed === true, status: threeTrack.track1?.status, pendingReason: '待完成当前源码的全量测试、真实交互、无障碍与实拍巡检' },
       { id: 'blindwalk', label: '零先验多模态体验核收', passed: threeTrack.track2?.status === 'passed', status: threeTrack.track2?.status, pendingReason: '待独立多模态宿主完成零先验体验核收' },
@@ -462,7 +470,7 @@ export function applyProfileExitGatesToLifecycle({
     ];
     const incomplete = checks.filter(check => !check.passed);
     const uiBootstrapGate = { required: true, passed: incomplete.length === 0, checks };
-    if (incomplete.length === 0) return { ...legacyResult, uiBootstrapGate };
+    if (incomplete.length === 0) return projectA2Value({ ...legacyResult, uiBootstrapGate }, locale);
     const hasRework = incomplete.some(check => ['failed', 'visual_stale', 'tests_dirty', 'stale', 'needs_fix'].includes(check.status));
     const reason = `${incomplete[0].label}未完成：${['stale', 'visual_stale', 'tests_dirty'].includes(incomplete[0].status) ? '源码或截图已变化，旧证据已过期' : incomplete[0].pendingReason}`;
     const gateStatus = hasRework ? 'rework' : 'pending';
@@ -471,13 +479,13 @@ export function applyProfileExitGatesToLifecycle({
       if (stage?.id === 'release') return makeNode('release', stage.label || '⑤ 试用与发布', 'pending', `UI 自举三轨核收未完成，共 ${incomplete.length} 项待闭环`);
       return stage;
     });
-    return {
+    return projectA2Value({
       ...legacyResult,
       macroStages,
       uiBootstrapGate,
       reworkReasons: hasRework ? [reason, ...(baseResult.reworkReasons || [])] : (baseResult.reworkReasons || []),
       threeTruthGate: { ...ttg, passed: false, canRelease: false },
-    };
+    }, locale);
   }
 
   const macroStages = (Array.isArray(baseResult.macroStages) ? baseResult.macroStages : []).map(stage => {
@@ -496,7 +504,7 @@ export function applyProfileExitGatesToLifecycle({
   };
   const nextActiveSubpathTree = subpathTreesByModule[validActiveModule] || baseResult.activeSubpathTree;
 
-  return {
+  return projectA2Value({
     ...baseResult,
     macroStages,
     subpathTreesByModule,
@@ -512,5 +520,5 @@ export function applyProfileExitGatesToLifecycle({
       canRelease: false,
       canRecoverFromRework: false,
     },
-  };
+  }, locale);
 }

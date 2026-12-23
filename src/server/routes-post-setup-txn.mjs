@@ -21,16 +21,19 @@ import {
   writeStudioReviewStore,
 } from '../review-state.mjs';
 import {
+  analyzeSupersededPendingConfirms,
   confirmPendingTransaction,
+  pruneSupersededPendingConfirms,
 } from '../runtime-store.mjs';
+import { refreshRepoVersionLockIfPresent } from '../requirements-manager/mutations.mjs';
 import { maskDeepStringsWithSecrets, sendJson } from './http-security.mjs';
 
 export async function handlePostSetupTxnRoutes(ctx, mut, req, res, url, pathname, reqMethod) {
   if (pathname === '/api/studio/setup/install-plan') {
     await (async () => {
-      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (ctx.readonlyLocked) {
-        sendJson(res, 403, { ok: false, code: 'READONLY_LOCKED', error: '当前处于只读锁定模式，禁止预览或执行组件安装。' });
+        sendJson(res, 403, { ok: false, code: 'READONLY_LOCKED', i18nKey: 'server.error.routes_post_setup_txn_1', i18nParams: {  }, error: '当前处于只读锁定模式，禁止预览或执行组件安装。' });
         return;
       }
       if (!mut.requireV1Csrf()) return;
@@ -73,9 +76,9 @@ export async function handlePostSetupTxnRoutes(ctx, mut, req, res, url, pathname
 
   if (pathname === '/api/studio/setup/install') {
     await (async () => {
-      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (ctx.readonlyLocked) {
-        sendJson(res, 403, { ok: false, code: 'READONLY_LOCKED', error: '当前处于只读锁定模式，禁止执行组件安装。' });
+        sendJson(res, 403, { ok: false, code: 'READONLY_LOCKED', i18nKey: 'server.error.routes_post_setup_txn_2', i18nParams: {  }, error: '当前处于只读锁定模式，禁止执行组件安装。' });
         return;
       }
       if (!mut.requireV1Csrf()) return;
@@ -102,9 +105,9 @@ export async function handlePostSetupTxnRoutes(ctx, mut, req, res, url, pathname
 
   if (pathname === '/api/studio/setup/install/cancel') {
     await (async () => {
-      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (ctx.readonlyLocked) {
-        sendJson(res, 403, { ok: false, code: 'READONLY_LOCKED', error: '当前处于只读锁定模式。' });
+        sendJson(res, 403, { ok: false, code: 'READONLY_LOCKED', i18nKey: 'server.error.routes_post_setup_txn_3', i18nParams: {  }, error: '当前处于只读锁定模式。' });
         return;
       }
       if (!mut.requireV1Csrf()) return;
@@ -118,7 +121,7 @@ export async function handlePostSetupTxnRoutes(ctx, mut, req, res, url, pathname
 
   if (pathname === '/api/studio/txn/confirm') {
     await (async () => {
-      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (!mut.requireV1Csrf()) return;
       if (await mut.rejectIfConsumerLocked('确认采纳智能体修订事务')) return;
       const target = await ctx.resolveTargetRepoFromRequest({
@@ -126,7 +129,7 @@ export async function handlePostSetupTxnRoutes(ctx, mut, req, res, url, pathname
         bodyRepo: mut.body.repo ?? mut.body.repoId,
       });
       if (target.notFoundRepo) {
-        sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
         return;
       }
       const storageRoot = target.storageRoot || ctx.activeRootReal;
@@ -213,12 +216,41 @@ export async function handlePostSetupTxnRoutes(ctx, mut, req, res, url, pathname
           }
         });
       }
+      const hasManagedTxnChanges = Boolean(
+        txnRec
+        && (
+          (Array.isArray(txnRec.changes) && txnRec.changes.length > 0)
+          || (Array.isArray(txnRec.restoredDerivedFiles) && txnRec.restoredDerivedFiles.length > 0)
+        ),
+      );
+      let versionLockRefreshed = false;
+      let versionLockRefreshWarning = null;
+      if (confirmRes?.found === true && hasManagedTxnChanges) {
+        try {
+          const writtenRelPaths = [
+            ...(Array.isArray(txnRec.changes) ? txnRec.changes.map(ch => ch?.relPath) : []),
+            ...(Array.isArray(txnRec.restoredDerivedFiles) ? txnRec.restoredDerivedFiles : []),
+          ].filter(Boolean);
+          await ctx.enqueueWrite(async () => {
+            const refreshed = await refreshRepoVersionLockIfPresent(storageRoot, {
+              writtenRelPaths,
+              onRelockWarning: (warning) => { versionLockRefreshWarning = String(warning || ''); },
+            });
+            versionLockRefreshed = Boolean(refreshed);
+          }, { rootReal: storageRoot, owner: 'txn-confirm-refresh-lock' });
+        } catch (err) {
+          versionLockRefreshed = false;
+          versionLockRefreshWarning = String(err?.message || err || 'version_lock_refresh_failed');
+        }
+      }
       ctx.repoCache.clear();
       ctx.lifecycleCache.clear();
       ctx.broadcast('runtime-change', { action: 'txn-confirm', txnId: mut.body.txnId || null, at: new Date().toISOString() });
       sendJson(res, 200, {
         ...confirmRes,
         approvedTargets,
+        versionLockRefreshed,
+        ...(versionLockRefreshWarning ? { versionLockRefreshWarning } : {}),
         ...mut.issueNextCsrfFields(),
       });
       return;
@@ -228,7 +260,7 @@ export async function handlePostSetupTxnRoutes(ctx, mut, req, res, url, pathname
 
   if (pathname === '/api/studio/txn/discard') {
     await (async () => {
-      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (!mut.requireV1Csrf()) return;
       if (await mut.rejectIfConsumerLocked('放弃工作区修订事务')) return;
       const target = await ctx.resolveTargetRepoFromRequest({
@@ -236,7 +268,7 @@ export async function handlePostSetupTxnRoutes(ctx, mut, req, res, url, pathname
         bodyRepo: mut.body.repo ?? mut.body.repoId,
       });
       if (target.notFoundRepo) {
-        sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
         return;
       }
       const storageRoot = target.storageRoot || ctx.activeRootReal;
@@ -267,6 +299,58 @@ export async function handlePostSetupTxnRoutes(ctx, mut, req, res, url, pathname
         ...(discardRes.ok ? {} : { error: discardRes.message }),
         ...mut.issueNextCsrfFields(),
       });
+      return;
+    })();
+    return true;
+  }
+
+  if (pathname === '/api/studio/txn/prune-superseded') {
+    await (async () => {
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
+      if (await mut.rejectIfConsumerLocked('清理已失效历史待办台账')) return;
+      const mode = String(mut.body?.mode || 'preview').toLowerCase() === 'apply' ? 'apply' : 'preview';
+      if (mode === 'apply' && !mut.requireV1Csrf()) return;
+      const target = await ctx.resolveTargetRepoFromRequest({
+        queryRepo: url.searchParams.get('repo') ?? url.searchParams.get('repoId'),
+        bodyRepo: mut.body.repo ?? mut.body.repoId,
+      });
+      if (target.notFoundRepo) {
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+        return;
+      }
+      const storageRoot = target.storageRoot || ctx.activeRootReal;
+      if (mode === 'preview') {
+        const previewRes = await analyzeSupersededPendingConfirms({
+          workspaceRoot: storageRoot,
+          homeDir: ctx.effectiveHomeDir,
+          runtimeBaseDir: ctx.runtimeBaseDir,
+        });
+        sendJson(res, 200, { ...previewRes, ...mut.issueNextCsrfFields() });
+        return;
+      }
+      if (mut.body?.hitlConfirmed !== true) {
+        sendJson(res, 400, {
+          ok: false,
+          code: 'HITL_CONFIRM_REQUIRED',
+          i18nKey: 'server.error.routes_post_setup_txn_4',
+          i18nParams: {  },
+          error: '缺少人工显式确认（hitlConfirmed: true），已拒绝清理已失效历史待办。',
+          ...mut.issueNextCsrfFields(),
+        });
+        return;
+      }
+      const pruneRes = await pruneSupersededPendingConfirms({
+        workspaceRoot: storageRoot,
+        homeDir: ctx.effectiveHomeDir,
+        runtimeBaseDir: ctx.runtimeBaseDir,
+        txnIds: Array.isArray(mut.body.txnIds) ? mut.body.txnIds : null,
+      });
+      if (pruneRes.prunedCount > 0) {
+        ctx.repoCache.clear();
+        ctx.lifecycleCache.clear();
+        ctx.broadcast('runtime-change', { action: 'txn-prune-superseded', prunedTxnIds: pruneRes.prunedTxnIds, at: new Date().toISOString() });
+      }
+      sendJson(res, 200, { ...pruneRes, ...mut.issueNextCsrfFields() });
       return;
     })();
     return true;

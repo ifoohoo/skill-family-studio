@@ -15,6 +15,7 @@ import {
   writeAtomicWithFsync,
 } from './core.mjs';
 import { CLARIFY_DIMENSIONS_META, normalizeClarifyDimId, validateAndNormalizeClarifyDraft } from './clarify-draft.mjs';
+import { hydrateA2Metadata } from '../i18n/a2-projection.mjs';
 import { stripSensitiveFieldsDeep } from './ui-state.mjs';
 
 export const CLARIFY_STATE_SCHEMA_VERSION = 1;
@@ -41,6 +42,30 @@ function createEmptyClarifySliceRecord(sliceId = 'default') {
   };
 }
 
+function stripI18nBackedFieldsForDisk(value) {
+  if (!value || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map(stripI18nBackedFieldsForDisk);
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return value;
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (typeof v === 'string' && /I18nKey$/.test(k)) {
+      const baseField = k.slice(0, -'I18nKey'.length);
+      out[k] = v;
+      continue;
+    }
+    out[k] = stripI18nBackedFieldsForDisk(v);
+  }
+  for (const k of Object.keys(out)) {
+    if (!/I18nKey$/.test(k) || typeof out[k] !== 'string') continue;
+    const baseField = k.slice(0, -'I18nKey'.length);
+    if (baseField && Object.hasOwn(out, baseField) && typeof out[baseField] === 'string' && /[\u4e00-\u9fff]/.test(out[baseField])) {
+      delete out[baseField];
+    }
+  }
+  return out;
+}
+
 /**
  * 读取 L4 独立澄清状态文件（runtime/<rootDigest>/clarify-state.json）。
  */
@@ -49,6 +74,7 @@ export async function readClarifyState({
   homeDir = null,
   runtimeBaseDir = null,
   sliceId = 'default',
+  locale = null,
 } = {}) {
   const layout = await resolveStudioRuntimeLayout({ workspaceRoot, homeDir, runtimeBaseDir });
   const filePath = await assertSafePathWithinBase(layout.safeBaseBoundary, layout.clarifyStateFile);
@@ -88,6 +114,7 @@ export async function readClarifyState({
           : {},
       }
     : createEmptyClarifySliceRecord(normSlice);
+  const hydratedState = hydrateA2Metadata(state, locale);
   return {
     ok: true,
     exists,
@@ -97,8 +124,8 @@ export async function readClarifyState({
     store,
     sliceId: normSlice,
     version: state.version,
-    state,
-    clarify: state.clarify || null,
+    state: hydratedState,
+    clarify: hydratedState.clarify || null,
   };
 }
 
@@ -118,6 +145,7 @@ export async function writeClarifyState({
   migratedFromSessionId = undefined,
   extraSecrets = [],
   preferCanonicalIds = true,
+  locale = null,
 } = {}) {
   const layout = await resolveStudioRuntimeLayout({ workspaceRoot, homeDir, runtimeBaseDir });
   return await enqueueForRoot(layout.rootDigest, async () => {
@@ -172,16 +200,18 @@ export async function writeClarifyState({
         repoRoot: layout.rootReal,
         extraSecrets,
         preferCanonicalIds,
+        locale,
       });
     }
 
     const mask = val => maskSensitiveLiterals(String(val ?? ''), { extraSecrets });
     const nowIso = new Date().toISOString();
     const nextVersion = prev.version + 1;
+    const persistedClarify = stripI18nBackedFieldsForDisk(nextClarify);
     const nextSliceState = {
       sliceId: normSlice,
       version: nextVersion,
-      clarify: nextClarify,
+      clarify: persistedClarify,
       nextQuestion: nextQuestion !== undefined
         ? (nextQuestion ? mask(nextQuestion).trim().slice(0, 600) : null)
         : prev.nextQuestion,
@@ -212,12 +242,13 @@ export async function writeClarifyState({
       baseDir: layout.safeBaseBoundary,
     });
 
+    const hydratedState = hydrateA2Metadata(nextSliceState, locale);
     return {
       ok: true,
       sliceId: normSlice,
       version: nextVersion,
-      state: nextSliceState,
-      clarify: nextClarify,
+      state: hydratedState,
+      clarify: hydratedState.clarify || null,
       filePath: current.filePath,
     };
   }, { rootReal: layout.rootReal, owner: 'clarify-state:write' });

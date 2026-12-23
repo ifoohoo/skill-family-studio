@@ -18,6 +18,7 @@
 // @scenario S-027
 // 切片依赖传递闭包、回退安全门禁、四维完备度校验、盲测统计、发布门禁与 API 回退封装。
 
+import { t, formatList, resolveServerMessage } from '../../i18n.mjs';
 import {
   ALL_COMPLETENESS_DIMENSIONS,
   COMPLETENESS_DIMENSION_LABELS,
@@ -189,12 +190,12 @@ export function validatePipelineAssembly(nodes = []) {
   if (!valid) {
     const parts = [];
     if (disabledNonRemovable.length > 0) {
-      parts.push(`不可关闭底线环节「${disabledNonRemovable.map(n => n.name || n.id).join('、')}」`);
+      parts.push(t('release.graph_locked_required_slices', { names: formatList(disabledNonRemovable.map(n => n.name || n.id)) }));
     }
     if (missingDimensionLabels.length > 0) {
-      parts.push(`缺少完整度维度：${missingDimensionLabels.join('、')}`);
+      parts.push(t('release.graph_missing_dimensions', { dimensions: formatList(missingDimensionLabels) }));
     }
-    message = `四维硬锁拦截：${parts.join('；')}，禁止保存。`;
+    message = t('common.lock_intercept_parts_join_forbid_save', { join: parts.join('；') });
   }
 
   return {
@@ -242,13 +243,13 @@ export function getBlindEvalStats(blindEvalItems = [], baselineScore = null) {
  */
 export function canPromoteSliceRelease(navState) {
   if (navState?.consumerLockMode === 'locked_consumer') {
-    return { allowed: false, reason: '部门只读锁定包禁止重新启用新版规则。' };
+    return { allowed: false, reason: t('common.department_readonly_lock_forbid_rerun_enable_new_version_rule') };
   }
   const pendingReverify = Object.values(navState?.wizardBySlice || {}).filter(s => s?.needsReverify);
   if (pendingReverify.length > 0) {
     return {
       allowed: false,
-      reason: `存在 ${pendingReverify.length} 个关联模块待重新核对（${pendingReverify.map(s => s.displayName).join('、')}），请先完成复测后再启用。`,
+      reason: t('release.graph_pending_reverify_block', { count: pendingReverify.length, names: formatList(pendingReverify.map(s => s.displayName)) }),
       pendingSlices: pendingReverify.map(s => s.sliceId),
     };
   }
@@ -272,7 +273,8 @@ export async function callV1ApiWithFallback(fetchFn, url, options = {}, fallback
       return { fromFallback: true, data: await fallbackFn() };
     }
     if (!res.ok || data?.ok === false) {
-      const err = new Error(data?.error || data?.message || `请求失败 (${res.status})`);
+      const fallbackPayload = { ...(data && typeof data === 'object' ? data : {}), params: { ...((data && typeof data === 'object' && (data.i18nParams || data.params)) || {}), status: res.status } };
+      const err = new Error(resolveServerMessage(fallbackPayload, 'common.request_failed_res_status'));
       err.statusCode = res.status;
       err.code = data?.code || data?.errorCode || null;
       err.payload = data;

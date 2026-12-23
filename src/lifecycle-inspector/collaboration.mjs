@@ -22,6 +22,7 @@ import {
   probeLocksAndReceipt,
   probeSourceVersion,
 } from './repo-probes.mjs';
+import { projectA2Value } from '../i18n/a2-projection.mjs';
 import {
   DEFAULT_LIFECYCLE_MODEL_REL,
   DEFAULT_LIFECYCLE_REGISTRY_REL,
@@ -35,7 +36,7 @@ async function checkRepoOwnsLifecycleCollection(targetRepoReal) {
   return checkRepoOwnsLifecycleMatrix(targetRepoReal);
 }
 
-export async function discoverLifecycleCollection(workspaceRoot, catalog = null, requestedRepoId = null) {
+async function discoverLifecycleCollectionCore(workspaceRoot, catalog = null, requestedRepoId = null) {
   const candidateRecords = [];
   const seenPaths = new Set();
   const pushCandidate = async (realPath, repoId = null, repoName = null) => {
@@ -101,7 +102,7 @@ export async function discoverLifecycleCollection(workspaceRoot, catalog = null,
   return { found: false, ownedByCurrentRepo: false };
 }
 
-export async function loadLifecycleSummary({ root = '.', catalog = null, repoId = null } = {}) {
+async function loadLifecycleSummaryCore({ root = '.', catalog = null, repoId = null } = {}) {
   const disc = await discoverLifecycleCollection(root, catalog, repoId);
   if (!disc.found) {
     return { available: false, ownedByCurrentRepo: false, ringByRepoName: {} };
@@ -161,7 +162,7 @@ async function resolveRepoTarget(hostRepoReal, repoEntry, catalog) {
   };
 }
 
-export async function inspectLifecycleCollaboration({ root = '.', catalog = null, repoId = null } = {}) {
+async function inspectLifecycleCollaborationCore({ root = '.', catalog = null, repoId = null } = {}) {
   const disc = await discoverLifecycleCollection(root, catalog, repoId);
   if (!disc.found) {
     return {
@@ -390,4 +391,16 @@ export async function inspectLifecycleCollaboration({ root = '.', catalog = null
     auditCycleProbe: auditCycle,
     bootstrapRolloutMatrix,
   };
+}
+
+export async function discoverLifecycleCollection(workspaceRoot, catalog = null, requestedRepoId = null, locale = null) {
+  return projectA2Value(await discoverLifecycleCollectionCore(workspaceRoot, catalog, requestedRepoId), locale);
+}
+
+export async function loadLifecycleSummary(options = {}) {
+  return projectA2Value(await loadLifecycleSummaryCore(options), options?.locale ?? null);
+}
+
+export async function inspectLifecycleCollaboration(options = {}) {
+  return projectA2Value(await inspectLifecycleCollaborationCore(options), options?.locale ?? null);
 }

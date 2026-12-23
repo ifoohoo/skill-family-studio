@@ -10,6 +10,7 @@
 // @design design-studio-ui-architecture
 // 发布与使用模块挂载入口：编排顶栏摘要、日常运行台、双轨演进、准出批准门禁、分享包与预检明细
 
+import { t } from '../../i18n.mjs';
 import { preserveScrollAndFocus } from '../dom-preserve.mjs';
 import {
   areModuleExitAssertionsAllPassed,
@@ -70,7 +71,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
   const testsState = cleanState.tests;
   const resolvedRepoId = String(repoId || state.repoId || snap?.repoId || repo?.id || '').trim();
   const curRepoId = resolvedRepoId || 'default';
-  const curRepoName = repo?.displayName || repo?.name || snap?.repoName || '当前项目';
+  const curRepoName = repo?.displayName || repo?.name || snap?.repoName || t('release.current_project');
 
   const {
     relSlug,
@@ -162,6 +163,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
     gateDeterministicExempt,
     gateMissingReasons,
     promoteBlockedAny,
+    aiReceiptDrift,
   } = gate;
 
   const { handlePromoteLive, handleStartDraft, handlePromoteDraft } = createReleaseActions({
@@ -193,13 +195,13 @@ export function mountCleanReleaseModule(host, opts = {}) {
       && !promoteBlockedByTest
       && areModuleExitAssertionsAllPassed(state, snap, opts, 'release', true);
     const verifyStageButtonLabel = (gateDeterministicExempt || gatePureDocsExempt)
-      ? '前往 ④ 运行脚本测试 →'
-      : '前往 ④ 测试与盲测 →';
+      ? t('release.go_run_script_tests')
+      : t('release.go_tests_blind_eval');
     const verifyStageShortLabel = (gateDeterministicExempt || gatePureDocsExempt)
-      ? '前往 ④ 运行脚本测试'
-      : '前往 ④ 测试与盲测';
+      ? t('release.go_run_script_tests_ui_2559')
+      : t('release.go_tests_blind_eval_ui_2560');
     const refreshReleaseAction = {
-      label: isProfileMode ? '刷新门禁状态' : '刷新发布状态',
+      label: isProfileMode ? t('release.refresh_gate_status') : t('release.refresh_release_status'),
       testId: 'page-primary-release-refresh-btn',
       onClick: async () => {
         testsState.needsStatusRefresh = true;
@@ -208,6 +210,26 @@ export function mountCleanReleaseModule(host, opts = {}) {
         await (opts.onRefreshRelease ? opts.onRefreshRelease() : opts.onRefreshEnvAndRail?.());
         remountReleaseIfActive();
       },
+    };
+
+    const renderReceiptDriftRemediation = () => {
+      if (isReadOnlyConsumer || !(Number(aiReceiptDrift) > 0)) return null;
+      const driftRow = mk('div', null, 'st-notice-banner is-warn st-graph-controls');
+      driftRow.setAttribute('role', 'alert');
+      driftRow.setAttribute('data-testid', 'release-drift-blocker-row');
+      driftRow.append(
+        mk('span', t('release.receipt_drift_author_hint', { ai_receipt_drift: Number(aiReceiptDrift) })),
+        testBtn(
+          t('release.receipt_drift_go_stage2_review'),
+          'release-drift-go-review-btn',
+          'st-btn st-btn-xs',
+          () => {
+            cleanState.requirements.subView = 'review';
+            onOpenTab?.('requirements');
+          },
+        ),
+      );
+      return driftRow;
     };
 
     if (isReadOnlyConsumer && isUnconfiguredDir) {
@@ -221,7 +243,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
         pageId: 'release',
         statusTone: 'zinc',
         exitAssertionsPassed: false,
-        conclusionText: `只读查阅视角：「${curRepoName}」当前为普通本地目录（原始文件零改动），尚未发布可用工具或交付检查单。`,
+        conclusionText: t('release.readonly_view_curreponame_current_plain_local_dir_raw_file_zero_change_not_yet_release_tool_delivery_checklist', { cur_repo_name: curRepoName }),
         primaryAction: null,
         secondaryActions: [],
       }));
@@ -230,19 +252,19 @@ export function mountCleanReleaseModule(host, opts = {}) {
       roUnconfCard.setAttribute('data-testid', 'colleague-unconfigured-readonly-card');
       const roHead = mk('div', null, 'st-focus-card-head');
       roHead.append(
-        mk('h2', `只读目录概览（${curRepoName}）`, 'st-wb-h3'),
-        badge('普通目录只读保护', 'zinc'),
+        mk('h2', t('release.readonly_dir_overview_curreponame', { cur_repo_name: curRepoName }), 'st-wb-h3'),
+        badge(t('release.plain_dir_readonly_protect'), 'zinc'),
       );
       roUnconfCard.append(
         roHead,
         mk(
           'p',
-          `当前目录共识别 ${totalCnt} 份本地文件（脚本 ${scriptsCnt} 份 | 表格 ${sheetsCnt} 份 | 报告 ${reportsCnt} 份 | 文档 ${docsCnt} 份），原始磁盘文件全程保持只读零改动。`,
+          t('release.mount_readonly_dir_inventory_summary', { total: totalCnt, scripts: scriptsCnt, sheets: sheetsCnt, reports: reportsCnt, docs: docsCnt }),
           'st-muted-xs',
         ),
         mk(
           'p',
-          '当前目录尚未配置并发布面向同事使用的正式工具或交付检查单；如需切换至其他已发布项目，可从左侧可用工具列表或顶部项目切换器安全返回。',
+          t('release.current_dir_not_configured_release_colleague_official_tool_delivery_checklist_switch_published_project_left_available_tools_list_project_switcher_safe_back'),
           'st-muted-xs',
         ),
       );
@@ -258,23 +280,23 @@ export function mountCleanReleaseModule(host, opts = {}) {
           pageId: 'release',
           statusTone: 'zinc',
           exitAssertionsPassed: false,
-          conclusionText: `「${curRepoName}」尚未初始化项目配置，请先前往 ① 构想与对话完成建链。`,
+          conclusionText: t('release.curreponame_not_yet_init_project_config_go_concept_dialogue_done_setup_chain', { cur_repo_name: curRepoName }),
           secondaryActions: isReadOnlyConsumer
             ? []
-            : [{ label: '前往 ① 建链', testId: 'release-unconf-go-dialogue-btn', onClick: () => onOpenTab?.('dialogue') }],
+            : [{ label: t('release.go_setup_chain'), testId: 'release-unconf-go-dialogue-btn', onClick: () => onOpenTab?.('dialogue') }],
         }));
         const primaryCanvas = mk('div', null, 'st-wb-section-stack st-page-primary-canvas');
         const emptyCard = mk('section', null, 'st-card st-wb-panel-card');
         emptyCard.setAttribute('data-testid', 'release-unconfigured-card');
-        const preflightList = mk('ul', null, 'st-muted-xs');
+        const preflightList = mk('ul', null, 'st-muted-xs st-plain-list');
         preflightList.append(
-          mk('li', '1. 初始化项目配置：选择这个业务目录所属的领域画像。'),
-          mk('li', '2. 建链并补齐制品图谱：让需求、设计、验收和测试能追溯到同一组交付目标。'),
-          mk('li', '3. 完成阶段④的测试与三轨检查后，交付检查单才会给出可发布结论。'),
+          mk('li', t('release.x_1_init_project_config_select_items_business_dir_profile')),
+          mk('li', t('release.x_2_setup_chain_supplement_artifact_graph_requirement_design_acceptance_tests_traceability_deliver')),
+          mk('li', t('release.x_3_done_stage_tests_three_track_check_delivery_checklist_release_conclusion')),
         );
         emptyCard.append(
-          mk('strong', '待建链后激活交付检查单'),
-          mk('p', '从选中文档提取需求只是整理草稿，不会跳过以下准备。完成项目画像初始化与制品图谱建链后，本页才会呈现该领域画像对应的交付就绪检查单。', 'st-muted-xs'),
+          mk('strong', t('release.pending_chain_delivery_checklist')),
+          mk('p', t('release.doc_requirement_full_draft_skipped_prepare_done_project_profile_init_artifact_graph_setup_chain_page_profile'), 'st-muted-xs'),
           preflightList,
         );
         primaryCanvas.append(emptyCard);
@@ -287,7 +309,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
           pageId: 'release',
           statusTone: 'rose',
           exitAssertionsPassed: false,
-          conclusionText: `「${curRepoName}」的画像配置校验未通过，请先修复 artifact-graph.config.yaml 中的 profilePacks 配置。`,
+          conclusionText: t('release.curreponame_profile_config_check_failed_fix_artifact_graph_config_yaml_profilepacks_config', { cur_repo_name: curRepoName }),
           secondaryActions: isReadOnlyConsumer ? [] : [refreshReleaseAction],
         }));
         const primaryCanvas = mk('div', null, 'st-wb-section-stack st-page-primary-canvas');
@@ -314,7 +336,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
             relState.deliverySummaryByRepo[resolvedRepoId] = res;
           })
           .catch(() => {
-            relState.deliverySummaryByRepo[resolvedRepoId] = { ok: false, hasGit: false, openReturnCount: 0 };
+            relState.deliverySummaryByRepo[resolvedRepoId] = { ok: false, hasGit: false, openReturnCount: 0, pendingConfirmCount: 0 };
           })
           .finally(() => {
             relState.deliverySummaryLoadingByRepo[resolvedRepoId] = false;
@@ -324,19 +346,26 @@ export function mountCleanReleaseModule(host, opts = {}) {
           });
       }
       const openReturnCountNow = Number(cachedDeliverySummary?.openReturnCount || 0);
-      const allOk = Boolean(profileExitGates?.allBlockingPassed) && openReturnCountNow === 0;
+      const fallbackPendingConfirmCount = Number(lp?.threeTruthGate?.pendingConfirmCount || 0);
+      const pendingConfirmCountNow = Math.max(
+        Number(cachedDeliverySummary?.pendingConfirmCount || 0),
+        fallbackPendingConfirmCount,
+      );
+      const allOk = Boolean(profileExitGates?.allBlockingPassed) && openReturnCountNow === 0 && pendingConfirmCountNow === 0;
       const hasIndirect = Boolean(profileExitGates?.hasIndirectEvidence);
       wrap.append(renderCanonicalPageSummaryStrip(doc, {
         pageId: 'release',
         statusTone: allOk ? 'indigo' : 'amber',
         exitAssertionsPassed: false,
         conclusionText: isReadOnlyConsumer
-          ? `只读查阅视角：「${curRepoName}」${allOk ? '全部阻断门禁已达标，当前处于可交付就绪态。' : '尚有阻断门禁待作者补齐。'}`
+          ? (allOk ? t('release.mount_profile_readonly_all_ok', { repo: curRepoName }) : t('release.mount_profile_readonly_still_blocked', { repo: curRepoName }))
           : (allOk
-            ? `「${curRepoName}」全部阻断门禁已达标${hasIndirect ? '（含远端间接证据）' : ''}，可按本项目既定流程执行交付收口。`
+            ? (hasIndirect ? t('release.mount_profile_all_ok_with_indirect', { repo: curRepoName }) : t('release.mount_profile_all_ok', { repo: curRepoName }))
             : (openReturnCountNow > 0
-              ? `「${curRepoName}」尚有 ${openReturnCountNow} 项未处理返工单，结项后即可进入交付收口。`
-              : `「${curRepoName}」尚有阻断门禁待补齐，补齐下方核验项后即可进入交付。`)),
+              ? t('release.curreponame_openreturncountnow_items_open_rework_items_enter_deliver', { cur_repo_name: curRepoName, open_return_count_now: openReturnCountNow })
+              : (pendingConfirmCountNow > 0
+                ? t('release.curreponame_pendingconfirmcountnow_items_to_confirm_revise_confirm_rollback_enter_deliver', { cur_repo_name: curRepoName, pending_confirm_count_now: pendingConfirmCountNow })
+                : t('release.curreponame_blocked_gate_pending_supplement_supplement_verify_items_enter_deliver', { cur_repo_name: curRepoName })))),
         secondaryActions: isReadOnlyConsumer ? [] : [refreshReleaseAction],
       }));
       const primaryCanvas = mk('div', null, 'st-wb-section-stack st-page-primary-canvas');
@@ -349,6 +378,8 @@ export function mountCleanReleaseModule(host, opts = {}) {
         });
         if (relGateBanner) primaryCanvas.append(relGateBanner);
       }
+      const relDriftRowProfile = renderReceiptDriftRemediation();
+      if (relDriftRowProfile) primaryCanvas.append(relDriftRowProfile);
       primaryCanvas.append(renderProfileDeliveryChecklistCard({
         mk,
         badge,
@@ -358,6 +389,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
         profileContext,
         profileExitGates,
         deliverySummary: cachedDeliverySummary,
+        fallbackPendingConfirmCount,
         isReadOnlyConsumer,
         writable,
         onOpenTab: isReadOnlyConsumer ? null : onOpenTab,
@@ -375,7 +407,8 @@ export function mountCleanReleaseModule(host, opts = {}) {
             releaseBlocked: !allOk || Boolean(gate.reviewGate?.blocked),
             releaseBlockedReasons: [
               ...(Array.isArray(profileExitGates?.blockingReasons) ? profileExitGates.blockingReasons : []),
-              ...(openReturnCountNow > 0 ? [`尚有 ${openReturnCountNow} 项未处理返工单`] : []),
+              ...(openReturnCountNow > 0 ? [t('release.openreturncountnow_items_open_rework', { open_return_count_now: openReturnCountNow })] : []),
+              ...(pendingConfirmCountNow > 0 ? [t('release.pendingconfirmcountnow_items_to_confirm_revise', { pending_confirm_count_now: pendingConfirmCountNow })] : []),
             ],
             apiJson,
             apiPost,
@@ -395,8 +428,8 @@ export function mountCleanReleaseModule(host, opts = {}) {
         statusTone: hasRealRelease ? 'emerald' : 'zinc',
         exitAssertionsPassed: releaseExitPassed,
         conclusionText: hasRealRelease
-          ? `「${curRepoName}」已发布正式可用版本，可在下方日常运行台中直接使用与核验签字。`
-          : `「${curRepoName}」尚未发布正式版本；作者完成验证并发布后将在此开放使用。`,
+          ? t('release.curreponame_published_official_version_daily_run_console_verify_signoff', { cur_repo_name: curRepoName })
+          : t('release.curreponame_not_yet_release_author_done_verify_release', { cur_repo_name: curRepoName }),
       }));
     } else if (!hasRealRelease && promoteBlockedAny) {
       const missingCount = Math.max(1, gateMissingReasons.length);
@@ -404,7 +437,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
         pageId: 'release',
         statusTone: 'amber',
         exitAssertionsPassed: releaseExitPassed,
-        conclusionText: `「${curRepoName}」尚有 ${missingCount} 项发布准出核验待补齐，补齐下方检查项后即可启用正式版本。`,
+        conclusionText: t('release.curreponame_missingcount_items_release_release_gate_verify_pending_supplement_supplement_check_items_enable_release', { cur_repo_name: curRepoName, missing_count: missingCount }),
         secondaryActions: [refreshReleaseAction],
       }));
     } else if (!hasRealRelease) {
@@ -412,7 +445,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
         pageId: 'release',
         statusTone: 'indigo',
         exitAssertionsPassed: releaseExitPassed,
-        conclusionText: `「${curRepoName}」尚未启用已签名正式版本；可预检试用分享包或在下方发布门禁中批准启用正式版本。`,
+        conclusionText: t('release.curreponame_not_yet_enable_signature_release_preflight_trial_skillpack_release_gate_approve_enable_release', { cur_repo_name: curRepoName }),
         secondaryActions: [
           { label: verifyStageShortLabel, testId: 'release-summary-go-tests-btn', onClick: () => onOpenTab?.('tests') },
         ],
@@ -422,12 +455,12 @@ export function mountCleanReleaseModule(host, opts = {}) {
         pageId: 'release',
         statusTone: 'indigo',
         exitAssertionsPassed: releaseExitPassed,
-        conclusionText: `「${curRepoName}」正在运行正式版本，同时存在隔离修改草稿；验证通过后可晋升草稿替换正式版。`,
+        conclusionText: t('release.curreponame_in_progress_run_release_isolated_edit_draft_verify_passed_promote_draft_release', { cur_repo_name: curRepoName }),
         secondaryActions: [
-          { label: '前往 ④ 检查草稿实测', testId: 'release-summary-go-tests-btn', onClick: () => onOpenTab?.('tests') },
+          { label: t('release.go_check_draft_measured'), testId: 'release-summary-go-tests-btn', onClick: () => onOpenTab?.('tests') },
         ],
         primaryAction: {
-          label: relState.draftBusy ? '处理中…' : '晋升草稿为正式版',
+          label: relState.draftBusy ? t('release.handle') : t('release.promote_draft_release'),
           testId: 'page-primary-release-promote-draft-btn',
           disabled: relState.draftBusy || !writable,
           onClick: () => { void handlePromoteDraft(); },
@@ -438,9 +471,9 @@ export function mountCleanReleaseModule(host, opts = {}) {
         pageId: 'release',
         statusTone: 'emerald',
         exitAssertionsPassed: releaseExitPassed,
-        conclusionText: `「${curRepoName}」线上正式版本运行稳定；如需调整规则而不影响同事日常使用，可开启下一版隔离草稿。`,
+        conclusionText: t('release.curreponame_online_release_run_full_rule_impact_colleague_daily_isolated_draft', { cur_repo_name: curRepoName }),
         primaryAction: {
-          label: relState.draftBusy ? '处理中…' : '＋ 开启下一版迭代草稿',
+          label: relState.draftBusy ? t('release.handle') : t('release.iteration_draft'),
           testId: 'page-primary-release-start-draft-btn',
           disabled: relState.draftBusy || !writable,
           onClick: () => { void handleStartDraft(); },
@@ -458,6 +491,8 @@ export function mountCleanReleaseModule(host, opts = {}) {
       });
       if (relGateBanner) primaryCanvas.append(relGateBanner);
     }
+    const relDriftRow = renderReceiptDriftRemediation();
+    if (relDriftRow) primaryCanvas.append(relDriftRow);
     wrap.append(primaryCanvas);
     host.append(wrap);
 
@@ -470,38 +505,67 @@ export function mountCleanReleaseModule(host, opts = {}) {
       pendingCard.setAttribute('data-testid', 'clean-consumer-pending-release');
       const pHead = mk('div', null, 'st-focus-card-head');
       pHead.append(
-        mk('h2', `正式工具待交付（${curRepoName}）`, 'st-wb-h3'),
-        badge('待作者发布正式版', 'zinc'),
+        mk('h2', t('release.official_tool_deliver_curreponame', { cur_repo_name: curRepoName }), 'st-wb-h3'),
+        badge(t('release.author_release'), 'zinc'),
       );
+      const workspaceRepos = Array.isArray(state?.repos) ? state.repos.filter(Boolean) : [];
+      const switchableRepos = workspaceRepos.filter(r => String(r?.id || '') !== String(curRepoId));
+      const openProjectSwitcherFallback = () => {
+        const docRef = doc || (typeof document !== 'undefined' ? document : null);
+        if (!docRef) return;
+        for (const authorId of ['st-wizard-repo-btn', 'st-add-repo-btn']) {
+          const authorNode = docRef.getElementById?.(authorId);
+          if (!authorNode) continue;
+          if (typeof authorNode.remove === 'function') authorNode.remove();
+          else authorNode.parentNode?.removeChild?.(authorNode);
+        }
+        const pop = docRef.getElementById?.('st-repo-popover');
+        const trig = docRef.getElementById?.('st-repo-trigger');
+        if (pop) pop.hidden = false;
+        trig?.setAttribute?.('aria-expanded', 'true');
+      };
       const pActRow = mk('div', null, 'st-graph-controls');
       pActRow.style.marginTop = '8px';
       pActRow.append(
-        testBtn('↻ 刷新检查发布状态', 'colleague-refresh-release-btn', 'st-btn st-btn-xs', async () => {
+        testBtn(t('release.refresh_check_release_status'), 'colleague-refresh-release-btn', 'st-btn st-btn-xs', async () => {
           try {
             await opts.onRefreshRelease?.();
-            onToast?.('已重新检查正式版本发布状态', { tone: 'zinc' });
+            onToast?.(t('release.rerun_check_release_status'), { tone: 'zinc' });
           } catch {
-            onToast?.('刷新状态失败，请稍后重试', { tone: 'warn' });
+            onToast?.(t('release.refresh_status_failed_retry'), { tone: 'warn' });
           }
+        }),
+        testBtn(t('release.switch_other_project'), 'colleague-switch-project-btn', 'st-btn st-btn-xs', () => {
+          if (switchableRepos.length > 0) {
+            if (typeof opts.onOpenProjectSwitcher === 'function') opts.onOpenProjectSwitcher();
+            else openProjectSwitcherFallback();
+            return;
+          }
+          onToast?.(t('release.switch_other_project_empty_single'), { tone: 'zinc' });
         }),
       );
       pendingCard.append(
         pHead,
-        mk('p', '当前项目尚未发布已签名的正式版本。请等待制作人完成测试与盲测并发布正式版后，点击下方按钮刷新即可在此直接使用。', 'st-muted-xs'),
+        mk('p', t('release.current_project_not_yet_release_signature_release_done_tests_blind_eval_release_button_refresh'), 'st-muted-xs'),
         pActRow,
       );
+      if (switchableRepos.length === 0) {
+        const switchEmptyHint = mk('p', t('release.switch_other_project_empty_single'), 'st-muted-xs');
+        switchEmptyHint.setAttribute('data-testid', 'colleague-switch-project-empty');
+        pendingCard.append(switchEmptyHint);
+      }
       primaryCanvas.append(pendingCard);
     } else if (!hasRealRelease && !promoteBlockedAny) {
       const guideCard = mk('section', null, 'st-card st-focus-card');
       guideCard.setAttribute('data-testid', 'clean-release-empty-guide');
       const gHead = mk('div', null, 'st-focus-card-head');
       gHead.append(
-        mk('h2', `受控发布与试用分享（${curRepoName}）`, 'st-wb-h3'),
-        badge('准出核验已达标，可启用正式版', 'emerald'),
+        mk('h2', t('release.controlled_release_trial_share_curreponame', { cur_repo_name: curRepoName }), 'st-wb-h3'),
+        badge(t('release.release_gate_verify_passed_enable_release'), 'emerald'),
       );
       guideCard.append(
         gHead,
-        mk('p', '当前项目已完成全部准出核验，可直接批准启用正式版本，或在下方导出离线试用分享包。', 'st-muted-xs'),
+        mk('p', t('release.current_project_completed_all_release_gate_verify_approve_enable_release_export_offline_trial_skillpack'), 'st-muted-xs'),
       );
       primaryCanvas.append(guideCard);
     }

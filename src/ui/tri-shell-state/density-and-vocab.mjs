@@ -18,6 +18,7 @@
 // @scenario S-027
 // 视图常量、密度决策、大白话保护（VocabularyGuard）、窗口水位与资产双轨演进。
 
+import { t } from '../../i18n.mjs';
 export const TRI_VIEWS = Object.freeze(['run', 'wizard', 'overview']);
 
 export const DENSITY_MODES = Object.freeze(['guided', 'workbench']);
@@ -69,7 +70,7 @@ export function computeTrueWindowStats(occupancyTokens, contextWindowTokens) {
       windowRatioBp: 0,
       trueWindowPercent: null,
       watermarkLevel: 'unknown',
-      displayPercentText: '暂缺',
+      displayPercentText: t('common.text_ui_3759'),
     };
   }
   const occ = Number(occupancyTokens);
@@ -80,7 +81,7 @@ export function computeTrueWindowStats(occupancyTokens, contextWindowTokens) {
       windowRatioBp: 0,
       trueWindowPercent: null,
       watermarkLevel: 'unknown',
-      displayPercentText: '暂缺',
+      displayPercentText: t('common.text_ui_3759'),
     };
   }
   const ratio = Math.max(0, occ / win);
@@ -212,37 +213,37 @@ export function isPlainLanguageMode(state) {
 
 const PLAIN_VOCABULARY_RULES = Object.freeze([
   // 1. 通信协议与会话进程术语
-  [/\b(?:ACP|JSONL)\s*(?:协议|流式|会话|轨道)?/gi, '智能协助对话'],
-  [/\bSSE\b/gi, '实时进度'],
-  [/\bDaemon\b/gi, '后台服务'],
-  [/\bWAL\b/gi, '会话草稿记录'],
-  [/\bSQLite\b/gi, '本地记录库'],
-  [/\bToken\s*水位/gi, '对话篇幅负载'],
+  [/\b(?:ACP|JSONL)\s*(?:协议|流式|会话|轨道)?/gi, t('common.dialogue')],
+  [/\bSSE\b/gi, t('common.progress_ui_5240')],
+  [/\bDaemon\b/gi, t('common.background')],
+  [/\bWAL\b/gi, t('common.session_draft_record')],
+  [/\bSQLite\b/gi, t('common.local_record')],
+  [/\bToken\s*水位/gi, t('common.dialogue_docs')],
   // 2. 加密摘要与工作区标识
-  [/\bSHA-?256\b/gi, '唯一指纹校验'],
-  [/\bRootDigest\b/gi, '项目识别号'],
-  [/\bsliceId\b/gi, '模块标识'],
-  [/\btaskId\b/gi, '任务编号'],
+  [/\bSHA-?256\b/gi, t('common.fingerprint_verify')],
+  [/\bRootDigest\b/gi, t('common.project_ui_5246')],
+  [/\bsliceId\b/gi, t('common.module_id')],
+  [/\btaskId\b/gi, t('common.task_id')],
   // 3. 扩展包与许可证工程词
-  [/\bui-?packs?\b/gi, '功能增强组件'],
-  [/\bSPDX\b/gi, '商用协议'],
-  [/\bSBOM\b/gi, '组件清单'],
-  [/\bGPL(?:-[0-9.]+)?\b|\bEPL(?:-[0-9.]+)?\b|\bAGPL(?:-[0-9.]+)?\b/gi, '受限协议'],
-  [/\bskillpack\b/gi, '能力打包文件'],
-  [/\beval[-_ ]?va[u]lt\/?/gi, '私密校验题库'],
+  [/\bui-?packs?\b/gi, t('common.feature_component')],
+  [/\bSPDX\b/gi, t('common.protocol')],
+  [/\bSBOM\b/gi, t('common.component_list')],
+  [/\bGPL(?:-[0-9.]+)?\b|\bEPL(?:-[0-9.]+)?\b|\bAGPL(?:-[0-9.]+)?\b/gi, t('common.restricted_protocol')],
+  [/\bskillpack\b/gi, t('common.capability_pack_file')],
+  [/\beval[-_ ]?va[u]lt\/?/gi, t('common.question_bank')],
   // 4. 编排状态与错误代码
-  [/\bHTTP\s*502\b|\b502\s*Bad\s*Gateway\b/gi, '连接超时重试'],
-  [/\b422\b/g, '校验拦截'],
-  [/\bMD[-]UNFINALIZED\b/g, '未定稿版'],
-  [/\bSYNTHETIC[_]SURROGATE_V1\b/g, '隐私仿真替身'],
+  [/\bHTTP\s*502\b|\b502\s*Bad\s*Gateway\b/gi, t('common.connect_timeout_retry')],
+  [/\b422\b/g, t('common.verify_intercept')],
+  [/\bMD[-]UNFINALIZED\b/g, t('common.unfinalized_draft')],
+  [/\bSYNTHETIC[_]SURROGATE_V1\b/g, t('common.privacy_simulate_surrogate')],
   // 5. 内部目录路径与配置名
-  [/\bapp[d]ata\/?/gi, '本地数据目录'],
-  [/\.feed[b]ack\.json/gi, '错单反馈文件'],
-  [/process\.[b]pmn/gi, '流程图文件'],
-  [/\bnode_modules\b/gi, '系统组件目录'],
+  [/\bapp[d]ata\/?/gi, t('common.local_data_dir')],
+  [/\.feed[b]ack\.json/gi, t('common.single_feedback_file')],
+  [/process\.[b]pmn/gi, t('common.flow_diagram_file')],
+  [/\bnode_modules\b/gi, t('common.component_dir')],
   // 6. 旧版/禁止称谓
-  [/技能[组]/g, '技能族'],
-  [/\u5b50\u4f53/g, '子任务'],
+  [/技能[组]/g, t('common.skill_family')],
+  [/\u5b50\u4f53/g, t('common.subtask')],
 ]);
 
 const JARGON_AUDIT_REGEX = /(?:ACP|JSONL|Daemon|SHA-?256|RootDigest|ui-pack|SPDX|SBOM|eval[-_ ]?va[u]lt|SYNTHETIC[_]SURROGATE_V1|\.feed[b]ack\.json|MD[-]UNFINALIZED|process\.[b]pmn|app[d]ata\/|SQLite|\bWAL\b|\b502\b|Token\s*水位|技能[组])/gi;
@@ -287,7 +288,7 @@ export function startAssetIterationDraft(assetsList, assetId) {
   target.hasDraft = true;
   target.activeTrack = 'draft';
   target.evalPassed = false;
-  target.draftBaselineReadyNote = `已基于线上正式版 ${curVer} 克隆隔离修订工作台 (${nextDraftVer})；同事日常使用的 ${curVer} 运行不受影响。`;
+  target.draftBaselineReadyNote = t('common.online_release_curver_isolated_revise_workbench_nextdraftver_colleague_daily_curver_run_impact', { cur_ver: curVer, next_draft_ver: nextDraftVer, cur_ver_2: curVer });
   return { ok: true, asset: target, draftVersion: nextDraftVer };
 }
 

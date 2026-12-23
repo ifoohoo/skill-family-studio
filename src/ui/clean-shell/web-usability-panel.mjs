@@ -9,31 +9,32 @@
 // @scenario S-027
 // @design design-studio-ui-architecture
 
+import { t, formatList, resolveServerMessage } from '../../i18n.mjs';
 import { createDom } from './shared-dom.mjs';
 import { ensureCleanShellState } from './state-and-tree.mjs';
 
 export function formatWebUsabilityDecisionBadge(decision) {
   switch (decision) {
     case 'ALLOW':
-      return { label: '已放行 (ALLOW)', tone: 'emerald' };
+      return { label: t('tests.release_gate_allow'), tone: 'emerald' };
     case 'PASS_WITH_WAIVER':
-      return { label: '误报豁免放行 (PASS_WITH_WAIVER)', tone: 'indigo' };
+      return { label: t('tests.false_positive_waiver_release_gate_pass_with_waiver'), tone: 'indigo' };
     case 'SKIPPED_NOT_EVALUATED':
-      return { label: '未评估放行 (SKIPPED_NOT_EVALUATED)', tone: 'amber' };
+      return { label: t('tests.release_gate_skipped_not_evaluated'), tone: 'amber' };
     case 'ALLOW_ADVISORY':
-      return { label: '仅建议模式 (ADVISORY)', tone: 'zinc' };
+      return { label: t('tests.advisory_mode_advisory'), tone: 'zinc' };
     case 'ALLOW_OFF':
-      return { label: '门禁已关闭 (OFF)', tone: 'zinc' };
+      return { label: t('tests.gate_close_off'), tone: 'zinc' };
     case 'JOURNEY_MISSING':
-      return { label: '待草拟体验路径 (JOURNEY_MISSING)', tone: 'amber' };
+      return { label: t('tests.path_journey_missing'), tone: 'amber' };
     case 'CONFIG_ERROR':
-      return { label: '配置错误 (CONFIG_ERROR)', tone: 'rose' };
+      return { label: t('tests.config_error_config_error'), tone: 'rose' };
     case 'NOT_RUN':
-      return { label: '尚未运行盲测', tone: 'amber' };
+      return { label: t('tests.not_yet_run_blindwalk'), tone: 'amber' };
     case 'NOT_APPLICABLE_STAGE':
-      return { label: '当前阶段未设卡点', tone: 'zinc' };
+      return { label: t('tests.current_phase'), tone: 'zinc' };
     default:
-      return { label: `已阻断 (${decision || 'BLOCKED'})`, tone: 'rose' };
+      return { label: t('tests.blocked_decision_blocked', { decision: decision || 'BLOCKED' }), tone: 'rose' };
   }
 }
 
@@ -122,33 +123,33 @@ export function renderWebUsabilityPanel(doc, {
   const headLeft = mk('div', null, 'st-graph-controls');
   const decBadge = formatWebUsabilityDecisionBadge(wuStatus.stageDecision);
   const modeLabel = wuStatus.gateMode === 'required-p0'
-    ? '强卡点 (required-p0)'
-    : (wuStatus.gateMode === 'off' ? '已关闭 (off)' : '建议模式 (advisory)');
+    ? t('tests.required_p0')
+    : (wuStatus.gateMode === 'off' ? t('tests.close_off') : t('tests.advisory_mode_advisory_ui_3396'));
   headLeft.append(
-    mk('strong', 'Web 体验盲测（只读）'),
+    mk('strong', t('tests.web_blindwalk_readonly')),
     badge(decBadge.label, decBadge.tone, { withDot: true }),
     badge(modeLabel, wuStatus.gateMode === 'required-p0' ? 'indigo' : 'zinc'),
   );
   const headRight = mk('div', null, 'st-graph-controls');
-  headRight.append(testBtn('刷新状态', 'web-usability-refresh-btn', 'st-btn st-btn-xs', refreshStatus));
+  headRight.append(testBtn(t('tests.refresh_status'), 'web-usability-refresh-btn', 'st-btn st-btn-xs', refreshStatus));
   head.append(headLeft, headRight);
   card.append(head);
 
   if (wuStatus.errorCode === 'CONFIG_ERROR' || wuStatus.configError) {
     const errBox = mk('div', null, 'st-notice-banner is-warn st-web-usability-banner');
     errBox.setAttribute('data-testid', 'web-usability-config-error');
-    errBox.append(mk('strong', 'web-usability.json 配置校验失败（CONFIG_ERROR）'));
-    errBox.append(mk('div', wuStatus.configError || (wuStatus.reasons || []).join('；'), 'st-muted-xs'));
+    errBox.append(mk('strong', t('tests.web_usability_json_config_validate_failed_config_error')));
+    errBox.append(mk('div', wuStatus.configError || formatList(wuStatus.reasons || []), 'st-muted-xs'));
     card.append(errBox);
     return card;
   }
 
-  if (wuStatus.stageDecision === 'SKIPPED_NOT_EVALUATED' || wuStatus.displayBanner === '未评估放行') {
+  if (wuStatus.stageDecision === 'SKIPPED_NOT_EVALUATED' || wuStatus.displayBanner === t('tests.release_gate')) {
     const skipBanner = mk('div', null, 'st-notice-banner is-warn st-web-usability-banner');
     skipBanner.setAttribute('data-testid', 'web-usability-skipped-banner');
     skipBanner.append(
-      mk('strong', '未评估放行（SKIPPED_NOT_EVALUATED）'),
-      mk('div', '当前阶段通过环境受阻跳过登记放行，未完成真实体验盲测；请尽快在可用环境中补跑。', 'st-muted-xs'),
+      mk('strong', t('tests.release_gate_skipped_not_evaluated_ui_3400')),
+      mk('div', t('tests.current_phase_passed_env_blocked_skipped_register_release_gate_done_blindwalk_env'), 'st-muted-xs'),
     );
     card.append(skipBanner);
   }
@@ -157,8 +158,8 @@ export function renderWebUsabilityPanel(doc, {
     const staleBanner = mk('div', null, 'st-notice-banner is-warn st-web-usability-banner');
     staleBanner.setAttribute('data-testid', 'web-usability-stale-banner');
     staleBanner.append(
-      mk('strong', '证据可能过期'),
-      mk('div', '检测到源码、目标声明或冻结体验路径在最近一次盲测后已变更（inputsDigest 不一致），建议重新运行体验盲测。', 'st-muted-xs'),
+      mk('strong', t('tests.evidence')),
+      mk('div', t('tests.source_claim_freeze_path_blindwalk_change_inputsdigest_advisory_rerun_run_blindwalk'), 'st-muted-xs'),
     );
     card.append(staleBanner);
   }
@@ -175,22 +176,22 @@ export function renderWebUsabilityPanel(doc, {
   });
   ackRow.append(
     ackCb,
-    mk('span', wuStatus.dataEgressNotice || '截帧图像将发送至当前所选宿主模型服务，请确认 Fixture 已脱敏'),
+    mk('span', wuStatus.dataEgressNotice || t('tests.frame_send_current_host_model_confirm_fixture_redact')),
   );
   card.append(ackRow);
 
   // V2.2 §3.1 prepareCommand 原样展示与 OS 沙箱风险声明（首次运行或 web-usability.json 摘要变更时须显式确认）
   wuState.prepareCmdAckDigestByRepo ??= {};
-  const targetsWithPrepare = (wuStatus.targets || []).filter(t => t?.hasPrepareCommand && t?.prepareCommand);
+  const targetsWithPrepare = (wuStatus.targets || []).filter(prepTarget => prepTarget?.hasPrepareCommand && prepTarget?.prepareCommand);
   if (targetsWithPrepare.length > 0) {
     const prepBox = mk('div', null, 'st-notice-banner is-warn st-web-usability-banner');
     prepBox.setAttribute('data-testid', 'web-usability-prepare-command-box');
     prepBox.append(
-      mk('strong', '项目预构建命令确认（不对项目预构建脚本提供 OS 沙箱）'),
-      mk('div', wuStatus.prepareCommandSandboxNotice || '不对项目预构建脚本提供 OS 沙箱：首次运行或 web-usability.json 摘要变更时，须先核对原样待执行命令并明确确认。', 'st-muted-xs'),
+      mk('strong', t('tests.project_command_confirm_project_script_os')),
+      mk('div', wuStatus.prepareCommandSandboxNotice || t('tests.project_script_os_run_web_usability_json_summary_change_check_execute_command_confirm'), 'st-muted-xs'),
     );
-    for (const t of targetsWithPrepare) {
-      const pc = t.prepareCommand;
+    for (const prepTarget of targetsWithPrepare) {
+      const pc = prepTarget.prepareCommand;
       prepBox.append(mk(
         'pre',
         `${pc.displayCommand}\n(cwd: ${pc.cwd || '.'}, timeoutMs: ${pc.timeoutMs})`,
@@ -200,7 +201,7 @@ export function renderWebUsabilityPanel(doc, {
     const alreadyServerAcked = !wuStatus.prepareCommandAckRequired;
     const localAcked = Boolean(wuStatus.configSha256 && wuState.prepareCmdAckDigestByRepo[curRepoId] === wuStatus.configSha256);
     if (alreadyServerAcked) {
-      prepBox.append(mk('div', `当前配置摘要（${String(wuStatus.configSha256 || '').slice(0, 12)}）的预构建命令已确认；若 web-usability.json 变更将自动重新要求确认。`, 'st-muted-xs'));
+      prepBox.append(mk('div', t('tests.current_config_summary_string_wustatus_configsha256_slice_0_12_command_confirmed_web_usability_json', { wu_status: String(wuStatus.configSha256 || '').slice(0, 12) }), 'st-muted-xs'));
     } else {
       const prepAckLbl = mk('label', null, 'st-wb-check-label');
       const prepAckCb = mk('input');
@@ -213,7 +214,7 @@ export function renderWebUsabilityPanel(doc, {
       });
       prepAckLbl.append(
         prepAckCb,
-        mk('span', '我已核对上方原样待执行命令，已知晓不对项目预构建脚本提供 OS 沙箱，确认授权运行'),
+        mk('span', t('tests.check_execute_command_project_script_os_confirm_run')),
       );
       prepBox.append(prepAckLbl);
     }
@@ -239,23 +240,23 @@ export function renderWebUsabilityPanel(doc, {
           badge(gDec.label, gDec.tone, { withDot: true }),
         );
         if (goal.evidenceStale) {
-          gHeadLeft.append(badge('证据可能过期', 'amber'));
+          gHeadLeft.append(badge(t('tests.evidence'), 'amber'));
         }
         const isRunning = Boolean(wuState.runningByKey[goalKey]);
         const runBtn = testBtn(
-          isRunning ? '正在运行 L-C 盲测…' : '一键运行体验盲测 (L-C)',
+          isRunning ? t('tests.in_progress_run_l_c_blindwalk') : t('tests.run_blindwalk_l_c'),
           'web-usability-run-btn',
           'st-btn st-btn-xs st-btn-primary',
           async () => {
             if (!wuState.ackByRepo[curRepoId]) {
-              const msg = '请先勾选上方数据外发合规确认（「截帧图像将发送至当前所选宿主模型服务，请确认 Fixture 已脱敏」）。';
+              const msg = t('tests.outbound_confirm_frame_send_current_host_model_confirm_fixture_redact');
               wuState.errorByRepo[curRepoId] = msg;
               onToast?.(msg, { tone: 'warn' });
               onRemount?.();
               return;
             }
             if (target.prepareCommandAckRequired && wuState.prepareCmdAckDigestByRepo?.[curRepoId] !== wuStatus.configSha256) {
-              const msg = '目标声明了 prepareCommand，请先核对原样命令并勾选「已知晓不对项目预构建脚本提供 OS 沙箱」确认框。';
+              const msg = t('tests.claim_preparecommand_check_command_project_script_os_confirm');
               wuState.errorByRepo[curRepoId] = msg;
               onToast?.(msg, { tone: 'warn' });
               onRemount?.();
@@ -281,12 +282,12 @@ export function renderWebUsabilityPanel(doc, {
               if (runRes?.status) {
                 wuState.statusByKey[cacheKey] = runRes.status;
               }
-              onToast?.(runRes?.message || 'Web 体验盲测已完成', {
+              onToast?.(resolveServerMessage(runRes, 'tests.web_blindwalk_completed'), {
                 tone: runRes?.blocked ? 'amber' : 'emerald',
               });
               await onRefreshLifecycle?.();
             } catch (err) {
-              wuState.errorByRepo[curRepoId] = err?.message || '运行 Web 体验盲测失败';
+              wuState.errorByRepo[curRepoId] = resolveServerMessage(err, 'tests.run_web_blindwalk_failed');
               onToast?.(wuState.errorByRepo[curRepoId], { tone: 'warn' });
             } finally {
               wuState.runningByKey[goalKey] = false;
@@ -297,14 +298,14 @@ export function renderWebUsabilityPanel(doc, {
         );
         gHead.append(gHeadLeft, runBtn);
         goalBox.append(gHead);
-        goalBox.append(mk('div', `体验任务：${goal.text}`, 'st-muted-xs'));
+        goalBox.append(mk('div', t('tests.task_goal_text', { text: goal.text }), 'st-muted-xs'));
 
         if (!goal.journeyPresent) {
           const missBox = mk('div', null, 'st-notice-banner is-warn st-web-usability-banner');
           missBox.setAttribute('data-testid', 'web-usability-journey-missing');
           missBox.append(
-            mk('strong', '请先草拟体验路径（JOURNEY_MISSING）'),
-            mk('div', goal.humanHint || `未找到冻结体验路径 ${goal.journeyPath}，请先运行 blindwalk-run draft-journey 并完成预演确认。`, 'st-muted-xs'),
+            mk('strong', t('tests.path_journey_missing_ui_3416')),
+            mk('div', goal.humanHint || t('tests.freeze_path_goal_journeypath_run_blindwalk_run_draft_journey_done_preview_confirm', { journey_path: goal.journeyPath }), 'st-muted-xs'),
           );
           goalBox.append(missBox);
           card.append(goalBox);
@@ -315,8 +316,8 @@ export function renderWebUsabilityPanel(doc, {
           const driftBox = mk('div', null, 'st-notice-banner is-warn st-web-usability-banner');
           driftBox.setAttribute('data-testid', 'web-usability-journey-drift');
           driftBox.append(
-            mk('strong', '页面结构已漂移（JOURNEY_DRIFT）'),
-            mk('div', goal.driftMessage || '原有体验路径中的必需步骤已无法唯一定位，请重新草拟并冻结体验路径。', 'st-muted-xs'),
+            mk('strong', t('tests.page_drift_journey_drift')),
+            mk('div', goal.driftMessage || t('tests.path_step_none_locate_rerun_freeze_path'), 'st-muted-xs'),
           );
           goalBox.append(driftBox);
         }
@@ -324,10 +325,10 @@ export function renderWebUsabilityPanel(doc, {
         const lr = goal.latestRun;
         if (lr) {
           const metaLine = [
-            `运行事实：${lr.gateOutcome}`,
-            `隔离模式：${lr.isolationLevel} / ${lr.fsIsolation}`,
-            `跳数：${lr.blindwalkSummary?.completedHops ?? 0}/${lr.blindwalkSummary?.totalHops ?? 0}`,
-            `收据摘要：${String(lr.receiptSha256 || '').slice(0, 12)}`,
+            t('tests.run_lr_gateoutcome', { gate_outcome: lr.gateOutcome }),
+            t('tests.isolated_mode_lr_isolationlevel_lr_fsisolation', { isolation_level: lr.isolationLevel, fs_isolation: lr.fsIsolation }),
+            t('tests.lr_blindwalksummary_completedhops_0_lr_blindwalksummary_totalhops_0', { completed_hops: lr.blindwalkSummary?.completedHops ?? 0, total_hops: lr.blindwalkSummary?.totalHops ?? 0 }),
+            t('tests.receipt_summary_string_lr_receiptsha256_slice_0_12', { lr: String(lr.receiptSha256 || '').slice(0, 12) }),
           ].join(' | ');
           goalBox.append(mk('div', metaLine, 'st-muted-xs st-tabular'));
 
@@ -335,33 +336,37 @@ export function renderWebUsabilityPanel(doc, {
           const threeCols = mk('div', null, 'st-wb-three-cols st-web-usability-three-cols');
           threeCols.setAttribute('data-testid', 'web-usability-three-columns');
           const colDefs = [
-            ['P0', '会卡死/误操作 (P0)', 'rose'],
-            ['P1', '会看懵/找半天 (P1)', 'amber'],
-            ['P2', '仅界面观感 (P2)', 'zinc'],
+            ['P0', t('tests.action_p0'), 'rose'],
+            ['P1', t('tests.p1'), 'amber'],
+            ['P2', t('tests.ui_p2'), 'zinc'],
           ];
           for (const [sevKey, colTitle, colTone] of colDefs) {
             const colItems = lr.threeColumns?.[sevKey]?.items || [];
             const colEl = mk('div', null, 'st-wb-subcard st-web-usability-col');
             colEl.setAttribute('data-testid', `web-usability-col-${sevKey.toLowerCase()}`);
             const cHead = mk('div', null, 'st-focus-card-head');
-            cHead.append(mk('strong', colTitle), badge(`${colItems.length} 项`, colItems.length > 0 ? colTone : 'zinc'));
+            cHead.append(mk('strong', colTitle), badge(t('tests.web_usability.count_items', { count: colItems.length }), colItems.length > 0 ? colTone : 'zinc'));
             colEl.append(cHead);
             if (colItems.length === 0) {
-              colEl.append(mk('div', '本轮未检出此类问题。', 'st-muted-xs'));
+              colEl.append(mk('div', t('tests.round'), 'st-muted-xs'));
             } else {
               for (const item of colItems) {
                 const itemEl = mk('div', null, 'st-wb-story-item');
                 itemEl.append(
-                  mk('strong', `[${item.id}] 第 ${item.hop} 跳：${item.symptom}`),
-                  mk('div', `证据：${item.evidence}`, 'st-muted-xs'),
+                  mk('strong', t('tests.item_id_item_hop_item_symptom', { id: item.id, hop: item.hop, symptom: item.symptom })),
+                  mk('div', t('tests.evidence_item_evidence', { evidence: item.evidence }), 'st-muted-xs'),
                 );
                 if (item.latestDisposition) {
                   const dLbl = item.latestDisposition.status === 'false-positive-waived'
-                    ? '已按误报豁免 (false-positive-waived)'
-                    : '已标为修复待重跑 (fixed-pending-rerun，仍阻断直到重跑新收据)';
+                    ? t('tests.false_positive_waiver_false_positive_waived')
+                    : t('tests.rerun_fixed_pending_rerun_blocked_rerun_receipt');
                   itemEl.append(
                     badge(dLbl, item.latestDisposition.status === 'false-positive-waived' ? 'indigo' : 'amber'),
-                    mk('div', `处置理由：${item.latestDisposition.reason}（审批人：${item.latestDisposition.approver}，作者自审：${item.latestDisposition.approverIsAuthor ? '是' : '否'}）`, 'st-muted-xs'),
+                    mk('div', t('tests.web_usability.disposition_reason', {
+                      reason: item.latestDisposition.reason,
+                      approver: item.latestDisposition.approver,
+                      author_self: item.latestDisposition.approverIsAuthor ? t('tests.web_usability.yes') : t('tests.web_usability.no'),
+                    }), 'st-muted-xs'),
                   );
                 }
 
@@ -381,8 +386,8 @@ export function renderWebUsabilityPanel(doc, {
 
                   const stSel = mk('select', null, 'st-select');
                   for (const [val, txt] of [
-                    ['fixed-pending-rerun', '已修改待重跑（fixed-pending-rerun，仍阻断）'],
-                    ['false-positive-waived', '确认误报豁免（false-positive-waived）'],
+                    ['fixed-pending-rerun', t('tests.change_rerun_fixed_pending_rerun_blocked')],
+                    ['false-positive-waived', t('tests.confirm_false_positive_waiver_false_positive_waived')],
                   ]) {
                     const opt = mk('option', txt);
                     opt.value = val;
@@ -393,13 +398,13 @@ export function renderWebUsabilityPanel(doc, {
 
                   const reasonInp = mk('input', null, 'st-input');
                   reasonInp.type = 'text';
-                  reasonInp.placeholder = '填写处置理由（必填）';
+                  reasonInp.placeholder = t('tests.disposition_reason_required');
                   reasonInp.value = draft.reason;
                   reasonInp.addEventListener('input', () => { draft.reason = reasonInp.value; });
 
                   const approverInp = mk('input', null, 'st-input');
                   approverInp.type = 'text';
-                  approverInp.placeholder = '填写审批人姓名（必填）';
+                  approverInp.placeholder = t('tests.approval_required');
                   approverInp.value = draft.approver;
                   approverInp.addEventListener('input', () => { draft.approver = approverInp.value; });
 
@@ -408,10 +413,10 @@ export function renderWebUsabilityPanel(doc, {
                   authorCb.type = 'checkbox';
                   authorCb.checked = Boolean(draft.approverIsAuthor);
                   authorCb.addEventListener('change', () => { draft.approverIsAuthor = authorCb.checked; });
-                  authorLbl.append(authorCb, mk('span', '审批人是作者本人 (approverIsAuthor)'));
+                  authorLbl.append(authorCb, mk('span', t('tests.approval_author_approverisauthor')));
 
                   const submitDispBtn = testBtn(
-                    draft.busy ? '提交中…' : '提交 P0 处置记录',
+                    draft.busy ? t('tests.submit') : t('tests.submit_p0_disposition_record'),
                     `web-usability-dispose-submit-${item.id}`,
                     'st-btn st-btn-xs',
                     async () => {
@@ -431,10 +436,10 @@ export function renderWebUsabilityPanel(doc, {
                         });
                         invalidateRepoWebUsabilityCache(wuState, curRepoId);
                         if (res?.status) wuState.statusByKey[cacheKey] = res.status;
-                        onToast?.(`已登记 ${item.id} 处置结果（${res?.stageDecision || '已更新'}）`, { tone: 'emerald' });
+                        onToast?.(t('tests.web_usability.disposition_recorded', { id: item.id, decision: res?.stageDecision || t('tests.web_usability.updated') }), { tone: 'emerald' });
                         await onRefreshLifecycle?.();
                       } catch (err) {
-                        onToast?.(err?.message || '提交 P0 处置失败', { tone: 'warn' });
+                        onToast?.(resolveServerMessage(err, 'tests.submit_p0_disposition_failed'), { tone: 'warn' });
                       } finally {
                         draft.busy = false;
                         onRemount?.();
@@ -465,18 +470,18 @@ export function renderWebUsabilityPanel(doc, {
             const skipForm = mk('div', null, 'st-web-usability-form st-web-usability-skip-form');
             skipForm.setAttribute('data-testid', 'web-usability-skip-form');
             skipForm.append(
-              mk('strong', `环境受阻跳过登记（当前运行状态：${lr.gateOutcome}）`),
-              mk('div', '仅在环境受阻（ENV_NOT_RUN / ENV_BLOCKED）下允许登记跳过，放行后将醒目标记为「未评估放行」。', 'st-muted-xs'),
+              mk('strong', t('tests.env_blocked_skipped_register_current_run_status_lr_gateoutcome', { gate_outcome: lr.gateOutcome })),
+              mk('div', t('tests.env_blocked_env_not_run_env_blocked_register_skipped_release_gate'), 'st-muted-xs'),
             );
             const sReason = mk('input', null, 'st-input');
             sReason.type = 'text';
-            sReason.placeholder = '填写环境受阻跳过理由（必填）';
+            sReason.placeholder = t('tests.env_blocked_skipped_reason_required');
             sReason.value = sDraft.reason;
             sReason.addEventListener('input', () => { sDraft.reason = sReason.value; });
 
             const sApprover = mk('input', null, 'st-input');
             sApprover.type = 'text';
-            sApprover.placeholder = '填写审批人姓名（必填）';
+            sApprover.placeholder = t('tests.approval_required');
             sApprover.value = sDraft.approver;
             sApprover.addEventListener('input', () => { sDraft.approver = sApprover.value; });
 
@@ -485,10 +490,10 @@ export function renderWebUsabilityPanel(doc, {
             sAuthorCb.type = 'checkbox';
             sAuthorCb.checked = Boolean(sDraft.approverIsAuthor);
             sAuthorCb.addEventListener('change', () => { sDraft.approverIsAuthor = sAuthorCb.checked; });
-            sAuthorLbl.append(sAuthorCb, mk('span', '审批人是作者本人 (approverIsAuthor)'));
+            sAuthorLbl.append(sAuthorCb, mk('span', t('tests.approval_author_approverisauthor')));
 
             const submitSkipBtn = testBtn(
-              sDraft.busy ? '登记中…' : '登记环境受阻跳过（未评估放行）',
+              sDraft.busy ? t('tests.register') : t('tests.register_env_blocked_skipped_release_gate'),
               'web-usability-skip-submit-btn',
               'st-btn st-btn-xs',
               async () => {
@@ -506,10 +511,10 @@ export function renderWebUsabilityPanel(doc, {
                   });
                   invalidateRepoWebUsabilityCache(wuState, curRepoId);
                   if (res?.status) wuState.statusByKey[cacheKey] = res.status;
-                  onToast?.('已登记环境受阻跳过（未评估放行）', { tone: 'amber' });
+                  onToast?.(t('tests.register_env_blocked_skipped_release_gate_ui_3446'), { tone: 'amber' });
                   await onRefreshLifecycle?.();
                 } catch (err) {
-                  onToast?.(err?.message || '登记环境跳过失败', { tone: 'warn' });
+                  onToast?.(resolveServerMessage(err, 'tests.register_env_skipped_failed'), { tone: 'warn' });
                 } finally {
                   sDraft.busy = false;
                   onRemount?.();
@@ -521,7 +526,7 @@ export function renderWebUsabilityPanel(doc, {
             goalBox.append(skipForm);
           }
         } else {
-          goalBox.append(mk('div', goal.humanHint || '尚无盲测收据，请勾选数据外发确认后运行体验盲测。', 'st-muted-xs'));
+          goalBox.append(mk('div', goal.humanHint || t('tests.none_blindwalk_receipt_outbound_confirm_run_blindwalk'), 'st-muted-xs'));
         }
 
         card.append(goalBox);

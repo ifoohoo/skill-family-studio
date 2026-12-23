@@ -64,6 +64,7 @@ import {
   safeDecodeUri,
   sendJson,
 } from './http-security.mjs';
+import { attachResponseLocale, resolveRequestLocale } from './i18n-response.mjs';
 import { handleReadCoreRoutes } from './routes-read-core.mjs';
 import { handleReadWorkbenchRoutes } from './routes-read-workbench.mjs';
 import {
@@ -99,15 +100,16 @@ export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
     let diagMethod = '';
     let diagPathname = '';
     try {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+      attachResponseLocale(res, resolveRequestLocale(req, url));
       if (!isSafeLoopbackHost(req)) {
         sendJson(res, 403, {
           ok: false,
-          error: '已拒绝非本地回环 Host 请求头（仅允许 127.0.0.1、localhost 或 [::1] 访问）。',
+          i18nKey: 'server.error.server_dispatch_1', i18nParams: {  }, error: '已拒绝非本地回环 Host 请求头（仅允许 127.0.0.1、localhost 或 [::1] 访问）。',
         });
         return;
       }
 
-      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
       const pathname = safeDecodeUri(url.pathname, '请求路径');
       const reqMethod = (req.method ?? 'GET').toUpperCase();
       diagMethod = reqMethod;
@@ -119,7 +121,7 @@ export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
         sendJson(res, 403, {
           ok: false,
           code: 'FORBIDDEN_FETCH_SITE',
-          error: '已拒绝非同源的跨站/同站 Fetch 请求（Sec-Fetch-Site 仅允许 same-origin）。',
+          i18nKey: 'server.error.server_dispatch_2', i18nParams: {  }, error: '已拒绝非同源的跨站/同站 Fetch 请求（Sec-Fetch-Site 仅允许 same-origin）。',
         });
         return;
       }
@@ -131,9 +133,9 @@ export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
       if (await handleReadDeliveryGitRoutes(ctx, req, res, url, pathname, reqMethod)) return;
 
       if (pathname === '/api/studio/driver/csrf') {
-        if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+        if (req.method !== 'GET') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {  }, error: '仅支持 GET 请求。' }); return; }
         if (String(req.headers['x-studio-request'] ?? '').trim() !== '1') {
-          sendJson(res, 403, { ok: false, error: 'CSRF 签发接口必须携带 X-Studio-Request: 1。' });
+          sendJson(res, 403, { ok: false, i18nKey: 'server.error.server_dispatch_3', i18nParams: {  }, error: 'CSRF 签发接口必须携带 X-Studio-Request: 1。' });
           return;
         }
         sendJson(res, 200, { ok: true, ...issueDriverCsrfToken() });
@@ -143,16 +145,16 @@ export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
       if (isMutationMethod) {
         const expectedPort = ctx.server.address()?.port ?? (Number.isInteger(ctx.port) && ctx.port > 0 ? ctx.port : null);
         if (!isSafeLoopbackOrigin(req, expectedPort)) {
-          sendJson(res, 403, { ok: false, error: '已拒绝非同端口本地回环 Origin 来源的写请求。' });
+          sendJson(res, 403, { ok: false, i18nKey: 'server.error.server_dispatch_4', i18nParams: {  }, error: '已拒绝非同端口本地回环 Origin 来源的写请求。' });
           return;
         }
         if (String(req.headers['x-studio-request'] ?? '').trim() !== '1') {
-          sendJson(res, 403, { ok: false, error: '写接口必须携带自定义请求头 X-Studio-Request: 1。' });
+          sendJson(res, 403, { ok: false, i18nKey: 'server.error.server_dispatch_5', i18nParams: {  }, error: '写接口必须携带自定义请求头 X-Studio-Request: 1。' });
           return;
         }
         const mediaType = String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
         if (['POST', 'PUT', 'PATCH'].includes(reqMethod) && mediaType !== 'application/json') {
-          sendJson(res, 415, { ok: false, error: '写接口仅接受 Content-Type: application/json。' });
+          sendJson(res, 415, { ok: false, i18nKey: 'server.error.server_dispatch_6', i18nParams: {  }, error: '写接口仅接受 Content-Type: application/json。' });
           return;
         }
         const largeUpload = pathname.startsWith('/api/studio/sheets/')
@@ -190,7 +192,7 @@ export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
             sendJson(res, 403, {
               ok: false,
               code: 'CONSUMER_LOCKED_READONLY',
-              error: `当前工作区已导入部门只读锁定包（locked_consumer），禁止${actionDesc}。`,
+              i18nKey: 'server.error.server_dispatch_7', i18nParams: { p1: actionDesc }, error: `当前工作区已导入部门只读锁定包（locked_consumer），禁止${actionDesc}。`,
               ...(shouldIssueNextCsrfOnError ? issueNextCsrfFields() : {}),
             });
             return true;
@@ -214,7 +216,7 @@ export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
             sendJson(res, 403, {
               ok: false,
               code: 'INVALID_CSRF_TOKEN',
-              error: '一次性 CSRF 令牌无效或已过期，请刷新后重试。',
+              i18nKey: 'server.error.server_dispatch_8', i18nParams: {  }, error: '一次性 CSRF 令牌无效或已过期，请刷新后重试。',
             });
             return false;
           }
@@ -230,7 +232,7 @@ export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
               const cat = await ctx.getCatalog(false);
               const rec = cat?.byId?.get(rawRepo) || null;
               if (!rec) {
-                throw Object.assign(new Error(`未找到指定的技能族仓库：${rawRepo}`), { statusCode: 404 });
+                throw Object.assign(Object.assign(new Error(`未找到指定的技能族仓库：${rawRepo}`), { i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: rawRepo } }), { statusCode: 404 });
               }
               baseRootReal = await realpath(resolve(String(rec.realPath))).catch(() => resolve(String(rec.realPath)));
             }
@@ -264,7 +266,7 @@ export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
           if (!record) {
             sendJson(res, 404, {
               ok: false,
-              error: `未找到指定的技能族仓库：${explicitVal || ''}`,
+              i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: explicitVal || '' }, error: `未找到指定的技能族仓库：${explicitVal || ''}`,
               ...(shouldIssueNextCsrfOnError ? issueNextCsrfFields() : {}),
             });
             return { catalog, record: null };
@@ -289,7 +291,7 @@ export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
         if (await handlePostErgonomicsRoutes(ctx, mut, req, res, url, pathname, reqMethod)) return;
 
         if (!ctx.activeWritable && pathname !== '/api/studio/return-samples') {
-          sendJson(res, 403, { ok: false, error: '当前控制台处于只读模式；请去掉 --readonly 参数以启用审阅落盘。' });
+          sendJson(res, 403, { ok: false, i18nKey: 'server.error.server_dispatch_9', i18nParams: {  }, error: '当前控制台处于只读模式；请去掉 --readonly 参数以启用审阅落盘。' });
           return;
         }
 
@@ -305,11 +307,11 @@ export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
       }
 
       if (pathname.startsWith('/api/')) {
-        sendJson(res, 404, { ok: false, error: `未找到 API 路由：${pathname}` });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.server_dispatch_10', i18nParams: { p1: pathname }, error: `未找到 API 路由：${pathname}` });
         return;
       }
 
-      await handleStaticAssetRequest(ctx, req, res, pathname);
+      await handleStaticAssetRequest(ctx, req, res, pathname, url);
     } catch (error) {
       const status = error?.statusCode || 500;
       const extraCsrf = shouldIssueNextCsrfOnError
@@ -336,6 +338,7 @@ export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
         ok: false,
         ...(error?.blocked ? { blocked: true } : {}),
         ...(error?.code ? { code: error.code } : {}),
+        ...(error?.i18nKey ? { i18nKey: error.i18nKey, i18nParams: error.i18nParams && typeof error.i18nParams === 'object' ? error.i18nParams : {} } : {}),
         ...(error?.reviewGate ? { reviewGate: error.reviewGate } : {}),
         ...(error?.packId ? { packId: error.packId } : {}),
         ...(Array.isArray(error?.violatingLicenses) ? { violatingLicenses: error.violatingLicenses } : {}),

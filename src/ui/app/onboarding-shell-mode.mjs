@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 // 洁净壳模式判定、URL 路由映射、侧栏偏好、已发布工具与会话水合基础层
 
+import { t } from '../../i18n.mjs';
 import { humanizeReleaseLabel } from '../../human-semantic-summary.mjs';
 import {
   ensureCleanShellState,
@@ -111,6 +112,10 @@ const CONSUMER_ZERO_DOM_SELECTORS = Object.freeze([
   '#modelOnboardingCard',
   '#cascadeReverifyBanner',
   '#sandboxDegradedBanner',
+  '#topbarRuntimeRestartBtn',
+  '[data-testid="topbar-runtime-restart-btn"]',
+  '#topbarRuntimeStaleBadge',
+  '[data-testid="topbar-runtime-stale-badge"]',
 ]);
 
 const consumerZeroDomStash = new Map();
@@ -200,15 +205,15 @@ if (typeof document !== 'undefined') {
 
 export function resolveCleanTabFromUrl(rawTab, urlMode, fallback = 'dialogue') {
   const m = String(urlMode || '').trim().toLowerCase();
-  const t = String(rawTab || '').trim().toLowerCase();
-  if (t === 'dialogue' || t === 'workbench' || t === 'wizard' || t === 'guided') return 'dialogue';
-  if (t === 'requirements' || t === 'review') return 'requirements';
-  if (t === 'graph' || m === 'architect') return 'graph';
-  if (t === 'tests') return 'tests';
-  if (t === 'orchestration' || t === 'runtime' || t === 'monitor') return 'orchestration';
-  if (t === 'release' || t === 'run' || t === 'daily') return 'release';
-  if (t === 'lifecycle') return 'lifecycle';
-  if (t === 'guide' || t === 'overview') return 'guide';
+  const tabKey = String(rawTab || '').trim().toLowerCase();
+  if (tabKey === 'dialogue' || tabKey === 'workbench' || tabKey === 'wizard' || tabKey === 'guided') return 'dialogue';
+  if (tabKey === 'requirements' || tabKey === 'review') return 'requirements';
+  if (tabKey === 'graph' || m === 'architect') return 'graph';
+  if (tabKey === 'tests') return 'tests';
+  if (tabKey === 'orchestration' || tabKey === 'runtime' || tabKey === 'monitor') return 'orchestration';
+  if (tabKey === 'release' || tabKey === 'run' || tabKey === 'daily') return 'release';
+  if (tabKey === 'lifecycle') return 'lifecycle';
+  if (tabKey === 'guide' || tabKey === 'overview') return 'guide';
   return fallback;
 }
 
@@ -216,7 +221,7 @@ export function getRealPublishedTools() {
   const rel = state.currentRelease?.pointer || state.currentRelease?.currentRelease || state.currentRelease || null;
   if (!rel) return [];
   const curRepoObj = state.repos.find(r => r.id === state.repoId) || null;
-  const repoHumanName = curRepoObj?.displayName || curRepoObj?.title || curRepoObj?.name || '已发布工作流工具';
+  const repoHumanName = curRepoObj?.displayName || curRepoObj?.title || curRepoObj?.name || t('shell.published_tool');
   const resolveToolTitle = (explicitName, sliceKey) => {
     const cleanExp = String(explicitName || '').trim();
     if (cleanExp && cleanExp !== 'primary-slice' && !/^rel-/i.test(cleanExp)) return cleanExp;
@@ -296,15 +301,29 @@ export function syncPinnedSamplesFromEvalVault(cases, { digest = undefined, repo
 }
 
 export async function hydrateCleanExploreSession(repoId = state.repoId, { replaceTurns = false } = {}) {
+  const dlg = ensureCleanShellState(state).dialogue;
+  const keyRepo = repoId || 'default';
+  const mySeq = (dlg.hydrateReqSeq = (Number(dlg.hydrateReqSeq) || 0) + 1);
+  dlg._hydrateAbortByRepo = dlg._hydrateAbortByRepo || {};
+  try { dlg._hydrateAbortByRepo[keyRepo]?.abort?.(); } catch {}
+  const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+  if (ctrl) dlg._hydrateAbortByRepo[keyRepo] = ctrl;
   const url = repoId
     ? `/api/studio/explore/session?repo=${encodeURIComponent(repoId)}`
     : '/api/studio/explore/session';
-  const sess = await apiJson(url).catch(() => null);
+  const sess = await apiJson(url, ctrl ? { signal: ctrl.signal, cache: 'no-store' } : {}).catch(() => null);
+  if (ctrl && dlg._hydrateAbortByRepo[keyRepo] === ctrl) delete dlg._hydrateAbortByRepo[keyRepo];
   if (!sess?.ok) return null;
-  const dlg = ensureCleanShellState(state).dialogue;
+  if ((Number(dlg.hydrateReqSeq) || 0) !== mySeq) return null;
+  if (repoId && state.repoId && state.repoId !== repoId) return null;
+  if (dlg.userClearedDraftByRepo?.[keyRepo]) {
+    const hasTurns = Array.isArray(dlg.turnsByRepo?.[keyRepo]) && dlg.turnsByRepo[keyRepo].length > 0;
+    const activeSid = dlg.activeSessionByRepo?.[keyRepo] ?? dlg.activeSessionId;
+    if (!hasTurns && !activeSid) return null;
+    delete dlg.userClearedDraftByRepo[keyRepo];
+  }
   if (sess.sessionId) dlg.activeSessionId = sess.sessionId;
   dlg.clarifyTreeDraft = sess.clarifyTreeDraft || null;
-  const keyRepo = repoId || 'default';
   const hydratedTurns = hydrateSessionTurnsFromPayload(sess);
   if (hydratedTurns.length > 0 && (replaceTurns || !Array.isArray(dlg.turnsByRepo[keyRepo]) || dlg.turnsByRepo[keyRepo].length === 0)) {
     dlg.turnsByRepo[keyRepo] = hydratedTurns;

@@ -4,6 +4,7 @@
 // @scenario S-014
 // @scenario S-027
 
+import { t, resolveServerMessage } from '../../i18n.mjs';
 /**
  * 入口 ①（对话 / SOP 逆推）输入表单与目录文档选择/内联预览卡片。
  */
@@ -18,14 +19,14 @@ export function renderSopReverseFormCard(doc, state, opts, { scannedFiles }) {
   const head = mk('div', null, 'st-wb-card-head st-sop-card-fixed-head');
   const headLeft = mk('div', null, 'st-sop-head-title-col');
   headLeft.append(
-    mk('h3', '从文档提取需求', 'st-wb-h3'),
-    mk('span', '勾选目录文档或粘贴草稿，整理出需求、用户故事与验收场景供核对（不改动原文件）。这只是只读整理；交付前仍需完成项目初始化、建链与制品图谱确认。', 'st-muted-xs'),
+    mk('h3', t('requirements.doc_requirement'), 'st-wb-h3'),
+    mk('span', t('requirements.dir_doc_paste_draft_requirement_user_story_acceptance_scenario_check_original_file_readonly_delivery'), 'st-muted-xs'),
   );
   const headRight = mk('div', null, 'st-graph-controls');
   const modeRow = mk('div', null, 'st-segmented-control st-wb-segmented');
   modeRow.setAttribute('role', 'group');
-  modeRow.setAttribute('aria-label', '选择需求来源方式');
-  for (const [mKey, mLbl] of [['repo_file', '读取当前目录已有文档'], ['paste', '粘贴对话或操作草稿']]) {
+  modeRow.setAttribute('aria-label', t('requirements.select_requirement_source'));
+  for (const [mKey, mLbl] of [['repo_file', t('requirements.read_current_dir_doc')], ['paste', t('requirements.paste_dialogue_action_draft')]]) {
     const isModeActive = state.wbSopInputMode === mKey;
     const b = mk('button', mLbl, `st-seg-btn${isModeActive ? ' is-active' : ''}`);
     b.type = 'button';
@@ -40,7 +41,7 @@ export function renderSopReverseFormCard(doc, state, opts, { scannedFiles }) {
   }
   headRight.append(modeRow);
   if (state.wbSopPreview) {
-    const toggleFormBtn = mk('button', '查看已有预演', 'st-btn st-btn-xs');
+    const toggleFormBtn = mk('button', t('requirements.preview'), 'st-btn st-btn-xs');
     toggleFormBtn.type = 'button';
     toggleFormBtn.setAttribute('data-testid', 'sop-toggle-form-btn');
     toggleFormBtn.addEventListener('click', () => {
@@ -58,13 +59,13 @@ export function renderSopReverseFormCard(doc, state, opts, { scannedFiles }) {
     const fileField = mk('div', null, 'st-wb-field st-wb-field-wide');
     const fileHead = mk('div', null, 'st-focus-card-head st-sop-picker-toolbar');
     const pickerLeft = mk('div', null, 'st-sop-picker-left');
-    pickerLeft.append(mk('div', `已选 ${state.wbSopSelectedPaths.length} / ${scannedFiles.length} 份（已按名称排序）`, 'st-wb-field-label'));
+    pickerLeft.append(mk('div', t('requirements.selected_state_wbsopselectedpaths_length_scannedfiles_length_copies_name', { length: state.wbSopSelectedPaths.length, length_2: scannedFiles.length }), 'st-wb-field-label'));
     const pickerActions = mk('div', null, 'st-graph-controls st-sop-picker-actions');
     const allDocPaths = scannedFiles.map(f => f.path);
     const allDocsSelected = allDocPaths.length > 0
       && allDocPaths.every(p => state.wbSopSelectedPaths.includes(p));
     if (allDocPaths.length > 0) {
-      const selectAllToggleBtn = mk('button', allDocsSelected ? `取消全选 (${allDocPaths.length})` : `全选全部文档 (${allDocPaths.length})`, 'st-btn st-btn-xs');
+      const selectAllToggleBtn = mk('button', allDocsSelected ? t('requirements.cancel_alldocpaths_length', { length: allDocPaths.length }) : t('requirements.all_doc_alldocpaths_length', { length: allDocPaths.length }), 'st-btn st-btn-xs');
       selectAllToggleBtn.type = 'button';
       selectAllToggleBtn.setAttribute('data-testid', 'sop-select-recommended-btn');
       selectAllToggleBtn.addEventListener('click', () => {
@@ -81,7 +82,7 @@ export function renderSopReverseFormCard(doc, state, opts, { scannedFiles }) {
       });
       pickerActions.append(selectAllToggleBtn);
     }
-    const clearSelBtn = mk('button', '清空已选', 'st-btn st-btn-xs');
+    const clearSelBtn = mk('button', t('requirements.clear_selected'), 'st-btn st-btn-xs');
     clearSelBtn.type = 'button';
     clearSelBtn.disabled = state.wbSopSelectedPaths.length === 0;
     clearSelBtn.hidden = state.wbSopSelectedPaths.length === 0 || allDocsSelected;
@@ -97,7 +98,7 @@ export function renderSopReverseFormCard(doc, state, opts, { scannedFiles }) {
 
     const sopSearchInp = mk('input', null, 'st-input st-sop-search-input');
     sopSearchInp.type = 'search';
-    sopSearchInp.placeholder = '搜索文件名或路径…';
+    sopSearchInp.placeholder = t('requirements.search_file_path');
     sopSearchInp.value = state.wbSopFileFilter || '';
     sopSearchInp.setAttribute('data-testid', 'sop-file-filter-input');
     sopSearchInp.setAttribute('data-preserve-focus', 'sop-file-filter-input');
@@ -115,9 +116,9 @@ export function renderSopReverseFormCard(doc, state, opts, { scannedFiles }) {
       ? scannedFiles.filter(f => `${f.displayTitle} ${f.path} ${f.kindLabel}`.toLowerCase().includes(sopFilterQ))
       : scannedFiles;
     if (scannedFiles.length === 0) {
-      checklist.append(mk('div', '当前目录暂未扫描到可读文档，请点击上方「粘贴对话或操作草稿」直接粘贴内容。', 'st-muted-xs'));
+      checklist.append(mk('div', t('requirements.current_dir_scan_doc_paste_dialogue_action_draft_paste'), 'st-muted-xs'));
     } else if (filteredScanned.length === 0) {
-      checklist.append(mk('div', '没有匹配当前搜索词的文件，请清空搜索词重试。', 'st-muted-xs'));
+      checklist.append(mk('div', t('requirements.no_current_search_file_clear_search_retry'), 'st-muted-xs'));
     } else {
       for (const f of filteredScanned.slice(0, 48)) {
         const checked = state.wbSopSelectedPaths.includes(f.path);
@@ -138,11 +139,11 @@ export function renderSopReverseFormCard(doc, state, opts, { scannedFiles }) {
           state.wbSopUserCleared = state.wbSopSelectedPaths.length === 0;
           onStateChange();
         });
-        const kindTone = ['说明文档', '规范文档', '技能指令', '需求条目', '用户故事', '场景剧本'].includes(f.kindLabel) ? 'indigo' : 'zinc';
-        const extBadge = badge(f.kindLabel || '本地文档', kindTone);
+        const kindTone = [t('requirements.note_doc'), t('requirements.spec_doc'), t('requirements.skill'), t('requirements.requirement_item'), t('requirements.user_story_ui_1732'), t('requirements.scenario_ui_2991')].includes(f.kindLabel) ? 'indigo' : 'zinc';
+        const extBadge = badge(f.kindLabel || t('requirements.local_doc'), kindTone);
         const nameWrap = mk('span', null, 'st-sop-file-text');
         const nameSpan = mk('span', f.displayTitle, 'st-sop-file-name');
-        nameSpan.title = `${f.displayTitle}（文件：${f.path}）`;
+        nameSpan.title = t('requirements.f_displaytitle_file_f_path', { display_title: f.displayTitle, path: f.path });
         nameWrap.append(nameSpan);
         const normTitle = f.displayTitle.trim().toLowerCase();
         const normPath = f.path.trim().toLowerCase();
@@ -158,7 +159,7 @@ export function renderSopReverseFormCard(doc, state, opts, { scannedFiles }) {
         const itemRight = mk('span', null, 'st-sop-file-right');
         itemRight.append(extBadge);
         if (typeof apiJson === 'function') {
-          const pvBtn = mk('button', isPreviewing ? '收起' : '预览', 'st-btn st-btn-xs');
+          const pvBtn = mk('button', isPreviewing ? t('requirements.collapse') : t('requirements.preview_ui_4349'), 'st-btn st-btn-xs');
           pvBtn.type = 'button';
           pvBtn.setAttribute('data-testid', 'sop-file-preview-btn');
           pvBtn.setAttribute('data-sop-preview-path', f.path);
@@ -179,9 +180,9 @@ export function renderSopReverseFormCard(doc, state, opts, { scannedFiles }) {
                 const res = await apiJson(`/api/studio/repo/file?repo=${encodeURIComponent(repoId)}&path=${encodeURIComponent(f.path)}`);
                 const raw = String(res?.content || res?.rawText || '').trim();
                 const snippet = raw.split('\n').slice(0, 60).join('\n');
-                state.wbSopPreviewFileCache[cacheKey] = { loading: false, text: snippet || '（文件内容为空）' };
+                state.wbSopPreviewFileCache[cacheKey] = { loading: false, text: snippet || t('requirements.file') };
               } catch (err) {
-                state.wbSopPreviewFileCache[cacheKey] = { loading: false, text: err?.message || '读取原文预览失败' };
+                state.wbSopPreviewFileCache[cacheKey] = { loading: false, text: resolveServerMessage(err, 'requirements.read_preview_failed') };
               }
             }
             onStateChange();
@@ -201,10 +202,10 @@ export function renderSopReverseFormCard(doc, state, opts, { scannedFiles }) {
       const pvPanel = mk('div', null, 'st-wb-subcard st-sop-inline-file-preview');
       pvPanel.setAttribute('data-testid', 'sop-file-inline-preview');
       const pvBar = mk('div', null, 'st-focus-card-head');
-      pvBar.append(mk('strong', `原文预览：${pvFileMeta?.displayTitle || state.wbSopPreviewFilePath}`));
+      pvBar.append(mk('strong', t('requirements.preview_pvfilemeta_displaytitle_state_wbsoppreviewfilepath', { display_title: pvFileMeta?.displayTitle || state.wbSopPreviewFilePath })));
       const pvBarBtns = mk('div', null, 'st-graph-controls');
       const alreadyChecked = state.wbSopSelectedPaths.includes(state.wbSopPreviewFilePath);
-      const toggleCheckBtn = mk('button', alreadyChecked ? '取消勾选' : '勾选此文档', 'st-btn st-btn-xs');
+      const toggleCheckBtn = mk('button', alreadyChecked ? t('requirements.cancel_ui_4353') : t('requirements.doc_ui_4354'), 'st-btn st-btn-xs');
       toggleCheckBtn.type = 'button';
       toggleCheckBtn.addEventListener('click', () => {
         const cur = new Set(state.wbSopSelectedPaths || []);
@@ -215,7 +216,7 @@ export function renderSopReverseFormCard(doc, state, opts, { scannedFiles }) {
         state.wbSopUserCleared = state.wbSopSelectedPaths.length === 0;
         onStateChange();
       });
-      const closePvBtn = mk('button', '关闭预览', 'st-btn st-btn-xs');
+      const closePvBtn = mk('button', t('requirements.close_preview'), 'st-btn st-btn-xs');
       closePvBtn.type = 'button';
       closePvBtn.addEventListener('click', () => {
         state.wbSopPreviewFilePath = null;
@@ -225,7 +226,7 @@ export function renderSopReverseFormCard(doc, state, opts, { scannedFiles }) {
       pvBar.append(pvBarBtns);
       pvPanel.append(
         pvBar,
-        mk('pre', pvEntry.loading ? '正在读取原文内容…' : (pvEntry.text || '（暂无可预览正文）'), 'st-wb-pre st-sop-file-preview-pre'),
+        mk('pre', pvEntry.loading ? t('requirements.in_progress_read') : (pvEntry.text || t('requirements.none_preview_body')), 'st-wb-pre st-sop-file-preview-pre'),
       );
       fileField.append(pvPanel);
     }
@@ -233,7 +234,7 @@ export function renderSopReverseFormCard(doc, state, opts, { scannedFiles }) {
     grid.append(fileField);
   } else {
     const textField = mk('div', null, 'st-wb-field st-wb-field-wide');
-    textField.append(label('粘贴业务制度、讨论记录或操作步骤草稿', 'st-wb-sop-text'));
+    textField.append(label(t('requirements.paste_record_action_step_draft'), 'st-wb-sop-text'));
     const ta = mk('textarea', null, 'st-textarea st-wb-textarea');
     ta.id = 'st-wb-sop-text';
     ta.rows = 9;
@@ -246,10 +247,10 @@ export function renderSopReverseFormCard(doc, state, opts, { scannedFiles }) {
 
   const advIdsFold = mk('details', null, 'st-inline-files-fold st-sop-adv-fold');
   advIdsFold.setAttribute('data-testid', 'sop-advanced-ids-fold');
-  advIdsFold.append(mk('summary', '编号规则（高级，系统已自动编号，通常无需修改）'));
+  advIdsFold.append(mk('summary', t('requirements.id_rule_auto_id_none_changes_requested')));
   const advGrid = mk('div', null, 'st-wb-form-grid');
   const idField1 = mk('div', null, 'st-wb-field');
-  idField1.append(label('故事原件编号', 'st-wb-orig-id'));
+  idField1.append(label(t('requirements.story_original_id'), 'st-wb-orig-id'));
   const origInp = mk('input', null, 'st-input');
   origInp.id = 'st-wb-orig-id';
   origInp.value = state.wbSopCandidateId;
@@ -257,7 +258,7 @@ export function renderSopReverseFormCard(doc, state, opts, { scannedFiles }) {
   idField1.append(origInp);
 
   const idField2 = mk('div', null, 'st-wb-field');
-  idField2.append(label('候选需求编号', 'st-wb-req-id'));
+  idField2.append(label(t('requirements.requirement_id'), 'st-wb-req-id'));
   const reqInp = mk('input', null, 'st-input');
   reqInp.id = 'st-wb-req-id';
   reqInp.value = state.wbSopReqId;
@@ -277,14 +278,14 @@ export function renderSopReverseFormCard(doc, state, opts, { scannedFiles }) {
   const footerHint = mk(
     'span',
     state.wbSopInputMode === 'repo_file'
-      ? (state.wbSopSelectedPaths.length > 0 ? `已选 ${state.wbSopSelectedPaths.length} 份文档，试跑只读预演不修改原文件` : '请先勾选至少 1 份文档或点击「全选全部文档」')
-      : '试跑只读预演，确认前不写入磁盘',
+      ? (state.wbSopSelectedPaths.length > 0 ? t('requirements.selected_state_wbsopselectedpaths_length_copies_doc_trial_readonly_preview_do_not_modify_original_file', { length: state.wbSopSelectedPaths.length }) : t('requirements.x_1_copies_doc_all_doc'))
+      : t('requirements.trial_readonly_preview_confirm_write_disk'),
     'st-muted-xs',
   );
   const previewDisabled = Boolean(state.wbSopLoading) || (state.wbSopInputMode === 'repo_file' && state.wbSopSelectedPaths.length === 0);
   const previewBtn = mk(
     'button',
-    state.wbSopLoading ? '正在提取需求…' : '试跑需求提取（只读预演）',
+    state.wbSopLoading ? t('requirements.in_progress_requirement') : t('requirements.trial_requirement_readonly_preview'),
     previewDisabled ? 'st-btn st-btn-disabled-neutral' : 'st-btn st-btn-install-cta',
   );
   previewBtn.type = 'button';
@@ -320,11 +321,11 @@ export function renderSopReverseFormCard(doc, state, opts, { scannedFiles }) {
       state.wbSopHitl = false;
       state.wbSopFormCollapsed = true;
       state.wbSopWriteStepOpen = false;
-      onToast?.('只读预演已完成（原文件零改动）', { tone: 'emerald', durationMs: 2600 });
+      onToast?.(t('requirements.readonly_preview_completed_original_file_no_change'), { tone: 'emerald', durationMs: 2600 });
       onStateChange();
       resetWorkbenchScrollTop(doc);
     } catch (err) {
-      state.wbSopError = err?.message || '需求提取失败';
+      state.wbSopError = resolveServerMessage(err, 'requirements.requirement_failed');
       onToast?.(state.wbSopError, { tone: 'warn' });
       onStateChange();
     } finally {

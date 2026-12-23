@@ -16,6 +16,7 @@ import {
   updateMarkdownFrontmatterFields,
 } from './markdown-codec.mjs';
 import { pickStatusesForType } from './downstream-render.mjs';
+import { applyAppendSection, assertReplaceBodySafe, assertStatusNotDowngraded, resolveUpdatePatchMode, resolveUpdateTitle } from './draft-update-guards.mjs';
 
 export const MAX_ARTIFACT_CONTENT_CHARS = 120000;
 export const PREVIEW_TOKEN_TTL_MS = 15 * 60 * 1000;
@@ -440,58 +441,57 @@ export function buildUpdateAndDeprecatePlanItem({
   const origTitle = cleanString(origFm.title || targetNode.title || targetNode.code, 300);
 
   if (action === 'update') {
-    const hasContent = item.content !== undefined && item.content !== null && String(item.content) !== '';
-    const hasBody = !hasContent && item.body !== undefined && item.body !== null && String(item.body) !== '';
+    const hasContent = item.content !== undefined && item.content !== null && String(item.content).trim() !== '';
+    const hasBody = !hasContent && item.body !== undefined && item.body !== null && String(item.body).trim() !== '';
     const rawBodyInput = hasContent ? String(item.content) : (hasBody ? String(item.body) : null);
     if (rawBodyInput !== null && rawBodyInput.length > MAX_ARTIFACT_CONTENT_CHARS) {
-      throw makeHttpError(
-        400,
-        `单篇制品正文超过 ${MAX_ARTIFACT_CONTENT_CHARS} 字符上限，已拒绝静默截断。`,
-        'CONTENT_TOO_LONG',
-      );
+      throw makeHttpError(400, `单篇制品正文超过 ${MAX_ARTIFACT_CONTENT_CHARS} 字符上限，已拒绝静默截断。`, 'CONTENT_TOO_LONG');
     }
-
+    const cleanNextBody = rawBodyInput !== null ? safeMask(rawBodyInput).replace(/\r\n/g, '\n').trim() : '';
+    const patchMode = resolveUpdatePatchMode({ rawPatchMode: item.patchMode, hasBody: cleanNextBody.length > 0, origBody, cleanNextBody });
     const setFields = {};
-    if (item.title !== undefined && item.title !== null && String(item.title).trim()) {
-      setFields.title = safeMask(cleanString(item.title, 300)).trim();
-    }
+    const origStatus = cleanString(origFm.status || targetNode.status, 60);
+    const titleResult = resolveUpdateTitle({ item, origTitle, maskTitle: val => safeMask(val) });
+    if (titleResult.renamed && titleResult.title) setFields.title = titleResult.title;
     if (item.summary !== undefined && item.summary !== null && String(item.summary).trim()) {
       setFields.summary = safeMask(cleanString(item.summary, 1000)).trim();
     }
     if (item.status !== undefined && item.status !== null && String(item.status).trim()) {
       const nextStatus = cleanString(item.status, 60);
+      assertStatusNotDowngraded({ origStatus, nextStatus, allowStatusDowngrade: item.allowStatusDowngrade === true });
       const allowedStatuses = pickStatusesForType(schema, type);
       if (allowedStatuses.length > 0 && !allowedStatuses.includes(nextStatus)) {
-        throw makeHttpError(
-          400,
-          `制品类型 "${type}" 不支持状态 "${nextStatus}"，允许值：${allowedStatuses.join('、')}。`,
-          'INVALID_STATUS',
-        );
+        throw makeHttpError(400, `制品类型 "${type}" 不支持状态 "${nextStatus}"，允许值：${allowedStatuses.join('、')}。`, 'INVALID_STATUS');
       }
       setFields.status = nextStatus;
     }
     if (item.fields && typeof item.fields === 'object' && !Array.isArray(item.fields)) {
       for (const [k, v] of Object.entries(item.fields)) {
-        if (!k || k === 'id' || FORBIDDEN_KEYS.has(k)) continue;
+        if (!k || k === 'id' || k === 'title' || k === 'status' || FORBIDDEN_KEYS.has(k)) continue;
         setFields[k] = typeof v === 'string' ? safeMask(v) : v;
       }
     }
-
-    const rawPatchMode = cleanString(item.patchMode, 40).toLowerCase();
-    const patchMode = rawPatchMode === 'merge_fields' ? 'merge_fields' : 'replace_body';
     const mergedFmOnly = updateMarkdownFrontmatterFields(origContent, { setFields });
-
     let nextMarkdown = mergedFmOnly;
-    if (patchMode === 'replace_body' && rawBodyInput !== null) {
-      const { frontmatterRaw, hasFrontmatter } = stripYamlFrontmatter(mergedFmOnly);
+    if ((patchMode === 'replace_body' || patchMode === 'append_section') && cleanNextBody) {
+      if (patchMode === 'replace_body') {
+        assertReplaceBodySafe({ origBody, nextBody: cleanNextBody, allowDestructiveReplace: item.allowDestructiveReplace === true });
+      }
+      const { frontmatterRaw, body: baseBody, hasFrontmatter } = stripYamlFrontmatter(mergedFmOnly);
       const fmBlock = hasFrontmatter ? `---\n${frontmatterRaw.trim()}\n---\n` : '';
-      const cleanNextBody = safeMask(rawBodyInput).replace(/\r\n/g, '\n').trim();
-      nextMarkdown = fmBlock ? `${fmBlock}\n${cleanNextBody}\n` : `${cleanNextBody}\n`;
-      const preservedBodyRelations = extractPreservedBodyRelations(origBody, schema, type);
-      if (Object.keys(preservedBodyRelations).length > 0) {
-        nextMarkdown = updateMarkdownFrontmatterFields(nextMarkdown, {
-          ensureBodyRelations: preservedBodyRelations,
-        });
+      if (patchMode === 'replace_body') {
+        nextMarkdown = fmBlock ? `${fmBlock}\n${cleanNextBody}\n` : `${cleanNextBody}\n`;
+        const preservedBodyRelations = extractPreservedBodyRelations(origBody, schema, type);
+        if (Object.keys(preservedBodyRelations).length > 0) {
+          nextMarkdown = updateMarkdownFrontmatterFields(nextMarkdown, {
+            ensureBodyRelations: preservedBodyRelations,
+          });
+        }
+      } else if (!baseBody.trim()) {
+        nextMarkdown = fmBlock ? `${fmBlock}\n${cleanNextBody}\n` : `${cleanNextBody}\n`;
+      } else {
+        const appendedBody = applyAppendSection(baseBody, cleanNextBody);
+        nextMarkdown = fmBlock ? `${fmBlock}${appendedBody}` : appendedBody;
       }
     }
     nextMarkdown = safeMask(nextMarkdown);
@@ -506,7 +506,7 @@ export function buildUpdateAndDeprecatePlanItem({
       typeLabel,
       title: setFields.title || origTitle,
       previousTitle: origTitle,
-      status: setFields.status || cleanString(origFm.status || targetNode.status, 60) || null,
+      status: setFields.status || origStatus || null,
       path: relPath,
       patchMode,
       changeSummary: safeMask(cleanString(item.changeSummary, 1000)),

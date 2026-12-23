@@ -28,7 +28,7 @@ export async function handleReadWorkbenchAssetRoutes(ctx, req, res, _url, pathna
   ) {
     await (async () => {
       if (!['GET', 'HEAD'].includes(reqMethod)) {
-        sendJson(res, 405, { ok: false, error: '手册静态资源仅支持 GET/HEAD 请求。' });
+        sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_manual_get_head_only', i18nParams: {  }, error: '手册静态资源仅支持 GET/HEAD 请求。' });
         return;
       }
       const decodedRawManualPath = safeDecodeUri(rawReqUrlPath, '手册路径');
@@ -37,24 +37,24 @@ export async function handleReadWorkbenchAssetRoutes(ctx, req, res, _url, pathna
         || /%2e%2e|%2e\.|\.%2e|%5c|\\|\0/i.test(decodedRawManualPath)
         || /(?:^|\/)\.\.?(?:\/|$)/.test(decodedRawManualPath)
       ) {
-        sendJson(res, 403, { ok: false, code: 'MANUAL_ASSET_PATH_FORBIDDEN', error: '安全守卫拒绝非法手册路径段。' });
+        sendJson(res, 403, { ok: false, code: 'MANUAL_ASSET_PATH_FORBIDDEN', i18nKey: 'server.error.routes_read_workbench_assets_1', i18nParams: {  }, error: '安全守卫拒绝非法手册路径段。' });
         return;
       }
       const relRest = pathname.startsWith('/api/studio/manual-assets/')
         ? pathname.slice('/api/studio/manual-assets/'.length)
         : '';
       if (!relRest || relRest.includes('\\') || relRest.includes('\0') || relRest.startsWith('/')) {
-        sendJson(res, 400, { ok: false, code: 'INVALID_MANUAL_ASSET_PATH', error: '缺少有效的手册资源相对路径。' });
+        sendJson(res, 400, { ok: false, code: 'INVALID_MANUAL_ASSET_PATH', i18nKey: 'server.error.routes_read_workbench_assets_2', i18nParams: {  }, error: '缺少有效的手册资源相对路径。' });
         return;
       }
       const segs = relRest.split('/');
       if (segs.some(s => !s || s === '.' || s === '..' || s.startsWith('.'))) {
-        sendJson(res, 403, { ok: false, code: 'MANUAL_ASSET_PATH_FORBIDDEN', error: '安全守卫拒绝路径穿越或隐藏文件访问。' });
+        sendJson(res, 403, { ok: false, code: 'MANUAL_ASSET_PATH_FORBIDDEN', i18nKey: 'server.error.routes_read_workbench_assets_3', i18nParams: {  }, error: '安全守卫拒绝路径穿越或隐藏文件访问。' });
         return;
       }
       const ext = extname(segs[segs.length - 1]).toLowerCase();
       if (!MANUAL_ASSET_ALLOWED_EXTS.has(ext)) {
-        sendJson(res, 403, { ok: false, code: 'MANUAL_ASSET_EXT_FORBIDDEN', error: `仅允许访问手册静态后缀（.png/.json/.html/.md/.svg），已拒绝：${ext || '(无扩展名)'}` });
+        sendJson(res, 403, { ok: false, code: 'MANUAL_ASSET_EXT_FORBIDDEN', i18nKey: 'server.error.routes_read_workbench_assets_4', i18nParams: { p1: ext || '(无扩展名)' }, error: `仅允许访问手册静态后缀（.png/.json/.html/.md/.svg），已拒绝：${ext || '(无扩展名)'}` });
         return;
       }
       const sendUnavailableManualManifest = () => {
@@ -63,7 +63,7 @@ export async function handleReadWorkbenchAssetRoutes(ctx, req, res, _url, pathna
           available: false,
           steps: [],
           code: 'MANUAL_MANIFEST_UNAVAILABLE',
-          message: '离线视觉手册尚未生成，已降级文字指引。',
+          i18nKey: 'server.error.routes_read_workbench_assets_5', i18nParams: {  }, message: '离线视觉手册尚未生成，已降级文字指引。',
         });
         res.writeHead(200, {
           'Content-Type': MIME_TYPES['.json'] || 'application/json; charset=utf-8',
@@ -84,11 +84,11 @@ export async function handleReadWorkbenchAssetRoutes(ctx, req, res, _url, pathna
           sendUnavailableManualManifest();
           return;
         }
-        sendJson(res, 404, { ok: false, code: 'MANUAL_ASSET_NOT_FOUND', error: '离线视觉手册目录尚未生成，已降级文字指引。' });
+        sendJson(res, 404, { ok: false, code: 'MANUAL_ASSET_NOT_FOUND', i18nKey: 'server.error.routes_read_workbench_assets_6', i18nParams: {  }, error: '离线视觉手册目录尚未生成，已降级文字指引。' });
         return;
       }
       if (baseSt.isSymbolicLink() || !baseSt.isDirectory()) {
-        sendJson(res, 403, { ok: false, code: 'SYMLINK_FORBIDDEN', error: '手册交付根目录为符号链接或非目录，已拒绝访问。' });
+        sendJson(res, 403, { ok: false, code: 'SYMLINK_FORBIDDEN', i18nKey: 'server.error.routes_read_workbench_assets_7', i18nParams: {  }, error: '手册交付根目录为符号链接或非目录，已拒绝访问。' });
         return;
       }
       let cursorPath = manualBaseRaw;
@@ -100,19 +100,19 @@ export async function handleReadWorkbenchAssetRoutes(ctx, req, res, _url, pathna
             sendUnavailableManualManifest();
             return;
           }
-          sendJson(res, 404, { ok: false, code: 'MANUAL_ASSET_NOT_FOUND', error: `未找到手册静态资源：${relRest}` });
+          sendJson(res, 404, { ok: false, code: 'MANUAL_ASSET_NOT_FOUND', i18nKey: 'server.error.routes_read_workbench_assets_8', i18nParams: { p1: relRest }, error: `未找到手册静态资源：${relRest}` });
           return;
         }
         if (segSt.isSymbolicLink()) {
-          sendJson(res, 403, { ok: false, code: 'SYMLINK_FORBIDDEN', error: `手册路径严禁包含符号链接：${segs[i]}` });
+          sendJson(res, 403, { ok: false, code: 'SYMLINK_FORBIDDEN', i18nKey: 'server.error.routes_read_workbench_assets_9', i18nParams: { p1: segs[i] }, error: `手册路径严禁包含符号链接：${segs[i]}` });
           return;
         }
         if (i < segs.length - 1 && !segSt.isDirectory()) {
-          sendJson(res, 404, { ok: false, code: 'MANUAL_ASSET_NOT_FOUND', error: `手册资源路径无效：${relRest}` });
+          sendJson(res, 404, { ok: false, code: 'MANUAL_ASSET_NOT_FOUND', i18nKey: 'server.error.routes_read_workbench_assets_10', i18nParams: { p1: relRest }, error: `手册资源路径无效：${relRest}` });
           return;
         }
         if (i === segs.length - 1 && !segSt.isFile()) {
-          sendJson(res, 403, { ok: false, code: 'MANUAL_ASSET_PATH_FORBIDDEN', error: `目标路径不是常规文件：${relRest}` });
+          sendJson(res, 403, { ok: false, code: 'MANUAL_ASSET_PATH_FORBIDDEN', i18nKey: 'server.error.routes_read_workbench_assets_11', i18nParams: { p1: relRest }, error: `目标路径不是常规文件：${relRest}` });
           return;
         }
       }
@@ -120,7 +120,7 @@ export async function handleReadWorkbenchAssetRoutes(ctx, req, res, _url, pathna
       try {
         targetAbs = await assertSafePathWithinBase(manualBaseRaw, join(manualBaseRaw, ...segs));
       } catch (err) {
-        sendJson(res, 403, { ok: false, code: err?.code || 'SYMLINK_FORBIDDEN', error: err?.message || '手册路径校验失败。' });
+        sendJson(res, 403, { ok: false, code: err?.code || 'SYMLINK_FORBIDDEN', ...(err?.message ? { i18nKey: 'server.error.dynamic_detail', i18nParams: { detail: err.message } } : { i18nKey: 'server.error.manual_path_validation_failed', i18nParams: {} }), error: err?.message || '手册路径校验失败。' });
         return;
       }
       const assetBytes = await readFile(targetAbs);

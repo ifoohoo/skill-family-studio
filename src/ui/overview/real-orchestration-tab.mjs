@@ -9,6 +9,7 @@
 // @scenario S-026
 // 真实项目工作台子页签：真实业务里程碑与多宿主主/子会话双向编排
 
+import { t } from '../../i18n.mjs';
 import {
   computeDisambiguatedLabels,
   formatEntityHoverTooltip,
@@ -52,16 +53,16 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
   const topHead = mk('div', null, 'st-focus-card-head');
   const hLeft = mk('div');
   hLeft.append(
-    mk('strong', '真实业务里程碑与智能体分工协作'),
+    mk('strong', t('orchestration.milestone_agent_collab')),
     ...(!isOrchEmpty
-      ? [mk('div', '点击开发任务可高亮关联会话，点击会话可反向高亮所属任务（再次点击取消高亮）。', 'st-muted-xs')]
+      ? [mk('div', t('orchestration.develop_task_link_session_task_cancel'), 'st-muted-xs')]
       : []),
   );
   topHead.append(hLeft);
 
   if (selState.selectedTaskId || selState.selectedSessionId) {
     topHead.append(
-      testBtn('清除筛选高亮', 'real-orch-clear-filter-btn', 'pill-btn', () => {
+      testBtn(t('orchestration.text_ui_4698'), 'real-orch-clear-filter-btn', 'pill-btn', () => {
         selState.selectedTaskId = null;
         selState.selectedSessionId = null;
         onStateChange();
@@ -71,7 +72,7 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
   root.append(topHead);
 
   if (!orchData) {
-    root.append(mk('div', '正在采集当前项目的里程碑与本地协作会话记录…', 'st-muted-xs'));
+    root.append(mk('div', t('orchestration.in_progress_current_project_milestone_local_collab_session_record'), 'st-muted-xs'));
     return root;
   }
 
@@ -80,19 +81,19 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
   if (isOrchEmpty) {
     const emptyWrap = mk('div', null, 'st-focus-stack');
     emptyWrap.setAttribute('data-testid', 'real-orch-empty-state');
-    emptyWrap.append(mk('div', '当前隔离工作区尚无已拆分的开发任务或关联会话。可直接从已有需求派生开发任务，或返回 ① 构想与对话继续协作与查看历史会话。', 'st-muted-xs'));
+    emptyWrap.append(mk('div', t('orchestration.current_isolated_workspace_none_develop_task_link_session_requirement_develop_task_back_concept_dialogue'), 'st-muted-xs'));
     if (typeof opts.onNavigateTab === 'function') {
       const emptyActs = mk('div', null, 'st-graph-controls');
       emptyActs.append(
-        testBtn('从已有需求派生开发任务', 'orch-empty-go-dialogue-btn', 'st-btn st-btn-install-cta', () => {
+        testBtn(t('orchestration.requirement_develop_task'), 'orch-empty-go-dialogue-btn', 'st-btn st-btn-install-cta', () => {
           if (typeof opts.onCreateTasksFromRequirements === 'function') {
             opts.onCreateTasksFromRequirements();
           } else {
             opts.onNavigateTab('dialogue');
           }
         }),
-        testBtn('查看 ② 需求清单', 'orch-empty-go-req-btn', 'st-btn', () => opts.onNavigateTab('requirements')),
-        testBtn('前往 ① 构想与对话', 'orch-empty-open-dialogue-btn', 'st-btn', () => opts.onNavigateTab('dialogue')),
+        testBtn(t('orchestration.view_requirement_list'), 'orch-empty-go-req-btn', 'st-btn', () => opts.onNavigateTab('requirements')),
+        testBtn(t('orchestration.go_concept_dialogue'), 'orch-empty-open-dialogue-btn', 'st-btn', () => opts.onNavigateTab('dialogue')),
       );
       emptyWrap.append(emptyActs);
     }
@@ -103,7 +104,7 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
   // Bidirectional highlight closures
   const highlightedSessionIds = new Set();
   if (selState.selectedTaskId) {
-    const selTask = tasks.find(t => t.taskId === selState.selectedTaskId);
+    const selTask = tasks.find(taskItem => taskItem.taskId === selState.selectedTaskId);
     for (const sid of selTask?.boundSessionIds || []) highlightedSessionIds.add(sid);
     for (const b of bindings) {
       if (b.taskId === selState.selectedTaskId) highlightedSessionIds.add(b.sessionId);
@@ -129,35 +130,38 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
   // Left Pane: Real Business Milestones & Change Tasks
   const taskCol = mk('div', null, 'pane-col');
   taskCol.setAttribute('data-testid', 'real-repo-orch-tasks');
-  taskCol.append(mk('strong', `真实里程碑与变更任务 (${tasks.length} 项)`));
+  taskCol.append(mk('strong', t('orchestration.milestone_change_task_tasks_length_items', { length: tasks.length })));
 
   const tasksByMs = new Map();
-  for (const t of tasks) {
-    const mKey = t.milestoneId || '__other__';
+  for (const taskItem of tasks) {
+    const mKey = taskItem.milestoneId || '__other__';
     if (!tasksByMs.has(mKey)) tasksByMs.set(mKey, []);
-    tasksByMs.get(mKey).push(t);
+    tasksByMs.get(mKey).push(taskItem);
   }
 
   const RAW_PATH_TITLE_RE = /(?:^|[\s`、，,;；])(?:packages|src|test|scripts|artifacts|docs)\/[A-Za-z0-9_./-]+/i;
   const looksLikeRawCodePathTitle = txt => Boolean(txt && RAW_PATH_TITLE_RE.test(txt));
-  const resolveCleanTaskHeading = t => {
+  const resolveCleanTaskHeading = taskItem => {
     const raw = sanitizeRealInspectorCopy(
-      stripLeadingMachineIdPrefix(t.displayTitle || t.title || '') || t.displayTitle || t.title || '',
+      stripLeadingMachineIdPrefix(taskItem.displayTitle || taskItem.title || ''),
       navState,
     );
     if (raw && !looksLikeRawCodePathTitle(raw)) return raw;
-    const summaryFallback = sanitizeRealInspectorCopy(t.changeSummary || '', navState);
+    const summaryFallback = sanitizeRealInspectorCopy(
+      stripLeadingMachineIdPrefix(taskItem.changeSummary || ''),
+      navState,
+    );
     if (summaryFallback && !looksLikeRawCodePathTitle(summaryFallback)) {
       return summaryFallback.length > 48 ? `${summaryFallback.slice(0, 48)}…` : summaryFallback;
     }
-    const paths = Array.isArray(t.expectedWritePaths) ? t.expectedWritePaths : [];
+    const paths = Array.isArray(taskItem.expectedWritePaths) ? taskItem.expectedWritePaths : [];
     const cap = paths.length > 0 ? sanitizeRealInspectorCopy(summarizePathsByCapability(paths), navState) : '';
-    if (cap && !looksLikeRawCodePathTitle(cap)) return `${cap}改造任务`;
-    return '变更实施任务';
+    if (cap && !looksLikeRawCodePathTitle(cap)) return t('orchestration.cap_task', { cap: cap });
+    return t('orchestration.change_task');
   };
   const resolveCleanMilestoneHeading = ms => {
     const raw = sanitizeRealInspectorCopy(
-      stripLeadingMachineIdPrefix(ms?.title || '') || ms?.title || '',
+      stripLeadingMachineIdPrefix(ms?.title || ''),
       navState,
     );
     if (raw && !looksLikeRawCodePathTitle(raw)) return raw;
@@ -165,21 +169,21 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
     const cap = extractedPaths.length > 0
       ? sanitizeRealInspectorCopy(summarizePathsByCapability(extractedPaths), navState)
       : '';
-    if (cap && !looksLikeRawCodePathTitle(cap)) return `${cap}专项改造`;
-    return '专项改造阶段';
+    if (cap && !looksLikeRawCodePathTitle(cap)) return t('orchestration.cap_items', { cap: cap });
+    return t('orchestration.items_phase');
   };
 
   const taskDisambigById = new Map();
   const taskDisambigList = computeDisambiguatedLabels(tasks, {
     getTitle: resolveCleanTaskHeading,
-    getId: t => t.taskId,
-    getContextHint: t => {
-      const msObj = milestones.find(m => m.milestoneId === t.milestoneId);
-      return msObj?.title || t.milestoneId || '';
+    getId: taskItem => taskItem.taskId,
+    getContextHint: taskItem => {
+      const msObj = milestones.find(m => m.milestoneId === taskItem.milestoneId);
+      return msObj?.title || taskItem.milestoneId || '';
     },
   });
-  tasks.forEach((t, idx) => {
-    taskDisambigById.set(t.taskId, taskDisambigList[idx]);
+  tasks.forEach((taskItem, idx) => {
+    taskDisambigById.set(taskItem.taskId, taskDisambigList[idx]);
   });
 
   const renderTaskCard = task => {
@@ -220,23 +224,23 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
     ]).size;
     rightBadges.append(
       badge(tMeta.label, tMeta.tone),
-      badge(`${boundCount} 会话`, boundCount > 0 ? 'indigo' : 'zinc'),
+      badge(t('orchestration.boundcount_session', { bound_count: boundCount }), boundCount > 0 ? 'indigo' : 'zinc'),
     );
     r1.append(leftTitle, rightBadges);
     card.append(r1);
 
     if (task.changeReason) {
-      card.append(mk('div', `改动原因：${sanitizeRealInspectorCopy(task.changeReason, navState)}`, 'st-muted-xs'));
+      card.append(mk('div', t('orchestration.reason_sanitizerealinspectorcopy_task_changereason_navstate', { sanitize_real_inspector_copy: sanitizeRealInspectorCopy(task.changeReason, navState) }), 'st-muted-xs'));
     }
     const summaryText = task.changeSummary || summarizePathsByCapability(wPaths);
     if (summaryText) {
-      card.append(mk('div', `改动内容：${sanitizeRealInspectorCopy(summaryText, navState)}`, 'st-muted-xs'));
+      card.append(mk('div', t('orchestration.sanitizerealinspectorcopy_summarytext_navstate', { sanitize_real_inspector_copy: sanitizeRealInspectorCopy(summaryText, navState) }), 'st-muted-xs'));
     }
 
     if (wPaths.length > 0) {
       const filesFold = mk('details', null, 'st-inline-files-fold');
       filesFold.addEventListener('click', ev => ev?.stopPropagation?.());
-      filesFold.append(mk('summary', `查看涉及的 ${wPaths.length} 个文件`));
+      filesFold.append(mk('summary', t('orchestration.view_wpaths_length_items_file', { length: wPaths.length })));
       const wpRow = mk('div', null, 'real-repo-chip-row');
       for (const wp of wPaths) {
         const chip = mk('span', wp, 'real-write-path-chip');
@@ -252,18 +256,18 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
   if (milestones.length === 0 && tasks.length === 0) {
     const emptyCard = mk('div', null, 'st-focus-subpanel st-focus-stack');
     emptyCard.setAttribute('data-testid', 'real-orch-zero-tasks-card');
-    emptyCard.append(mk('div', '当前项目为 0 项开发任务。可直接从已有需求发起任务拆解并自动带入对话指令，生成任务后即可绑定右侧探索会话。', 'st-muted-xs'));
+    emptyCard.append(mk('div', t('orchestration.current_project_0_items_develop_task_requirement_task_auto_dialogue_generate_task_binding_explore_session'), 'st-muted-xs'));
     if (typeof opts.onNavigateTab === 'function') {
       const actRow = mk('div', null, 'st-graph-controls');
       actRow.append(
-        testBtn('从已有需求派生开发任务', 'orch-empty-go-dialogue-btn', 'st-btn', () => {
+        testBtn(t('orchestration.requirement_develop_task'), 'orch-empty-go-dialogue-btn', 'st-btn', () => {
           if (typeof opts.onCreateTasksFromRequirements === 'function') {
             opts.onCreateTasksFromRequirements();
           } else {
             opts.onNavigateTab('dialogue');
           }
         }),
-        testBtn('查看 ② 需求清单', 'orch-empty-go-req-btn', 'st-btn', () => opts.onNavigateTab('requirements')),
+        testBtn(t('orchestration.view_requirement_list'), 'orch-empty-go-req-btn', 'st-btn', () => opts.onNavigateTab('requirements')),
       );
       emptyCard.append(actRow);
     }
@@ -289,9 +293,9 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
 
       const msTasks = tasksByMs.get(ms.milestoneId) || [];
       if (msTasks.length === 0) {
-        msBox.append(mk('div', '该里程碑暂无子任务条目', 'st-muted-xs'));
+        msBox.append(mk('div', t('orchestration.milestone_none_task_item'), 'st-muted-xs'));
       } else {
-        for (const t of msTasks) msBox.append(renderTaskCard(t));
+        for (const taskItem of msTasks) msBox.append(renderTaskCard(taskItem));
       }
       taskCol.append(msBox);
       tasksByMs.delete(ms.milestoneId);
@@ -299,8 +303,8 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
     for (const [remKey, remTasks] of tasksByMs.entries()) {
       const msBox = mk('div', null, 'real-orch-milestone-group');
       msBox.dataset.milestoneId = remKey;
-      msBox.append(mk('strong', remKey === '__other__' ? '其他推进任务' : '补充推进阶段'));
-      for (const t of remTasks) msBox.append(renderTaskCard(t));
+      msBox.append(mk('strong', remKey === '__other__' ? t('orchestration.advance_task') : t('orchestration.supplement_advance_phase')));
+      for (const taskItem of remTasks) msBox.append(renderTaskCard(taskItem));
       taskCol.append(msBox);
     }
   }
@@ -333,9 +337,9 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
   }
   const archivedOrOtherSessionsCount = Math.max(0, rawSessions.length - topSessions.length - unboundSessions.length);
   const sessScopeNote = archivedOrOtherSessionsCount > 0
-    ? `本仓待归属 ${unboundSessions.length} 个 | 已关联 ${topSessions.length} 个 | 他仓/已归档 ${archivedOrOtherSessionsCount} 个`
-    : `已关联 ${topSessions.length} 个 | 本仓待归属 ${unboundSessions.length} 个`;
-  sessCol.append(mk('strong', `任务与协作会话归属（${sessScopeNote}）`));
+    ? t('orchestration.current_repo_unboundsessions_length_items_link_topsessions_length_items_repo_archived_archivedorothersessionscount_items', { length: unboundSessions.length, length_2: topSessions.length, archived_or_other_sessions_count: archivedOrOtherSessionsCount })
+    : t('orchestration.link_topsessions_length_items_current_repo_unboundsessions_length_items', { length: topSessions.length, length_2: unboundSessions.length });
+  sessCol.append(mk('strong', t('orchestration.task_collab_session_sessscopenote', { sess_scope_note: sessScopeNote })));
   const countDescendantSessions = (rootId, visited = new Set()) => {
     if (visited.has(rootId)) return 0;
     visited.add(rootId);
@@ -379,7 +383,7 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
         if (!Array.isArray(target.boundTaskIds)) target.boundTaskIds = [];
         if (!target.boundTaskIds.includes(taskId)) target.boundTaskIds.push(taskId);
       }
-      const taskObj = tasks.find(t => t.taskId === taskId);
+      const taskObj = tasks.find(taskItem => taskItem.taskId === taskId);
       if (taskObj) {
         if (!Array.isArray(taskObj.boundSessionIds)) taskObj.boundSessionIds = [];
         if (!taskObj.boundSessionIds.includes(sessionId)) taskObj.boundSessionIds.push(sessionId);
@@ -410,7 +414,7 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
         }
       }
       if (taskId) {
-        const taskObj = tasks.find(t => t.taskId === taskId);
+        const taskObj = tasks.find(taskItem => taskItem.taskId === taskId);
         if (taskObj && Array.isArray(taskObj.boundSessionIds)) {
           taskObj.boundSessionIds = taskObj.boundSessionIds.filter(id => id !== sessionId);
         }
@@ -459,8 +463,8 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
       title: sessHumanTitle,
       id: sess.sessionId,
       extra: [
-        sess.rawRole && sess.rawRole !== sessHumanTitle ? `角色定义：${sess.rawRole}` : '',
-        sess.modelId ? `模型标识：${sess.modelId}` : '',
+        sess.rawRole && sess.rawRole !== sessHumanTitle ? t('orchestration.role_define_sess_rawrole', { raw_role: sess.rawRole }) : '',
+        sess.modelId ? t('orchestration.model_sess_modelid', { model_id: sess.modelId }) : '',
       ],
     });
     card.addEventListener('click', () => {
@@ -494,7 +498,7 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
     card.append(head);
 
     const sessSummaryText = sess.changeSummary
-      || (wPaths.length > 0 ? summarizePathsByCapability(wPaths, { verb: '本次修改' }) : '只读调研与核查（未改动源码文件）');
+      || (wPaths.length > 0 ? summarizePathsByCapability(wPaths, { verb: t('orchestration.change') }) : t('orchestration.readonly_source_file_suffix'));
     card.append(mk('div', sanitizeRealInspectorCopy(sessSummaryText, navState), 'st-muted-xs'));
 
     // True window watermark bar
@@ -506,7 +510,7 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
     const occStr = `${formatTokenShort(sess.occupancyTokens)} / ${formatTokenShort(sess.contextWindowTokens)}`;
     barRow.append(
       barTrack,
-      mk('span', `窗口 ${pctLabel} (${occStr})`, 'st-muted-xs st-tabular'),
+      mk('span', t('orchestration.pctlabel_occstr', { pct_label: pctLabel, occ_str: occStr }), 'st-muted-xs st-tabular'),
     );
     card.append(barRow);
 
@@ -516,7 +520,7 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
     const manualPinnedBindings = [];
     for (const b of sessBindings) {
       if (b.bindingSource === 'manual_pinned') {
-        signalLabels.add('人工固定');
+        signalLabels.add(t('orchestration.human'));
         manualPinnedBindings.push(b);
       }
       for (const sig of b.matchedSignals || []) {
@@ -527,11 +531,11 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
     if (signalLabels.size > 0 || manualPinnedBindings.length > 0) {
       const metaRow = mk('div', null, 'real-repo-chip-row');
       for (const sigLbl of signalLabels) {
-        metaRow.append(badge(sigLbl, sigLbl === '人工固定' ? 'emerald' : 'indigo'));
+        metaRow.append(badge(sigLbl, sigLbl === t('orchestration.human') ? 'emerald' : 'indigo'));
       }
       for (const mb of manualPinnedBindings.slice(0, 1)) {
         metaRow.append(
-          testBtn('撤回归属', `real-orch-undo-pin-${sess.sessionId}`, 'pill-btn', async ev => {
+          testBtn(t('orchestration.regression'), `real-orch-undo-pin-${sess.sessionId}`, 'pill-btn', async ev => {
             ev?.stopPropagation?.();
             await performSessionBindAction({ sessionId: sess.sessionId, taskId: mb.taskId, action: 'undo' });
           }, navState?.consumerLockMode === 'locked_consumer'),
@@ -543,7 +547,7 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
     if (wPaths.length > 0) {
       const filesFold = mk('details', null, 'st-inline-files-fold');
       filesFold.addEventListener('click', ev => ev?.stopPropagation?.());
-      filesFold.append(mk('summary', `查看涉及的 ${wPaths.length} 个文件`));
+      filesFold.append(mk('summary', t('orchestration.view_wpaths_length_items_file', { length: wPaths.length })));
       const wpRow = mk('div', null, 'real-repo-chip-row');
       for (const wp of wPaths) {
         const chip = mk('span', wp, 'real-write-path-chip');
@@ -558,17 +562,17 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
   };
 
   if (selState.selectedTaskId) {
-    const selTaskObj = tasks.find(t => t.taskId === selState.selectedTaskId);
+    const selTaskObj = tasks.find(taskItem => taskItem.taskId === selState.selectedTaskId);
     const selTaskTitle = sanitizeRealInspectorCopy(selTaskObj?.title || selState.selectedTaskId, navState);
     const filterBar = mk('div', null, 'st-notice-banner is-info real-orch-filter-banner');
     filterBar.setAttribute('data-testid', 'real-orch-active-task-filter');
     const filterLeft = mk(
       'span',
       highlightedSessionIds.size > 0
-        ? `当前筛选任务：${selTaskTitle}（关联 ${highlightedSessionIds.size} 个会话，其余会话已淡化）`
-        : `当前筛选任务：${selTaskTitle}（当前任务暂无关联会话，下方其余会话已置灰淡化）`,
+        ? t('orchestration.current_task_seltasktitle_link_highlightedsessionids_size_items_session', { sel_task_title: selTaskTitle, size: highlightedSessionIds.size })
+        : t('orchestration.current_task_seltasktitle_current_task_none_link_session', { sel_task_title: selTaskTitle }),
     );
-    const clearBtn = testBtn('清除任务筛选', 'real-orch-clear-task-filter-btn', 'st-btn st-btn-xs', () => {
+    const clearBtn = testBtn(t('orchestration.task_ui_4729'), 'real-orch-clear-task-filter-btn', 'st-btn st-btn-xs', () => {
       selState.selectedTaskId = null;
       onStateChange();
     });
@@ -578,8 +582,8 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
 
   if (topSessions.length === 0) {
     sessCol.append(
-      mk('div', '当前暂无已关联任务的协作会话。', 'st-muted-xs'),
-      mk('div', '提示：在「① 构想与对话」或任意方案文档发起智能体协作后，主任务与子协作会话的进度会在此自动显示。', 'st-muted-xs'),
+      mk('div', t('orchestration.current_none_link_task_collab_session'), 'st-muted-xs'),
+      mk('div', t('orchestration.hint_concept_dialogue_proposal_doc_agent_collab_task_collab_session_progress_auto'), 'st-muted-xs'),
     );
   } else {
     for (const s of topSessions) {
@@ -599,10 +603,10 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
   // Bottom collapsible unbound exploration session pool
   const poolFold = mk('details', null, 'real-orch-unbound-fold');
   poolFold.setAttribute('data-testid', 'real-repo-unbound-pool');
-  poolFold.append(mk('summary', `本仓未归属探索会话池 (${unboundSessions.length} 个)`));
+  poolFold.append(mk('summary', t('orchestration.current_repo_explore_session_unboundsessions_length_items', { length: unboundSessions.length })));
 
   if (unboundSessions.length === 0) {
-    poolFold.append(mk('div', '当前没有未归属的探索会话。', 'st-muted-xs'));
+    poolFold.append(mk('div', t('orchestration.current_no_explore_session'), 'st-muted-xs'));
   } else {
     const poolList = mk('div', null, 'st-focus-stack');
     const isLocked = navState?.consumerLockMode === 'locked_consumer';
@@ -613,13 +617,13 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
         .replace(/\b#?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '')
         .replace(/\b#?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{4,}[….]*/gi, '')
         .replace(/（源文件亦保存在[^）]*）/g, '')
-        .replace(/\/\.gemini\/[^\s）)]+/g, '本机会话记录')
-        .replace(/['"`]?\/[a-zA-Z0-9._-]+\/[a-zA-Z0-9._/-]+['"`]?/g, '本机目录')
+        .replace(/\/\.gemini\/[^\s）)]+/g, t('orchestration.local_session_record'))
+        .replace(/['"`]?\/[a-zA-Z0-9._-]+\/[a-zA-Z0-9._/-]+['"`]?/g, t('orchestration.local_dir'))
         .replace(/[（(]\s*[）)]/g, '')
         .replace(/[（(]\s*$/g, '')
         .replace(/\s+/g, ' ')
         .trim();
-      return cleaned.length > 52 ? `${cleaned.slice(0, 52)}…` : (cleaned || '未命名探索会话');
+      return cleaned.length > 52 ? `${cleaned.slice(0, 52)}…` : (cleaned || t('orchestration.unnamed_explore_session'));
     };
     for (const u of unboundSessions) {
       const row = mk('div', null, 'list-row real-unbound-row');
@@ -641,19 +645,20 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
       left.append(
         badge(formatHostDisplayName(u.hostId || u.host), 'blue'),
         mk('strong', uTitle, 'st-primary-title real-unbound-title'),
-        ...(uChildCount > 0 ? [badge(`含 ${uChildCount} 个子会话`, 'zinc')] : []),
-        mk('span', `窗口 ${Number(uPct).toFixed(1)}%`, 'st-muted-xs st-tabular'),
+        ...(uChildCount > 0 ? [badge(t('orchestration.uchildcount_items_child_session', { u_child_count: uChildCount }), 'zinc')] : []),
+        mk('span', t('orchestration.number_upct_tofixed_1', { u_pct: Number(uPct).toFixed(1) }), 'st-muted-xs st-tabular'),
       );
       const ops = mk('div', null, 'st-focus-title-row real-unbound-ops');
       if (tasks.length > 0) {
         const sel = mk('select', null, 'pill-btn');
         sel.setAttribute('data-testid', `real-orch-unbound-select-${u.sessionId}`);
-        for (const t of tasks) {
-          const dTaskOpt = taskDisambigById.get(t.taskId);
+        for (const taskItem of tasks) {
+          const dTaskOpt = taskDisambigById.get(taskItem.taskId);
           const optLabel = dTaskOpt?.fullLabel
-            || sanitizeRealInspectorCopy(stripLeadingMachineIdPrefix(t.displayTitle || t.title || '') || t.displayTitle || t.title || '待推进任务', navState);
+            || resolveCleanTaskHeading(taskItem)
+            || t('orchestration.pending_task');
           const op = mk('option', optLabel);
-          op.value = t.taskId;
+          op.value = taskItem.taskId;
           sel.append(op);
         }
         const chosenTaskId = selState.selectedTaskId || selState.pendingTargetBySession[u.sessionId] || tasks[0]?.taskId || '';
@@ -664,7 +669,7 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
         ops.append(
           sel,
           testBtn(
-            '归属到所选任务',
+            t('orchestration.task_ui_4740'),
             `real-orch-pin-btn-${u.sessionId}`,
             'pill-btn primary',
             async () => {
@@ -679,7 +684,7 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
         if (typeof opts.onNavigateTab === 'function') {
           ops.append(
             testBtn(
-              '前往拆解任务',
+              t('orchestration.go_task'),
               `real-orch-go-split-btn-${u.sessionId}`,
               'st-btn st-btn-xs',
               () => opts.onNavigateTab('dialogue'),
@@ -687,12 +692,12 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
             ),
           );
         } else {
-          ops.append(badge('拆解任务后可归属', 'zinc'));
+          ops.append(badge(t('orchestration.task_ui_4742'), 'zinc'));
         }
       }
       ops.append(
         testBtn(
-          '归档',
+          t('orchestration.archive'),
           `real-orch-archive-btn-${u.sessionId}`,
           'pill-btn',
           async () => {

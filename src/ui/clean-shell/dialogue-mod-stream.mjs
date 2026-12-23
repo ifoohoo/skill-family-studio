@@ -10,6 +10,7 @@
 // @design design-studio-ui-architecture
 // 对话消息流、空态着陆引导、流式增量块、权限授权续跑与待确认事务卡片
 
+import { t, formatList, resolveServerMessage } from '../../i18n.mjs';
 import { StreamingBlockRenderer } from '../rich-content-sanitized-mount.mjs';
 import { createResilientEventSource } from '../tri-shell-state.mjs';
 import { computeActiveReviewGateState, createDom } from './shared-dom.mjs';
@@ -34,9 +35,9 @@ function formatOtherSessionTitle(pItem) {
   const created = pItem?.createdAt ? new Date(pItem.createdAt) : null;
   if (created && !Number.isNaN(created.getTime())) {
     const pad2 = n => String(n).padStart(2, '0');
-    return `历史协作会话（${pad2(created.getMonth() + 1)}-${pad2(created.getDate())} ${pad2(created.getHours())}:${pad2(created.getMinutes())}）`;
+    return t('dialogue.history_collab_session_pad2_created_getmonth_1_pad2_created_getdate_pad2_created', { pad2: pad2(created.getMonth() + 1), pad2_2: pad2(created.getDate()), pad2_3: pad2(created.getHours()), pad2_4: pad2(created.getMinutes()) });
   }
-  return '历史协作会话';
+  return t('dialogue.history_collab_session');
 }
 
 export function renderDialogueStreamSection(doc, {
@@ -52,6 +53,8 @@ export function renderDialogueStreamSection(doc, {
   turns,
   treeEntries,
   isUnconfigured,
+  preferCodeBackfill = false,
+  copyBannerVisible = false,
   isReadinessBannerExpandedNow,
   pendingTxnItems,
   clearStreamTicker,
@@ -93,52 +96,56 @@ export function renderDialogueStreamSection(doc, {
       return st === 'approved' || st === 'deferred';
     }).length;
     if (isUnconfigured) {
+      const extractLabel = preferCodeBackfill ? t('dialogue.code') : t('dialogue.doc_requirement');
+      const writableGuide = copyBannerVisible
+        ? t('dialogue.input_extractlabel', { extract_label: extractLabel })
+        : t('dialogue.input_extractlabel_trial_confirm_write_original_folder', { extract_label: extractLabel });
       emptyBox.append(
-        mk('strong', '原文件只读浏览模式'),
+        mk('strong', (!writable || !copyBannerVisible) ? t('dialogue.original_file_readonly') : t('dialogue.start_project')),
         mk(
           'p',
           writable
-            ? '您可以直接输入业务目标，或点击「从文档提取需求」先试跑预览；在您明确确认写入前，不会改动原文件夹。'
-            : '当前处于只读浏览模式，可浏览目录文件清单与内容，暂不可发起对话或写入草稿。',
+            ? writableGuide
+            : t('dialogue.current_change_count_readonly_dir_file_list_dialogue_write_draft'),
           'st-muted-xs',
         ),
       );
     } else if (reviewItemsForLanding.length > 0 && decidedReviewCount < reviewItemsForLanding.length) {
       const catCounts = new Map();
       for (const it of reviewItemsForLanding) {
-        const k = it.typeLabel || '方案文档';
+        const k = it.typeLabel || t('dialogue.proposal_doc');
         catCounts.set(k, (catCounts.get(k) || 0) + 1);
       }
-      const summaryChips = [...catCounts.entries()].map(([k, n]) => `${k} ${n} 篇`).join(' / ');
+      const summaryChips = [...catCounts.entries()].map(([k, n]) => t('dialogue.stream_category_count_chip', { category: k, count: n })).join(' / ');
       const baselineSuffix = baselineReviewCount > 0
-        ? `（另有 ${baselineReviewCount} 篇已归档的历史版本文档${referenceSpecCount > 0 ? `，以及 ${referenceSpecCount} 篇测试与接口参考文档` : ''}，无需重复审阅）`
+        ? referenceSpecCount > 0 ? t('dialogue.stream_baseline_suffix_with_ref', { baseline: baselineReviewCount, reference: referenceSpecCount }) : t('dialogue.stream_baseline_suffix', { baseline: baselineReviewCount })
         : '';
       emptyBox.setAttribute('data-testid', 'mature-project-review-landing-card');
       const mHead = mk('div', null, 'st-focus-card-head');
       mHead.append(
         mk('strong', baselineReviewCount > 0
-          ? `本轮有 ${reviewItemsForLanding.length} 篇新增/变更方案文档待审阅`
-          : `当前项目已有 ${reviewItemsForLanding.length} 篇方案文档待审阅`),
-        badge(`已审 ${decidedReviewCount}/${reviewItemsForLanding.length}`, 'indigo'),
+          ? t('dialogue.round_reviewitemsforlanding_length_doc_count_change_proposal_doc_pending_review', { length: reviewItemsForLanding.length })
+          : t('dialogue.current_project_reviewitemsforlanding_length_doc_count_proposal_doc_pending_review', { length: reviewItemsForLanding.length })),
+        badge(t('dialogue.reviewed_decidedreviewcount_reviewitemsforlanding_length', { decided_review_count: decidedReviewCount, length: reviewItemsForLanding.length }), 'indigo'),
       );
       emptyBox.append(
         mHead,
         mk(
           'p',
           writable
-            ? `本轮待审范围：${summaryChips}${baselineSuffix}。完成本轮审阅确认后即可进入开发与后续步骤，也可以直接点击下方业务主题，或展开「项目文件」键入 @ 与智能体探讨。`
-            : `当前处于只读浏览模式（本轮待审：${summaryChips}${baselineSuffix}）。可逐篇阅读方案并记录修改意见，原项目文件保持只读不做改动。`,
+            ? t('dialogue.round_pending_review_scope_summarychips_baselinesuffix_complete_round_review_confirm_develop_expand_project', { summary_chips: summaryChips, baseline_suffix: baselineSuffix })
+            : t('dialogue.current_change_count_readonly_round_pending_review_summarychips_baselinesuffix_doc_count_read_proposal_record_change', { summary_chips: summaryChips, baseline_suffix: baselineSuffix }),
           'st-muted-xs',
         ),
       );
       if (typeof openTab === 'function') {
         const ctaRow = mk('div', null, 'st-graph-controls');
         ctaRow.append(
-          testBtn('开始逐篇审阅 ›', 'landing-open-review-btn', 'st-btn st-btn-xs', () => {
+          testBtn(t('dialogue.start_doc_count_review'), 'landing-open-review-btn', 'st-btn st-btn-xs', () => {
             ensureCleanShellState(state).requirements.subView = 'review';
             openTab('requirements');
           }),
-          testBtn('查看需求清单', 'landing-open-req-list-btn', 'st-btn st-btn-xs', () => {
+          testBtn(t('dialogue.requirement_list'), 'landing-open-req-list-btn', 'st-btn st-btn-xs', () => {
             ensureCleanShellState(state).requirements.subView = 'ledger';
             openTab('requirements');
           }),
@@ -147,13 +154,13 @@ export function renderDialogueStreamSection(doc, {
       }
     } else if (isReadinessBannerExpandedNow) {
       emptyBox.append(
-        mk('strong', `当前项目：${curRepoName}`),
-        mk('span', '直接用大白话描述目标或调整建议，也可键入 @ 引用项目文件开始对话。', 'st-muted-xs'),
+        mk('strong', t('dialogue.current_project_curreponame', { cur_repo_name: curRepoName })),
+        mk('span', t('dialogue.project_file_start_dialogue'), 'st-muted-xs'),
       );
     } else {
       emptyBox.append(
-        mk('strong', `当前项目：${curRepoName}`),
-        mk('p', '直接用大白话描述您的目标、方案调整建议或分析问题；也可以点击下方业务主题，或在输入框键入 @ 引用项目资料进入对话。', 'st-muted-xs'),
+        mk('strong', t('dialogue.current_project_curreponame', { cur_repo_name: curRepoName })),
+        mk('p', t('dialogue.proposal_input_project_dialogue'), 'st-muted-xs'),
       );
     }
     if (!isUnconfigured) {
@@ -163,7 +170,7 @@ export function renderDialogueStreamSection(doc, {
         writable,
         onPickTheme: item => {
           if (!writable || !item?.title) return;
-          dlg.composerText = `我想围绕「${item.title}」调整现有方案：`;
+          dlg.composerText = t('dialogue.item_title_proposal', { title: item.title });
           rerenderDialogue();
           const focusComposer = () => {
             const input = doc.querySelector?.('[data-testid="clean-acp-composer-input"]');
@@ -188,7 +195,7 @@ export function renderDialogueStreamSection(doc, {
       const msgCard = mk('div', null, `st-focus-subpanel acp-turn is-${turn.role || 'assistant'}`);
       const headRow = mk('div', null, 'st-focus-card-head');
       const turnLeft = mk('div', null, 'st-graph-controls');
-      turnLeft.append(mk('strong', turn.role === 'user' ? '我' : '智能体'));
+      turnLeft.append(mk('strong', turn.role === 'user' ? t('dialogue.role_self_label') : t('dialogue.agent')));
       if (turn.role === 'assistant' && turn.hostId) {
         turnLeft.append(badge(formatStudioHostLabel(turn.hostId), 'indigo'));
       }
@@ -210,10 +217,10 @@ export function renderDialogueStreamSection(doc, {
         if (turn.isStreaming) {
           thDet.open = true;
         }
-        const thSum = mk('summary', turn.isStreaming ? `思考过程 (已耗时 ${elapsedSec}s)` : `思考过程 (${elapsedSec}s)`);
+        const thSum = mk('summary', turn.isStreaming ? t('dialogue.elapsed_elapsedsec_s', { elapsed_sec: elapsedSec }) : t('dialogue.elapsedsec_s', { elapsed_sec: elapsedSec }));
         thSum.setAttribute('data-clean-thought-summary', turn.id);
         thDet.append(thSum);
-        const thBody = mk('div', turn.thought || '正在连接执行引擎并实时生成思路摘要…', 'st-muted-xs');
+        const thBody = mk('div', turn.thought || t('dialogue.in_progress_connect_engine_generate_summary'), 'st-muted-xs');
         thBody.setAttribute('data-clean-thought-body', turn.id);
         thDet.append(thBody);
         msgCard.append(thDet);
@@ -257,6 +264,11 @@ export function renderDialogueStreamSection(doc, {
           confirmed: turn.txnStatus === 'confirmed',
           discarded: turn.txnStatus === 'discarded',
           txnStatus: turn.txnStatus,
+          stopReason: turn.stopReason || null,
+          aborted: Boolean(turn.aborted),
+          ...(Array.isArray(turn.restoredDerivedFiles) && turn.restoredDerivedFiles.length > 0
+            ? { restoredDerivedFiles: turn.restoredDerivedFiles }
+            : {}),
         });
         if (diffEl) msgCard.append(diffEl);
       } else if (turn.txnId && turn.txnStatus === 'no_changes') {
@@ -313,10 +325,10 @@ export function renderDialogueStreamSection(doc, {
         const authCard = mk('div', null, 'st-notice-banner is-warn st-session-auth-card');
         authCard.setAttribute('data-testid', 'session-permission-denied-card');
         const deniedList = Array.isArray(turn.permissionDenials) && turn.permissionDenials.length > 0
-          ? turn.permissionDenials.map(d => String(d?.toolName || '受限工具')).filter(Boolean).join('、')
+          ? formatList(turn.permissionDenials.map(d => String(d?.toolName || t('dialogue.stream_restricted_tool'))).filter(Boolean))
           : '';
         authCard.append(
-          mk('span', `该步骤触及只读/沙箱权限边界（permission_denied${deniedList ? `：${deniedList}` : ''}），经您确认后可授权续跑或改问只读分析问题：`),
+          mk('span', deniedList ? t('dialogue.stream_permission_denied_with_list', { denied: deniedList }) : t('dialogue.stream_permission_denied')),
           (() => {
             const activeMeta = dlg.activeSessionMetaByRepo?.[curRepoId] || {};
             const origToolProfile = turn.toolProfile;
@@ -330,8 +342,8 @@ export function renderDialogueStreamSection(doc, {
                 ? 'code_and_test'
                 : (reviewGateBlocked ? 'doc_edit' : 'code_and_test'));
             const authBtnLabel = (isReadonlyOrMissingProfile && reviewGateBlocked)
-              ? '授权文档修订并续跑'
-              : '授权并续跑';
+              ? t('dialogue.doc_revision')
+              : t('dialogue.text_ui_1910');
             const authBtn = testBtn(authBtnLabel, 'session-authorize-continue-btn', 'st-btn st-btn-emerald st-btn-xs', async () => {
               if (typeof apiPost !== 'function' || !writable || dlg.streamingActive) return;
               dlg.streamingActive = true;
@@ -354,7 +366,7 @@ export function renderDialogueStreamSection(doc, {
                   const contTurn = {
                     id: `a-auth-${contNowMs}`,
                     role: 'assistant',
-                    thought: '已获用户授权，继续执行受控步骤…',
+                    thought: t('dialogue.user_continue_row_controlled'),
                     startedAt: contNowMs,
                     thoughtSeconds: '0.3',
                     text: '',
@@ -367,10 +379,12 @@ export function renderDialogueStreamSection(doc, {
                   turns.push(contTurn);
                   startStreamTicker(contTurn, authStreamSeq);
                   rerenderDialogue();
+                  dlg.lastStreamActivityAt = Date.now();
                   const es = createResilientEventSource(cont.streamUrl, {
                     events: {
                       thought_delta(ev) {
                         if (dlg.streamSeq !== authStreamSeq) return;
+                        dlg.lastStreamActivityAt = Date.now();
                         try {
                           const d = JSON.parse(ev.data || '{}');
                           contTurn.thought = `${contTurn.thought}${d.delta || ''}`;
@@ -380,6 +394,7 @@ export function renderDialogueStreamSection(doc, {
                       },
                       message_delta(ev) {
                         if (dlg.streamSeq !== authStreamSeq) return;
+                        dlg.lastStreamActivityAt = Date.now();
                         try {
                           const d = JSON.parse(ev.data || '{}');
                           contTurn.text = `${contTurn.text}${d.delta || ''}`;
@@ -388,6 +403,7 @@ export function renderDialogueStreamSection(doc, {
                       },
                       turn_complete(ev) {
                         if (dlg.streamSeq !== authStreamSeq) return;
+                        dlg.lastStreamActivityAt = Date.now();
                         try {
                           const d = JSON.parse(ev.data || '{}');
                           if (d.txnId) contTurn.txnId = d.txnId;
@@ -425,11 +441,11 @@ export function renderDialogueStreamSection(doc, {
                     },
                     onReconnecting({ attempt, maxRetries }) {
                       if (dlg.streamSeq !== authStreamSeq) return;
-                      onToast?.(`流式连接暂时中断，正在自动续连（第 ${attempt}/${maxRetries} 次）…`, { tone: 'zinc', durationMs: 2200 });
+                      onToast?.(t('dialogue.connect_interrupt_in_progress_auto_attempt_maxretries_ui_1912', { attempt: attempt, max_retries: maxRetries }), { tone: 'zinc', durationMs: 2200 });
                     },
                     onReconnected() {
                       if (dlg.streamSeq !== authStreamSeq) return;
-                      onToast?.('授权续跑流式连接已恢复', { tone: 'emerald', durationMs: 2000 });
+                      onToast?.(t('dialogue.connect_restored'), { tone: 'emerald', durationMs: 2000 });
                     },
                     onExhausted() {
                       if (dlg.streamSeq !== authStreamSeq) return;
@@ -440,8 +456,8 @@ export function renderDialogueStreamSection(doc, {
                       }
                       dlg.streamingActive = false;
                       contTurn.isStreaming = false;
-                      if (!contTurn.text) contTurn.text = '流式通道多次重连未恢复，已保留既有状态。';
-                      onToast?.('流式连接中断且自动续连已达上限，已保留既有内容', { tone: 'warn' });
+                      if (!contTurn.text) contTurn.text = t('dialogue.reconnect_restore_retained_status');
+                      onToast?.(t('dialogue.connect_interrupt_auto_retained'), { tone: 'warn' });
                       rerenderDialogue();
                     },
                   });
@@ -449,12 +465,12 @@ export function renderDialogueStreamSection(doc, {
                   return;
                 }
                 dlg.streamingActive = false;
-                onToast?.('已授权并续跑完成', { tone: 'emerald' });
+                onToast?.(t('dialogue.complete'), { tone: 'emerald' });
                 opts.onSessionsChanged?.();
                 rerenderDialogue();
               } catch (err) {
                 dlg.streamingActive = false;
-                onToast?.(err?.message || '授权续跑失败', { tone: 'warn' });
+                onToast?.(resolveServerMessage(err, 'dialogue.failed_ui_1917'), { tone: 'warn' });
                 rerenderDialogue();
               }
             }, !writable || Boolean(dlg.streamingActive));
@@ -467,7 +483,7 @@ export function renderDialogueStreamSection(doc, {
 
       if (turn.role === 'assistant' && !turn.isStreaming) {
         const foot = mk('div', null, 'st-focus-title-row');
-        const forkTurnBtn = testBtn('从本轮分叉对话', `clean-acp-fork-btn-${idx}`, 'st-btn st-btn-xs', async () => {
+        const forkTurnBtn = testBtn(t('dialogue.round_dialogue'), `clean-acp-fork-btn-${idx}`, 'st-btn st-btn-xs', async () => {
           if (typeof apiPost !== 'function') return;
           const forked = await apiPost('/api/studio/sessions/fork', {
             repo: curRepoId,
@@ -479,7 +495,7 @@ export function renderDialogueStreamSection(doc, {
             dlg.activeSessionByRepo[curRepoId] = forked.sessionId;
           }
           opts.onSessionsChanged?.();
-          onToast?.('已从当前轮次原地分叉新会话（原记录零修改）', { tone: 'emerald' });
+          onToast?.(t('dialogue.current_round_session_record_change'), { tone: 'emerald' });
           rerenderDialogue();
         });
         forkTurnBtn.setAttribute('data-dispatch', 'think');
@@ -492,12 +508,17 @@ export function renderDialogueStreamSection(doc, {
 
   const pendingCtx = { dlg, opts, curRepoId, writable, apiJson, apiPost, onToast, rerenderDialogue };
   const curSessionId = String(dlg.activeSessionId || dlg.activeSessionByRepo?.[curRepoId] || '').trim();
+  const activeSessionMeta = dlg.activeSessionMetaByRepo?.[curRepoId] || {};
+  const isReadOnlyReviewSession = activeSessionMeta?.role === 'review';
   const currentSessionPending = [];
   const otherSessionPending = [];
   for (const pItem of pendingTxnItems) {
     if (!pItem?.txnId || shownTxnIds.has(pItem.txnId)) continue;
-    if (pItem.sessionId && curSessionId && pItem.sessionId !== curSessionId) otherSessionPending.push(pItem);
-    else currentSessionPending.push(pItem);
+    if (!isReadOnlyReviewSession && Boolean(curSessionId) && pItem.sessionId === curSessionId) {
+      currentSessionPending.push(pItem);
+    } else {
+      otherSessionPending.push(pItem);
+    }
   }
   const renderPendingTxn = pItem => {
     const pChanges = (pItem.paths || []).map(p => ({ path: p, kind: 'modified', attribution: 'attributed' }));
@@ -511,14 +532,120 @@ export function renderDialogueStreamSection(doc, {
     const fold = mk('details', null, 'st-page-diagnostics-fold');
     fold.setAttribute('data-testid', 'other-sessions-pending-confirm-fold');
     fold.setAttribute('data-preserve-key', 'other-sessions-pending-confirm-fold');
-    fold.append(mk('summary', `其他会话还有 ${otherSessionPending.length} 项待确认修订（点击展开处理）`));
+    fold.append(mk('summary', t('dialogue.session_othersessionpending_length_item_pending_confirm_revision_expand_change_count', { length: otherSessionPending.length })));
+    const pruneState = dlg.pruneSupersededState || {};
+    const preview = pruneState.preview || null;
+    const pruneBox = mk('div', null, 'st-focus-stack');
+    pruneBox.setAttribute('data-testid', 'prune-superseded-panel');
+    const refreshTxnsAfterPrune = async () => {
+      if (typeof apiJson !== 'function') return;
+      const txnsRes = await apiJson(`/api/studio/txns?repo=${encodeURIComponent(curRepoId)}&limit=10`).catch(() => null);
+      if (txnsRes && txnsRes.ok !== false) {
+        dlg.txnsByRepo = dlg.txnsByRepo || {};
+        dlg.txnsByRepo[curRepoId] = txnsRes;
+      }
+    };
+    const previewPruneBtn = testBtn(
+      t('dialogue.prune_superseded_btn'),
+      'prune-superseded-preview-btn',
+      'st-btn st-btn-xs',
+      async () => {
+        if (typeof apiPost !== 'function' || !writable || pruneState.loading || pruneState.applying) return;
+        dlg.pruneSupersededState = { ...pruneState, loading: true, error: null, done: null };
+        rerenderDialogue?.();
+        try {
+          const res = await apiPost('/api/studio/txn/prune-superseded', { repo: curRepoId, mode: 'preview' });
+          dlg.pruneSupersededState = { preview: res || {}, loading: false, applying: false, confirmed: false, error: null, done: null };
+          rerenderDialogue?.();
+        } catch (err) {
+          const msg = resolveServerMessage(err, 'dialogue.prune_superseded_failed');
+          dlg.pruneSupersededState = { ...pruneState, preview: null, loading: false, applying: false, confirmed: false, error: msg, done: null };
+          onToast?.(msg, { tone: 'warn' });
+          rerenderDialogue?.();
+        }
+      },
+      !writable || Boolean(pruneState.loading) || Boolean(pruneState.applying),
+    );
+    previewPruneBtn.setAttribute('data-dispatch', 'think');
+    pruneBox.append(previewPruneBtn);
+    if (pruneState.loading) {
+      pruneBox.append(mk('div', t('dialogue.prune_superseded_preview_loading'), 'st-muted-xs'));
+    }
+    if (pruneState.error) {
+      pruneBox.append(mk('div', pruneState.error, 'st-wb-inline-error'));
+    }
+    if (pruneState.done) {
+      pruneBox.append(mk('div', t('dialogue.prune_superseded_done', { count: pruneState.done.count }), 'st-muted-xs'));
+    }
+    if (preview) {
+      const supersededList = Array.isArray(preview.superseded) ? preview.superseded : [];
+      const count = Number(preview.supersededCount ?? supersededList.length) || 0;
+      const activeCount = Number(preview.activeCount) || 0;
+      pruneBox.append(mk('div', t('dialogue.prune_superseded_preview_summary', { count: count, active: activeCount }), 'st-muted-xs'));
+      if (count === 0) {
+        pruneBox.append(mk('div', t('dialogue.prune_superseded_none'), 'st-muted-xs'));
+      } else {
+        const listBox = mk('div', null, 'st-focus-stack');
+        listBox.setAttribute('data-testid', 'prune-superseded-list');
+        for (const item of supersededList) {
+          const paths = Array.isArray(item.paths) ? item.paths.join(', ') : '';
+          listBox.append(mk('div', `${item.txnId || ''} ${paths}`.trim(), 'st-muted-xs'));
+        }
+        pruneBox.append(listBox);
+        const checkLabel = mk('label', null, 'st-graph-controls');
+        const checkInput = mk('input');
+        checkInput.type = 'checkbox';
+        checkInput.checked = Boolean(pruneState.confirmed);
+        checkInput.setAttribute('data-testid', 'prune-superseded-confirm-checkbox');
+        checkInput.addEventListener('change', ev => {
+          dlg.pruneSupersededState = { ...pruneState, preview, confirmed: Boolean(ev?.target?.checked) };
+          rerenderDialogue?.();
+        });
+        checkLabel.append(checkInput, mk('span', t('dialogue.prune_superseded_confirm_label'), 'st-muted-xs'));
+        pruneBox.append(checkLabel);
+        const applyPruneBtn = testBtn(
+          t('dialogue.prune_superseded_apply_btn', { count: count }),
+          'prune-superseded-apply-btn',
+          'st-btn st-btn-xs st-btn-emerald',
+          async () => {
+            if (typeof apiPost !== 'function' || !writable || !pruneState.confirmed || pruneState.applying) return;
+            dlg.pruneSupersededState = { ...pruneState, preview, applying: true, error: null, done: null };
+            rerenderDialogue?.();
+            try {
+              const txnIds = supersededList.map(item => item?.txnId).filter(Boolean);
+              const res = await apiPost('/api/studio/txn/prune-superseded', {
+                repo: curRepoId,
+                mode: 'apply',
+                hitlConfirmed: true,
+                txnIds,
+              });
+              const prunedCount = Number(res?.prunedCount) || 0;
+              dlg.pruneSupersededState = { preview: null, loading: false, applying: false, confirmed: false, error: null, done: { count: prunedCount } };
+              await refreshTxnsAfterPrune();
+              onToast?.(t('dialogue.prune_superseded_done', { count: prunedCount }), { tone: 'emerald' });
+              await opts.onRefreshEnvAndRail?.();
+              rerenderDialogue?.();
+            } catch (err) {
+              const msg = resolveServerMessage(err, 'dialogue.prune_superseded_failed');
+              dlg.pruneSupersededState = { ...pruneState, preview, applying: false, error: msg };
+              onToast?.(msg, { tone: 'warn' });
+              rerenderDialogue?.();
+            }
+          },
+          !writable || !pruneState.confirmed || Boolean(pruneState.applying),
+        );
+        applyPruneBtn.setAttribute('data-dispatch', 'exec');
+        pruneBox.append(applyPruneBtn);
+      }
+    }
+    fold.append(pruneBox);
     const stack = mk('div', null, 'st-wb-section-stack');
     for (const pItem of otherSessionPending) {
       const itemBox = mk('div', null, 'st-focus-stack');
       const titleRow = mk('div', null, 'st-focus-card-head');
       titleRow.append(mk('strong', formatOtherSessionTitle(pItem), 'st-muted-xs'));
       if (pItem.sessionId && typeof apiJson === 'function') {
-        titleRow.append(testBtn('切到来源会话', `other-session-jump-btn-${pItem.txnId}`, 'st-btn st-btn-xs', async () => {
+        titleRow.append(testBtn(t('dialogue.source_session'), `other-session-jump-btn-${pItem.txnId}`, 'st-btn st-btn-xs', async () => {
           try {
             const detail = await apiJson(`/api/studio/sessions/${encodeURIComponent(pItem.sessionId)}?repo=${encodeURIComponent(curRepoId)}`);
             const sessObj = detail?.session || detail;
@@ -532,7 +659,7 @@ export function renderDialogueStreamSection(doc, {
             dlg.activeSessionMetaByRepo[curRepoId] = sessObj;
             rerenderDialogue?.();
           } catch (err) {
-            onToast?.(err?.message || '切换来源会话失败', { tone: 'warn' });
+            onToast?.(resolveServerMessage(err, 'dialogue.switch_source_session_failed'), { tone: 'warn' });
           }
         }));
       }

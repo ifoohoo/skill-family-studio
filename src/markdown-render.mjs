@@ -10,6 +10,12 @@ import {
   summarizeStructuredJsonForHumans,
 } from './human-semantic-summary.mjs';
 import { renderMermaidOffline } from './mermaid-offline.mjs';
+import {
+  blockedExternalImageText,
+  isNonLocalResourceUrl,
+  neutralizeDisallowedMarkdownLinks,
+  tagAttributesReferenceExternalResource,
+} from './ui/rich-content/sanitize.mjs';
 
 export const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
   '&': '&amp;',
@@ -268,12 +274,38 @@ function renderDocHeroHtml({ title, summary, code, typeLabel, path, status, fron
   ].join('');
 }
 
+function replaceInlineBlockedImages(rawText) {
+  const label = blockedExternalImageText();
+  let out = String(rawText ?? '');
+  out = out.replace(
+    /!\[([^\]]*)\]\(\s*(?:<([^>]+)>|((?:[^()\s]|\([^()\n]*\))+))(?:\s+["'][^"']*["'])?\s*\)/g,
+    (_full, alt, angled, plain) => {
+      const url = String(angled || plain || '').trim().replace(/\s+["'][^"']*["']\s*$/, '');
+      if (isNonLocalResourceUrl(url)) return label;
+      return alt || '';
+    },
+  );
+  out = out.replace(/<picture\b[^>]*>[\s\S]*?<\/picture>/gi, block => {
+    const hasExternal = [...block.matchAll(/<([a-zA-Z][a-zA-Z0-9:-]*)\b([^>]*)>/g)]
+      .some(m => tagAttributesReferenceExternalResource(m[2] || ''));
+    return hasExternal ? label : '';
+  });
+  out = out.replace(/<img\b([^>]*?)\/?>/gi, (_full, attrs) => (
+    tagAttributesReferenceExternalResource(attrs || '') ? label : ''
+  ));
+  out = out.replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, '');
+  out = out.replace(/<svg\b[^>]*\/>/gi, '');
+  return out;
+}
+
 export function renderInlineMarkdown(text) {
   const codeSpans = [];
-  let out = escapeHtml(text).replace(/`([^`]+)`/g, (_m, inner) => {
-    const idx = codeSpans.push(`<code class="st-inline-code">${inner}</code>`) - 1;
+  let raw = neutralizeDisallowedMarkdownLinks(String(text ?? '')).replace(/`([^`]+)`/g, (_m, inner) => {
+    const idx = codeSpans.push(`<code class="st-inline-code">${escapeHtml(inner)}</code>`) - 1;
     return `\u0000CODE_${idx}\u0000`;
   });
+  raw = replaceInlineBlockedImages(raw);
+  let out = escapeHtml(raw);
   out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   out = out.replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, '<em>$1</em>');
   out = out.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_m, label, href) => {
@@ -294,7 +326,8 @@ export function renderInlineMarkdown(text) {
 export { renderMermaidOffline };
 
 export function renderMarkdownToHtml(markdown, { idPrefix = 'sec', stripNavLine = false, heroMeta = null } = {}) {
-  const { body: bodyWithoutFm } = stripYamlFrontmatter(markdown);
+  const { body: bodyRaw } = stripYamlFrontmatter(markdown);
+  const bodyWithoutFm = neutralizeDisallowedMarkdownLinks(bodyRaw);
   const lines = bodyWithoutFm.split('\n');
   const headings = [];
   const blocks = [];

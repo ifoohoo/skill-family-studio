@@ -19,7 +19,7 @@
 // @feature STU022
 // @design design-studio-ui-architecture
 // 顶栏执行引擎胶囊、上下文提示条与仓库摘要渲染
-
+import { getLocale, t } from '../../i18n.mjs';
 import { deriveCanonicalProfileRoleLabel } from '../../human-semantic-summary.mjs';
 import { ensureCleanShellState } from '../clean-shell-modules-ui.mjs';
 import { GLOSSARY } from '../tooltips.mjs';
@@ -38,6 +38,9 @@ import {
 import { renderTopbarReviewRunPill } from './review-run-banner.mjs';
 import { syncConsumerZeroDomGuard } from './onboarding-shell-mode.mjs';
 
+const REVIEW_SUMMARY_KEYS = Object.freeze({ base: 'shell.review_approved_base', changes: 'shell.review_approved_changes', unresolved: 'shell.review_approved_unresolved', changesUnresolved: 'shell.review_approved_changes_unresolved',
+  baseBaseline: 'shell.review_approved_base_with_baseline', changesBaseline: 'shell.review_approved_changes_with_baseline', unresolvedBaseline: 'shell.review_approved_unresolved_with_baseline', fullBaseline: 'shell.review_approved_full_with_baseline' });
+
 function syncTopbarRepoCreateImportButtons() {
   if (typeof document === 'undefined') return;
   const roConsumer = Boolean(appActions.isCleanReadOnlyConsumer?.());
@@ -45,12 +48,12 @@ function syncTopbarRepoCreateImportButtons() {
   const wizBtn = document.getElementById('st-wizard-repo-btn');
   if (wizBtn) {
     wizBtn.disabled = !state.writable;
-    wizBtn.title = state.writable ? '从模板向导新建项目' : '当前处于只读浏览模式（--readonly），禁止新建项目';
+    wizBtn.title = state.writable ? t('shell.template_wizard_create_project') : t('shell.current_change_count_readonly_forbid_create_project');
   }
   const addBtn = document.getElementById('st-add-repo-btn');
   if (addBtn) {
     addBtn.disabled = !state.writable;
-    addBtn.title = state.writable ? '打开并导入本地已有项目或目录' : '当前处于只读浏览模式（--readonly），禁止导入本地项目';
+    addBtn.title = state.writable ? t('shell.open_import_local_project_dir') : t('shell.current_change_count_readonly_forbid_import_local_project');
   }
 }
 
@@ -60,13 +63,13 @@ function mapExplicitEngineCliName(rawHostId) {
   if (clean.includes('claude')) return 'Claude Code';
   if (clean.includes('codex')) return 'Codex';
   if (clean.includes('kimi')) return 'Kimi Code';
-  if (clean.includes('deepseek') || clean === 'dsh') return 'DeepSeek 助手';
+  if (clean.includes('deepseek') || clean === 'dsh') return t('shell.deepseek');
   if (clean.includes('antigravity') || clean === 'agy') return 'Antigravity';
   return String(rawHostId);
 }
 
 export function resolveEnvPillEngineText(envData) {
-  if (!envData) return '检测中…';
+  if (!envData) return t('shell.detecting');
   const pre = envData.preEntryReadiness || null;
   const preReady = Array.isArray(pre?.availableCliHosts) ? pre.availableCliHosts.filter(h => h && (h.hostId || h.id)) : [];
   const hosts = Array.isArray(pre?.cliHosts) && pre.cliHosts.length > 0
@@ -83,23 +86,23 @@ export function resolveEnvPillEngineText(envData) {
 
   if (preferred === 'auto') {
     if (activeId) {
-      return `自动 (${mapExplicitEngineCliName(activeId) || activeId})`;
+      return t('shell.auto_mapexplicitenginecliname_activeid', { map_explicit_engine_cli_name: mapExplicitEngineCliName(activeId) || activeId });
     }
-    return '未检测到 CLI';
+    return t('shell.cli_not_detected');
   }
   const explicitLabel = mapExplicitEngineCliName(preferred);
   const preferredReady = readyCliHosts.some(h => (h?.hostId || h?.id) === preferred);
   if (!activeId && !preferredReady && pre?.hasAvailableCli === false) {
-    return '未检测到 CLI';
+    return t('shell.cli_not_detected');
   }
-  return explicitLabel || (activeId ? mapExplicitEngineCliName(activeId) : '未检测到 CLI');
+  return explicitLabel || (activeId ? mapExplicitEngineCliName(activeId) : t('shell.cli_not_detected'));
 }
 
 export function renderEnvPill() {
   const pillBtn = typeof document !== 'undefined' ? document.getElementById('studioEnvPillBtn') : null;
   if (!pillBtn) return;
   const curRepo = state.repos.find(r => r.id === state.repoId);
-  const activeName = curRepo ? (curRepo.displayName || curRepo.name) : '未打开项目';
+  const activeName = curRepo ? (curRepo.displayName || curRepo.name) : t('shell.open_project');
   const envData = state.env || state.envState || null;
   const effectiveEnv = envData
     ? { ...envData, activeProjectName: curRepo ? activeName : (envData.activeProjectName || activeName) }
@@ -109,13 +112,13 @@ export function renderEnvPill() {
   const isCopyWritable = hasActiveRepo && appActions.isCleanShellActive() && state.snap?.configStatus === 'unconfigured';
   const writableBool = (effectiveEnv.writable ?? state.writable) !== false;
   const rwLabel = !hasActiveRepo
-    ? '未打开项目'
-    : (writableBool ? (isCopyWritable ? '原文件只读' : '可写') : '只读');
+    ? t('shell.open_project')
+    : (writableBool ? (isCopyWritable ? t('shell.original_file_readonly') : t('shell.text_topbar_repos_topbar')) : t('shell.readonly'));
   const fullRwTitle = !hasActiveRepo
-    ? '当前未打开任何项目目录，原始磁盘文件保持只读零改动'
+    ? t('shell.current_open_project_dir_original_disk_file_keep_readonly_no_change')
     : (writableBool
-      ? (isCopyWritable ? '原始文件夹保持只读零改动（确认写入前绝不改动原文件）' : '可写')
-      : '只读');
+      ? (isCopyWritable ? t('shell.original_folder_keep_readonly_no_change_confirm_write_original_file') : t('shell.text_topbar_repos_topbar'))
+      : t('shell.readonly'));
 
   pillBtn.style.position = '';
   pillBtn.replaceChildren();
@@ -146,25 +149,25 @@ export function renderEnvPill() {
   const railDot = el('span', null, 'st-env-dot st-env-collapsed-dot');
   railDot.setAttribute('aria-hidden', 'true');
   railIconWrap.append(railSvg);
-  const railShortLbl = el('span', '引擎', 'st-rail-short-label');
+  const railShortLbl = el('span', t('shell.engine'), 'st-rail-short-label');
   railShortLbl.setAttribute('aria-hidden', 'true');
 
   // P1-4: 展开态把「执行引擎：名称 + 切换引擎 ▾」放在顶行，把「副本可写 / 公网自动脱敏」只读状态徽章清晰分置到底行解耦
   const topRow = el('span', null, 'st-env-pill-top');
   const titleEl = el('span', null, 'st-env-pill-title');
   const engineEl = el('span', explicitEngineName, 'st-env-pill-engine');
-  engineEl.title = `当前执行引擎：${explicitEngineName}`;
-  titleEl.append(el('span', null, 'st-env-dot'), el('span', '执行引擎：'), engineEl);
+  engineEl.title = t('shell.current_engine_explicitenginename', { explicit_engine_name: explicitEngineName });
+  titleEl.append(el('span', null, 'st-env-dot'), el('span', t('shell.engine_topbar_repos_topbar')), engineEl);
   const actionsEl = el('span', null, 'st-env-pill-actions');
-  const switchSeg = el('span', '切换引擎 ▾', 'st-env-pill-seg is-switch');
+  const switchSeg = el('span', t('shell.switch_engine'), 'st-env-pill-seg is-switch');
   actionsEl.append(switchSeg);
   topRow.append(titleEl, actionsEl);
 
   const curSecTier = state.navState?.securityTier === 'intranet' ? 'intranet' : 'public';
-  const tierLabel = curSecTier === 'intranet' ? '内网直连' : '公网自动脱敏';
+  const tierLabel = curSecTier === 'intranet' ? t('shell.intranet') : t('shell.public_auto_redact');
   const tierSeg = el('span', tierLabel, `st-env-pill-seg is-tier is-${curSecTier}`);
   tierSeg.setAttribute('data-testid', 'env-pill-tier-badge');
-  tierSeg.title = curSecTier === 'intranet' ? '数据不出内网（直连私密模型）' : '外发公网前自动识别并脱敏替换';
+  tierSeg.title = curSecTier === 'intranet' ? t('shell.data_stays_intranet_model') : t('shell.outbound_public_auto_detect_redact');
 
   const rwSeg = el('span', rwLabel, 'st-env-pill-seg is-rw');
   rwSeg.title = fullRwTitle;
@@ -173,12 +176,12 @@ export function renderEnvPill() {
   bottomRow.append(rwSeg, tierSeg);
 
   pillBtn.append(srProj, railDot, railIconWrap, railShortLbl, topRow, bottomRow);
-  pillBtn.setAttribute('aria-label', `${activeName}，执行引擎：${explicitEngineName}，切换引擎，${rwLabel}，${tierLabel}`);
-  pillBtn.title = `${activeName} | 执行引擎：${explicitEngineName} | ${tierLabel} | ${fullRwTitle} (⌘,)`;
+  pillBtn.setAttribute('aria-label', t('shell.activename_engine_explicitenginename_switch_engine_rwlabel_tierlabel', { active_name: activeName, explicit_engine_name: explicitEngineName, rw_label: rwLabel, tier_label: tierLabel }));
+  pillBtn.title = t('shell.activename_engine_explicitenginename_tierlabel_fullrwtitle', { active_name: activeName, explicit_engine_name: explicitEngineName, tier_label: tierLabel, full_rw_title: fullRwTitle });
   pillBtn.setAttribute('aria-expanded', String(Boolean(state.envPopoverOpen)));
   const collapsedBtn = typeof document !== 'undefined' ? document.getElementById('sidebarCollapsedEnvBtn') : null;
   if (collapsedBtn) {
-    collapsedBtn.title = `${activeName} | 执行引擎：${explicitEngineName} | ${tierLabel} | ${fullRwTitle} (⌘,)`;
+    collapsedBtn.title = t('shell.activename_engine_explicitenginename_tierlabel_fullrwtitle', { active_name: activeName, explicit_engine_name: explicitEngineName, tier_label: tierLabel, full_rw_title: fullRwTitle });
     collapsedBtn.setAttribute('aria-expanded', String(Boolean(state.envPopoverOpen)));
   }
   const warnMsg = appActions.computeEnvRailWarning();
@@ -223,19 +226,19 @@ export function renderTopContextBars() {
   );
   if (!state.writable) {
     roBar.classList.remove('is-colleague-info');
-    roBar.replaceChildren(el('span', '当前工作台处于只读浏览模式（--readonly）：项目写入、审批签收与批注已锁定，可逐篇阅读方案文档、检索内容并记录本地返工清单。'));
+    roBar.replaceChildren(el('span', t('shell.current_workbench_change_count_readonly_project_write_batch_annotation_locked_doc_count')));
     roBar.hidden = false;
   } else if (isLocked) {
     roBar.classList.add('is-colleague-info');
-    roBar.replaceChildren(el('span', '当前处于同事使用模式（只读锁定）：仅可运行已发布正式工具或导出脱敏反馈，不会修改任何规则与配置。'));
+    roBar.replaceChildren(el('span', t('shell.current_change_count_colleague_readonly_lock_run_published_tool_export_redact')));
     roBar.hidden = false;
   } else if (isColleague) {
     roBar.classList.add('is-colleague-info');
     const nodes = [
-      el('span', '当前处于同事使用模式（只读保护）：仅可运行已发布工具，不会修改任何规则或配置。'),
+      el('span', t('shell.current_change_count_colleague_readonly_protect_run_published_tool_change_config')),
     ];
     if (canExitColleaguePreview) {
-      const exitBtn = el('button', '退出同事预览', 'st-btn st-btn-xs');
+      const exitBtn = el('button', t('shell.exit_colleague'), 'st-btn st-btn-xs');
       exitBtn.type = 'button';
       exitBtn.setAttribute('data-testid', 'readonly-exit-colleague-preview-btn');
       exitBtn.addEventListener('click', () => {
@@ -259,7 +262,7 @@ export function renderTopContextBars() {
 }
 
 export function deriveCleanStandaloneRepoRoleLabel(profileCtx = null) {
-  return deriveCanonicalProfileRoleLabel(profileCtx, '通用工程');
+  return deriveCanonicalProfileRoleLabel(profileCtx, t('shell.text_topbar_repos_topbar_2'), getLocale());
 }
 
 export function updateTopbarSummary() {
@@ -273,7 +276,7 @@ export function updateTopbarSummary() {
   if (curNameEl) {
     curNameEl.textContent = curRepo
       ? stripMidDot(curRepo.displayName || curRepo.name)
-      : (isSynchronizing ? '同步中…' : '未打开项目');
+      : (isSynchronizing ? t('shell.syncing') : t('shell.open_project'));
   }
 
   const editMetaBtn = document.getElementById('st-edit-repo-meta-btn');
@@ -308,18 +311,18 @@ export function updateTopbarSummary() {
     );
     if (appActions.isCleanShellActive()) {
       const cleanRoleLabel = isUnconf
-        ? '待梳理本地目录'
-        : (rRole === 'portfolio' ? '总规划项目' : (rRole === 'subproject' ? '独立模块' : deriveCleanStandaloneRepoRoleLabel(pCtx)));
+        ? t('shell.local_dir')
+        : (rRole === 'portfolio' ? t('shell.project_topbar_repos_topbar') : (rRole === 'subproject' ? t('shell.separate_module') : deriveCleanStandaloneRepoRoleLabel(pCtx)));
       roleBadge.textContent = canSwitchProfileFromTopbar
         ? `${cleanRoleLabel} ${isProfileDrawerActive ? '▴' : '▾'}`
         : cleanRoleLabel;
       roleBadge.title = [
-        canSwitchProfileFromTopbar ? (isProfileDrawerActive ? '点击收起画像调整并返回原页面' : '点击切换项目画像、启用制品类型或接入自定义领域画像包') : '',
-        declaredSpecs.length > 0 ? `画像包：${declaredSpecs.join(' + ')}` : '',
+        canSwitchProfileFromTopbar ? (isProfileDrawerActive ? t('shell.collapse_profile_back_page') : t('shell.switch_project_profile_artifact_mount_custom_profile_pack')) : '',
+        declaredSpecs.length > 0 ? t('shell.profile_pack_declaredspecs_join', { join: declaredSpecs.join(' + ') }) : '',
         GLOSSARY[`role:${rRole}`]?.short || curRepo.repoRoleLabel || cleanRoleLabel,
       ].filter(Boolean).join(' | ');
     } else {
-      roleBadge.textContent = isUnconf ? '待收编本地目录' : (curRepo.repoRoleLabel || '单项目仓');
+      roleBadge.textContent = isUnconf ? t('shell.local_dir_topbar_repos_topbar') : (curRepo.repoRoleLabel || t('shell.standalone_repo'));
       roleBadge.title = GLOSSARY[`role:${rRole}`]?.short || '';
     }
     const baseRoleTone = isUnconf || rRole === 'portfolio' ? 'st-badge-amber' : (rRole === 'subproject' ? 'st-badge-emerald' : 'st-badge-zinc');
@@ -354,52 +357,52 @@ export function updateTopbarSummary() {
     clearLockActionAttrs();
   } else if (isSynchronizing) {
     clearLockActionAttrs();
-    lockBadge.textContent = '同步中…';
+    lockBadge.textContent = t('shell.syncing');
     lockBadge.className = 'st-badge st-badge-zinc';
     lockBadge.title = '';
   } else if (state.repos.length === 0) {
     clearLockActionAttrs();
-    lockBadge.textContent = '空工作区';
+    lockBadge.textContent = t('shell.text_topbar_repos_topbar_3');
     lockBadge.className = 'st-badge st-badge-zinc';
     lockBadge.title = '';
   } else if (state.snap?.configStatus === 'unconfigured') {
-    lockBadge.textContent = '待初始化追溯配置';
+    lockBadge.textContent = t('shell.initialize_trace_config');
     lockBadge.className = `st-badge st-badge-amber${state.writable ? ' is-action-badge' : ''}`;
     lockBadge.setAttribute('role', 'button');
     lockBadge.tabIndex = 0;
     lockBadge.setAttribute('data-testid', 'topbar-init-trace-badge');
     lockBadge.title = state.writable
-      ? '当前为尚未创建追溯配置的本地目录，点击前往初始化配置（原目录保持只读）'
-      : '当前处于只读浏览模式（--readonly），无法初始化追溯配置';
+      ? t('shell.current_not_yet_trace_config_local_dir_go_initialize_config_dir_keep')
+      : t('shell.current_change_count_readonly_none_initialize_trace_config');
   } else if (state.snap?.versionLock) {
     clearLockActionAttrs();
     const vl = state.snap.versionLock;
     const rawLockLabel = stripUiEmoji(vl.badgeLabel || '').replace(/\s*\u00b7\s*/g, ' | ').replace(/\u00b7/g, ' ');
     if (appActions.isCleanShellActive()) {
       if (vl.status === 'fresh') {
-        lockBadge.replaceChildren(createStatusDotNode(document, 'emerald'), el('span', '追溯已同步'));
+        lockBadge.replaceChildren(createStatusDotNode(document, 'emerald'), el('span', t('shell.trace_synced')));
       } else if (vl.status === 'stale' || Number(vl.issueCount || 0) > 0) {
-        lockBadge.replaceChildren(createStatusDotNode(document, 'amber'), el('span', `待同步对齐 (${Number(vl.issueCount || 0)})`));
+        lockBadge.replaceChildren(createStatusDotNode(document, 'amber'), el('span', t('shell.pending_sync_alignment_number_vl_issuecount_0', { vl: Number(vl.issueCount || 0) })));
       } else {
-        lockBadge.textContent = rawLockLabel || '待核实';
+        lockBadge.textContent = rawLockLabel || t('shell.pending_verify');
       }
       lockBadge.title = [
         rawLockLabel,
-        '文档与代码的追溯指纹锁（traceability-version-lock.json），非 npm/pip 依赖锁文件',
+        t('shell.doc_and_code_trace_lock_traceability_version_lock_json_npm_pip_lock'),
         GLOSSARY.versionLock?.short,
       ].filter(Boolean).join(' | ');
     } else {
       lockBadge.textContent = rawLockLabel || vl.badgeLabel;
       lockBadge.title = [
         rawLockLabel,
-        '文档与代码的追溯指纹锁（traceability-version-lock.json），非 npm/pip 依赖锁文件',
+        t('shell.doc_and_code_trace_lock_traceability_version_lock_json_npm_pip_lock'),
         GLOSSARY.versionLock?.short,
       ].filter(Boolean).join(' | ');
     }
     lockBadge.className = `st-badge st-badge-${vl.badgeTone || 'zinc'}`;
   } else if (curRepo) {
     clearLockActionAttrs();
-    const curVlLabel = (stripUiEmoji(curRepo.versionLockLabel || '') || '待核实').replace(/\s*\u00b7\s*/g, ' | ').replace(/\u00b7/g, ' ');
+    const curVlLabel = (stripUiEmoji(curRepo.versionLockLabel || '') || t('shell.pending_verify')).replace(/\s*\u00b7\s*/g, ' | ').replace(/\u00b7/g, ' ');
     lockBadge.textContent = curVlLabel;
     lockBadge.className = 'st-badge st-badge-zinc';
     lockBadge.title = curVlLabel;
@@ -414,7 +417,7 @@ export function updateTopbarSummary() {
   const pCap = document.getElementById('st-progress-capsule');
   const pPair = document.getElementById('st-progress-pair');
   if (isSynchronizing && !isSoftSyncing) {
-    const syncStr = '审阅进度：同步中…';
+    const syncStr = t('shell.review_progress_syncing');
     if (pText) pText.textContent = syncStr;
     if (pCap) pCap.title = syncStr;
     if (pPair) pPair.hidden = appActions.isCleanShellActive() || !curRepo;
@@ -422,22 +425,38 @@ export function updateTopbarSummary() {
     const p = countRepoProgress(curRepo);
     const hasActiveReview = p.reviewing > 0 || p.unresolvedAnnotations > 0;
     const hasBaseline = Number(p.baselineTotal || 0) > 0;
-    const summaryStr = (hasBaseline && p.total === 0 && !p.hasUnreviewedBlocking)
-      ? `本轮无待审 | 基线 ${p.baselineTotal} 篇`
-      : ((appActions.isCleanShellActive() && p.approved === 0 && p.changes === 0 && !hasActiveReview)
-        ? `审阅：待开始 (0/${p.total})${hasBaseline ? ` | 基线 ${p.baselineTotal}` : ''}`
-        : (hasActiveReview && p.approved === 0 && p.changes === 0
-          ? `审阅中（已审 ${p.decided}/${p.total} | 待解决 ${p.unresolvedAnnotations || p.reviewing} 条）`
-          : `审阅：已通过 ${p.approved}/${p.total}${p.changes > 0 ? ` | 需改 ${p.changes}` : ''}${p.unresolvedAnnotations > 0 ? ` | 待解决 ${p.unresolvedAnnotations} 条` : ''}${hasBaseline ? ` | 基线 ${p.baselineTotal}` : ''}`));
-    const fullDetailStr = `审阅进度：本轮已通过 ${p.approved} | 审阅中 ${p.reviewing} | 未解决批注 ${p.unresolvedAnnotations} | 需修改 ${p.changes} | 暂缓 ${p.deferred} / 本轮共 ${p.total} 项${hasBaseline ? `（另有已锁码历史基线 ${p.baselineTotal} 篇、测试/契约参考 ${p.referenceTotal || 0} 篇）` : ''}`;
+    let summaryStr;
+    if (hasBaseline && p.total === 0 && !p.hasUnreviewedBlocking) {
+      summaryStr = t('shell.round_none_pending_review_baseline_p_baselinetotal_doc_count', { baseline_total: p.baselineTotal });
+    } else if (appActions.isCleanShellActive() && p.approved === 0 && p.changes === 0 && !hasActiveReview) {
+      summaryStr = hasBaseline
+        ? t('shell.review_pending_start_with_baseline', { total: p.total, baselineTotal: p.baselineTotal })
+        : t('shell.review_pending_start', { total: p.total });
+    } else if (hasActiveReview && p.approved === 0 && p.changes === 0) {
+      summaryStr = t('shell.reviewing_reviewed_p_decided_p_total_p_unresolvedannotations_p_reviewing', { decided: p.decided, total: p.total, unresolved_annotations: p.unresolvedAnnotations || p.reviewing });
+    } else {
+      const hasChanges = p.changes > 0;
+      const hasUnresolved = p.unresolvedAnnotations > 0;
+      const summaryKey = hasBaseline
+        ? (hasChanges && hasUnresolved ? REVIEW_SUMMARY_KEYS.fullBaseline
+          : hasChanges ? REVIEW_SUMMARY_KEYS.changesBaseline
+            : hasUnresolved ? REVIEW_SUMMARY_KEYS.unresolvedBaseline : REVIEW_SUMMARY_KEYS.baseBaseline)
+        : (hasChanges && hasUnresolved ? REVIEW_SUMMARY_KEYS.changesUnresolved
+          : hasChanges ? REVIEW_SUMMARY_KEYS.changes
+            : hasUnresolved ? REVIEW_SUMMARY_KEYS.unresolved : REVIEW_SUMMARY_KEYS.base);
+      summaryStr = t(summaryKey, { approved: p.approved, total: p.total, changes: p.changes, unresolved: p.unresolvedAnnotations, baselineTotal: p.baselineTotal });
+    }
+    const fullDetailStr = hasBaseline
+      ? t('shell.review_full_detail_with_baseline', { approved: p.approved, reviewing: p.reviewing, unresolved: p.unresolvedAnnotations, changes: p.changes, deferred: p.deferred, total: p.total, baselineTotal: p.baselineTotal, referenceTotal: p.referenceTotal || 0 })
+      : t('shell.review_full_detail', { approved: p.approved, reviewing: p.reviewing, unresolved: p.unresolvedAnnotations, changes: p.changes, deferred: p.deferred, total: p.total });
     if (pText) pText.textContent = summaryStr;
-    if (pCap) pCap.title = `${fullDetailStr}；点击展开全部受管仓库汇总验收单`;
+    if (pCap) pCap.title = t('shell.fulldetailstr_expand_all_managed_repo_summary_acceptance_sheet', { full_detail_str: fullDetailStr });
     if (pPair) pPair.hidden = appActions.isCleanShellActive();
   } else {
-    const emptyStr = appActions.isCleanShellActive() ? '审阅：待开始 (0/0)' : '审阅：已通过 0/0';
-    const fullEmptyStr = '审阅进度：已通过 0 | 审阅中 0 | 需修改 0 | 暂缓 0 / 共 0 项';
+    const emptyStr = appActions.isCleanShellActive() ? t('shell.review_pending_start_0') : t('shell.review_approved_0');
+    const fullEmptyStr = t('shell.review_progress_approved_0_reviewing_0_changes_requested_0_deferred_0_total');
     if (pText) pText.textContent = emptyStr;
-    if (pCap) pCap.title = `${fullEmptyStr}；点击展开全部受管仓库汇总验收单`;
+    if (pCap) pCap.title = t('shell.fullemptystr_expand_all_managed_repo_summary_acceptance_sheet', { full_empty_str: fullEmptyStr });
     if (pPair) pPair.hidden = appActions.isCleanShellActive();
   }
   const progInfoSlot = document.getElementById('st-progress-info-slot');
@@ -454,7 +473,7 @@ export function updateTopbarSummary() {
   if (typeof document !== 'undefined') syncConsumerZeroDomGuard(document);
 }
 
-function collectTopbarHealthIssues(curRepo) {
+export function collectTopbarHealthIssues(curRepo) {
   const issues = [];
   const envData = state.env || state.envState || null;
   const envWarn = appActions.computeEnvRailWarning?.() || '';
@@ -464,18 +483,18 @@ function collectTopbarHealthIssues(curRepo) {
   const noCli = Boolean(envData?.preEntryReadiness?.hasAvailableCli === false);
   if (authFailed || quotaExhausted || noCli || envWarn) {
     const title = authFailed
-      ? '引擎鉴权已失效 (401)'
+      ? t('shell.engine_401')
       : (quotaExhausted
-        ? '当前引擎额度已耗尽'
-        : (noCli ? '未检测到可用执行引擎' : '执行引擎存在异常告警'));
-    const detail = String(envData?.authError || envWarn || '请前往左下角执行引擎浮层检查连接或切换可用引擎。');
+        ? t('shell.current_engine')
+        : (noCli ? t('shell.undetected_engine') : t('shell.engine_error_alert')));
+    const detail = String(envData?.authError || envWarn || t('shell.go_engine_check_connect_switch_engine'));
     issues.push({
       id: 'engine',
       priority: 1,
       severity: (authFailed || quotaExhausted || noCli) ? 'blocker' : 'warn',
       title,
       detail,
-      ctaLabel: '切换引擎',
+      ctaLabel: t('shell.switch_engine_topbar_repos_topbar'),
       onJump: () => {
         closeTopbarHealthPopover();
         if (!state.envPopoverOpen) appActions.toggleEnvPopover?.();
@@ -486,17 +505,20 @@ function collectTopbarHealthIssues(curRepo) {
   if (curRepo && state.snap?.repoId === curRepo.id) {
     const prog = countRepoProgress(curRepo);
     if (prog.hasUnreviewedBlocking || prog.blockingCount > 0 || prog.missingIndependentReceiptCount > 0) {
-      const countNum = prog.blockingCount || prog.unresolvedAnnotations || prog.missingIndependentReceiptCount || 1;
       const missingIndep = Number(prog.missingIndependentReceiptCount || 0);
+      const humanDecided = Number(prog.humanDecided ?? prog.decided ?? 0);
+      const humanTotal = Number(prog.total || 0);
+      const humanPending = Number(prog.humanPending ?? Math.max(0, humanTotal - humanDecided));
+      const onlyMissingIndependent = missingIndep > 0 && humanPending === 0;
+      const reviewTitle = onlyMissingIndependent
+        ? t('shell.stage2_missing_independent_receipts_only', { missing_indep: missingIndep })
+        : t('shell.stage_countnum_doc_count_doc_human_review', { count_num: humanPending || prog.blockingCount || prog.unresolvedAnnotations || 1 });
+      const reviewDetail = onlyMissingIndependent
+        ? t('shell.human_confirmed_round_missing_independent', { approved: humanDecided, total: humanTotal, missing_indep: missingIndep })
+        : (missingIndep > 0 ? t('shell.missingindep_doc_count_missing_heterogeneous_independent_review_archive_only_after_complete_advance_dev_and_release_pending_doc_count_requirement_row', { missing_indep: missingIndep }) : t('shell.not_yet_complete_human_review_doc_requirement_row_verify_progress_separate'));
       issues.push({
-        id: 'review',
-        priority: 2,
-        severity: 'blocker',
-        title: `阶段② ${countNum} 篇文档待人工审阅`,
-        detail: missingIndep > 0
-          ? `含 ${missingIndep} 篇尚缺异构独立复核归档，完成后方可推进开发与发布。待审文档数与需求行的「验证进度」是两套独立统计。`
-          : '这里统计的是尚未完成人工审阅的文档数，与需求行的「验证进度」是两套独立统计。完成逐篇审阅并清零未解决批注后方可推进后续阶段。',
-        ctaLabel: '前往阶段②审阅',
+        id: 'review', priority: 2, severity: 'blocker', title: reviewTitle, detail: reviewDetail,
+        ctaLabel: t('shell.go_stage_review'),
         onJump: () => {
           closeTopbarHealthPopover();
           ensureCleanShellState(state).requirements.subView = 'review';
@@ -507,20 +529,32 @@ function collectTopbarHealthIssues(curRepo) {
   }
 
   const lp = state.bootLoaded ? appActions.getEffectiveLifecycleProgress?.() : null;
+  const pendingConfirmCount = Number(lp?.threeTruthGate?.pendingConfirmCount || 0);
   const reworkStages = Array.isArray(lp?.macroStages)
     ? lp.macroStages.filter(s => s && s.status === 'rework')
     : [];
   const dualAssets = Array.isArray(state.v8?.dualTrackAssets) ? state.v8.dualTrackAssets : [];
   const publishedRework = dualAssets.filter(a => Number(a?.publishedReturnedCount || 0) > 0 || a?.publishedStatus === 'rework');
   const draftRework = dualAssets.filter(a => Number(a?.draftReturnedCount || 0) > 0 || a?.draftStatus === 'rework');
+  if (pendingConfirmCount > 0) {
+    issues.push({
+      id: 'pending-confirm',
+      priority: 3,
+      severity: 'warn',
+      title: t('shell.pending_confirm_revision_pendingconfirmcount', { pending_confirm_count: pendingConfirmCount }),
+      detail: t('shell.current_repo_agent_revision_human_confirm_go_stage_check_change_count'),
+      ctaLabel: t('shell.go_stage'),
+      onJump: () => { closeTopbarHealthPopover(); appActions.switchCleanTab?.('dialogue'); },
+    });
+  }
   if (publishedRework.length > 0) {
     issues.push({
       id: 'rework-published',
       priority: 3,
       severity: 'warn',
-      title: `正式版轨道返工告警 (${publishedRework.length})`,
-      detail: '线上正式版存在待处理退回样本，请独立核对并避免影响同事使用。',
-      ctaLabel: '查看正式版',
+      title: t('shell.stable_track_rework_alert_publishedrework_length', { length: publishedRework.length }),
+      detail: t('shell.online_stable_pending_separate_check_colleague'),
+      ctaLabel: t('shell.stable'),
       onJump: () => {
         closeTopbarHealthPopover();
         appActions.switchCleanTab?.('release');
@@ -532,9 +566,9 @@ function collectTopbarHealthIssues(curRepo) {
       id: 'rework-draft',
       priority: 3,
       severity: 'warn',
-      title: `草稿轨道返工告警 (${draftRework.length})`,
-      detail: '迭代草稿轨道存在待修复返工项，可先在草稿内修正后重测。',
-      ctaLabel: '查看草稿',
+      title: t('shell.draft_track_rework_alert_draftrework_length', { length: draftRework.length }),
+      detail: t('shell.iteration_draft_track_rework_item_draft'),
+      ctaLabel: t('shell.draft'),
       onJump: () => {
         closeTopbarHealthPopover();
         appActions.switchCleanTab?.('release');
@@ -547,9 +581,9 @@ function collectTopbarHealthIssues(curRepo) {
       id: `rework-${firstStage.id}`,
       priority: 3,
       severity: 'warn',
-      title: `流程返工告警 (${reworkStages.length})`,
-      detail: String(firstStage.reason || '上游内容已更新，请核对受影响阶段并重新确认。'),
-      ctaLabel: '定位返工',
+      title: t('shell.reworkstages_length_count_stage_pending_rework_review', { length: reworkStages.length }),
+      detail: String(firstStage.reason || t('shell.upstream_content_updated_check_stage_confirm')),
+      ctaLabel: t('shell.rework'),
       onJump: () => {
         closeTopbarHealthPopover();
         const targetTab = MACRO_STAGE_TO_CLEAN_TAB[firstStage.id] || 'requirements';
@@ -571,9 +605,9 @@ function collectTopbarHealthIssues(curRepo) {
       id: 'tests',
       priority: 4,
       severity: 'blocker',
-      title: severeBlockers > 0 ? `阶段④ 严重阻塞 (${severeBlockers})` : '阶段④ 验证存在未通过项',
-      detail: '请前往阶段④查看失败用例详情、执行一键派修或补充复核证据。',
-      ctaLabel: '前往阶段④',
+      title: severeBlockers > 0 ? t('shell.stage_severe_blocker_severeblockers', { severe_blockers: severeBlockers }) : t('shell.stage_verify_failed_item'),
+      detail: t('shell.go_stage_failed_details_row_review'),
+      ctaLabel: t('shell.go_stage_topbar_repos_topbar'),
       onJump: () => {
         closeTopbarHealthPopover();
         appActions.switchCleanTab?.('tests');
@@ -588,12 +622,12 @@ function collectTopbarHealthIssues(curRepo) {
       id: 'version-lock',
       priority: 5,
       severity: 'warn',
-      title: issueCount > 0 ? `版本锁待同步对齐 (${issueCount})` : '版本锁存在漂移',
-      detail: '文档与代码的追溯指纹锁已滞后，请一键刷新关联锁以恢复同步。',
-      ctaLabel: '一键同步关联',
+      title: issueCount > 0 ? t('shell.version_lock_pending_sync_alignment_issuecount', { issue_count: issueCount }) : t('shell.version_lock'),
+      detail: t('shell.doc_and_code_trace_lock_refresh_lock_restore_sync'),
+      ctaLabel: t('shell.sync'),
       onJump: () => {
         closeTopbarHealthPopover();
-        appActions.openExecDrawer?.({ actionId: 'lock_refresh' });
+        appActions.openExecDrawer?.({ actionId: 'version_lock_refresh' });
       },
     });
   }
@@ -651,8 +685,8 @@ export function renderTopbarHealthLight() {
     btn.replaceChildren(dot);
   }
   const ariaMsg = isSyncing
-    ? '项目健康状态检查中'
-    : (!topIssue ? '项目健康状态正常（无阻断与告警）' : `${shortLabel}。项目健康状态（共 ${issues.length} 项）`);
+    ? t('shell.project_health_check')
+    : (!topIssue ? t('shell.project_health_none_alert') : t('shell.shortlabel_project_health_total_issues_length_item', { short_label: shortLabel, length: issues.length }));
   btn.setAttribute('aria-label', ariaMsg);
   btn.title = ariaMsg;
 
@@ -675,17 +709,17 @@ export function renderTopbarHealthLight() {
   pop.replaceChildren();
   const head = el('div', null, 'st-topbar-health-popover-head');
   head.append(
-    el('span', issues.length > 0 ? `健康检查与待处理告警 (${issues.length})` : '项目健康状态'),
-    el('span', healthState === 'ready' ? '全部正常' : (healthState === 'blocker' ? '存在阻断' : (healthState === 'warn' ? '需关注' : '同步中')), `st-badge st-badge-${healthState === 'ready' ? 'emerald' : (healthState === 'blocker' ? 'rose' : (healthState === 'warn' ? 'amber' : 'indigo'))}`),
+    el('span', issues.length > 0 ? t('shell.health_check_and_pending_alert_issues_length', { length: issues.length }) : t('shell.project_health')),
+    el('span', healthState === 'ready' ? t('shell.all') : (healthState === 'blocker' ? t('shell.text_topbar_repos_topbar_4') : (healthState === 'warn' ? t('shell.text') : t('shell.syncing_topbar_repos_topbar'))), `st-badge st-badge-${healthState === 'ready' ? 'emerald' : (healthState === 'blocker' ? 'rose' : (healthState === 'warn' ? 'amber' : 'indigo'))}`),
   );
   pop.append(head);
 
   if (isSyncing) {
-    pop.append(el('div', '正在同步当前项目状态与门禁检查，请稍候…', 'st-topbar-health-empty'));
+    pop.append(el('div', t('shell.in_progress_sync_current_project_status_check'), 'st-topbar-health-empty'));
     return;
   }
   if (issues.length === 0) {
-    pop.append(el('div', '执行引擎、文档审阅、返工轨道、验证门禁与版本锁均正常，可直接推进下一阶段。', 'st-topbar-health-empty'));
+    pop.append(el('div', t('shell.engine_doc_review_rework_track_verify_version_lock_stage'), 'st-topbar-health-empty'));
     return;
   }
 
@@ -724,17 +758,27 @@ export function syncTopbarOverflowMenu() {
   if (!menu || !btn) return;
   menu.hidden = !state.overflowMenuOpen;
   btn.setAttribute('aria-expanded', String(Boolean(state.overflowMenuOpen)));
-
+  if (state.overflowMenuOpen) {
+    const rect = typeof btn.getBoundingClientRect === 'function' ? btn.getBoundingClientRect() : null;
+    const vw = typeof window !== 'undefined' && Number(window.innerWidth) > 0 ? Number(window.innerWidth) : (Number(document.documentElement?.clientWidth) || 0);
+    const mw = Number(menu.offsetWidth) || 224;
+    if (rect && vw > 0 && menu.style) {
+      const l = Number(rect.left) || 0;
+      const r = Number.isFinite(Number(rect.right)) ? Number(rect.right) : l + (Number(rect.width) || 0);
+      const flip = l < 12 || r - mw < 8;
+      menu.style.left = flip ? '0' : 'auto'; menu.style.right = flip ? 'auto' : '0';
+      if (menu.dataset) menu.dataset.align = flip ? 'start' : 'end';
+    }
+  }
   const isRoConsumer = Boolean(appActions.isCleanReadOnlyConsumer?.());
   const curRepo = state.repos.find(r => r.id === state.repoId) || null;
   const isClean = Boolean(appActions.isCleanShellActive?.());
   const isGuide = isClean ? state.cleanTab === 'guide' : state.tab === 'guide';
-
   const themeBtn = document.getElementById('st-menu-theme-btn');
   if (themeBtn) {
     const isDark = document.documentElement?.dataset?.theme === 'dark';
     const lbl = themeBtn.querySelector('span');
-    if (lbl) lbl.textContent = isDark ? '切换为亮色外观' : '切换为深色外观';
+    if (lbl) lbl.textContent = isDark ? t('shell.switch_light_theme') : t('shell.switch_dark_theme');
   }
   const onboardingBtn = document.getElementById('st-menu-onboarding-btn');
   if (onboardingBtn) onboardingBtn.hidden = isRoConsumer;
@@ -745,18 +789,11 @@ export function syncTopbarOverflowMenu() {
   const metaBtn = document.getElementById('st-menu-repo-meta-btn');
   if (metaBtn) metaBtn.hidden = isRoConsumer || !curRepo;
   const devBtn = document.getElementById('st-menu-devmode-btn');
-  if (devBtn) {
-    devBtn.hidden = isRoConsumer;
-    devBtn.classList.toggle('is-active', !isClean);
-  }
+  if (devBtn) { devBtn.hidden = isRoConsumer; devBtn.classList.toggle('is-active', !isClean); }
   const verEl = document.getElementById('st-menu-studio-version');
   if (verEl) {
-    if (isRoConsumer) {
-      verEl.hidden = true;
-    } else {
-      verEl.hidden = false;
-      verEl.textContent = state.studioVersion ? `Studio v${state.studioVersion}` : 'Studio 版本未知';
-    }
+    verEl.hidden = isRoConsumer;
+    if (!isRoConsumer) verEl.textContent = state.studioVersion ? `Studio v${state.studioVersion}` : t('shell.studio_version');
   }
   const seps = menu.querySelectorAll('.st-topbar-overflow-sep');
   seps.forEach(sep => { sep.hidden = isRoConsumer; });

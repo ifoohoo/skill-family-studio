@@ -88,11 +88,38 @@ export async function captureUiBundleSnapshot({
     }
   }
 
-  for (const topMod of ['graph-layout.mjs', 'human-semantic-summary.mjs']) {
+  for (const topMod of ['graph-layout.mjs', 'human-semantic-summary.mjs', 'i18n.mjs']) {
     const bytes = await readRegularFileSafe(pkgSrcDir, join(pkgSrcDir, topMod)).catch(() => null);
     if (bytes) {
       put(`/${topMod}`, bytes, MIME_TYPES['.mjs']);
       put(`/assets/${topMod}`, bytes, MIME_TYPES['.mjs']);
+    }
+  }
+
+  const i18nSubDir = join(pkgSrcDir, 'i18n');
+  const i18nDirents = await readdir(i18nSubDir, { withFileTypes: true }).catch(() => []);
+  for (const d of i18nDirents) {
+    if (d.isSymbolicLink() || !d.isFile() || !d.name.endsWith('.mjs')) continue;
+    const bytes = await readRegularFileSafe(i18nSubDir, join(i18nSubDir, d.name)).catch(() => null);
+    if (bytes) {
+      put(`/i18n/${d.name}`, bytes, MIME_TYPES['.mjs']);
+      put(`/assets/i18n/${d.name}`, bytes, MIME_TYPES['.mjs']);
+    }
+  }
+
+  const localesDir = join(pkgSrcDir, 'locales');
+  const localeDirents = await readdir(localesDir, { withFileTypes: true }).catch(() => []);
+  for (const ld of localeDirents) {
+    if (ld.isSymbolicLink() || !ld.isDirectory() || !/^[A-Za-z0-9][A-Za-z0-9-]{0,31}$/.test(ld.name)) continue;
+    const localeSubDir = join(localesDir, ld.name);
+    const localeFiles = await readdir(localeSubDir, { withFileTypes: true }).catch(() => []);
+    for (const lf of localeFiles) {
+      if (lf.isSymbolicLink() || !lf.isFile() || !lf.name.endsWith('.mjs')) continue;
+      const bytes = await readRegularFileSafe(localeSubDir, join(localeSubDir, lf.name)).catch(() => null);
+      if (bytes) {
+        put(`/locales/${ld.name}/${lf.name}`, bytes, MIME_TYPES['.mjs']);
+        put(`/assets/locales/${ld.name}/${lf.name}`, bytes, MIME_TYPES['.mjs']);
+      }
     }
   }
 
@@ -305,6 +332,21 @@ function resolveBrowserImportAbs(fromFileAbs, spec, { uiDir, pkgSrcDir }) {
     return resolve(dirname(fromFileAbs), spec);
   }
   if (spec.startsWith('/assets/vendor/')) return null;
+  if (spec === '/i18n.mjs' || spec === '/assets/i18n.mjs') {
+    return resolve(pkgSrcDir, 'i18n.mjs');
+  }
+  if (spec.startsWith('/i18n/')) {
+    return resolve(pkgSrcDir, 'i18n', spec.slice('/i18n/'.length));
+  }
+  if (spec.startsWith('/assets/i18n/')) {
+    return resolve(pkgSrcDir, 'i18n', spec.slice('/assets/i18n/'.length));
+  }
+  if (spec.startsWith('/locales/')) {
+    return resolve(pkgSrcDir, 'locales', spec.slice('/locales/'.length));
+  }
+  if (spec.startsWith('/assets/locales/')) {
+    return resolve(pkgSrcDir, 'locales', spec.slice('/assets/locales/'.length));
+  }
   if (spec.startsWith('/assets/')) {
     const rest = spec.slice('/assets/'.length);
     if (rest === 'graph-layout.mjs' || rest === 'human-semantic-summary.mjs' || rest.startsWith('human-semantic-summary/')) {
@@ -339,11 +381,11 @@ export async function preflightUiAndServerBundle({
       await assertSafePathWithinBase(allowedBase, absPath);
       const st = await lstat(absPath);
       if (st.isSymbolicLink() || !st.isFile()) {
-        issues.push({ file: relDisplay(absPath), kind: 'invalid_file', message: '目标文件缺失或为受禁符号链接。' });
+        issues.push({ file: relDisplay(absPath), kind: 'invalid_file', i18nKey: 'server.error.bundle_issue_invalid_file', i18nParams: {}, message: '目标文件缺失或为受禁符号链接。' });
         return false;
       }
     } catch {
-      issues.push({ file: relDisplay(absPath), kind: 'missing_file', message: '目标模块文件不存在或越界。' });
+      issues.push({ file: relDisplay(absPath), kind: 'missing_file', i18nKey: 'server.error.bundle_issue_missing_file', i18nParams: {}, message: '目标模块文件不存在或越界。' });
       return false;
     }
     try {
@@ -351,7 +393,7 @@ export async function preflightUiAndServerBundle({
       return true;
     } catch (err) {
       const detail = String(err?.stderr || err?.message || 'SyntaxError').trim().split('\n').slice(0, 4).join(' | ');
-      issues.push({ file: relDisplay(absPath), kind: 'syntax_error', message: detail });
+      issues.push({ file: relDisplay(absPath), kind: 'syntax_error', i18nKey: 'server.error.bundle_issue_syntax_error', i18nParams: { detail }, message: detail });
       return false;
     }
   };
@@ -368,7 +410,7 @@ export async function preflightUiAndServerBundle({
     if (!bytes) throw new Error('index.html 缺失');
     indexHtml = bytes.toString('utf8');
   } catch {
-    issues.push({ file: relDisplay(indexAbs), kind: 'missing_file', message: '无法读取前端入口 index.html。' });
+    issues.push({ file: relDisplay(indexAbs), kind: 'missing_file', i18nKey: 'server.error.bundle_index_missing', i18nParams: {}, message: '无法读取前端入口 index.html。' });
     return { ok: false, code: 'UI_BUNDLE_BROKEN', checkedFiles: checkedSyntax.size, issues };
   }
 
@@ -443,6 +485,8 @@ export async function preflightUiAndServerBundle({
         issues.push({
           file: relDisplay(modAbs),
           kind: 'missing_export',
+          i18nKey: 'server.error.bundle_import_default',
+          i18nParams: { spec: imp.spec },
           message: `从 "${imp.spec}" 导入 default 失败：目标模块未导出 default。`,
         });
       }
@@ -451,6 +495,8 @@ export async function preflightUiAndServerBundle({
           issues.push({
             file: relDisplay(modAbs),
             kind: 'missing_export',
+            i18nKey: 'server.error.bundle_import_named',
+            i18nParams: { spec: imp.spec, sym },
             message: `从 "${imp.spec}" 导入 "${sym}" 失败：目标模块未提供该具名导出。`,
           });
         }
@@ -466,6 +512,8 @@ export async function preflightUiAndServerBundle({
             issues.push({
               file: relDisplay(modAbs),
               kind: 'missing_export',
+              i18nKey: 'server.error.bundle_reexport_default',
+              i18nParams: { spec: reExp.spec },
               message: `从 "${reExp.spec}" 转发 default 失败：目标模块未导出 default。`,
             });
           }
@@ -473,6 +521,8 @@ export async function preflightUiAndServerBundle({
           issues.push({
             file: relDisplay(modAbs),
             kind: 'missing_export',
+            i18nKey: 'server.error.bundle_reexport_named',
+            i18nParams: { spec: reExp.spec, sym: item.imported },
             message: `从 "${reExp.spec}" 转发 "${item.imported}" 失败：目标模块未提供该具名导出。`,
           });
         }

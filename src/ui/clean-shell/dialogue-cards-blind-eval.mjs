@@ -10,6 +10,7 @@
 // @design design-studio-ui-architecture
 // 人工定标盲测台与数值门槛元数据补录弹窗组件
 
+import { t, resolveServerMessage } from '../../i18n.mjs';
 import {
   computeDisambiguatedLabels,
   formatEntityHoverTooltip,
@@ -64,8 +65,8 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
   const repoDisplayCtx = `${state?.snap?.repoName || ''} ${curRepoId || ''}`;
   const isRiskControlDomain = /(?:报销|风控|审批|合规|合同|限额|expense|risk|policy|audit|compliance|rule)/i.test(repoDisplayCtx);
   const verdictLabels = isRiskControlDomain
-    ? { block: '应拦下', allow: '应放行', blockShort: '拦下', allowShort: '放行', blockPast: '已拦下', allowPast: '已放行' }
-    : { block: '预期拒绝 / 异常', allow: '预期通过 / 正常', blockShort: '预期异常', allowShort: '预期通过', blockPast: '已判异常', allowPast: '已判通过' };
+    ? { block: t('dialogue.text_ui_1606'), allow: t('dialogue.row_ui_1607'), blockShort: t('dialogue.text_ui_1608'), allowShort: t('dialogue.row_ui_1609'), blockPast: t('dialogue.text_ui_1610'), allowPast: t('dialogue.row_ui_1611') }
+    : { block: t('dialogue.error'), allow: t('dialogue.pass'), blockShort: t('dialogue.error_ui_1614'), allowShort: t('dialogue.pass_ui_1615'), blockPast: t('dialogue.error_ui_1616'), allowPast: t('dialogue.pass_ui_1617') };
 
   const card = mk('section', null, 'st-card st-wb-panel-card');
   card.setAttribute('data-testid', 'clean-blind-eval-card');
@@ -74,19 +75,19 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
     const exemptHead = mk('div', null, 'st-focus-card-head');
     const exemptLeft = mk('div', null, 'st-graph-controls');
     exemptLeft.append(
-      mk('strong', '独立盲测核验（当前项目免模型盲测）'),
-      badge('业务规则与提示词样本定标', 'zinc'),
+      mk('strong', t('dialogue.independent_blind_eval_verify_current_project_model_blind_eval')),
+      badge(t('dialogue.sample_calibrate'), 'zinc'),
       badge(
         ttForBlind?.isPureDocsExempt
-          ? '纯文档项目已豁免'
-          : (ttForBlind?.truth2TestsOk ? '已由确定性全量测试覆盖' : '待上方全量测试通过后自动满足'),
+          ? t('dialogue.doc_project')
+          : (ttForBlind?.truth2TestsOk ? t('dialogue.test_coverage') : t('dialogue.test_pass_auto')),
         ttForBlind?.truth2TestsOk || ttForBlind?.isPureDocsExempt ? 'emerald' : 'zinc',
         { withDot: true },
       ),
     );
     exemptHead.append(
       exemptLeft,
-      testBtn('按需展开附加盲测台', 'clean-blind-expand-exempt-btn', 'st-btn st-btn-xs', () => {
+      testBtn(t('dialogue.expand_blind_eval'), 'clean-blind-expand-exempt-btn', 'st-btn st-btn-xs', () => {
         be.manualExpanded = true;
         onRerender();
       }),
@@ -96,8 +97,8 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
       mk(
         'div',
         ttForBlind?.isPureDocsExempt
-          ? '当前项目为纯文档交付项，已按规则豁免模型推理盲测；如需额外抽样定标，可点击右侧展开。'
-          : '当前项目声明为纯脚本确定性工具（零模型依赖），常规验收由上方确定性测试脚本覆盖；如需额外抽样定标，可点击右侧展开。',
+          ? t('dialogue.current_project_doc_delivery_item_model_blind_eval_calibrate_expand')
+          : t('dialogue.current_project_tool_model_acceptance_test_coverage_calibrate_expand'),
         'st-muted-xs',
       ),
     );
@@ -107,12 +108,12 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
   const head = mk('div', null, 'st-focus-card-head');
   const hLeft = mk('div', null, 'st-graph-controls');
   hLeft.append(
-    mk('strong', '人工定标盲测台'),
-    badge('业务规则与提示词样本定标', 'zinc'),
-    badge(`已定标 ${calibratedCount}/${cases.length}`, cases.length > 0 && calibratedCount === cases.length ? 'emerald' : 'amber', { withDot: true }),
+    mk('strong', t('dialogue.human_calibrate_blind_eval')),
+    badge(t('dialogue.sample_calibrate'), 'zinc'),
+    badge(t('dialogue.calibrate_calibratedcount_cases_length', { calibrated_count: calibratedCount, length: cases.length }), cases.length > 0 && calibratedCount === cases.length ? 'emerald' : 'amber', { withDot: true }),
   );
   const runBtn = testBtn(
-    be.busy ? '盲测运行中…' : '▶ 运行独立盲测',
+    be.busy ? t('dialogue.blind_eval_running') : t('dialogue.run_independent_blind_eval'),
     'clean-blind-run-btn',
     'st-btn st-btn-xs',
     async () => {
@@ -132,8 +133,8 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
         shouldRefresh = true;
         runToast = {
           msg: res?.passed
-            ? `盲测全部通过 (${res?.latestScore?.passed ?? 0}/${res?.latestScore?.total ?? cases.length})`
-            : '盲测存在未命中项，请核查偏差',
+            ? t('dialogue.blind_eval_all_pass_res_latestscore_passed_0_res_latestscore_total_cases_length', { passed: res?.latestScore?.passed ?? 0, total: res?.latestScore?.total ?? cases.length })
+            : t('dialogue.blind_eval_item'),
           tone: res?.passed ? 'emerald' : 'warn',
         };
       } catch (err) {
@@ -148,16 +149,16 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
             caseId: targetCase?.caseId || missId || null,
             caseItem: targetCase,
             sampleInput: targetCase?.sampleInput || targetCase?.redactedExcerpt || be.sampleInput || '',
-            errorMessage: err?.message || '检测到数值规则缺少门槛配置，请补录标准值、比较符、单位与步长。',
+            errorMessage: resolveServerMessage(err, 'dialogue.threshold_config_standard'),
             ruleThreshold: targetCase?.ruleThreshold !== undefined && targetCase?.ruleThreshold !== null ? String(targetCase.ruleThreshold) : '500',
             comparator: targetCase?.comparator || '<=',
-            unit: targetCase?.unit || '元',
+            unit: targetCase?.unit || t('dialogue.default_currency_unit'),
             delta: targetCase?.delta !== undefined && targetCase?.delta !== null ? String(targetCase.delta) : '1',
           };
           onToast?.(dlg.thresholdModal.errorMessage, { tone: 'warn' });
         } else {
           if (err?.payload?.evaluatedItems) be.lastRunByRepo[curRepoId] = err.payload;
-          be.error = err?.message || '运行盲测失败';
+          be.error = resolveServerMessage(err, 'dialogue.run_blind_eval_failed');
           onToast?.(be.error, { tone: 'warn' });
         }
       } finally {
@@ -172,7 +173,7 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
     },
     be.busy || !writable || cases.length === 0,
   );
-  runBtn.title = cases.length === 0 ? '请先在下方录入至少 1 条盲测样本后再运行' : '运行独立盲测（不向模型展示标准答案）';
+  runBtn.title = cases.length === 0 ? t('dialogue.x_1_item_count_blind_eval_sample_run') : t('dialogue.run_independent_blind_eval_model_standard');
   head.append(hLeft, runBtn);
   card.append(head);
 
@@ -181,7 +182,7 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
   const sampleInp = mk('input', null, 'st-input');
   sampleInp.type = 'text';
   sampleInp.style.flex = '1 1 240px';
-  sampleInp.placeholder = '输入盲测样本内容（支持脱敏摘录或边界场景）…';
+  sampleInp.placeholder = t('dialogue.input_blind_eval_sample_redact_scenario');
   sampleInp.value = be.sampleInput || '';
   sampleInp.disabled = !writable || be.busy;
   sampleInp.setAttribute('data-testid', 'clean-blind-sample-input');
@@ -189,7 +190,7 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
   sampleInp.addEventListener('input', () => { be.sampleInput = sampleInp.value; });
 
   const verdictSel = mk('select', null, 'st-select');
-  verdictSel.setAttribute('aria-label', '盲测样本预期判定');
+  verdictSel.setAttribute('aria-label', t('dialogue.blind_eval_sample'));
   verdictSel.style.maxWidth = '148px';
   verdictSel.disabled = !writable || be.busy;
   for (const [vVal, vLbl] of [['block', verdictLabels.block], ['allow', verdictLabels.allow]]) {
@@ -207,17 +208,17 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
   numChk.checked = Boolean(be.isNumericRule);
   numChk.disabled = !writable || be.busy;
   numChk.addEventListener('change', () => { be.isNumericRule = numChk.checked; });
-  numLbl.append(numChk, mk('span', isRiskControlDomain ? '数值门槛规则' : '含数值边界条件'));
+  numLbl.append(numChk, mk('span', isRiskControlDomain ? t('dialogue.threshold') : t('dialogue.item_count')));
 
   const addBtn = testBtn(
-    '＋ 新增定标用例',
+    t('dialogue.calibrate_case'),
     'clean-blind-add-case-btn',
     'st-btn st-btn-xs',
     async () => {
       if (typeof apiPost !== 'function' || be.busy || !writable) return;
       const sampleText = String(sampleInp.value ?? be.sampleInput ?? '').trim();
       if (!sampleText && !be.isNumericRule) {
-        be.error = '请先输入盲测样本内容。';
+        be.error = t('dialogue.input_blind_eval_sample');
         onRerender();
         return;
       }
@@ -229,7 +230,7 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
         const res = await apiPost('/api/studio/blind-eval/cases', {
           repo: curRepoId,
           ...(activeSliceId ? { sliceId: activeSliceId } : {}),
-          title: be.title || sampleText.slice(0, 48) || '边界测试样本',
+          title: be.title || sampleText.slice(0, 48) || t('dialogue.test_sample'),
           sampleInput: sampleText,
           originalExcerpt: sampleText,
           redactedExcerpt: sampleText,
@@ -255,14 +256,14 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
             caseId: null,
             caseItem: null,
             sampleInput: sampleText,
-            errorMessage: err?.message || '该数值规则缺少门槛配置，请补录后保存。',
+            errorMessage: resolveServerMessage(err, 'dialogue.threshold_config_save'),
             ruleThreshold: '500',
             comparator: '<=',
-            unit: '元',
+            unit: t('dialogue.default_currency_unit'),
             delta: '1',
           };
         } else {
-          be.error = err?.message || '新增盲测用例失败';
+          be.error = resolveServerMessage(err, 'dialogue.blind_eval_case_failed');
           onToast?.(be.error, { tone: 'warn' });
         }
       } finally {
@@ -270,7 +271,7 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
         onRerender();
       }
       if (shouldRefresh) {
-        onToast?.('已将新样本加入单源盲测题库', { tone: 'emerald' });
+        onToast?.(t('dialogue.sample_blind_eval_bank'), { tone: 'emerald' });
         const refreshRail = opts.onRefreshRailOnly || opts.onRefreshEnvAndRail;
         await refreshRail?.();
       }
@@ -285,24 +286,24 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
   }
 
   if (cases.length === 0) {
-    card.append(mk('div', '当前题库暂无盲测样本，可在上方输入真实边界场景并点击「＋ 新增定标用例」。', 'st-muted-xs'));
+    card.append(mk('div', t('dialogue.current_bank_none_blind_eval_sample_input_scenario_calibrate_case'), 'st-muted-xs'));
   } else {
     const list = mk('div', null, 'st-eval-list');
     const blindDisambig = computeDisambiguatedLabels(cases, {
-      getTitle: c => stripLeadingMachineIdPrefix(c.title || c.sampleInput || c.redactedExcerpt || '') || '待定标业务样本',
+      getTitle: c => stripLeadingMachineIdPrefix(c.title || c.sampleInput || c.redactedExcerpt || '') || t('dialogue.calibrate_sample'),
       getId: c => c.caseId || c.id || '',
-      getContextHint: (_, idx) => `样本 ${idx + 1}`,
+      getContextHint: (_, idx) => t('dialogue.sample_idx_1', { idx: idx + 1 }),
     });
     cases.forEach((c, cIdx) => {
       const cid = c.caseId || c.id || '';
       const dBlind = blindDisambig[cIdx];
-      const sampleTitle = dBlind?.title || stripLeadingMachineIdPrefix(c.title || c.sampleInput || c.redactedExcerpt || '') || '待定标业务样本';
+      const sampleTitle = dBlind?.title || stripLeadingMachineIdPrefix(c.title || c.sampleInput || c.redactedExcerpt || '') || t('dialogue.calibrate_sample');
       const row = mk('div', null, 'list-row');
       row.dataset.caseId = cid;
       row.title = formatEntityHoverTooltip({
         title: sampleTitle,
         id: cid,
-        extra: cid ? `样本标识：${cid}` : '',
+        extra: cid ? t('dialogue.sample_cid', { cid: cid }) : '',
       });
       const left = mk('div', null, 'st-focus-title-row');
       left.append(mk('span', sampleTitle, 'st-primary-title'));
@@ -318,10 +319,10 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
       if (evHit) {
         const ok = evHit.actualVerdict === c.humanExpectedVerdict;
         const vZh = evHit.actualVerdict === 'block' ? verdictLabels.blockPast : (evHit.actualVerdict === 'allow' ? verdictLabels.allowPast : evHit.actualVerdict);
-        right.append(badge(ok ? `通过（${vZh}）` : `实判：${vZh}`, ok ? 'emerald' : 'rose', { withDot: true }));
+        right.append(badge(ok ? t('dialogue.pass_vzh', { v_zh: vZh }) : t('dialogue.vzh', { v_zh: vZh }), ok ? 'emerald' : 'rose', { withDot: true }));
       } else {
         right.append(badge(
-          c.humanExpectedVerdict ? `定标: ${c.humanExpectedVerdict === 'allow' ? verdictLabels.allowShort : verdictLabels.blockShort}` : '未定标',
+          c.humanExpectedVerdict ? t('dialogue.calibrate_c_humanexpectedverdict_allow_verdictlabels_allowshort_verdictlabels_blockshort', { human_expected_verdict: c.humanExpectedVerdict === 'allow' ? verdictLabels.allowShort : verdictLabels.blockShort }) : t('dialogue.calibrate'),
           c.humanExpectedVerdict ? 'indigo' : 'amber',
           { withDot: true },
         ));
@@ -353,7 +354,7 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
               if (res?.humanOracleDigest) be.digestByRepo[curRepoId] = res.humanOracleDigest;
               shouldRefresh = true;
             } catch (err) {
-              onToast?.(err?.message || '更新定标结论失败', { tone: 'warn' });
+              onToast?.(resolveServerMessage(err, 'dialogue.update_calibrate_conclusion_failed'), { tone: 'warn' });
             } finally {
               be.busy = false;
               onRerender();
@@ -377,7 +378,7 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
   if (lastRun?.latestScore) {
     card.append(mk(
       'div',
-      `最近盲测结果：通过 ${lastRun.latestScore.passed ?? 0} / ${lastRun.latestScore.total ?? cases.length}`,
+      t('dialogue.blind_eval_pass_lastrun_latestscore_passed_0_lastrun_latestscore_total_cases_length', { passed: lastRun.latestScore.passed ?? 0, total: lastRun.latestScore.total ?? cases.length }),
       'st-muted-xs st-tabular',
     ));
   }
@@ -388,13 +389,13 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
     const tModal = mk('div', null, 'st-wb-subcard st-blind-modal-card');
     tModal.setAttribute('data-testid', 'clean-threshold-prompt-modal');
     tModal.append(
-      mk('strong', '补录数值门槛元数据（生成边界仿真用例）'),
+      mk('strong', t('dialogue.threshold_generate_case')),
       mk('div', tm.errorMessage || '', 'st-notice-banner is-warn'),
     );
 
     const thrInp = mk('input', null, 'st-input');
     thrInp.type = 'number';
-    thrInp.placeholder = '基准阈值，如 500';
+    thrInp.placeholder = t('dialogue.threshold_500');
     thrInp.value = String(tm.ruleThreshold ?? '500');
     thrInp.setAttribute('data-testid', 'clean-threshold-value-input');
     thrInp.addEventListener('input', () => { tm.ruleThreshold = thrInp.value; });
@@ -412,14 +413,14 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
 
     const unitInp = mk('input', null, 'st-input');
     unitInp.type = 'text';
-    unitInp.placeholder = '单位，如 元';
-    unitInp.value = String(tm.unit || '元');
+    unitInp.placeholder = t('dialogue.text_ui_1658');
+    unitInp.value = String(tm.unit || t('dialogue.default_currency_unit'));
     unitInp.setAttribute('data-testid', 'clean-threshold-unit-input');
     unitInp.addEventListener('input', () => { tm.unit = unitInp.value; });
 
     const deltaInp = mk('input', null, 'st-input');
     deltaInp.type = 'number';
-    deltaInp.placeholder = '边界步长，如 1';
+    deltaInp.placeholder = t('dialogue.x_1');
     deltaInp.value = String(tm.delta ?? '1');
     deltaInp.setAttribute('data-testid', 'clean-threshold-delta-input');
     deltaInp.addEventListener('input', () => { tm.delta = deltaInp.value; });
@@ -430,7 +431,7 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
 
     const mActs = mk('div', null, 'st-graph-controls');
     mActs.append(
-      testBtn('保存门槛配置', 'clean-threshold-submit-btn', 'st-btn st-btn-emerald st-btn-xs', async () => {
+      testBtn(t('dialogue.save_threshold_config'), 'clean-threshold-submit-btn', 'st-btn st-btn-emerald st-btn-xs', async () => {
         if (typeof apiPost !== 'function') return;
         const numVal = Number(thrInp.value ?? tm.ruleThreshold);
         const deltaVal = Number(deltaInp.value ?? tm.delta);
@@ -444,7 +445,7 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
             ruleKind: 'numeric_threshold',
             ruleThreshold: Number.isFinite(numVal) ? numVal : 500,
             comparator: cmpSel.value || tm.comparator || '<=',
-            unit: String(unitInp.value || tm.unit || '元').trim() || '元',
+            unit: String(unitInp.value || tm.unit || t('dialogue.default_currency_unit')).trim() || t('dialogue.default_currency_unit'),
             delta: Number.isFinite(deltaVal) && deltaVal > 0 ? deltaVal : 1,
           });
           if (Array.isArray(res?.blindEvalItems)) {
@@ -454,15 +455,15 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
           if (res?.humanOracleDigest) be.digestByRepo[curRepoId] = res.humanOracleDigest;
           dlg.thresholdModal = null;
           onRerender();
-          onToast?.('数值门槛元数据已补录，可重新运行盲测', { tone: 'emerald' });
+          onToast?.(t('dialogue.threshold_run_blind_eval'), { tone: 'emerald' });
           const refreshRail = opts.onRefreshRailOnly || opts.onRefreshEnvAndRail;
           await refreshRail?.();
         } catch (err) {
-          onToast?.(err?.message || '保存数值门槛失败', { tone: 'warn' });
+          onToast?.(resolveServerMessage(err, 'dialogue.save_threshold_failed'), { tone: 'warn' });
           onRerender();
         }
       }),
-      testBtn('取消', 'clean-threshold-cancel-btn', 'st-btn st-btn-xs', () => {
+      testBtn(t('dialogue.cancel'), 'clean-threshold-cancel-btn', 'st-btn st-btn-xs', () => {
         dlg.thresholdModal = null;
         onRerender();
       }),

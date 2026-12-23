@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 // 右侧进展导航栏目标聚光定位、子路径跳转与条款标签格式化
 
+import { t } from '../../i18n.mjs';
 import { ensureCleanShellState } from '../clean-shell-modules-ui.mjs';
 import {
   appActions,
@@ -49,8 +50,8 @@ export function spotlightElement(targetEl, { focusTarget = null, openDetails = t
   if (targets.length === 0) return;
 
   if (openDetails) {
-    for (const t of targets) {
-      let p = t;
+    for (const target of targets) {
+      let p = target;
       while (p) {
         if (p.tagName === 'DETAILS' && !p.open) p.open = true;
         p = p.parentElement;
@@ -60,15 +61,15 @@ export function spotlightElement(targetEl, { focusTarget = null, openDetails = t
   if (!noScroll) {
     targets[0].scrollIntoView?.({ behavior: 'smooth', block: 'center' });
   }
-  for (const t of targets) {
-    t.classList?.remove('is-rail-spotlight');
-    void t.offsetWidth;
-    t.classList?.add('is-rail-spotlight');
+  for (const target of targets) {
+    target.classList?.remove('is-rail-spotlight');
+    void target.offsetWidth;
+    target.classList?.add('is-rail-spotlight');
   }
   railSpotlightEls = targets;
   railSpotlightTimer = setTimeout(() => {
-    for (const t of railSpotlightEls) {
-      t?.classList?.remove('is-rail-spotlight');
+    for (const target of railSpotlightEls) {
+      target?.classList?.remove('is-rail-spotlight');
     }
     railSpotlightEls = [];
     railSpotlightTimer = null;
@@ -117,7 +118,7 @@ function syncMicroSubpathSelectionDom(moduleId, nodeId) {
     if (head) {
       const existingPill = head.querySelector('.st-clean-rail-here-pill');
       if (isMatch && moduleId !== 'dialogue') {
-        if (!existingPill) head.append(el('span', '当前所在', 'st-clean-rail-here-pill st-sr-only'));
+        if (!existingPill) head.append(el('span', t('dialogue.current'), 'st-clean-rail-here-pill st-sr-only'));
       } else if (existingPill) {
         existingPill.remove();
       }
@@ -184,29 +185,29 @@ export function navigateToSubpathTarget(moduleId, nodeId) {
       const docRefPath = docEntry ? String(docEntry.relPath || docEntry.path || docEntry.name || '').trim() : '';
       const docRefTitle = docEntry ? String(docEntry.title || docEntry.name || docRefPath).trim() : '';
       const docCtxPrefix = docRefPath
-        ? `请结合当前文档 @${docRefPath}${docRefTitle && docRefTitle !== docRefPath ? `（${docRefTitle}）` : ''}，`
-        : '请结合当前项目材料，';
+        ? (docRefTitle && docRefTitle !== docRefPath ? t('dialogue.rail_nav_doc_ref_with_title', { path: docRefPath, title: docRefTitle }) : t('dialogue.rail_nav_doc_ref', { path: docRefPath }))
+        : t('dialogue.current_project');
       const dimGuidePrompts = {
         C1: {
-          title: '工具定位与范围',
-          prompt: `${docCtxPrefix}帮我确认「工具定位与范围」：核心业务范围、输入材料与期望产出分别是什么？`,
+          title: t('dialogue.tool_scope'),
+          prompt: t('dialogue.docctxprefix_confirm_tool_scope_input', { doc_ctx_prefix: docCtxPrefix }),
         },
         C2: {
-          title: '参考资料与依据',
-          prompt: `${docCtxPrefix}帮我确认「参考资料与依据」：需要以哪些业务制度、流程草稿或表格作为权威依据？`,
+          title: t('dialogue.reference'),
+          prompt: t('dialogue.docctxprefix_confirm_reference_flow_draft_sheet', { doc_ctx_prefix: docCtxPrefix }),
         },
         C3: {
-          title: '完成标准与收益',
-          prompt: `${docCtxPrefix}帮我确认「完成标准与收益」：主要面向哪类同事使用，达到什么业务标准才算验收通过？`,
+          title: t('dialogue.complete_standard'),
+          prompt: t('dialogue.docctxprefix_confirm_complete_standard_colleague_standard_acceptance_pass', { doc_ctx_prefix: docCtxPrefix }),
         },
         C4: {
-          title: '操作步骤与红线',
-          prompt: `${docCtxPrefix}帮我确认「操作步骤与红线」：关键核查步骤、例外处置以及不可触碰的业务红线有哪些？`,
+          title: t('dialogue.action_ui_0215'),
+          prompt: t('dialogue.docctxprefix_confirm_action_change_count', { doc_ctx_prefix: docCtxPrefix }),
         },
       };
       const guideInfo = dimGuidePrompts[canonicalDimId] || {
         title: canonicalDimId,
-        prompt: `${docCtxPrefix}帮我确认这一维度的业务范围与验收标准。`,
+        prompt: t('dialogue.docctxprefix_confirm_scope_acceptance_criteria', { doc_ctx_prefix: docCtxPrefix }),
       };
       dlg.focusedClarifyDimId = canonicalDimId;
       if (dlg.activeToolDrawer) {
@@ -225,7 +226,7 @@ export function navigateToSubpathTarget(moduleId, nodeId) {
             dlg.composerText = guideInfo.prompt;
             composerEl.dispatchEvent(new Event('input', { bubbles: true }));
           }
-          composerEl.placeholder = `正在澄清「${guideInfo.title}」：可直接修改上方引导问题并发送，或补充业务口径…`;
+          composerEl.placeholder = t('dialogue.in_progress_guideinfo_title_change_guide_send_baseline', { title: guideInfo.title });
           composerEl.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
           composerEl.focus?.();
         }
@@ -237,7 +238,7 @@ export function navigateToSubpathTarget(moduleId, nodeId) {
       };
       if (typeof requestAnimationFrame === 'function') requestAnimationFrame(focusClarifyTargets);
       else focusClarifyTargets();
-      showStudioToast(`已定位至「${guideInfo.title}」澄清引导，输入框已预填问句，可直接发送或补充说明。`, { tone: 'indigo', durationMs: 3200 });
+      showStudioToast(t('dialogue.guideinfo_title_guide_input_send_description', { title: guideInfo.title }), { tone: 'indigo', durationMs: 3200 });
       return;
     }
   }
@@ -311,7 +312,7 @@ export function navigateToSubpathTarget(moduleId, nodeId) {
           const target = initBtn || document.querySelector('#st-panel-graph .st-graph-canvas-wrap, #st-panel-graph, [data-testid="real-repo-unconfigured-view"]');
           spotlightElement(target, { focusTarget: initBtn || undefined, noScroll: true });
         });
-        showStudioToast('当前仓库尚未生成业务架构图（Archify），已为您聚光当前制品依赖图谱。', { tone: 'indigo' });
+        showStudioToast(t('dialogue.current_repo_not_yet_generate_archify_current_artifact_graph'), { tone: 'indigo' });
       }
       return;
     }
@@ -390,11 +391,11 @@ export function navigateToSubpathTarget(moduleId, nodeId) {
         if (pool) {
           pool.open = true;
           spotlightElement(pool, { focusTarget: pool.querySelector('summary') });
-          showStudioToast('当前暂无已绑定任务的会话，已为你展开下方未归属探索会话池。', { tone: 'indigo' });
+          showStudioToast(t('dialogue.current_none_task_session_expand_explore_session'), { tone: 'indigo' });
           return;
         }
         spotlightElement(document.querySelector('[data-testid="real-repo-orch-sessions"], [data-testid="real-repo-orchestration-view"]'));
-        showStudioToast('当前仓库暂无可绑定的执行会话，请先在「① 构想与对话」发起智能体任务。', { tone: 'indigo' });
+        showStudioToast(t('dialogue.current_repo_none_row_session_concept_dialogue_agent_task'), { tone: 'indigo' });
       });
       return;
     }
@@ -446,7 +447,7 @@ export function navigateToSubpathTarget(moduleId, nodeId) {
       if (gateCard) {
         spotlightElement(gateCard, { focusTarget: focusTarget || undefined });
       }
-      showStudioToast('已定位至发布准出核验区，请确认审阅清零、全部通过与独立盲测通过。', { tone: 'indigo' });
+      showStudioToast(t('dialogue.release_verify_confirm_review_all_pass_independent_blind_eval_pass'), { tone: 'indigo' });
       return;
     }
   }

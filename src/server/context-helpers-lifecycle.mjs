@@ -504,7 +504,7 @@ export function createLifecycleGateHelpers(
     if (!bundle.lifecycleProgress?.threeTruthGate?.passed) {
       const reasons = bundle.lifecycleProgress?.reworkReasons || [];
       throw Object.assign(
-        new Error(`三真值出向门禁未通过，禁止${actionLabel}：${reasons[0] || '请确认审阅驳回/退回清零、全套/冒烟测试通过且无小抄盲测通过'}。`),
+        Object.assign(new Error(`三真值出向门禁未通过，禁止${actionLabel}：${reasons[0] || '请确认审阅驳回/退回清零、全套/冒烟测试通过且无小抄盲测通过'}。`), { i18nKey: 'server.error.context_helpers_lifecycle_1', i18nParams: { p1: actionLabel, p2: reasons[0] || '请确认审阅驳回/退回清零、全套/冒烟测试通过且无小抄盲测通过' } }),
         {
           statusCode: 409,
           code: 'THREE_TRUTH_GATE_FAILED',
@@ -561,7 +561,7 @@ export function createLifecycleGateHelpers(
       : null;
     if (repoEntryReadError) {
       throw Object.assign(
-        new Error(`仓库制品快照读取失败，禁止${actionLabel}：配置或制品可能处于半写/损坏状态，请修复后重试。`),
+        Object.assign(new Error(`仓库制品快照读取失败，禁止${actionLabel}：配置或制品可能处于半写/损坏状态，请修复后重试。`), { i18nKey: 'server.error.context_helpers_lifecycle_2', i18nParams: { p1: actionLabel } }),
         {
           statusCode: 409,
           blocked: true,
@@ -648,7 +648,7 @@ export function createLifecycleGateHelpers(
       }
       const detail = reasons.join('；') || '本轮方案文档尚未完成审阅签收';
       throw Object.assign(
-        new Error(`前置审阅门禁阻断，禁止${actionLabel}：${detail}。请先前往「② 方案审阅」完成签收。`),
+        Object.assign(new Error(`前置审阅门禁阻断，禁止${actionLabel}：${detail}。请先前往「② 方案审阅」完成签收。`), { i18nKey: 'server.error.context_helpers_lifecycle_3', i18nParams: { p1: actionLabel, p2: detail } }),
         {
           statusCode: 409,
           code: 'REVIEW_GATE_BLOCKED',

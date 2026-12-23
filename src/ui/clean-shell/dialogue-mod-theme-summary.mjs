@@ -10,20 +10,25 @@
 // @design design-studio-ui-architecture
 // 对话空态核心业务方案主题摘要卡片
 
+import { t } from '../../i18n.mjs';
 import { humanizeDocumentBaseTitle } from '../../human-semantic-summary.mjs';
 import { createDom } from './shared-dom.mjs';
 
 const PRIORITY_TYPES = Object.freeze({ requirement: 0, user_story: 1, feature: 2, design: 3, spec: 4 });
 const SKIP_TYPES = new Set(['implementation', 'test', 'code', 'test_spec', 'contract', 'machine_contract', 'script']);
-const TYPE_LABEL_MAP = Object.freeze({
-  requirement: '需求',
-  user_story: '用户故事',
-  feature: '功能特性',
-  design: '方案设计',
-  spec: '规格说明',
-  scenario: '业务场景',
-  prd: '产品需求',
+const TYPE_LABEL_KEY_MAP = Object.freeze({
+  requirement: 'dialogue.requirement_ui_1923',
+  user_story: 'dialogue.user_story',
+  feature: 'dialogue.feature_ui_1924',
+  design: 'dialogue.proposal_design',
+  spec: 'dialogue.spec_description',
+  scenario: 'dialogue.scenario',
+  prd: 'dialogue.requirement_ui_1927',
 });
+function typeLabelFor(type) {
+  const key = TYPE_LABEL_KEY_MAP[type];
+  return key ? t(key) : '';
+}
 
 const CODE_PREFIX_RE = /^(?:REQ|FEAT|STU|SPEC|DES|US|S|TC|ADR)[-_A-Z0-9]+[\s:：\-_]+/i;
 const PURE_CODE_RE = /^[A-Z]{1,8}[-_]?[A-Z0-9._-]{1,24}$/i;
@@ -59,7 +64,7 @@ function resolveBusinessTitle(item, typeLabel) {
     if (!fallback && chosen && !PURE_CODE_RE.test(chosen)) fallback = chosen;
   }
   if (fallback) return cleanText(fallback, 36);
-  return cleanText(item.summary || item.quote || item.description, 26) || `${typeLabel}方案`;
+  return cleanText(item.summary || item.quote || item.description, 26) || t('dialogue.typelabel_proposal', { type_label: typeLabel });
 }
 
 function collectRepoBusinessThemes(snap) {
@@ -73,7 +78,7 @@ function collectRepoBusinessThemes(snap) {
     if (!raw || typeof raw !== 'object' || raw.isMachineContract || raw.isTestSpec) continue;
     const type = String(raw.type || raw.artifactType || '').trim().toLowerCase();
     if (type && SKIP_TYPES.has(type)) continue;
-    const typeLabel = TYPE_LABEL_MAP[type] || cleanText(raw.typeLabel, 12) || '业务方案';
+    const typeLabel = typeLabelFor(type) || cleanText(raw.typeLabel, 12) || t('dialogue.proposal');
     const title = resolveBusinessTitle(raw, typeLabel);
     const key = title.toLowerCase();
     const uidKey = String(raw.uid || raw.target || raw.path || '').trim().toLowerCase();
@@ -105,10 +110,10 @@ export function renderRepoBusinessThemeSummary(doc, { snap, curRepoName, writabl
   if (section.style) Object.assign(section.style, { maxWidth: '100%', minWidth: '0', boxSizing: 'border-box' });
   const head = mk('div', null, 'st-focus-card-head');
   head.append(
-    mk('strong', '当前项目核心业务方案主题'),
-    badge(curRepoName ? `${curRepoName} ${items.length} 项` : `${items.length} 项主题`, 'indigo'),
+    mk('strong', t('dialogue.current_project_proposal')),
+    badge(curRepoName ? t('dialogue.theme_summary_repo_item_count', { repo: curRepoName, count: items.length }) : t('dialogue.items_length_item', { length: items.length }), 'indigo'),
   );
-  section.append(head, mk('p', '点击任意主题可直接围绕它用大白话提出调整建议', 'st-muted-xs'));
+  section.append(head, mk('p', t('dialogue.text_ui_1932'), 'st-muted-xs'));
   const list = mk('div', null, 'st-theme-summary-list');
   if (list.style) Object.assign(list.style, { display: 'flex', flexWrap: 'wrap', gap: '6px', maxWidth: '100%', minWidth: '0' });
   items.forEach((item, idx) => {
@@ -117,7 +122,7 @@ export function renderRepoBusinessThemeSummary(doc, { snap, curRepoName, writabl
     chip.setAttribute('data-testid', `dialogue-theme-chip-${idx}`);
     chip.disabled = !writable;
     if (chip.style) Object.assign(chip.style, { maxWidth: '100%', whiteSpace: 'normal', textAlign: 'left', height: 'auto', overflowWrap: 'anywhere', flexWrap: 'wrap', alignItems: 'center' });
-    if (!writable) chip.title = '当前为只读模式，暂不可发起对话调整';
+    if (!writable) chip.title = t('dialogue.current_readonly_dialogue');
     else if (item.summary) chip.title = item.summary;
     chip.append(badge(item.typeLabel, 'zinc'), mk('span', item.title, 'st-theme-summary-title'));
     chip.addEventListener?.('click', () => {

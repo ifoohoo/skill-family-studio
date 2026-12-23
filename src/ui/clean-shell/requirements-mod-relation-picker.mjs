@@ -4,6 +4,7 @@
 // @design design-studio-ui-architecture
 // 业务实名关系多选器（动态解析目标类型与中文标签）与需求台账“高级手工编辑”折叠菜单
 
+import { t } from '../../i18n.mjs';
 import { humanizeDocumentBaseTitle } from '../../human-semantic-summary.mjs';
 import { createDom } from './shared-dom.mjs';
 
@@ -25,14 +26,11 @@ const EXPLICIT_FIELD_TYPES = Object.freeze({
   verified_by: ['e2e_test', 'test_plan', 'test', 'scenario'],
 });
 
-const DEFAULT_TYPE_LABELS = Object.freeze({
-  requirement: '需求', user_story: '用户故事', story: '用户故事', feature: '功能特性',
-  scenario: '验收场景', decision: '架构决策', spec: '实施规格', design: '设计文档',
-  design_doc: '设计文档', domain_model: '领域模型', api_contract: '接口契约',
-  ui_contract: '界面契约', cli_contract: '命令行契约', data_contract: '数据契约',
-  contract: '契约文档', skill: '技能定义', agent_skill: '智能体技能定义',
-  test_plan: '测试计划', skill_test_plan: '技能测试计划', e2e_test: '端到端测试', test: '测试用例',
-});
+const DEFAULT_TYPE_LABEL_KEYS = Object.freeze({ requirement: 'requirements.requirement_ui_1923', user_story: 'requirements.user_story_ui_1732', story: 'requirements.user_story_ui_1732', feature: 'requirements.feature', scenario: 'requirements.acceptance_scenario', decision: 'requirements.text_ui_1735', spec: 'requirements.spec', design: 'requirements.design_doc', design_doc: 'requirements.design_doc', domain_model: 'requirements.model', api_contract: 'requirements.api_contract', ui_contract: 'requirements.ui_contract', cli_contract: 'requirements.command_row_contract', data_contract: 'requirements.contract', contract: 'requirements.contract_doc', skill: 'requirements.skill_define', agent_skill: 'requirements.agent_skill_define', test_plan: 'requirements.test', skill_test_plan: 'requirements.skill_test', e2e_test: 'requirements.test_ui_2870', test: 'requirements.test_case' });
+function defaultTypeLabelFor(type) {
+  const key = DEFAULT_TYPE_LABEL_KEYS[type];
+  return key ? t(key) : '';
+}
 
 function singularVariants(stem) {
   const s = String(stem || '').toLowerCase().trim();
@@ -53,10 +51,10 @@ function matchDynamicTypes(fieldName, creatableTypes, existingByType) {
   const pool = [...creatableTypes.map(c => String(c?.type || '').trim()).filter(Boolean), ...Object.keys(existingByType || {})];
   const matched = [];
   const seen = new Set();
-  for (const t of pool) {
-    const low = t.toLowerCase();
-    if (!seen.has(t) && (variants.has(low) || variants.has(`${low}_doc`) || variants.has(`${low}_docs`))) {
-      seen.add(t); matched.push(t);
+  for (const typeName of pool) {
+    const low = typeName.toLowerCase();
+    if (!seen.has(typeName) && (variants.has(low) || variants.has(`${low}_doc`) || variants.has(`${low}_docs`))) {
+      seen.add(typeName); matched.push(typeName);
     }
   }
   return matched;
@@ -80,29 +78,29 @@ export function resolveRelationFieldMeta(fieldName, artifactMeta = {}) {
   const isMultiContract = key === 'related_contracts'
     || (targetTypes.length >= 2 && targetTypes.every(t => t.includes('contract')));
   if (isMultiContract) {
-    label = '关联接口与数据契约';
+    label = t('requirements.link_api_contract_ui_2872');
   } else {
     const displayName = targetTypes.map(t => displayNameByType.get(t)).find(Boolean)
-      || targetTypes.map(t => DEFAULT_TYPE_LABELS[t]).find(Boolean) || '';
+      || targetTypes.map(tt => defaultTypeLabelFor(tt)).find(Boolean) || '';
     if (displayName) {
-      label = key.startsWith('parent_') ? `所属${displayName}`
-        : (key === 'carried_into' ? `承接至${displayName}` : (key === 'verified_by' ? `验证${displayName}` : `关联${displayName}`));
+      label = key.startsWith('parent_') ? t('requirements.displayname', { display_name: displayName })
+        : (key === 'carried_into' ? t('requirements.displayname_ui_2874', { display_name: displayName }) : (key === 'verified_by' ? t('requirements.verify_displayname', { display_name: displayName }) : t('requirements.link_displayname', { display_name: displayName })));
     } else {
-      label = key.startsWith('parent_') ? `所属 ${humanizeFieldToken(key.slice(7))}`
-        : (key.startsWith('related_') ? `关联 ${humanizeFieldToken(key.slice(8))}` : `关联字段 ${humanizeFieldToken(key) || key}`);
+      label = key.startsWith('parent_') ? t('requirements.humanizefieldtoken_key_slice_7', { humanize_field_token: humanizeFieldToken(key.slice(7)) })
+        : (key.startsWith('related_') ? t('requirements.link_humanizefieldtoken_key_slice_8', { humanize_field_token: humanizeFieldToken(key.slice(8)) }) : t('requirements.link_field_humanizefieldtoken_key', { humanize_field_token: humanizeFieldToken(key) || key }));
     }
   }
 
   const candidates = [];
   const seenIds = new Set();
-  for (const t of targetTypes) {
-    for (const it of (Array.isArray(existingByType[t]) ? existingByType[t] : [])) {
+  for (const typeName of targetTypes) {
+    for (const it of (Array.isArray(existingByType[typeName]) ? existingByType[typeName] : [])) {
       const id = String(it?.id || it?.uid || '').trim();
       if (!id || seenIds.has(id)) continue;
       seenIds.add(id);
       const path = String(it?.path || '');
       candidates.push({
-        id, uid: String(it?.uid || ''), type: String(it?.type || t),
+        id, uid: String(it?.uid || ''), type: String(it?.type || typeName),
         title: humanizeDocumentBaseTitle(path, it?.title || '') || it?.title || id, path,
       });
     }
@@ -154,7 +152,7 @@ export function renderBusinessRelationMultiPicker(doc, {
 
   const renderChips = () => {
     chipsWrap.replaceChildren();
-    if (selectedIds.length === 0) { chipsWrap.append(mk('span', '暂未关联', 'st-muted-xs')); return; }
+    if (selectedIds.length === 0) { chipsWrap.append(mk('span', t('requirements.link_ui_2880'), 'st-muted-xs')); return; }
     for (const id of selectedIds) {
       const cand = findCand(id);
       const chipTitle = cand?.title || id;
@@ -165,7 +163,7 @@ export function renderBusinessRelationMultiPicker(doc, {
       if (writable) {
         const rmBtn = mk('button', '×', 'st-rel-chip-remove');
         rmBtn.type = 'button';
-        rmBtn.setAttribute('aria-label', `移除 ${chipTitle}`);
+        rmBtn.setAttribute('aria-label', t('requirements.remove_chiptitle', { chip_title: chipTitle }));
         rmBtn.setAttribute('data-testid', `artifact-edit-rel-remove-${fieldName}-${id}`);
         rmBtn.addEventListener('click', ev => {
           ev.preventDefault?.(); ev.stopPropagation?.();
@@ -189,7 +187,7 @@ export function renderBusinessRelationMultiPicker(doc, {
     )).slice(0, 8);
     dropdown.hidden = false;
     if (matches.length === 0) {
-      dropdown.append(mk('div', safeCandidates.length === 0 ? '暂无可选条目' : '暂无匹配的未关联条目', 'st-muted-xs st-rel-dropdown-empty'));
+      dropdown.append(mk('div', safeCandidates.length === 0 ? t('requirements.none_optional_item') : t('requirements.none_link_item'), 'st-muted-xs st-rel-dropdown-empty'));
       return;
     }
     for (const cand of matches) {
@@ -212,7 +210,7 @@ export function renderBusinessRelationMultiPicker(doc, {
   if (writable) {
     const searchWrap = mk('div', null, 'st-rel-search-wrap');
     searchInp = mk('input', null, 'st-input st-rel-search-input');
-    searchInp.type = 'text'; searchInp.placeholder = '按业务标题或关键词搜索添加…';
+    searchInp.type = 'text'; searchInp.placeholder = t('requirements.title_search_add');
     searchInp.setAttribute('data-testid', `artifact-edit-rel-search-${fieldName}`);
     dropdown = mk('div', null, 'st-rel-dropdown');
     dropdown.setAttribute('data-testid', `artifact-edit-rel-dropdown-${fieldName}`);
@@ -235,7 +233,7 @@ export function renderBusinessRelationMultiPicker(doc, {
 
 export function renderLedgerAdvancedEditMenu(doc, {
   state, rq, writable, isUnconfRepo, artifactMetaConfigured, activeDrawerKind,
-  onToggleCreate, onToggleDownstream, onToggleEdit,
+  onToggleCreate, onToggleDownstream, onToggleEdit, hideCreateAction = false,
 } = {}) {
   if (
     !writable || isUnconfRepo || state?.uiPersona === 'colleague' || state?.consumerLocked
@@ -246,13 +244,15 @@ export function renderLedgerAdvancedEditMenu(doc, {
   const details = mk('details', null, 'st-advanced-edit-menu');
   details.setAttribute('data-testid', 'ledger-advanced-edit-menu');
   if (rq?.createFormOpen || activeDrawerKind === 'create' || activeDrawerKind === 'edit') details.open = true;
-  details.append(mk('summary', '高级手工编辑 ▾'));
+  details.append(mk('summary', t('requirements.edit')));
   const controls = mk('div', null, 'st-graph-controls');
-  controls.append(testBtn(rq?.createFormOpen ? '收起新增表单' : '＋ 新增需求', 'req-create-open-btn', `st-btn st-btn-xs${rq?.createFormOpen ? ' is-active' : ''}`, () => onToggleCreate?.()));
+  if (!hideCreateAction) {
+    controls.append(testBtn(rq?.createFormOpen ? t('requirements.collapse_add') : t('requirements.add_requirement'), 'req-create-open-btn', `st-btn st-btn-xs${rq?.createFormOpen ? ' is-active' : ''}`, () => onToggleCreate?.()));
+  }
   if (artifactMetaConfigured !== false) {
     controls.append(
-      testBtn(activeDrawerKind === 'create' ? '收起下游新建' : '＋ 新建下游制品', 'stage2-open-downstream-btn', `st-btn st-btn-xs${activeDrawerKind === 'create' ? ' is-active' : ''}`, () => onToggleDownstream?.()),
-      testBtn(activeDrawerKind === 'edit' ? '收起制品编辑' : '编辑已有制品', 'stage2-open-artifact-edit-btn', `st-btn st-btn-xs${activeDrawerKind === 'edit' ? ' is-active' : ''}`, () => onToggleEdit?.()),
+      testBtn(activeDrawerKind === 'create' ? t('requirements.collapse_downstream_create') : t('requirements.create_downstream_artifact'), 'stage2-open-downstream-btn', `st-btn st-btn-xs${activeDrawerKind === 'create' ? ' is-active' : ''}`, () => onToggleDownstream?.()),
+      testBtn(activeDrawerKind === 'edit' ? t('requirements.collapse_artifact_edit') : t('requirements.edit_artifact'), 'stage2-open-artifact-edit-btn', `st-btn st-btn-xs${activeDrawerKind === 'edit' ? ' is-active' : ''}`, () => onToggleEdit?.()),
     );
   }
   details.append(controls);

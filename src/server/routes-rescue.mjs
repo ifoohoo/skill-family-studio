@@ -265,11 +265,11 @@ function buildRescueHtml({ nonce, writable, repoLabel }) {
 export async function handleRescueRoute(ctx, req, res, url, pathname, reqMethod) {
   if (pathname !== '/__rescue') return false;
   if (!['GET', 'HEAD'].includes(reqMethod)) {
-    sendJson(res, 405, { ok: false, error: '仅支持 GET 或 HEAD 请求。' });
+    sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_or_head_only', i18nParams: {}, error: '仅支持 GET 或 HEAD 请求。' });
     return true;
   }
   if (!isSafeLoopbackHost(req) || !isSafeFetchSite(req, { isMutation: false })) {
-    sendJson(res, 403, { ok: false, code: 'FORBIDDEN_FETCH_SITE', error: '已拒绝非本地同源请求。' });
+    sendJson(res, 403, { ok: false, code: 'FORBIDDEN_FETCH_SITE', i18nKey: 'server.error.rescue_forbidden_fetch_site', i18nParams: {}, error: '已拒绝非本地同源请求。' });
     return true;
   }
   const roleParam = String(url.searchParams.get('role') || '').trim().toLowerCase();
@@ -282,6 +282,8 @@ export async function handleRescueRoute(ctx, req, res, url, pathname, reqMethod)
     sendJson(res, 403, {
       ok: false,
       code: 'CONSUMER_LOCKED_READONLY',
+      i18nKey: 'server.error.rescue_consumer_locked',
+      i18nParams: {},
       error: '当前处于同事只读或消费锁定模式（locked_consumer），禁止访问事务恢复台。',
     });
     return true;

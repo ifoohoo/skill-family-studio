@@ -17,6 +17,7 @@
 // @scenario S-027
 // 持久小网页管理台（沙箱预览窗、双口令分权、局域网共享与常驻包导出）
 
+import { getLocale, t, resolveServerMessage } from '../../i18n.mjs';
 import { callV1ApiWithFallback } from '../tri-shell-state.mjs';
 import {
   SANDBOX_WEBAPP_HTML,
@@ -44,10 +45,15 @@ export function renderWebappSubView(doc, state, navState, extra, opts) {
     || activeRunSlice?.profilePack === 'cost-modeler'
     || activeRunSlice?.enableCostModelerSetup === true,
   );
-  const statusQuery = runSliceId ? `?sliceId=${encodeURIComponent(runSliceId)}` : '';
+  const statusQueryBase = runSliceId ? `?sliceId=${encodeURIComponent(runSliceId)}` : '';
+  const localeQuery = `locale=${encodeURIComponent(getLocale())}`;
+  const statusQuery = `${statusQueryBase}${statusQueryBase ? '&' : '?'}${localeQuery}`;
   const syncLiveWebappStatus = async (shouldRerender = false) => {
     try {
-      const stRes = await fetchFn(`/api/studio/webapp/status${statusQuery}`, { method: 'GET' });
+      const stRes = await fetchFn(`/api/studio/webapp/status${statusQuery}`, {
+        method: 'GET',
+        headers: { 'X-Studio-Locale': getLocale() },
+      });
       if (!stRes || stRes.status === 404 || !stRes.ok) return;
       const stData = await stRes.json().catch(() => null);
       if (stData?.running && stData.adminToken) {
@@ -72,15 +78,15 @@ export function renderWebappSubView(doc, state, navState, extra, opts) {
   const topRow = mk('div', null, 'st-focus-card-head');
   const leftMeta = mk('div');
   leftMeta.append(
-    mk('strong', `独立安全预览窗运行端口：http://127.0.0.1:${w.port}`),
-    mk('div', '与主控界面端口隔离；历史填报记录独立保存于独立业务数据包。', 'st-muted-xs'),
+    mk('strong', t('release.secure_preview_run_http_127_0_1_w_port', { port: w.port })),
+    mk('div', t('release.lead_ui_isolated_history_registration_record_independent_save_independent_business_data_pack'), 'st-muted-xs'),
   );
   const rightMeta = mk('div', null, 'st-focus-title-row');
   rightMeta.append(
-    badge(`当前运行版本：${w.currentVersion}`, w.currentVersion === 'v1.1' ? 'emerald' : 'zinc'),
-    badge(`历史填报台账累计 ${w.totalCount} 条 | 本版新增 ${w.incrementalCount} 条`, 'indigo'),
+    badge(t('release.current_run_version_w_currentversion', { current_version: w.currentVersion }), w.currentVersion === 'v1.1' ? 'emerald' : 'zinc'),
+    badge(t('release.history_ledger_w_totalcount_item_add_w_incrementalcount_item', { total_count: w.totalCount, incremental_count: w.incrementalCount }), 'indigo'),
     (() => {
-      const addRec = mk('button', '+ 新增 1 条模拟填报', 'st-btn st-btn-xs');
+      const addRec = mk('button', t('release.add_1_item_simulate_registration'), 'st-btn st-btn-xs');
       addRec.type = 'button';
       addRec.addEventListener('click', () => {
         w.totalCount += 1;
@@ -88,18 +94,18 @@ export function renderWebappSubView(doc, state, navState, extra, opts) {
         w.incrementalExported = false;
         w.records.unshift({
           code: `REC-09${22 + w.incrementalCount}`,
-          user: '王敏（本人）',
-          item: '便携投影仪借用',
-          status: '待归还',
+          user: t('release.text_ui_3603'),
+          item: t('release.text_ui_3653'),
+          status: t('release.pending_return'),
           mine: true,
         });
-        opts.onToast?.('已新增 1 条登记记录，独立业务数据包增量计数 +1', { tone: 'emerald' });
+        opts.onToast?.(t('release.add_1_item_registration_record_independent_business_data_pack_1'), { tone: 'emerald' });
         opts.onStateChange?.();
       });
       return addRec;
     })(),
     testBtn(
-      w.currentVersion === 'v1.0' ? '当前已运行于 v1.0' : '回退上一版 v1.0',
+      w.currentVersion === 'v1.0' ? t('release.current_run_v1_0') : t('release.v1_0'),
       'rollback-release-btn',
       'st-btn st-btn-rose st-btn-xs',
       () => {
@@ -119,10 +125,10 @@ export function renderWebappSubView(doc, state, navState, extra, opts) {
 
   const leftPane = mk('section', null, 'st-card st-daily-viewer-pane');
   const leftHead = mk('div', null, 'st-focus-card-head');
-  leftHead.append(mk('strong', '独立安全预览窗（登记与后台审单混合同屏）'));
+  leftHead.append(mk('strong', t('release.secure_preview_registration_background_single')));
   const verifyRow = mk('div', null, 'st-focus-title-row');
   verifyRow.append(
-    testBtn('自动点按验收', 'webapp-auto-e2e-btn', 'st-btn st-btn-xs', async () => {
+    testBtn(t('release.auto_acceptance'), 'webapp-auto-e2e-btn', 'st-btn st-btn-xs', async () => {
       const res = await callV1ApiWithFallback(
         fetchFn,
         '/api/studio/webapp/verify-e2e',
@@ -135,16 +141,16 @@ export function renderWebappSubView(doc, state, navState, extra, opts) {
       );
       if (res.data?.status === 'degraded_manual_required') {
         w.e2eStatus = 'degraded_manual_required';
-        opts.onToast?.('本机未检测到自动化浏览器驱动，请使用右侧「我已亲手试填通过」完成兜底确认。', { tone: 'warn' });
+        opts.onToast?.(t('release.local_undetected_automated_browser_driver_passed_done_fallback_confirm'), { tone: 'warn' });
       } else {
         w.e2eStatus = 'passed';
-        opts.onToast?.('已完成独立安全预览窗 4 步模拟同事点按试用（4/4 通过）', { tone: 'emerald' });
+        opts.onToast?.(t('release.completed_secure_preview_4_steps_simulate_colleague_trial_4_passed'), { tone: 'emerald' });
       }
       opts.onStateChange?.();
     }),
-    testBtn('我已亲手试填通过', 'webapp-manual-accept-btn', 'st-btn st-btn-xs', () => {
+    testBtn(t('release.passed_ui_3662'), 'webapp-manual-accept-btn', 'st-btn st-btn-xs', () => {
       w.e2eStatus = 'passed';
-      opts.onToast?.('已记录人工亲手试填验收通过', { tone: 'emerald' });
+      opts.onToast?.(t('release.recorded_manual_acceptance_passed'), { tone: 'emerald' });
       opts.onStateChange?.();
     }),
   );
@@ -155,7 +161,7 @@ export function renderWebappSubView(doc, state, navState, extra, opts) {
   iframe.setAttribute('data-testid', 'webapp-preview-iframe');
   // 持久小网页独立端口预览显式沙箱隔离属性
   iframe.setAttribute('sandbox', 'allow-scripts allow-forms allow-same-origin');
-  iframe.title = '独立安全预览窗';
+  iframe.title = t('release.secure_preview');
   if (w.previewUrl) iframe.src = w.previewUrl;
   else iframe.srcdoc = SANDBOX_WEBAPP_HTML;
   leftPane.append(iframe);
@@ -163,7 +169,7 @@ export function renderWebappSubView(doc, state, navState, extra, opts) {
   const shareRow = mk('div', null, 'st-focus-title-row');
   shareRow.append(
     testBtn(
-      w.lanShared ? '已开启本机同网临时共享（仅放行精确局域网来源）' : '开启本机同网临时共享（当前关闭）',
+      w.lanShared ? t('release.started_local_total_release_source') : t('release.local_total_current_close'),
       'webapp-lan-share-toggle',
       `st-btn st-btn-xs${w.lanShared ? ' is-active st-btn-emerald' : ''}`,
       async () => {
@@ -178,11 +184,11 @@ export function renderWebappSubView(doc, state, navState, extra, opts) {
           },
           () => ({ ok: true, enabled: w.lanShared }),
         );
-        opts.onToast?.(w.lanShared ? '已开启同网临时共享（仅限局域网受控来源）' : '已关闭同网临时共享，切回仅本机访问', { tone: 'emerald' });
+        opts.onToast?.(w.lanShared ? t('release.started_total_controlled_source') : t('release.stopped_total_back_local'), { tone: 'emerald' });
         opts.onStateChange?.();
       },
     ),
-    testBtn('导出部门公共电脑常驻包', 'webapp-export-resident-pack-btn', 'st-btn st-btn-xs', async () => {
+    testBtn(t('release.export_department_total_persistent'), 'webapp-export-resident-pack-btn', 'st-btn st-btn-xs', async () => {
       const selectedRuntimeLlm = opts.state?._cleanShell?.release?.runtimeLlm || extra.skillpackOptions?.runtimeLlm || 'none';
       await callV1ApiWithFallback(
         fetchFn,
@@ -194,12 +200,12 @@ export function renderWebappSubView(doc, state, navState, extra, opts) {
         },
         () => ({ ok: true }),
       );
-      opts.onToast?.('已导出公共电脑常驻包，跨电脑导入新版将自动衔接历史填报台账并无损升级', { tone: 'emerald' });
+      opts.onToast?.(t('release.exported_total_persistent_import_new_version_auto_history_ledger_lossless_upgrade'), { tone: 'emerald' });
     }),
   );
   if (isCostModelerEnabled) {
     shareRow.append(
-      testBtn('确认造价核算环境', 'cost-modeler-setup-confirm-btn', 'st-btn st-btn-xs', async () => {
+      testBtn(t('release.confirm_env'), 'cost-modeler-setup-confirm-btn', 'st-btn st-btn-xs', async () => {
         await callV1ApiWithFallback(
           fetchFn,
           '/api/studio/cost-modeler/confirm-setup',
@@ -210,7 +216,7 @@ export function renderWebappSubView(doc, state, navState, extra, opts) {
           },
           () => ({ ok: true, ready: true }),
         );
-        opts.onToast?.('已确认《软件成本核算表格模板》专项运行环境', { tone: 'emerald' });
+        opts.onToast?.(t('release.confirmed_software_sheet_template_items_run_env'), { tone: 'emerald' });
       }),
     );
   }
@@ -219,12 +225,12 @@ export function renderWebappSubView(doc, state, navState, extra, opts) {
   // Right pane: dual-token boxes & scoped table
   const rightPane = mk('section', null, 'st-card st-daily-findings-pane');
   const rightHead = mk('div', null, 'st-focus-card-head');
-  rightHead.append(mk('strong', '双口令分权管理台'));
+  rightHead.append(mk('strong', t('release.dual_token_console')));
   const roleSwitch = mk('div', null, 'st-focus-title-row');
-  const subRoleBtn = mk('button', '体验填表员口令视角', `st-btn st-btn-xs${isSubmitter ? ' is-active' : ''}`);
+  const subRoleBtn = mk('button', t('release.submitter_token_view'), `st-btn st-btn-xs${isSubmitter ? ' is-active' : ''}`);
   subRoleBtn.type = 'button';
   subRoleBtn.addEventListener('click', () => { w.roleView = 'submitter'; opts.onStateChange?.(); });
-  const admRoleBtn = mk('button', '体验管理员口令视角', `st-btn st-btn-xs${!isSubmitter ? ' is-active' : ''}`);
+  const admRoleBtn = mk('button', t('release.admin_token_view'), `st-btn st-btn-xs${!isSubmitter ? ' is-active' : ''}`);
   admRoleBtn.type = 'button';
   admRoleBtn.addEventListener('click', () => { w.roleView = 'admin'; opts.onStateChange?.(); });
   roleSwitch.append(subRoleBtn, admRoleBtn);
@@ -235,10 +241,10 @@ export function renderWebappSubView(doc, state, navState, extra, opts) {
   const subBox = mk('div', null, 'st-focus-subpanel');
   subBox.setAttribute('data-testid', 'webapp-submitter-token-box');
   subBox.append(
-    mk('strong', '填表口令（同事用）'),
+    mk('strong', t('release.token_colleague')),
     mk('code', w.submitterToken, 'st-inline-code'),
-    mk('div', '仅可新建登记和修改本人那一条；若尝试导出全表将触发无权操作拦截（仅管理员可导出全表）。', 'st-muted-xs'),
-    testBtn('复制填表口令', 'webapp-submitter-token-copy-btn', 'st-btn st-btn-xs', () => {
+    mk('div', t('release.create_registration_edit_item_export_trigger_none_action_intercept_admin_export'), 'st-muted-xs'),
+    testBtn(t('release.copy_token'), 'webapp-submitter-token-copy-btn', 'st-btn st-btn-xs', () => {
       opts.onCopyText?.(w.submitterToken);
     }),
   );
@@ -246,12 +252,12 @@ export function renderWebappSubView(doc, state, navState, extra, opts) {
   const admBox = mk('div', null, 'st-focus-subpanel');
   admBox.setAttribute('data-testid', 'webapp-admin-token-box');
   admBox.append(
-    mk('strong', '管理员口令（负责人用）'),
+    mk('strong', t('release.admin_token_owner')),
     mk('code', w.adminToken, 'st-inline-code'),
-    mk('div', '拥有查看全表、作废异常记录及一键导出全部汇总表格权限。', 'st-muted-xs'),
-    testBtn('导出全表汇总表格', 'webapp-admin-export-excel-btn', 'st-btn st-btn-emerald st-btn-xs', async () => {
+    mk('div', t('release.view_error_record_export_all_summary_sheet_permission'), 'st-muted-xs'),
+    testBtn(t('release.export_summary_sheet'), 'webapp-admin-export-excel-btn', 'st-btn st-btn-emerald st-btn-xs', async () => {
       if (w.roleView === 'submitter') {
-        opts.onToast?.('无权操作拦截（仅管理员可导出全表）：当前处于填表口令视角，禁止查看或导出全表！', { tone: 'error' });
+        opts.onToast?.(t('release.none_action_intercept_admin_export_current_places_token_view_forbid_view_export'), { tone: 'error' });
         return;
       }
       await syncLiveWebappStatus(false);
@@ -265,9 +271,9 @@ export function renderWebappSubView(doc, state, navState, extra, opts) {
           },
           () => ({ ok: true, count: w.totalCount }),
         );
-        opts.onToast?.(`管理员口令核验通过：已导出全部 ${w.totalCount} 条历史填报记录`, { tone: 'emerald' });
+        opts.onToast?.(t('release.admin_token_verify_passed_exported_all_w_totalcount_item_history_registration_record', { total_count: w.totalCount }), { tone: 'emerald' });
       } catch (err) {
-        opts.onToast?.(err?.message || '无权操作拦截：管理员口令校验失败', { tone: 'error' });
+        opts.onToast?.(resolveServerMessage(err, 'release.none_action_intercept_admin_token_verify_failed'), { tone: 'error' });
       }
     }),
   );
@@ -275,12 +281,12 @@ export function renderWebappSubView(doc, state, navState, extra, opts) {
   rightPane.append(tokenGrid);
 
   rightPane.append(
-    mk('div', isSubmitter ? '当前视角可见记录（填表口令仅见本人回执）：' : '当前视角可见记录（管理员口令可见全表）：', 'st-focus-field-lbl'),
+    mk('div', isSubmitter ? t('release.current_view_record_token_receipt') : t('release.current_view_record_admin_token'), 'st-focus-field-lbl'),
   );
   const tbl = mk('table', null, 'st-prose-table');
   const thead = mk('thead');
   const hr = mk('tr');
-  for (const h of ['回执码', '登记人', '登记事项', '状态']) hr.append(mk('th', h));
+  for (const h of [t('release.receipt_code'), t('release.registration'), t('release.registration_item'), t('release.status')]) hr.append(mk('th', h));
   thead.append(hr);
   const tbody = mk('tbody');
   const rows = isSubmitter ? w.records.filter(r => r.mine) : w.records;

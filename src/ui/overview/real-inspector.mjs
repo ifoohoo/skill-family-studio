@@ -9,6 +9,7 @@
 // @scenario S-026
 // 真实项目全景工作台主视图组装（顶部 KPI 条、四类子页签与焦点保持挂载）
 
+import { t } from '../../i18n.mjs';
 import { preserveScrollAndFocus } from '../dom-preserve.mjs';
 import {
   createDom,
@@ -52,12 +53,12 @@ export function renderRealProjectInspector(doc, host, opts = {}) {
   const topRow = mk('div', null, 'st-focus-card-head');
   const idLeft = mk('div');
   const titleLine = mk('div', null, 'st-focus-title-row');
-  const repoTitle = sanitizeRealInspectorCopy(repo?.displayName || repo?.name || snap?.repoName || '本地真实项目', navState);
+  const repoTitle = sanitizeRealInspectorCopy(repo?.displayName || repo?.name || snap?.repoName || t('orchestration.local_project'), navState);
   titleLine.append(
     mk('h1', repoTitle, 'st-focus-h2'),
     ...(repo?.groupLabel ? [badge(sanitizeRealInspectorCopy(repo.groupLabel, navState), 'zinc')] : []),
     ...(repo?.repoRoleLabel || snap?.repoRoleLabel ? [badge(repo?.repoRoleLabel || snap?.repoRoleLabel, 'blue')] : []),
-    ...(snap?.configStatus === 'unconfigured' ? [badge('普通业务目录', 'amber')] : []),
+    ...(snap?.configStatus === 'unconfigured' ? [badge(t('orchestration.business_dir'), 'amber')] : []),
   );
   idLeft.append(titleLine);
   if (repo?.description) {
@@ -66,10 +67,10 @@ export function renderRealProjectInspector(doc, host, opts = {}) {
 
   const actions = mk('div', null, 'st-focus-title-row');
   actions.append(
-    testBtn('刷新', 'real-repo-refresh-btn', 'pill-btn outlined', () => {
+    testBtn(t('orchestration.refresh'), 'real-repo-refresh-btn', 'pill-btn outlined', () => {
       opts.onRefreshRealRepo?.();
     }),
-    testBtn('＋ 打开新目录', 'real-repo-open-dir-btn', 'pill-btn outlined', () => {
+    testBtn(t('orchestration.open_dir'), 'real-repo-open-dir-btn', 'pill-btn outlined', () => {
       opts.onOpenLocalDir?.();
     }, navState?.consumerLockMode === 'locked_consumer'),
   );
@@ -92,10 +93,10 @@ export function renderRealProjectInspector(doc, host, opts = {}) {
     return b;
   };
   kpiStrip.append(
-    mkKpi('real-repo-kpi-nodes', `制品与代码节点 (${nodesCount})`, 'graph'),
-    mkKpi('real-repo-kpi-edges', `追溯与锁边 (${edgesCount})`, 'locks'),
-    mkKpi('real-repo-kpi-tests', `测试用例 (${ts.summary.e2eCaseCount} E2E / ${ts.summary.testFileCount} 脚本)`, 'tests'),
-    mkKpi('real-repo-kpi-sessions', `关联主子会话 (${orchSessions.length})`, 'orchestration'),
+    mkKpi('real-repo-kpi-nodes', t('orchestration.artifact_code_node_nodescount', { nodes_count: nodesCount }), 'graph'),
+    mkKpi('real-repo-kpi-edges', t('orchestration.traceability_lock_edgescount', { edges_count: edgesCount }), 'locks'),
+    mkKpi('real-repo-kpi-tests', t('orchestration.tests_case_ts_summary_e2ecasecount_e2e_ts_summary_testfilecount_script', { e2e_case_count: ts.summary.e2eCaseCount, test_file_count: ts.summary.testFileCount }), 'tests'),
+    mkKpi('real-repo-kpi-sessions', t('orchestration.link_child_session_orchsessions_length', { length: orchSessions.length }), 'orchestration'),
   );
   headCard.append(kpiStrip);
 
@@ -103,10 +104,10 @@ export function renderRealProjectInspector(doc, host, opts = {}) {
   const tabBar = mk('div', null, 'real-repo-tabs');
   tabBar.setAttribute('role', 'tablist');
   for (const [tabId, label] of [
-    ['graph', '制品依赖图'],
-    ['tests', '测试用例与实测收据'],
-    ['orchestration', '任务与多宿主会话编排'],
-    ['locks', '代码锁与审阅对齐'],
+    ['graph', t('orchestration.artifact_dependency')],
+    ['tests', t('orchestration.tests_case_measured_receipt')],
+    ['orchestration', t('orchestration.task_host_session')],
+    ['locks', t('orchestration.code_lock_review_alignment')],
   ]) {
     const isAct = activeTab === tabId;
     const tb = testBtn(label, `real-repo-tab-${tabId}`, `pill-btn${isAct ? ' active' : ''}`, () => selectSubTab(tabId));
@@ -121,7 +122,7 @@ export function renderRealProjectInspector(doc, host, opts = {}) {
   // Active Sub-Tab Body
   if (!snap && opts.loading) {
     const loadingCard = mk('div', null, 'st-card st-focus-card');
-    loadingCard.append(mk('div', '正在加载本地项目制品图谱、测试收据与多宿主会话编排…', 'st-muted-xs'));
+    loadingCard.append(mk('div', t('orchestration.in_progress_load_local_project_artifact_graph_tests_receipt_host_session'), 'st-muted-xs'));
     root.append(loadingCard);
   } else if (activeTab === 'graph') {
     root.append(renderRealGraphSubTab(doc, state, snap, opts, onStateChange));

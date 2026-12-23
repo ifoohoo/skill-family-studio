@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 // 右侧导航栏专属分支视图（工具抽屉操作指引与同事只读视角）
 
+import { t } from '../../i18n.mjs';
 import { preserveScrollAndFocus } from '../dom-preserve.mjs';
 import {
   el,
@@ -32,54 +33,54 @@ export function renderDrawerGuideRail(rail, activeDrawer) {
       const hasSel = Array.isArray(state.wbSopSelectedPaths) && state.wbSopSelectedPaths.length > 0;
       const hasPv = Boolean(state.wbSopPreview);
       return {
-        title: '文档抽取指引',
+        title: t('dialogue.doc'),
         steps: [
-          [hasSel, hasSel ? `已选 ${state.wbSopSelectedPaths.length} 份本地文档` : '1. 勾选 1 份或多份文档'],
-          [hasPv, hasPv ? '只读预演已生成（原文件零改动）' : '2. 点击试跑只读预演'],
-          [false, '3. 核对微调后决定是否写入'],
+          [hasSel, hasSel ? t('dialogue.selected_state_wbsopselectedpaths_length_local_doc', { length: state.wbSopSelectedPaths.length }) : t('dialogue.x_1_doc')],
+          [hasPv, hasPv ? t('dialogue.readonly_generated_original_file_no_change') : t('dialogue.x_2_trial_readonly')],
+          [false, t('dialogue.x_3_check_write')],
         ],
       };
     },
     remediation: () => ({
-      title: '存量体检队列指引',
+      title: t('dialogue.column'),
       steps: [
-        [false, '1. 逐项核对体检出的缺口与整改建议'],
-        [false, '2. 点击「拉起协作会话处理」或跳至对应页'],
-        [false, '3. 修订完成后刷新队列确认清零'],
+        [false, t('dialogue.x_1_item_check')],
+        [false, t('dialogue.x_2_collab_session_change_count_skip_to')],
+        [false, t('dialogue.x_3_revision_complete_refresh_column_confirm')],
       ],
     }),
     profiles: () => {
       const hasSel = Boolean(state.wbProfileKind || state.wbSelectedProfileId);
       const hasPv = Boolean(state.wbProfilePreview || state.wbProfileComposition);
       return {
-        title: '项目类型与配置指引',
+        title: t('dialogue.project_config'),
         steps: [
-          [hasSel, hasSel ? '1. 已选定项目类型画像' : '1. 选择最贴近当前仓库的项目类型画像'],
-          [hasPv, hasPv ? '2. 已生成配置预览，请核对范围' : '2. 预览将生成的配置并核对范围'],
-          [false, '3. 确认后执行写入或返回对话'],
+          [hasSel, hasSel ? t('dialogue.x_1_selected_project_profile') : t('dialogue.x_1_select_current_repo_project_profile')],
+          [hasPv, hasPv ? t('dialogue.x_2_generated_config_check_scope') : t('dialogue.x_2_generate_config_check_scope')],
+          [false, t('dialogue.x_3_confirm_row_write_back_dialogue')],
         ],
       };
     },
     'sheet-guard': () => ({
-      title: '高风险操作暂挂指引',
+      title: t('dialogue.action'),
       steps: [
-        [false, '1. 核对暂挂确认单的变更范围与影响'],
-        [false, '2. 确认无误后批准继续或退回修改'],
+        [false, t('dialogue.x_1_check_confirm_change_scope')],
+        [false, t('dialogue.x_2_confirm_none_batch_continue_change')],
       ],
     }),
     handoff: () => ({
-      title: '外部交接承接指引',
+      title: t('dialogue.handoff'),
       steps: [
-        [false, '1. 检查交接包清单与待办项'],
-        [false, '2. 选择承接范围并确认导入'],
+        [false, t('dialogue.x_1_check_handoff_list_todo_item')],
+        [false, t('dialogue.x_2_select_scope_confirm_import')],
       ],
     }),
   };
   const drawerGuide = (DRAWER_GUIDE_META[activeDrawer] || (() => ({
-    title: '当前操作指引',
+    title: t('dialogue.current_action'),
     steps: [
-      [false, '1. 在中央工具面板完成当前核对'],
-      [false, '2. 完成后点击「← 返回对话」继续协作'],
+      [false, t('dialogue.x_1_tool_panel_complete_current_check')],
+      [false, t('dialogue.x_2_complete_back_dialogue_continue_collab')],
     ],
   })))();
   preserveScrollAndFocus(rail, () => {

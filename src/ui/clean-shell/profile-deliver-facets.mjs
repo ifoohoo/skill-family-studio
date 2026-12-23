@@ -4,6 +4,7 @@
 // @design design-studio-ui-architecture
 // 方案 D 阶段 ⑤ 交付切面渲染器（单一交付就绪检查单，兼容同事只读视角，零 .skillpack/盲测噪音，零受三真值保护发布写调用）
 
+import { t } from '../../i18n.mjs';
 function toneForGateStatus(status) {
   if (status === 'completed') return 'emerald';
   if (status === 'verified_indirect') return 'indigo';
@@ -12,11 +13,11 @@ function toneForGateStatus(status) {
 }
 
 function labelForGateStatus(status) {
-  if (status === 'completed') return '已通过';
-  if (status === 'verified_indirect') return '远端实测通过（间接证据）';
-  if (status === 'rework') return '需修复';
-  if (status === 'declared_external') return '待外部核验';
-  return '待完成';
+  if (status === 'completed') return t('release.passed');
+  if (status === 'verified_indirect') return t('release.remote_measured_passed_evidence');
+  if (status === 'rework') return t('release.needs_fix');
+  if (status === 'declared_external') return t('release.verify');
+  return t('release.pending');
 }
 
 /**
@@ -33,6 +34,7 @@ export function renderProfileDeliveryChecklistCard({
   profileContext,
   profileExitGates,
   deliverySummary = null,
+  fallbackPendingConfirmCount = 0,
   isReadOnlyConsumer = false,
   writable = true,
   onOpenTab,
@@ -44,17 +46,23 @@ export function renderProfileDeliveryChecklistCard({
   card.setAttribute('data-testid', 'profile-delivery-checklist-card');
 
   const openReturnCount = Number(deliverySummary?.openReturnCount || 0);
-  const allOk = Boolean(profileExitGates?.allBlockingPassed) && openReturnCount === 0;
+  const pendingConfirmCount = Math.max(
+    Number(deliverySummary?.pendingConfirmCount || 0),
+    Number(fallbackPendingConfirmCount || 0),
+  );
+  const allOk = Boolean(profileExitGates?.allBlockingPassed) && openReturnCount === 0 && pendingConfirmCount === 0;
   const hasIndirect = Boolean(profileExitGates?.hasIndirectEvidence);
-  const specsText = (profileContext?.declaredSpecs || []).join(' + ') || '领域画像';
+  const specsText = (profileContext?.declaredSpecs || []).join(' + ') || t('release.profile');
 
   const head = mk('div', null, 'st-focus-card-head');
   head.append(
-    mk('h2', `交付就绪检查单（${curRepoName}）`, 'st-wb-h3'),
+    mk('h2', t('release.delivery_readiness_checklist_curreponame', { cur_repo_name: curRepoName }), 'st-wb-h3'),
     badge(
       allOk
-        ? (hasIndirect ? '可交付（含远端间接证据）' : '门禁已全过，可交付')
-        : (openReturnCount > 0 ? `存在 ${openReturnCount} 项未处理返工` : '存在待补齐阻断门禁'),
+        ? (hasIndirect ? t('release.deliver_remote_evidence') : t('release.gate_deliver'))
+        : (openReturnCount > 0
+          ? t('release.openreturncount_items_open_rework', { open_return_count: openReturnCount })
+          : (pendingConfirmCount > 0 ? t('release.pendingconfirmcount_items_to_confirm_revise', { pending_confirm_count: pendingConfirmCount }) : t('release.pending_supplement_blocked_gate'))),
       allOk ? 'indigo' : 'amber',
       { withDot: true },
     ),
@@ -64,8 +72,8 @@ export function renderProfileDeliveryChecklistCard({
     mk(
       'p',
       roConsumer
-        ? `当前为只读查阅视角。以下展示项目「${curRepoName}」按领域画像（${specsText}）派生的实时质量与交付就绪状态。`
-        : `本项目采用领域画像（${specsText}）治理，Studio 负责制品图谱、人工审阅与门禁核收，不接管外部部署或 CI 运行时。全部阻断门禁达标后，可按本项目既定流程执行交付。`,
+        ? t('release.current_readonly_view_project_curreponame_profile_specstext_delivery_readiness_status', { cur_repo_name: curRepoName, specs_text: specsText })
+        : t('release.project_profile_specstext_governance_studio_artifact_graph_manual_review_gate_ci_run_all_blocked_gate', { specs_text: specsText }),
       'st-muted-xs',
     ),
   );
@@ -77,14 +85,14 @@ export function renderProfileDeliveryChecklistCard({
     row.setAttribute('data-testid', `profile-deliver-gate-${g.id}`);
     const left = mk('div', null, 'st-focus-stack');
     left.append(
-      mk('strong', `${g.blocking === false ? '[建议] ' : ''}${g.title}`, 'st-primary-title'),
+      mk('strong', g.blocking === false ? t('release.profile_deliver_gate_title_advice', { title: g.title }) : String(g.title), 'st-primary-title'),
       ...(g.reason ? [mk('div', g.reason, 'st-muted-xs')] : []),
     );
     const right = mk('div', null, 'st-focus-title-row st-case-row-right');
     right.append(badge(labelForGateStatus(g.status), toneForGateStatus(g.status), { withDot: true }));
     if (!roConsumer && writable && g.actionId && typeof onOpenExecutionDrawer === 'function') {
       right.append(
-        testBtn('核验', `profile-deliver-action-${g.id}`, 'st-btn st-btn-xs', () => {
+        testBtn(t('release.verify_ui_2262'), `profile-deliver-action-${g.id}`, 'st-btn st-btn-xs', () => {
           onOpenExecutionDrawer({ actionId: g.actionId });
         }),
       );
@@ -93,7 +101,7 @@ export function renderProfileDeliveryChecklistCard({
     list.append(row);
   }
   if (gates.length === 0) {
-    list.append(mk('div', roConsumer ? '当前画像暂无已登记的门禁检查项。' : '当前画像尚未加载门禁清单，请刷新项目状态。', 'st-muted-xs'));
+    list.append(mk('div', roConsumer ? t('release.current_profile_none_registration_gate_check_items') : t('release.current_profile_not_yet_load_gate_list_refresh_project_status'), 'st-muted-xs'));
   }
   card.append(list);
 
@@ -105,25 +113,29 @@ export function renderProfileDeliveryChecklistCard({
     const gitPills = mk('div', null, 'st-graph-controls');
     if (deliverySummary.hasGit) {
       gitPills.append(
-        badge(`分支：${deliverySummary.branch || 'HEAD'}`, 'indigo'),
+        badge(t('release.branch_deliverysummary_branch_head', { branch: deliverySummary.branch || 'HEAD' }), 'indigo'),
         badge(
           deliverySummary.hasHeadCommit
-            ? (deliverySummary.dirtyCount > 0 ? `未提交改动 ${deliverySummary.dirtyCount} 项` : '工作区干净')
-            : '已初始化本地仓库（尚无首次提交）',
+            ? (deliverySummary.dirtyCount > 0 ? t('release.commit_change_deliverysummary_dirtycount_items', { dirty_count: deliverySummary.dirtyCount }) : t('release.workspace_clean'))
+            : t('release.init_local_repo_none_first_commit'),
           deliverySummary.dirtyCount > 0 || !deliverySummary.hasHeadCommit ? 'amber' : 'emerald',
           { withDot: true },
         ),
       );
     } else {
-      gitPills.append(badge('当前目录未初始化本地 Git 仓库', 'zinc'));
+      gitPills.append(badge(t('release.current_dir_uninitialized_local_git_repo'), 'zinc'));
     }
+    const hasReworkGate = gates.some(g => g && g.status === 'rework');
     gitPills.append(
       badge(
-        openReturnCount > 0 ? `未处理返工 ${openReturnCount} 项` : '无未处理返工',
-        openReturnCount > 0 ? 'amber' : 'emerald',
+        openReturnCount > 0 ? t('release.pending_rework_openreturncount_items', { open_return_count: openReturnCount }) : t('release.no_open_returns'),
+        openReturnCount > 0 ? 'amber' : ((pendingConfirmCount > 0 || hasReworkGate) ? 'zinc' : 'emerald'),
       ),
     );
-    gitHead.append(mk('strong', '本地交付状态概览'), gitPills);
+    if (pendingConfirmCount > 0) {
+      gitPills.append(badge(t('release.to_confirm_revise_pendingconfirmcount_items', { pending_confirm_count: pendingConfirmCount }), 'amber'));
+    }
+    gitHead.append(mk('strong', t('release.local_deliver_status_overview')), gitPills);
     gitBox.append(gitHead);
 
     const changedFiles = Array.isArray(deliverySummary.changedFiles) ? deliverySummary.changedFiles : [];
@@ -134,19 +146,19 @@ export function renderProfileDeliveryChecklistCard({
       details.append(
         mk(
           'summary',
-          `查看本地改动文件（${changedFiles.length}${deliverySummary.changedFilesTruncated ? '+' : ''}）与近期提交（${recentCommits.length}）`,
+          t('release.view_local_change_file_changedfiles_length_deliverysummary_changedfilestruncated_recent_commit_recentcommits_length', { length: changedFiles.length, changed_files_truncated: deliverySummary.changedFilesTruncated ? '+' : '', length_2: recentCommits.length }),
           'st-muted-xs',
         ),
       );
       if (recentCommits.length > 0) {
-        const cTitle = mk('div', '近期本地提交', 'st-muted-xs');
+        const cTitle = mk('div', t('release.recent_local_commit'), 'st-muted-xs');
         details.append(cTitle);
         for (const cm of recentCommits) {
           details.append(mk('div', `${cm.sha} | ${cm.date} | ${cm.subject}`, 'st-muted-xs st-tabular'));
         }
       }
       if (changedFiles.length > 0) {
-        const fTitle = mk('div', '当前未提交文件', 'st-muted-xs');
+        const fTitle = mk('div', t('release.current_commit_file'), 'st-muted-xs');
         details.append(fTitle);
         for (const cf of changedFiles) {
           details.append(mk('div', `[${cf.status}] ${cf.path}`, 'st-muted-xs st-tabular'));
@@ -161,50 +173,50 @@ export function renderProfileDeliveryChecklistCard({
     const foot = mk('div', null, 'st-graph-controls');
     foot.style.marginTop = '10px';
     foot.append(
-      testBtn('返回 ④ 测试与验证 ›', 'profile-deliver-go-tests-btn', 'st-btn st-btn-xs', () => {
+      testBtn(t('release.back_tests_verify'), 'profile-deliver-go-tests-btn', 'st-btn st-btn-xs', () => {
         onOpenTab('tests');
       }),
-      testBtn('查看 ② 制品图谱与审阅', 'profile-deliver-go-graph-btn', 'st-btn st-btn-xs', () => {
+      testBtn(t('release.view_artifact_graph_review'), 'profile-deliver-go-graph-btn', 'st-btn st-btn-xs', () => {
         onOpenTab('graph');
       }),
     );
 
     if (writable && typeof onOpenAnchorSession === 'function') {
       const gateSummaryText = gates.map(g => `- ${g.title}：${labelForGateStatus(g.status)}`).join('\n');
-      const genNotesBtn = testBtn('生成交付说明草案', 'profile-deliver-gen-notes-btn', 'st-btn st-btn-xs', () => {
+      const genNotesBtn = testBtn(t('release.generate_deliver_note'), 'profile-deliver-gen-notes-btn', 'st-btn st-btn-xs', () => {
         onOpenAnchorSession({
           repoId: curRepoId,
-          anchor: { kind: 'stage', uid: 'stage:release', title: `交付说明：${curRepoName}` },
+          anchor: { kind: 'stage', uid: 'stage:release', title: t('release.deliver_note_curreponame', { cur_repo_name: curRepoName }) },
           dispatchTier: 'think',
           role: 'clarify',
-          title: `交付说明草案：${curRepoName}`,
+          title: t('release.deliver_note_curreponame_ui_2281', { cur_repo_name: curRepoName }),
           prompt: [
-            `请以只读方式梳理项目「${curRepoName}」（画像：${specsText}）的本轮交付内容，起草一份自然中文的交付说明 / 变更日志 / PR 描述草案。`,
-            `当前门禁核收状态：\n${gateSummaryText || '暂无门禁条目'}`,
+            t('release.readonly_project_curreponame_profile_specstext_current_deliver_content_file_deliver_note_change_log_pr', { cur_repo_name: curRepoName, specs_text: specsText }),
+            t('release.profile_deliver_gate_status_line', { status: gateSummaryText || t('release.profile_deliver_gate_status_none') }),
             deliverySummary?.hasGit
-              ? `本地分支：${deliverySummary.branch || 'HEAD'}，未提交改动：${deliverySummary.dirtyCount ?? 0} 项，未处理返工：${openReturnCount} 项。`
-              : '当前目录未启用 Git 仓库。',
-            '请分点输出：1) 核心能力与变更摘要；2) 验证与门禁核收结论；3) 剩余风险与交付注意事项（不修改任何仓库文件）。',
+              ? t('release.local_branch_deliverysummary_branch_head_commit_change_deliverysummary_dirtycount_0_items_open_rework_openreturncount', { branch: deliverySummary.branch || 'HEAD', dirty_count: deliverySummary.dirtyCount ?? 0, open_return_count: openReturnCount })
+              : t('release.current_dir_disabled_git_repo'),
+            t('release.output_1_capability_change_digest_2_verify_gate_conclusion_3_remaining_deliver_item_do_not_modify'),
           ].join('\n\n'),
           autoSend: true,
         });
       });
       genNotesBtn.setAttribute('data-dispatch', 'think');
 
-      const preflightAgentBtn = testBtn('交付前本地收口检查', 'profile-deliver-preflight-agent-btn', 'st-btn st-btn-xs', () => {
+      const preflightAgentBtn = testBtn(t('release.deliver_local_check'), 'profile-deliver-preflight-agent-btn', 'st-btn st-btn-xs', () => {
         onOpenAnchorSession({
           repoId: curRepoId,
-          anchor: { kind: 'stage', uid: 'stage:release', title: `交付前本地收口：${curRepoName}` },
+          anchor: { kind: 'stage', uid: 'stage:release', title: t('release.deliver_local_curreponame', { cur_repo_name: curRepoName }) },
           dispatchTier: 'exec',
           toolProfile: 'code_and_test',
           role: 'build',
-          title: `交付前本地收口：${curRepoName}`,
+          title: t('release.deliver_local_curreponame', { cur_repo_name: curRepoName }),
           prompt: [
-            `请对项目「${curRepoName}」执行交付前本地收口检查：`,
-            '1. 核查当前本地改动范围、未跟踪文件与关键构建/测试状态；',
-            '2. 如有遗漏的文档同步或轻微收口问题请提出或按需修正；',
-            '3. 起草建议的本地提交说明与发布步骤清单供我确认。',
-            '【安全红线】严禁执行 git commit、git tag、git push、npm publish、分支删除或任何远端发布操作；如为 Python 技术栈严禁在本机直接运行 pytest。',
+            t('release.project_curreponame_execute_deliver_local_check', { cur_repo_name: curRepoName }),
+            t('release.x_1_check_current_local_change_scope_tracked_file_tests_status'),
+            t('release.x_2_doc_sync_problem'),
+            t('release.x_3_advice_local_commit_message_release_step_list_confirm'),
+            t('release.safe_redline_forbid_execute_git_commit_git_tag_git_push_npm_publish_branch_delete'),
           ].join('\n'),
           autoSend: false,
         });

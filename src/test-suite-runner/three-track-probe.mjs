@@ -13,6 +13,8 @@ import { writeFileAtomic } from 'skill-family-harness-node';
 import { computePathDigest } from '../runtime-store.mjs';
 import { isInsideBase, readJsonSafeNoFollow } from './shared.mjs';
 import { visualFrameManifestDigest } from './visual-signoff-diagnostics.mjs';
+import { projectA2Value } from '../i18n/a2-projection.mjs';
+import { readUiVerifyApprovalsSummary, computeVerifyInputsDigest, VISUAL_VERIFY_INPUTS_REL_PATH } from './ui-verify-contract.mjs';
 import {
   inspectVisualSignoffEvidence,
   readVisualEvidenceJson,
@@ -23,6 +25,23 @@ import {
 
 const UI_SOURCE_EXT_RE = /\.(?:mjs|js|ts|jsx|tsx|css|html)$/i;
 const SKIP_SCAN_DIRS = new Set(['node_modules', '.git', '.runs', 'dist', 'build', 'coverage']);
+
+export const STUDIO_UI_SOURCE_PATHS = Object.freeze([
+  'packages/skill-family-studio/src/ui',
+  'packages/skill-family-studio/src/i18n.mjs',
+  'packages/skill-family-studio/src/i18n',
+  'packages/skill-family-studio/src/locales',
+  'packages/skill-family-studio/src/human-semantic-summary.mjs',
+  'packages/skill-family-studio/src/human-semantic-summary',
+]);
+
+const STUDIO_EXTRA_UI_SOURCE_PATHS = Object.freeze([
+  'src/i18n.mjs',
+  'src/i18n',
+  'src/locales',
+  'src/human-semantic-summary.mjs',
+  'src/human-semantic-summary',
+]);
 
 // 设计（design-studio-ui-architecture §四 / design-studio-v0130-ui-principles 门禁 3）强制：
 // track2 必须走独立认知盲测技能 skill-family-usability-blindwalk，track3 必须走 ui-ux-pro-max 视觉审校。
@@ -148,6 +167,7 @@ async function resolveUiSourceDirs(baseReal, explicitRelPaths = null) {
     }
   } else {
     candidates.push('src/ui');
+    for (const extra of STUDIO_EXTRA_UI_SOURCE_PATHS) candidates.push(extra);
     try {
       const pkgsDir = join(baseReal, 'packages');
       const st = await lstat(pkgsDir);
@@ -156,6 +176,9 @@ async function resolveUiSourceDirs(baseReal, explicitRelPaths = null) {
         for (const sub of subs.sort((a, b) => a.name.localeCompare(b.name))) {
           if (sub.isDirectory() && !sub.isSymbolicLink() && !sub.name.startsWith('.')) {
             candidates.push(`packages/${sub.name}/src/ui`);
+            for (const extra of STUDIO_EXTRA_UI_SOURCE_PATHS) {
+              candidates.push(`packages/${sub.name}/${extra}`);
+            }
           }
         }
       }
@@ -400,7 +423,7 @@ function reviewHasFreshProvenance(record, currentUiSourceDigest, signoffShots, m
   );
 }
 
-export async function probeThreeTrackSummary({
+async function probeThreeTrackSummaryCore({
   repoReal,
   runtimeDir,
   profileContext,
@@ -415,12 +438,14 @@ export async function probeThreeTrackSummary({
 
   const visualReceiptRel = VISUAL_SIGNOFF_STABLE_RECEIPT_REL;
   const visualDiagnosticsRel = VISUAL_SIGNOFF_STABLE_DIAGNOSTICS_REL;
-  const [visualReceiptRecord, visualDiagnosticsRecord] = await Promise.all([
+  const [visualReceiptRecord, visualDiagnosticsRecord, verifyInputsRecord] = await Promise.all([
     readVisualEvidenceJson(baseReal, visualReceiptRel),
     readVisualEvidenceJson(baseReal, visualDiagnosticsRel),
+    readVisualEvidenceJson(baseReal, VISUAL_VERIFY_INPUTS_REL_PATH),
   ]);
   const visualReceipt = visualReceiptRecord?.json || null;
   const visualDiagnostics = visualDiagnosticsRecord?.json || null;
+  const verifyInputsJson = verifyInputsRecord?.json || null;
   const explicitUiPaths = Array.isArray(visualReceipt?.uiSourcePaths) && visualReceipt.uiSourcePaths.length > 0 ? visualReceipt.uiSourcePaths : null;
   const [currentUiSourceDigest, signoffShots, wuShots, stored, uiBootstrapRequired] = await Promise.all([
     computeUiSourceContentDigest(baseReal, explicitUiPaths),
@@ -475,11 +500,58 @@ export async function probeThreeTrackSummary({
   for (const track of ['track2', 'track3']) {
     latestAssignments[track] = Object.values(stored.assignments).filter(item => item.track === track).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] || null;
   }
+  const liveVerifyInputs = {
+    present: false,
+    bootstrapMode: Boolean(uiBootstrapRequired),
+    candidateBaselineSignoffDigest: null,
+    baselineSignoffDigest: null,
+    verifyInputsDigest: null,
+    gateCodeDigest: null,
+    designSourceSha256: null,
+    contractDigests: null,
+    exemptionSummary: null,
+  };
+  if (verifyInputsJson) {
+    let computedVerifyInputsDigest = null;
+    try { computedVerifyInputsDigest = computeVerifyInputsDigest(verifyInputsJson); } catch {}
+    const diagDigest = typeof visualDiagnostics?.verifyInputsDigest === 'string'
+      && /^[a-f0-9]{64}$/i.test(visualDiagnostics.verifyInputsDigest)
+      ? visualDiagnostics.verifyInputsDigest.toLowerCase()
+      : null;
+    const contractDigests = verifyInputsJson.contractDigests && typeof verifyInputsJson.contractDigests === 'object' && !Array.isArray(verifyInputsJson.contractDigests)
+      ? verifyInputsJson.contractDigests
+      : {
+        entropyVariantRegistryDigest: verifyInputsJson.entropyVariantRegistryDigest ?? null,
+        capacityContractDigest: verifyInputsJson.capacityContractDigest ?? null,
+        exemptionsDigest: verifyInputsJson.exemptionsDigest ?? null,
+        activeProbeRulesDigest: verifyInputsJson.activeProbeRulesDigest ?? null,
+      };
+    const baselineSignoffDigest = typeof verifyInputsJson.baselineSignoffDigest === 'string' ? verifyInputsJson.baselineSignoffDigest : null;
+    Object.assign(liveVerifyInputs, {
+      present: true,
+      bootstrapMode: Boolean(uiBootstrapRequired || baselineSignoffDigest === 'not-applicable'),
+      candidateBaselineSignoffDigest: typeof verifyInputsJson.candidateBaselineSignoffDigest === 'string' ? verifyInputsJson.candidateBaselineSignoffDigest : null,
+      baselineSignoffDigest,
+      verifyInputsDigest: diagDigest || computedVerifyInputsDigest,
+      gateCodeDigest: typeof verifyInputsJson.gateCodeDigest === 'string' ? verifyInputsJson.gateCodeDigest : null,
+      designSourceSha256: typeof verifyInputsJson.designSourceSha256 === 'string' ? verifyInputsJson.designSourceSha256 : null,
+      contractDigests,
+      exemptionSummary: verifyInputsJson.exemptionSummary && typeof verifyInputsJson.exemptionSummary === 'object'
+        ? verifyInputsJson.exemptionSummary
+        : null,
+    });
+  }
+  const approvalSummary = await readUiVerifyApprovalsSummary(runtimeDir).catch(() => ({
+    contractRelaxationApproval: { kind: 'contract-relaxation-approval', present: false, valid: false, failures: ['approval_stub_read_failed'] },
+    baselineFinalSignoff: { kind: 'baseline-final-signoff', present: false, valid: false, failures: ['approval_stub_read_failed'] },
+  }));
+  const uiVerifyApprovals = { ...approvalSummary, liveVerifyInputs };
   return {
     eligible: true,
     hasWebUsabilityContract: contract.hasWebUsability,
     hasVisualSignoffContract: requiresVisualSignoff,
     uiBootstrapRequired,
+    uiVerifyApprovals,
     currentUiSourceDigest,
     currentSignoffScreenshotsDigest: signoffShots.digest,
     currentFrameManifestDigest: manifestDigest,
@@ -630,4 +702,8 @@ export async function recordThreeTrackReview({
   await writeFileAtomic(dirname(filePath), 'reviews.json', `${JSON.stringify(nextDoc, null, 2)}\n`);
   const threeTrackSummary = await probeThreeTrackSummary({ repoReal: baseReal, runtimeDir, profileContext, liveStatus });
   return { ok: true, record: nextRecord, threeTrackSummary };
+}
+
+export async function probeThreeTrackSummary(options = {}) {
+  return projectA2Value(await probeThreeTrackSummaryCore(options), options?.locale ?? null);
 }

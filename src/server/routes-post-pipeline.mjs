@@ -25,7 +25,7 @@ import { maskDeepStringsWithSecrets, resolveEffectiveEndpointTier, sendJson } fr
 export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname, reqMethod) {
   if (pathname === '/api/studio/tests/run') {
     await (async () => {
-      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (await mut.rejectIfConsumerLocked('启动受管测试套件')) return;
       const { record } = await mut.resolveExplicitRepoRecord();
       if (!record) return;
@@ -76,11 +76,11 @@ export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname
 
   if (pathname === '/api/studio/tests/import-receipt') {
     await (async () => {
-      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (!mut.requireV1Csrf()) return;
       if (await mut.rejectIfConsumerLocked('导入远端测试收据')) return;
       if (ctx.readonlyLocked || !ctx.activeWritable) {
-        sendJson(res, 403, { ok: false, code: 'READONLY_LOCKED', error: '当前处于只读模式，禁止导入远端测试收据。' });
+        sendJson(res, 403, { ok: false, code: 'READONLY_LOCKED', i18nKey: 'server.error.routes_post_pipeline_1', i18nParams: {  }, error: '当前处于只读模式，禁止导入远端测试收据。' });
         return;
       }
       const { record } = await mut.resolveExplicitRepoRecord();
@@ -113,11 +113,11 @@ export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname
 
   if (pathname === '/api/studio/tests/abort') {
     await (async () => {
-      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (await mut.rejectIfConsumerLocked('中止受管测试任务')) return;
       const jobId = cleanString(mut.body.jobId, 120);
       if (!jobId) {
-        sendJson(res, 400, { ok: false, error: '请提供要中止的测试任务编号 jobId。' });
+        sendJson(res, 400, { ok: false, i18nKey: 'server.error.routes_post_pipeline_2', i18nParams: {  }, error: '请提供要中止的测试任务编号 jobId。' });
         return;
       }
       const abortOut = ctx.testRunner.abortRun(jobId);
@@ -140,7 +140,7 @@ export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname
         bodyRepo: mut.body.repo ?? mut.body.repoId,
       });
       if (target.notFoundRepo) {
-        sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
         return;
       }
       const [uiCur, extraSecrets] = await Promise.all([
@@ -166,6 +166,7 @@ export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname
             reasons: sens.reasons,
             maskedText: sens.maskedText,
             sensitiveColumns: sens.sensitiveColumns,
+            ...(sens.i18nKey ? { i18nKey: sens.i18nKey, i18nParams: sens.i18nParams || {} } : (sens.message ? { i18nKey: 'server.error.dynamic_detail', i18nParams: { detail: sens.message } } : { i18nKey: 'server.error.public_sensitive_input_explore_send', i18nParams: {} })),
             error: sens.message || '检测到未脱敏凭据或公网商密敏感信息，已拦截探索发送。',
             ...mut.issueNextCsrfFields(),
           });
@@ -204,7 +205,7 @@ export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname
         bodyRepo: mut.body.repo ?? mut.body.repoId,
       });
       if (target.notFoundRepo) {
-        sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
         return;
       }
       await ctx.assertReviewGateClear({
@@ -236,6 +237,7 @@ export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname
             reasons: sens.reasons,
             maskedText: sens.maskedText,
             sensitiveColumns: sens.sensitiveColumns,
+            ...(sens.i18nKey ? { i18nKey: sens.i18nKey, i18nParams: sens.i18nParams || {} } : (sens.message ? { i18nKey: 'server.error.dynamic_detail', i18nParams: { detail: sens.message } } : { i18nKey: 'server.error.public_sensitive_input_distill', i18nParams: {} })),
             error: sens.message || '检测到未脱敏凭据或公网商密敏感信息，已拦截提炼请求。',
             ...mut.issueNextCsrfFields(),
           });
@@ -278,7 +280,7 @@ export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname
 
   if (pathname === '/api/studio/clarify-state') {
     await (async () => {
-      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (!mut.requireV1Csrf()) return;
       if (await mut.rejectIfConsumerLocked('更新四维澄清态')) return;
       const target = await ctx.resolveTargetRepoFromRequest({
@@ -286,7 +288,7 @@ export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname
         bodyRepo: mut.body.repo ?? mut.body.repoId,
       });
       if (target.notFoundRepo) {
-        sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
         return;
       }
       const storageRoot = target.storageRoot || ctx.activeRootReal;
@@ -345,7 +347,7 @@ export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname
 
   if (pathname === '/api/studio/explore/clarify-draft') {
     await (async () => {
-      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (!mut.requireV1Csrf()) return;
       if (await mut.rejectIfConsumerLocked('保存需求四维澄清草稿')) return;
       const target = await ctx.resolveTargetRepoFromRequest({
@@ -353,7 +355,7 @@ export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname
         bodyRepo: mut.body.repo ?? mut.body.repoId,
       });
       if (target.notFoundRepo) {
-        sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
         return;
       }
       const storageRoot = target.storageRoot;
@@ -408,7 +410,7 @@ export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname
 
   if (pathname === '/api/studio/explore/abandon-clarify') {
     await (async () => {
-      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (!mut.requireV1Csrf()) return;
       if (await mut.rejectIfConsumerLocked('放弃本次四维澄清草稿')) return;
       const target = await ctx.resolveTargetRepoFromRequest({
@@ -416,7 +418,7 @@ export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname
         bodyRepo: mut.body.repo ?? mut.body.repoId,
       });
       if (target.notFoundRepo) {
-        sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
         return;
       }
       const storageRoot = target.storageRoot;
@@ -468,7 +470,7 @@ export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname
       if (explicitRepo) {
         const target = ctx.resolveWorkbenchRepo(catalog, explicitRepo);
         if (target.notFoundId) {
-          sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundId}`, ...mut.issueNextCsrfFields() });
+          sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundId }, error: `未找到指定的技能族仓库：${target.notFoundId}`, ...mut.issueNextCsrfFields() });
           return;
         }
         targetRoot = target.repoReal || ctx.activeRootReal;
@@ -555,7 +557,7 @@ export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname
         bodyRepo: mut.body.repo ?? mut.body.repoId,
       });
       if (target.notFoundRepo) {
-        sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
         return;
       }
       const paused = await ctx.enqueueWrite(() => ctx.ops.pauseManagedPipelineJob({
@@ -584,7 +586,7 @@ export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname
         bodyRepo: mut.body.repo ?? mut.body.repoId,
       });
       if (target.notFoundRepo) {
-        sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
         return;
       }
       const prevJobInfo = typeof ctx.ops.getManagedPipelineJob === 'function' && mut.body.jobId

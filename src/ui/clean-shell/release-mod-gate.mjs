@@ -10,6 +10,7 @@
 // @design design-studio-ui-architecture
 // 发布状态初始化、三真门禁计算与发布/草稿操作控制器
 
+import { t, resolveServerMessage } from '../../i18n.mjs';
 import { describeBlindEvalMissingReason } from './release-runtime-llm-helpers.mjs';
 import { computeActiveReviewGateState } from './shared-dom.mjs';
 import { getReleaseSkillpackState } from './state-tree-core.mjs';
@@ -138,7 +139,7 @@ export function computeReleaseGateContext({
     && gatePendingConfirm === 0
     && !gateHasUnreviewedDocs,
   );
-  const testRunPhrase = '全量自动化测试';
+  const testRunPhrase = t('release.full_automated_tests');
   const gatePureDocsExempt = Boolean(ttGate?.isPureDocsExempt === true);
   const gateDeterministicExempt = Boolean(ttGate?.isDeterministicScriptExempt === true);
   const gatePrivacyOk = Boolean(relState.preflight?.ok !== false && relState.preflight?.privacyOk !== false);
@@ -149,24 +150,24 @@ export function computeReleaseGateContext({
       : false,
   );
   const gateMissingReasons = [];
-  if (gateUnresolvedAnns > 0) gateMissingReasons.push(`存在 ${gateUnresolvedAnns} 条未解决审阅批注`);
-  if (gateChangesReq > 0) gateMissingReasons.push(`存在 ${gateChangesReq} 项「需修改」审阅结论`);
-  if (gateOpenReturns > 0) gateMissingReasons.push(`存在 ${gateOpenReturns} 张未处理同事退回单`);
-  if (gatePendingConfirm > 0) gateMissingReasons.push(`存在 ${gatePendingConfirm} 项待确认修订`);
+  if (gateUnresolvedAnns > 0) gateMissingReasons.push(t('release.gateunresolvedanns_item_unresolved_review_annotation', { gate_unresolved_anns: gateUnresolvedAnns }));
+  if (gateChangesReq > 0) gateMissingReasons.push(t('release.gatechangesreq_items_changes_requested_review_conclusion', { gate_changes_req: gateChangesReq }));
+  if (gateOpenReturns > 0) gateMissingReasons.push(t('release.gateopenreturns_charts_open_colleague_return_single', { gate_open_returns: gateOpenReturns }));
+  if (gatePendingConfirm > 0) gateMissingReasons.push(t('release.gatependingconfirm_items_to_confirm_revise', { gate_pending_confirm: gatePendingConfirm }));
   if (gateHasUnreviewedDocs && gateUnresolvedAnns === 0 && gateChangesReq === 0 && gateOpenReturns === 0 && gatePendingConfirm === 0) {
-    gateMissingReasons.push(`尚有 ${gateUnreviewedCount} 篇文档待审阅（未完成首次人工审阅）`);
+    gateMissingReasons.push(t('release.gateunreviewedcount_docs_doc_pending_review_done_first_manual_review', { gate_unreviewed_count: gateUnreviewedCount }));
   }
   if (!gateTruth2Ok) {
     gateMissingReasons.push(
       isReallyDirtyAfterPass
-        ? `最近一次测试通过后源码发生变更，需重新运行${testRunPhrase}`
+        ? t('release.tests_passed_source_change_rerun_run_testrunphrase', { test_run_phrase: testRunPhrase })
         : (needsFirstRunNotice
-          ? `尚未完成首次全量自动化测试（需跑通整套${testRunPhrase}）`
-          : '最近一次测试存在失败项'),
+          ? t('release.not_yet_done_first_full_automated_tests_full_suite_testrunphrase', { test_run_phrase: testRunPhrase })
+          : t('release.tests_failed_items')),
     );
   }
   if (!gatePrivacyOk) {
-    gateMissingReasons.push('隐私防泄漏与白名单脱敏预检未通过');
+    gateMissingReasons.push(t('release.privacy_leak_guard_whitelist_redact_preflight_failed'));
   }
   if (!gateTruth3Ok && !gateDeterministicExempt) {
     gateMissingReasons.push(describeBlindEvalMissingReason(selectedRuntimeLlm));
@@ -188,24 +189,24 @@ export function computeReleaseGateContext({
       ? wuReleaseStatus.reasons
       : (Array.isArray(ttGate?.webUsability?.reasons) && ttGate.webUsability.reasons.length > 0
         ? ttGate.webUsability.reasons
-        : ['Web 体验盲测门禁尚未放行']);
+        : [t('release.web_usability_blind_eval_gate_not_yet_release')]);
     for (const r of wuReasons) {
       if (!gateMissingReasons.includes(r)) gateMissingReasons.push(r);
     }
   }
   const threeTrack = testStatus?.threeTrackSummary || null;
   if (threeTrack?.eligible === true) {
-    const trackLabels = { track2: '新手视角体验走查', track3: '界面视觉与无障碍评审' };
+    const trackLabels = { track2: t('release.novice_walkthrough'), track3: t('release.visual_a11y_review') };
     for (const key of ['track2', 'track3']) {
       const st = threeTrack[key]?.status;
       if (st && st !== 'passed') {
-        const human = st === 'needs_fix' ? '发现待修' : (st === 'stale' ? '已过期，需重跑' : (st === 'pending' ? '待派发' : st));
-        gateMissingReasons.push(`三轨复核「${trackLabels[key]}」：${human}`);
+        const human = st === 'needs_fix' ? t('release.needs_fix_found') : (st === 'stale' ? t('release.expired_rerun') : (st === 'pending' ? t('release.pending_dispatch') : st));
+        gateMissingReasons.push(t('release.three_track_review_tracklabels_key_human', { track_labels: trackLabels[key], human: human }));
       }
     }
   }
-  const aiReceiptDrift = Number(state?.snap?.independentReviewSummary?.driftedTargets || 0);
-  if (aiReceiptDrift > 0) gateMissingReasons.push(`独立 AI 审阅收据仍有 ${aiReceiptDrift} 项漂移，需人工复核后再发布`);
+  const aiReceiptDrift = Number((state?.snap || snap)?.independentReviewSummary?.driftedTargets || 0);
+  if (aiReceiptDrift > 0) gateMissingReasons.push(t('release.independent_ai_review_receipt_aireceiptdrift_items_drift_manual_review_release', { ai_receipt_drift: aiReceiptDrift }));
 
   const promoteBlockedByThreeTruth = Boolean(
     !gateTruth1Ok
@@ -240,6 +241,7 @@ export function computeReleaseGateContext({
     gateTruth2Ok,
     gateTruth3Ok,
     gateMissingReasons,
+    aiReceiptDrift,
     wuReleaseStatus,
     wuReleaseEnabled,
     wuReleaseBlocked,
@@ -280,10 +282,10 @@ export function createReleaseActions({
         slices: { [defaultSliceId]: { sliceId: defaultSliceId, verifiedReleaseId: nextRelId } },
       };
       remountReleaseIfActive();
-      onToast?.('已批准并记录当前正式发布指针', { tone: 'emerald' });
+      onToast?.(t('release.approved_record_current_official_release_pointer'), { tone: 'emerald' });
       await opts.onRefreshRelease?.();
     } catch (err) {
-      onToast?.(err?.message || '发布批准未通过门禁', { tone: 'warn' });
+      onToast?.(resolveServerMessage(err, 'release.release_approval_failed_gate'), { tone: 'warn' });
     }
   };
 
@@ -303,9 +305,9 @@ export function createReleaseActions({
       relState.selectedTrackByRepo[curRepoId] = 'draft';
       testsState.needsStatusRefresh = true;
       await (opts.onRefreshRelease ? opts.onRefreshRelease() : opts.onRefreshEnvAndRail?.());
-      onToast?.('已创建隔离迭代草稿（线上正式版不受影响）', { tone: 'emerald' });
+      onToast?.(t('release.created_isolated_iteration_draft_online_release_impact'), { tone: 'emerald' });
     } catch (err) {
-      relState.draftError = err?.message || '开启迭代草稿失败';
+      relState.draftError = resolveServerMessage(err, 'release.iteration_draft_failed');
       onToast?.(relState.draftError, { tone: 'warn' });
     } finally {
       relState.draftBusy = false;
@@ -330,9 +332,9 @@ export function createReleaseActions({
       relState.selectedTrackByRepo[curRepoId] = 'release';
       testsState.needsStatusRefresh = true;
       await (opts.onRefreshRelease ? opts.onRefreshRelease() : opts.onRefreshEnvAndRail?.());
-      onToast?.('迭代草稿已正式晋升为线上稳定版本', { tone: 'emerald' });
+      onToast?.(t('release.iteration_draft_official_promote_online_version'), { tone: 'emerald' });
     } catch (err) {
-      relState.draftError = err?.message || '晋升草稿未通过服务端门禁';
+      relState.draftError = resolveServerMessage(err, 'release.promote_draft_failed_server_gate');
       onToast?.(relState.draftError, { tone: 'warn' });
     } finally {
       relState.draftBusy = false;

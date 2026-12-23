@@ -10,6 +10,7 @@
 // @design design-studio-ui-architecture
 // 双轨演进与草稿门禁工作台：轨道切换、草稿演进、样本退回单导入与待修队列
 
+import { t, resolveServerMessage } from '../../i18n.mjs';
 import {
   formatEntityHoverTooltip,
   humanizeReleaseLabel,
@@ -43,14 +44,14 @@ export function renderReleaseDualTrackCard({
   const dtHead = mk('div', null, 'st-focus-card-head');
   const dtLeft = mk('div', null, 'st-graph-controls');
   dtLeft.append(
-    mk('strong', '双轨演进与草稿门禁工作台'),
-    badge(hasActiveDraft ? '存在隔离演进草稿' : '线上稳定运行中', hasActiveDraft ? 'indigo' : 'emerald', { withDot: true }),
+    mk('strong', t('release.dual_track_draft_gate_workbench')),
+    badge(hasActiveDraft ? t('release.isolated_evolve_draft') : t('release.online_running'), hasActiveDraft ? 'indigo' : 'emerald', { withDot: true }),
   );
 
   const switcher = mk('div', null, 'track-switcher');
   switcher.setAttribute('data-testid', 'clean-release-track-switcher');
   const relBtn = testBtn(
-    '线上正式版',
+    t('release.online_release'),
     'clean-release-track-release-btn',
     `track-seg${selectedTrack === 'release' ? ' active' : ''}`,
     () => {
@@ -60,7 +61,7 @@ export function renderReleaseDualTrackCard({
     },
   );
   const draftBtn = testBtn(
-    '隔离修改草稿',
+    t('release.isolated_edit_draft'),
     'clean-release-track-draft-btn',
     `track-seg draft${selectedTrack === 'draft' ? ' active' : ''}`,
     () => {
@@ -79,8 +80,8 @@ export function renderReleaseDualTrackCard({
     ? humanizeReleaseLabel(baseRelId).replace(/\s*正式版$/, '')
     : 'v1.0';
   const trackSummaryText = selectedTrack === 'draft'
-    ? `当前轨道：隔离修改草稿（线上基线 ${humanRelVer}）`
-    : `当前轨道：线上正式版（${humanRelVer}）`;
+    ? t('release.current_track_isolated_edit_draft_online_baseline_humanrelver', { human_rel_ver: humanRelVer })
+    : t('release.current_track_online_release_humanrelver', { human_rel_ver: humanRelVer });
   const trackInfoEl = mk('div', trackSummaryText, 'st-muted-xs st-tabular');
   trackInfoEl.dataset.sliceId = defaultSliceId;
   if (baseRelId) trackInfoEl.dataset.releaseId = baseRelId;
@@ -97,8 +98,8 @@ export function renderReleaseDualTrackCard({
     dtCard.append(mk(
       'div',
       evalSummary.evalPassed
-        ? '服务端草稿门禁验证已通过，可晋升为新正式版。'
-        : `草稿门禁未通过：${(evalSummary.reasons || []).join('；') || evalSummary.error || '请补齐审阅、实测与独立盲测三项准出核验'}`,
+        ? t('release.server_draft_gate_verify_passed_promote_release')
+        : t('release.draft_eval_fail_tip', { reason: (evalSummary.reasons || []).join('；') || resolveServerMessage(evalSummary, 'release.draft_eval_fail_default') }),
       evalSummary.evalPassed ? 'st-notice-banner is-info' : 'st-notice-banner is-warn',
     ));
   }
@@ -106,14 +107,14 @@ export function renderReleaseDualTrackCard({
   const dtActions = mk('div', null, 'st-graph-controls');
   dtActions.append(
     testBtn(
-      relState.draftBusy ? '处理中…' : '＋ 开启下一版迭代草稿',
+      relState.draftBusy ? t('release.handle') : t('release.iteration_draft'),
       'clean-start-draft-btn',
       'st-btn st-btn-xs',
       () => { void handleStartDraft(); },
       relState.draftBusy || !writable,
     ),
     testBtn(
-      '放弃当前草稿',
+      t('release.discard_current_draft'),
       'clean-discard-draft-btn',
       'st-btn st-btn-xs',
       async () => {
@@ -133,9 +134,9 @@ export function renderReleaseDualTrackCard({
           await (opts.onRefreshRelease ? opts.onRefreshRelease() : opts.onRefreshEnvAndRail?.());
           relState.draftBusy = false;
           remountReleaseIfActive();
-          onToast?.('已放弃隔离草稿，回切线上稳定轨', { tone: 'emerald' });
+          onToast?.(t('release.discarded_isolated_draft_online_stable_track'), { tone: 'emerald' });
         } catch (err) {
-          relState.draftError = err?.message || '放弃草稿失败';
+          relState.draftError = resolveServerMessage(err, 'release.discard_draft_failed');
           onToast?.(relState.draftError, { tone: 'warn' });
         } finally {
           if (relState.draftBusy) {
@@ -147,7 +148,7 @@ export function renderReleaseDualTrackCard({
       relState.draftBusy || !writable,
     ),
     testBtn(
-      '运行草稿验证门禁',
+      t('release.run_draft_verify_gate'),
       'clean-evaluate-draft-btn',
       'st-btn st-btn-xs',
       async () => {
@@ -164,9 +165,9 @@ export function renderReleaseDualTrackCard({
           await (opts.onRefreshRelease ? opts.onRefreshRelease() : opts.onRefreshEnvAndRail?.());
           relState.draftBusy = false;
           remountReleaseIfActive();
-          onToast?.(res?.evalPassed ? '草稿服务端验证通过' : '草稿尚未满足服务端验证门禁', { tone: res?.evalPassed ? 'emerald' : 'warn' });
+          onToast?.(res?.evalPassed ? t('release.draft_server_verify_passed') : t('release.draft_not_yet_server_verify_gate'), { tone: res?.evalPassed ? 'emerald' : 'warn' });
         } catch (err) {
-          relState.draftError = err?.message || '运行草稿验证失败';
+          relState.draftError = resolveServerMessage(err, 'release.run_draft_verify_failed');
           onToast?.(relState.draftError, { tone: 'warn' });
         } finally {
           if (relState.draftBusy) {
@@ -178,14 +179,14 @@ export function renderReleaseDualTrackCard({
       relState.draftBusy || !writable,
     ),
     testBtn(
-      '晋升草稿为正式版',
+      t('release.promote_draft_release'),
       'clean-promote-draft-btn',
       'st-btn st-btn-emerald st-btn-xs',
       () => { void handlePromoteDraft(); },
       relState.draftBusy || !writable,
     ),
     testBtn(
-      '导入样本退回单',
+      t('release.import_sample_return_order'),
       'clean-import-feedback-btn',
       'st-btn st-btn-xs',
       () => {
@@ -205,25 +206,25 @@ export function renderReleaseDualTrackCard({
     fbForm.setAttribute('data-testid', 'clean-feedback-import-form');
 
     const retInp = mk('input', null, 'st-input');
-    retInp.placeholder = '退回单编号（如 #RET-202607-01）';
+    retInp.placeholder = t('release.return_order_id_ret_202607_01');
     retInp.value = relState.feedbackReturnId || '';
     retInp.setAttribute('data-testid', 'clean-feedback-returnid-input');
     retInp.addEventListener('input', () => { relState.feedbackReturnId = retInp.value; });
 
     const smpInp = mk('input', null, 'st-input');
-    smpInp.placeholder = '样本或工单编号（如 #08503）';
+    smpInp.placeholder = t('release.sample_ticket_id_08503');
     smpInp.value = relState.feedbackSampleId || '';
     smpInp.setAttribute('data-testid', 'clean-feedback-sampleid-input');
     smpInp.addEventListener('input', () => { relState.feedbackSampleId = smpInp.value; });
 
     const catInp = mk('input', null, 'st-input');
-    catInp.placeholder = '期望纠偏分类 / 处置目标';
+    catInp.placeholder = t('release.expected_fix_category_disposition');
     catInp.value = relState.feedbackTargetCat || '';
     catInp.setAttribute('data-testid', 'clean-feedback-targetcat-input');
     catInp.addEventListener('input', () => { relState.feedbackTargetCat = catInp.value; });
 
     const reasonInp = mk('input', null, 'st-input');
-    reasonInp.placeholder = '同事退回说明或错判原因';
+    reasonInp.placeholder = t('release.colleague_return_note_misjudge_reason');
     reasonInp.value = relState.feedbackReason || '';
     reasonInp.setAttribute('data-testid', 'clean-feedback-reason-input');
     reasonInp.addEventListener('input', () => { relState.feedbackReason = reasonInp.value; });
@@ -235,7 +236,7 @@ export function renderReleaseDualTrackCard({
     const fbActs = mk('div', null, 'st-graph-controls');
     fbActs.append(
       testBtn(
-        relState.feedbackBusy ? '导入中…' : '确认导入样本退回单',
+        relState.feedbackBusy ? t('release.import') : t('release.confirm_import_sample_return_order'),
         'clean-feedback-submit-btn',
         'st-btn st-btn-emerald st-btn-xs',
         async () => {
@@ -250,15 +251,15 @@ export function renderReleaseDualTrackCard({
               returnId: String(retInp.value ?? relState.feedbackReturnId ?? '').trim() || undefined,
               sampleId: String(smpInp.value ?? relState.feedbackSampleId ?? '').trim() || undefined,
               targetCat: String(catInp.value ?? relState.feedbackTargetCat ?? '').trim(),
-              summary: String(reasonInp.value ?? relState.feedbackReason ?? '').trim() || '导入同事 #RET 退回待修样本',
+              summary: String(reasonInp.value ?? relState.feedbackReason ?? '').trim() || t('release.import_colleague_ret_return_pending_fix_sample'),
             });
             relState.feedbackImportOpen = false;
             if (relState.returnSamplesByRepo) delete relState.returnSamplesByRepo[curRepoId];
             await opts.onRefreshRelease?.();
             await opts.onRefreshEnvAndRail?.();
-            onToast?.('已导入本地返工单，右栏进度已同步标黄待修', { tone: 'amber' });
+            onToast?.(t('release.imported_local_rework_order_right_rail_progress_synced_pending_fix'), { tone: 'amber' });
           } catch (err) {
-            onToast?.(err?.message || '导入本地返工单失败', { tone: 'warn' });
+            onToast?.(resolveServerMessage(err, 'release.import_local_rework_order_failed'), { tone: 'warn' });
           } finally {
             relState.feedbackBusy = false;
             remountReleaseIfActive();
@@ -266,7 +267,7 @@ export function renderReleaseDualTrackCard({
         },
         relState.feedbackBusy || !writable,
       ),
-      testBtn('取消', 'clean-feedback-cancel-btn', 'st-btn st-btn-xs', () => {
+      testBtn(t('common.action.cancel'), 'clean-feedback-cancel-btn', 'st-btn st-btn-xs', () => {
         relState.feedbackImportOpen = false;
         remountReleaseIfActive();
       }),
@@ -309,58 +310,58 @@ export function renderReleaseDualTrackCard({
     retQueueCard.setAttribute('data-testid', 'clean-return-samples-queue-card');
     const rqHead = mk('div', null, 'st-focus-card-head');
     rqHead.append(
-      mk('strong', `同事退回样本待修队列 (${openReturnSamples.length})`),
-      badge(openReturnSamples.length > 0 ? `${openReturnSamples.length} 条待修` : '队列已清空', openReturnSamples.length > 0 ? 'amber' : 'emerald', { withDot: true }),
+      mk('strong', t('release.colleague_return_sample_pending_fix_queue_openreturnsamples_length', { length: openReturnSamples.length })),
+      badge(openReturnSamples.length > 0 ? t('release.openreturnsamples_length_item_pending_fix', { length: openReturnSamples.length }) : t('release.queue_clear'), openReturnSamples.length > 0 ? 'amber' : 'emerald', { withDot: true }),
     );
     retQueueCard.append(rqHead);
     if (openReturnSamples.length === 0) {
-      retQueueCard.append(mk('div', '暂无同事退回待修样本；收到反馈包后可点击上方「导入样本退回单」入队。', 'st-muted-xs'));
+      retQueueCard.append(mk('div', t('release.none_colleague_return_pending_fix_sample_feedback_import_sample_return_order'), 'st-muted-xs'));
     } else {
       const rqList = mk('div', null, 'st-focus-stack');
       for (const ret of openReturnSamples) {
         const retId = String(ret.returnId || ret.receiptId || ret.id || 'RET-01');
-        const smpId = String(ret.sampleId || '样本');
+        const smpId = String(ret.sampleId || t('release.sample'));
         const row = mk('div', null, 'list-row st-return-sample-row');
         row.setAttribute('data-return-id', retId);
         const left = mk('div', null, 'st-focus-stack');
         const tLine = mk('div', null, 'st-graph-controls');
         tLine.append(
           badge(retId, 'amber'),
-          mk('strong', `${smpId}：${ret.summary || ret.colleagueNote || '同事标记为错判待修'}`, 'st-primary-title'),
+          mk('strong', t('release.return_sample_row_title', { sample: smpId, summary: ret.summary || ret.colleagueNote || t('release.return_sample_colleague_marked') }), 'st-primary-title'),
         );
         left.append(tLine);
         if (ret.targetCat || ret.oldCat) {
-          left.append(mk('div', `原判断：${ret.oldCat || '未注明'} → 期望处置：${ret.targetCat || '待复核'}`, 'st-muted-xs'));
+          left.append(mk('div', t('release.return_sample_judgement_transition', { old_cat: ret.oldCat || t('release.return_sample_old_cat_unknown'), target_cat: ret.targetCat || t('release.return_sample_target_cat_pending') }), 'st-muted-xs'));
         }
         const right = mk('div', null, 'st-graph-controls');
-        const fixBtn = testBtn('按退回样本拉起修复', `return-sample-fix-btn-${retId}`, 'st-btn st-btn-xs', () => {
+        const fixBtn = testBtn(t('release.return_sample_fix'), `return-sample-fix-btn-${retId}`, 'st-btn st-btn-xs', () => {
           opts.onOpenAnchorSession?.({
-            anchor: { kind: 'return_sample', uid: `return_sample:${retId}`, code: retId, title: `退回样本 ${retId}` },
+            anchor: { kind: 'return_sample', uid: `return_sample:${retId}`, code: retId, title: t('release.return_sample_retid', { ret_id: retId }) },
             dispatchTier: 'exec',
             role: 'revise',
-            title: `修复退回样本：${retId}`,
-            prompt: `请针对同事退回样本 ${retId}（样本号：${smpId}，原因：${ret.summary || ret.colleagueNote || '错判退回'}，期望分类：${ret.targetCat || '待核实'}）定位规则缺口、补齐盲测错例并修复。`,
+            title: t('release.fix_return_sample_retid', { ret_id: retId }),
+            prompt: t('release.return_sample_fix_prompt', { return_id: retId, sample_id: smpId, reason: ret.summary || ret.colleagueNote || t('release.return_sample_reason_misjudged'), target_cat: ret.targetCat || t('release.return_sample_target_cat_pending_verify') }),
             autoSend: true,
           });
         }, !writable);
         fixBtn.setAttribute('data-dispatch', 'exec');
-        const copyRetBtn = testBtn('复制', `return-sample-copy-btn-${retId}`, 'st-btn st-btn-xs', async () => {
+        const copyRetBtn = testBtn(t('release.copy'), `return-sample-copy-btn-${retId}`, 'st-btn st-btn-xs', async () => {
           const copyText = [
-            `【本地返工单 ${retId}】`,
-            `目标环节：${ret.targetCat || '待复核'}`,
-            `关联文档：${smpId}`,
-            `问题描述：${ret.summary || ret.colleagueNote || '待修'}`,
+            t('release.local_rework_order_retid', { ret_id: retId }),
+            t('release.return_sample_copy_target', { target_cat: ret.targetCat || t('release.return_sample_target_cat_pending') }),
+            t('release.linked_doc_smpid', { smp_id: smpId }),
+            t('release.return_sample_copy_problem', { problem: ret.summary || ret.colleagueNote || t('release.return_sample_problem_pending_fix') }),
           ].join('\n');
           try {
             if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
               await navigator.clipboard.writeText(copyText);
             }
-            onToast?.('已复制本地返工单内容，可直接粘贴交接', { tone: 'emerald' });
+            onToast?.(t('release.copied_local_rework_order_content_paste_to_handoff'), { tone: 'emerald' });
           } catch {
-            onToast?.('已生成交接文本，请手动复制', { tone: 'amber' });
+            onToast?.(t('release.generated_handoff_text_manual_copy'), { tone: 'amber' });
           }
         });
-        const resolveBtn = testBtn('标为已解决', `return-sample-resolve-btn-${retId}`, 'st-btn st-btn-xs', async () => {
+        const resolveBtn = testBtn(t('release.mark_resolved'), `return-sample-resolve-btn-${retId}`, 'st-btn st-btn-xs', async () => {
           if (typeof apiPost !== 'function' || isColleagueView) return;
           try {
             await apiPost('/api/studio/return-samples', {
@@ -371,10 +372,10 @@ export function renderReleaseDualTrackCard({
             delete relState.returnSamplesByRepo[curRepoId];
             await opts.onRefreshRelease?.();
             await opts.onRefreshEnvAndRail?.();
-            onToast?.(`已将本地返工单 ${retId} 标为已解决`, { tone: 'emerald' });
+            onToast?.(t('release.local_rework_order_retid_mark_resolved', { ret_id: retId }), { tone: 'emerald' });
             remountReleaseIfActive();
           } catch (err) {
-            onToast?.(err?.message || '更新返工单状态失败', { tone: 'warn' });
+            onToast?.(resolveServerMessage(err, 'release.update_rework_status_failed'), { tone: 'warn' });
           }
         }, isColleagueView);
         right.append(copyRetBtn, fixBtn, resolveBtn);

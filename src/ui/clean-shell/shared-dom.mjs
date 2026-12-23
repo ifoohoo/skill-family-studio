@@ -9,6 +9,7 @@
 // @scenario S-027
 // @design design-studio-ui-architecture
 
+import { t } from '../../i18n.mjs';
 import { createStatusBadgeNode } from '../tri-shell-state.mjs';
 
 export function isFrontendReviewDecisionStale(dec, itemMeta) {
@@ -71,6 +72,9 @@ export function computeActiveReviewGateState(state, snap, repoId = null) {
   let activeReviewing = 0;
   let changesCount = 0;
   let missingIndependentReceiptCount = 0;
+  let humanApproved = 0;
+  let humanChanges = 0;
+  let humanDeferred = 0;
   const missingIndependentReceiptPathSet = new Set();
   let baselineTotal = 0;
   let referenceTotal = 0;
@@ -84,10 +88,10 @@ export function computeActiveReviewGateState(state, snap, repoId = null) {
   let unresolvedAnnotations = 0;
   for (const a of flatAnns) {
     if (!a || a.resolved) continue;
-    const t = String(a.target || '');
-    if (prefix && t.startsWith('repo:') && !t.startsWith(prefix)) continue;
+    const targetKey = String(a.target || '');
+    if (prefix && targetKey.startsWith('repo:') && !targetKey.startsWith(prefix)) continue;
     unresolvedAnnotations += 1;
-    unresolvedAnnsByTarget.set(t, (unresolvedAnnsByTarget.get(t) || 0) + 1);
+    unresolvedAnnsByTarget.set(targetKey, (unresolvedAnnsByTarget.get(targetKey) || 0) + 1);
   }
 
   const resolveEff = (rawTarget, item = null) => {
@@ -115,6 +119,9 @@ export function computeActiveReviewGateState(state, snap, repoId = null) {
       continue;
     }
     activeTotal += 1;
+    if (eff === 'approved') humanApproved += 1;
+    else if (eff === 'changes_requested') humanChanges += 1;
+    else if (eff === 'deferred') humanDeferred += 1;
     if (isSupportTier) {
       const hasStrictPass = hasValidReceiptForGate(it, true);
       if (eff === 'changes_requested') changesCount += 1;
@@ -122,7 +129,6 @@ export function computeActiveReviewGateState(state, snap, repoId = null) {
         if (hasStrictPass) {
           activeApproved += 1;
         } else {
-          activePending += 1;
           missingIndependentReceiptCount += 1;
           const relPath = String(it.path || it.relPath || '').trim().replace(/\\/g, '/');
           if (relPath) missingIndependentReceiptPathSet.add(relPath);
@@ -140,7 +146,9 @@ export function computeActiveReviewGateState(state, snap, repoId = null) {
     }
   }
 
-  const blockingCount = activePending + activeReviewing + changesCount + activeDeferred;
+  const humanDecided = humanApproved + humanChanges + humanDeferred;
+  const humanPending = Math.max(0, activeTotal - humanDecided);
+  const blockingCount = activePending + activeReviewing + changesCount + activeDeferred + missingIndependentReceiptCount;
   const blocked = blockingCount > 0 || unresolvedAnnotations > 0;
   return {
     blocked,
@@ -151,6 +159,9 @@ export function computeActiveReviewGateState(state, snap, repoId = null) {
     activePending,
     activeReviewing,
     changesCount,
+    humanApproved,
+    humanDecided,
+    humanPending,
     missingIndependentReceiptCount,
     missingIndependentReceiptPaths: [...missingIndependentReceiptPathSet].sort(),
     unresolvedAnnotations,
@@ -168,21 +179,21 @@ export function renderReviewGateBlockerBanner(doc, reviewGate, { onGoReview = nu
   const otherBlocking = Math.max(0, (reviewGate.blockingCount || 0) - (reviewGate.missingIndependentReceiptCount || 0));
   const parts = [];
   if ((reviewGate.missingIndependentReceiptCount || 0) > 0) {
-    parts.push(`尚缺 ${reviewGate.missingIndependentReceiptCount} 篇异构独立审阅收据`);
+    parts.push(t('common.missing_reviewgate_missingindependentreceiptcount_docs_heterogeneous_independent_review_receipt', { missing_independent_receipt_count: reviewGate.missingIndependentReceiptCount }));
   }
   if (otherBlocking > 0) {
-    parts.push(`本轮尚有 ${otherBlocking} 篇方案文档未完成审阅签收`);
+    parts.push(t('common.current_otherblocking_docs_proposal_doc_done_review_signoff', { other_blocking: otherBlocking }));
   }
   if ((reviewGate.unresolvedAnnotations || 0) > 0) {
-    parts.push(`尚有 ${reviewGate.unresolvedAnnotations} 条未解决审阅批注`);
+    parts.push(t('common.reviewgate_unresolvedannotations_entry_unresolved_review_annotation', { unresolved_annotations: reviewGate.unresolvedAnnotations }));
   }
-  const countTxt = parts.join('；') || '本轮方案文档尚未完成审阅签收';
+  const countTxt = parts.join('；') || t('common.current_proposal_doc_not_yet_done_review_signoff');
   banner.append(
-    mk('span', `前置审阅门禁阻断：${countTxt}，完成审阅签收前不允许进入下一步。`),
+    mk('span', t('common.pre_review_gate_blocked_counttxt_done_review_signoff_enter_next', { count_txt: countTxt })),
   );
   if (typeof onGoReview === 'function') {
     banner.append(
-      testBtn('前往阶段②审阅 ›', 'stage-review-gate-goto-review-btn', 'st-btn st-btn-xs', onGoReview),
+      testBtn(t('common.go_stage_review'), 'stage-review-gate-goto-review-btn', 'st-btn st-btn-xs', onGoReview),
     );
   }
   return banner;
@@ -193,6 +204,9 @@ export function renderStage2InlineSubTabs(doc, {
   activeSubView = 'ledger',
   reviewDecided = 0,
   reviewTotal = 0,
+  reviewHumanDecided = null,
+  reviewHumanPending = null,
+  reviewMissingIndependentReceiptCount = 0,
   onSwitchTab = null,
   onSwitchSubView = null,
 } = {}) {
@@ -200,8 +214,32 @@ export function renderStage2InlineSubTabs(doc, {
   const curSub = activeSubView || 'ledger';
   const nav = mk('nav', null, 'st-stage2-inline-subtabs');
   nav.setAttribute('role', 'tablist');
-  nav.setAttribute('aria-label', '方案设计二级视图');
+  nav.setAttribute('aria-label', t('common.proposal_design_view'));
   nav.setAttribute('data-testid', 'studio-stage2-inline-subtabs');
+
+  const missingIndependent = Number(reviewMissingIndependentReceiptCount || 0);
+  const humanDecided = reviewHumanDecided === null ? Number(reviewDecided || 0) : Number(reviewHumanDecided || 0);
+  const humanPending = reviewHumanPending === null ? 0 : Number(reviewHumanPending || 0);
+  let reviewSubLabel = t('common.per_doc_doc_review');
+  if (missingIndependent > 0) {
+    reviewSubLabel = humanPending > 0
+      ? t('common.per_doc_doc_review_human_pending_missing_independent', {
+          review_decided: humanDecided,
+          review_total: Number(reviewTotal || 0),
+          review_pending: humanPending,
+          missing_independent_receipt_count: missingIndependent,
+        })
+      : t('common.per_doc_doc_review_human_missing_independent', {
+          review_decided: humanDecided,
+          review_total: Number(reviewTotal || 0),
+          missing_independent_receipt_count: missingIndependent,
+        });
+  } else if (Number(reviewTotal) > 0) {
+    reviewSubLabel = t('common.per_doc_doc_review_number_reviewdecided_0_number_reviewtotal', {
+      review_decided: Number(reviewDecided || 0),
+      review_total: Number(reviewTotal || 0),
+    });
+  }
 
   const tabDefs = [
     {
@@ -209,7 +247,7 @@ export function renderStage2InlineSubTabs(doc, {
       subView: 'ledger',
       testId: 'req-subview-ledger',
       id: null,
-      label: '需求清单',
+      label: t('common.requirement_list'),
       active: activeTab === 'requirements' && curSub === 'ledger',
     },
     {
@@ -217,9 +255,7 @@ export function renderStage2InlineSubTabs(doc, {
       subView: 'review',
       testId: 'req-subview-review',
       id: 'stage2TabReviewBtn',
-      label: Number(reviewTotal) > 0
-        ? `逐篇文档审阅 (${Number(reviewDecided || 0)}/${Number(reviewTotal)})`
-        : '逐篇文档审阅',
+      label: reviewSubLabel,
       active: activeTab === 'requirements' && curSub === 'review',
     },
     {
@@ -227,7 +263,7 @@ export function renderStage2InlineSubTabs(doc, {
       subView: 'slices',
       testId: 'req-subview-slices',
       id: 'stage2TabSlicesBtn',
-      label: '拆分进度',
+      label: t('common.progress'),
       active: activeTab === 'requirements' && curSub === 'slices',
     },
     {
@@ -235,7 +271,7 @@ export function renderStage2InlineSubTabs(doc, {
       subView: null,
       testId: 'module-tab-graph',
       id: null,
-      label: '制品图谱',
+      label: t('common.artifact_graph'),
       active: activeTab === 'graph',
     },
   ];
@@ -357,10 +393,10 @@ export function renderEmptyNoRepoPlaceholder(doc, {
     statusTone: 'zinc',
     exitAssertionsPassed: false,
     conclusionText: isReadOnlyConsumer
-      ? '只读查阅视角：当前未打开或未选定任何可用项目目录。'
+      ? t('common.readonly_view_current_open_unselected_project_dir')
       : (writable
-        ? '当前未选定有效项目，可从左侧项目列表切换，或点击下方新建项目、导入既有目录。'
-        : '当前处于只读浏览模式（--readonly）且未选定有效项目，新建与导入入口已禁用。'),
+        ? t('common.current_unselected_valid_project_left_project_list_switch_new_project_import_dir')
+        : t('common.current_place_readonly_mode_readonly_unselected_valid_project_new_import_entry_disable')),
     primaryAction: null,
     secondaryActions: [],
   }));
@@ -370,12 +406,12 @@ export function renderEmptyNoRepoPlaceholder(doc, {
     roCard.setAttribute('data-testid', 'colleague-unconfigured-readonly-card');
     const head = mk('div', null, 'st-focus-card-head');
     head.append(
-      mk('h2', '当前未选定可用项目目录', 'st-wb-h3'),
-      badge('只读安全保护', 'zinc'),
+      mk('h2', t('common.current_unselected_project_dir'), 'st-wb-h3'),
+      badge(t('common.readonly_safe_protect'), 'zinc'),
     );
     roCard.append(
       head,
-      mk('p', '当前工作台未选定已发布项目，原始磁盘文件保持只读零改动；如需使用已发布工具，请从可用工具列表或顶部项目切换器安全返回。', 'st-muted-xs'),
+      mk('p', t('common.current_workbench_unselected_published_project_original_disk_file_keep_readonly_no_change_example_published_tool_available_tools_list_project_switcher_safe_back'), 'st-muted-xs'),
     );
     pageRoot.append(roCard);
     return pageRoot;
@@ -384,18 +420,18 @@ export function renderEmptyNoRepoPlaceholder(doc, {
   const emptyWsCard = mk('section', null, 'st-card st-wb-panel-card');
   emptyWsCard.setAttribute('data-testid', 'clean-empty-workspace-card');
   emptyWsCard.append(
-    mk('h2', '当前未打开任何项目目录', 'st-wb-h3'),
+    mk('h2', t('common.current_open_project_dir'), 'st-wb-h3'),
     mk(
       'p',
       writable
-        ? '工作台已恢复为空闲状态，原始磁盘文件保持零改动。可从模板新建项目，或以只读隔离方式打开本地已有文件夹。'
-        : '当前工作台处于只读浏览模式（--readonly），原始磁盘文件保持零改动；新建项目与导入本地目录入口已禁用。',
+        ? t('common.workbench_restored_status_original_disk_file_keep_zero_change_template_new_project_readonly_isolated_open_local_folder')
+        : t('common.current_workbench_place_readonly_mode_readonly_original_disk_file_keep_zero_change_new_project_import_local_dir_entry'),
       'st-muted-xs',
     ),
   );
   const emptyCtaRow = mk('div', null, 'st-graph-controls');
   const newProjBtn = testBtn(
-    '＋ 新建项目',
+    t('common.new_project'),
     'empty-workspace-new-project-btn',
     writable ? 'st-btn st-btn-install-cta' : 'st-btn',
     () => {
@@ -404,9 +440,9 @@ export function renderEmptyNoRepoPlaceholder(doc, {
     },
     !writable,
   );
-  newProjBtn.title = writable ? '从模板新建项目' : '当前处于只读浏览模式（--readonly），禁止新建项目';
+  newProjBtn.title = writable ? t('common.template_new_project') : t('common.current_place_readonly_mode_readonly_forbid_new_project');
   const importDirBtn = testBtn(
-    '导入既有目录',
+    t('common.import_dir'),
     'empty-workspace-import-dir-btn',
     'st-btn',
     () => {
@@ -415,11 +451,11 @@ export function renderEmptyNoRepoPlaceholder(doc, {
     },
     !writable,
   );
-  importDirBtn.title = writable ? '导入本地既有项目或文档目录' : '当前处于只读浏览模式（--readonly），禁止导入新目录';
+  importDirBtn.title = writable ? t('common.import_local_project_doc_dir') : t('common.current_place_readonly_mode_readonly_forbid_import_dir');
   emptyCtaRow.append(newProjBtn, importDirBtn);
   emptyWsCard.append(emptyCtaRow);
   if (!writable) {
-    const roHint = mk('p', '只读模式（--readonly）下禁止新建项目或导入目录；如需创建或接入项目，请以标准可写模式重新启动工作台。', 'st-muted-xs');
+    const roHint = mk('p', t('common.readonly_mode_readonly_forbid_new_project_import_dir_example_create_mount_project_standard_writable'), 'st-muted-xs');
     roHint.setAttribute('data-testid', 'empty-workspace-readonly-hint');
     emptyWsCard.append(roHint);
   }

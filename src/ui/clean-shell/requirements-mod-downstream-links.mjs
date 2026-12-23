@@ -1,27 +1,54 @@
+// @requirement REQ-STUDIO-031
+// @spec SPEC-STUDIO-P0P1-DOGFOOD-REMEDIATION-20261222
 // @requirement REQ-STUDIO-026
 // @feature STU027
 // @scenario S-032
 // @design design-studio-ui-architecture
 // 阶段②下游制品多选关联定义与扩展 8 类契约/上游节点合法关系解析（纯浏览器辅助，无 node:* 依赖）
 
+import { t } from '../../i18n.mjs';
+const REQUIREMENTS_LINK_DEFS_I18N_KEYS = Object.freeze({
+  link_upstream_requirement: 'requirements.link_upstream_requirement',
+  link_ui_2680: 'requirements.link_ui_2680',
+  link_feature: 'requirements.link_feature',
+  link_acceptance_scenario: 'requirements.link_acceptance_scenario',
+  link_design_doc: 'requirements.link_design_doc',
+  link_spec: 'requirements.link_spec',
+  link_user_story: 'requirements.link_user_story',
+  link_model: 'requirements.link_model',
+  link_api_contract: 'requirements.link_api_contract',
+  link_ui_contract: 'requirements.link_ui_contract',
+  link_command_row_contract: 'requirements.link_command_row_contract',
+  link_contract: 'requirements.link_contract',
+  link_skill_define: 'requirements.link_skill_define',
+  link_skill_test: 'requirements.link_skill_test',
+});
+
+function defineLinkDef(def, labelKey) {
+  return {
+    ...def,
+    get label() { return t(labelKey); },
+  };
+}
+
 export const CORE_LINK_DEFS = Object.freeze([
-  { type: 'requirement', linksKey: 'requirements', formField: 'parentReqIds', legacyField: 'parentReqId', label: '关联上游需求（可多选）', testId: 'downstream-link-req-select' },
-  { type: 'decision', linksKey: 'decisions', formField: 'decisionIds', legacyField: 'decisionId', label: '关联架构决策（可多选）', testId: 'downstream-link-decision-select' },
-  { type: 'feature', linksKey: 'features', formField: 'featureIds', legacyField: 'featureId', label: '关联功能特性（可多选）', testId: 'downstream-link-feature-select' },
-  { type: 'scenario', linksKey: 'scenarios', formField: 'scenarioIds', legacyField: 'scenarioId', label: '关联验收场景（可多选）', testId: 'downstream-link-scenario-select' },
-  { type: 'design', linksKey: 'designDocs', formField: 'designIds', legacyField: 'designId', label: '关联设计文档（可多选）', testId: 'downstream-link-design-select' },
-  { type: 'spec', linksKey: 'specs', formField: 'specIds', label: '关联实施规格（可多选）', testId: 'downstream-link-spec-select' },
+  defineLinkDef({ type: 'requirement', linksKey: 'requirements', formField: 'parentReqIds', legacyField: 'parentReqId', testId: 'downstream-link-req-select' }, 'requirements.link_upstream_requirement'),
+  defineLinkDef({ type: 'decision', linksKey: 'decisions', formField: 'decisionIds', legacyField: 'decisionId', testId: 'downstream-link-decision-select' }, 'requirements.link_ui_2680'),
+  defineLinkDef({ type: 'feature', linksKey: 'features', formField: 'featureIds', legacyField: 'featureId', testId: 'downstream-link-feature-select' }, 'requirements.link_feature'),
+  defineLinkDef({ type: 'scenario', linksKey: 'scenarios', formField: 'scenarioIds', legacyField: 'scenarioId', testId: 'downstream-link-scenario-select' }, 'requirements.link_acceptance_scenario'),
+  defineLinkDef({ type: 'design', linksKey: 'designDocs', formField: 'designIds', legacyField: 'designId', testId: 'downstream-link-design-select' }, 'requirements.link_design_doc'),
+  defineLinkDef({ type: 'spec', linksKey: 'specs', formField: 'specIds', testId: 'downstream-link-spec-select' }, 'requirements.link_spec'),
 ]);
 
 export const EXTENDED_LINK_DEFS = Object.freeze([
-  { type: 'user_story', linksKey: 'stories', formField: 'storyIds', aliases: ['userStoryIds'], label: '关联用户故事（可多选）', testId: 'downstream-link-user-story-select' },
-  { type: 'domain_model', linksKey: 'domainModels', formField: 'domainModelIds', aliases: ['domainModels'], label: '关联领域模型（可多选）', testId: 'downstream-link-domain-model-select' },
-  { type: 'api_contract', linksKey: 'apiContracts', formField: 'apiContractIds', aliases: ['apiContracts'], label: '关联接口契约（可多选）', testId: 'downstream-link-api-contract-select' },
-  { type: 'ui_contract', linksKey: 'uiContracts', formField: 'uiContractIds', aliases: ['uiContracts'], label: '关联界面契约（可多选）', testId: 'downstream-link-ui-contract-select' },
-  { type: 'cli_contract', linksKey: 'cliContracts', formField: 'cliContractIds', aliases: ['cliContracts'], label: '关联命令行契约（可多选）', testId: 'downstream-link-cli-contract-select' },
-  { type: 'data_contract', linksKey: 'dataContracts', formField: 'dataContractIds', aliases: ['dataContracts'], label: '关联数据契约（可多选）', testId: 'downstream-link-data-contract-select' },
-  { type: 'agent_skill', linksKey: 'skills', formField: 'skillIds', aliases: ['agentSkillIds', 'skills'], label: '关联技能定义（可多选）', testId: 'downstream-link-agent-skill-select' },
-  { type: 'skill_test_plan', linksKey: 'testPlans', formField: 'testPlanIds', aliases: ['skillTestPlanIds', 'testPlans'], label: '关联技能测试计划（可多选）', testId: 'downstream-link-skill-test-plan-select' },
+  defineLinkDef({ type: 'user_story', linksKey: 'stories', formField: 'storyIds', aliases: ['userStoryIds'], testId: 'downstream-link-user-story-select' }, 'requirements.link_user_story'),
+  defineLinkDef({ type: 'domain_model', linksKey: 'domainModels', formField: 'domainModelIds', aliases: ['domainModels'], testId: 'downstream-link-domain-model-select' }, 'requirements.link_model'),
+  defineLinkDef({ type: 'api_contract', linksKey: 'apiContracts', formField: 'apiContractIds', aliases: ['apiContracts'], testId: 'downstream-link-api-contract-select' }, 'requirements.link_api_contract'),
+  defineLinkDef({ type: 'ui_contract', linksKey: 'uiContracts', formField: 'uiContractIds', aliases: ['uiContracts'], testId: 'downstream-link-ui-contract-select' }, 'requirements.link_ui_contract'),
+  defineLinkDef({ type: 'cli_contract', linksKey: 'cliContracts', formField: 'cliContractIds', aliases: ['cliContracts'], testId: 'downstream-link-cli-contract-select' }, 'requirements.link_command_row_contract'),
+  defineLinkDef({ type: 'data_contract', linksKey: 'dataContracts', formField: 'dataContractIds', aliases: ['dataContracts'], testId: 'downstream-link-data-contract-select' }, 'requirements.link_contract'),
+  defineLinkDef({ type: 'agent_skill', linksKey: 'skills', formField: 'skillIds', aliases: ['agentSkillIds', 'skills'], testId: 'downstream-link-agent-skill-select' }, 'requirements.link_skill_define'),
+  defineLinkDef({ type: 'skill_test_plan', linksKey: 'testPlans', formField: 'testPlanIds', aliases: ['skillTestPlanIds', 'testPlans'], testId: 'downstream-link-skill-test-plan-select' }, 'requirements.link_skill_test'),
 ]);
 
 const TYPE_ALIASES = Object.freeze({
@@ -195,6 +222,13 @@ function readNodesForType(nodesByType, snap, type) {
   }
   const snapNodes = Array.isArray(snap?.nodes) ? snap.nodes : [];
   return snapNodes.filter(n => n && aliases.includes(String(n.type || '').trim()));
+}
+
+export function isLegalArtifactRelation(formType, targetType, snap = null) {
+  const repoRelationFields = readRepoRelationFields(snap);
+  const repoAllowedEdges = readRepoAllowedEdges(snap);
+  const relationFields = repoRelationFields || (repoAllowedEdges ? null : DEFAULT_RELATION_FIELDS);
+  return hasLegalRelation(formType, targetType, relationFields, repoAllowedEdges || null);
 }
 
 export function resolveExtendedLinkGroups({ formType, snap = null, nodesByType = null } = {}) {

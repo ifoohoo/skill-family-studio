@@ -54,6 +54,7 @@ const DANGEROUS_ENV_INLINE_RE = new RegExp(
 const GUARD_MUTATE_RE = /\bskill-family-studio\b[^\n;&|]*\bguard\s+(?:install|uninstall)\b/i;
 const AGENTS_REF_RE = /(?:^|[\s"'=:/\\;&|])\.agents(?:$|[\s"'/\\;&|])/i;
 const RESCUE_REF_RE = /bootstrap-rescue\.json/i;
+const APPROVAL_STUB_REF_RE = /(?:contract-relaxation-approvals|baseline-final-signoffs)\.json/i;
 const MAX_RESCUE_WINDOW_SEC = 1800;
 
 const ALLOW = Object.freeze({ decision: 'allow' });
@@ -215,7 +216,7 @@ const dequoteForScan = (cmd) => cmd.replace(/\\(.)/g, '$1').replace(/['"]/g, '')
 
 function touchesImmutableInCommand(cmd) {
   for (const text of [cmd, dequoteForScan(cmd)]) {
-    if (GUARD_MUTATE_RE.test(text) || AGENTS_REF_RE.test(text) || RESCUE_REF_RE.test(text)) return true;
+    if (GUARD_MUTATE_RE.test(text) || AGENTS_REF_RE.test(text) || RESCUE_REF_RE.test(text) || APPROVAL_STUB_REF_RE.test(text)) return true;
   }
   return false;
 }
@@ -396,8 +397,15 @@ function evaluateWriteTarget(rawTarget, ctx) {
   const targetReal = resolveNearestRealPath(rawTarget, cwdReal, platform);
   const agentsRoot = p.join(rootReal, '.agents');
   const rescueFile = p.join(homeReal, '.skill-family-studio', 'bootstrap-rescue.json');
-  if (isPathEqualOrInside(targetReal, agentsRoot, platform) || isPathEqualOrInside(targetReal, rescueFile, platform)) {
-    return deny('IMMUTABLE_GUARD_OR_RESCUE_PATH', 'Writing to .agents or bootstrap-rescue.json is forbidden');
+  const approvalRuntimeRoot = p.join(homeReal, '.skill-family-studio', 'runtime');
+  const approvalStubNames = new Set(['contract-relaxation-approvals.json', 'baseline-final-signoffs.json']);
+  const targetBaseLower = p.basename(targetReal).toLowerCase();
+  if (
+    isPathEqualOrInside(targetReal, agentsRoot, platform)
+    || isPathEqualOrInside(targetReal, rescueFile, platform)
+    || (isPathEqualOrInside(targetReal, approvalRuntimeRoot, platform) && approvalStubNames.has(targetBaseLower))
+  ) {
+    return deny('IMMUTABLE_GUARD_OR_RESCUE_PATH', 'Writing to .agents, bootstrap-rescue.json, or approval stub paths under runtime is forbidden');
   }
   if (isStudioSession || !isPathEqualOrInside(targetReal, rootReal, platform)) return ALLOW;
 

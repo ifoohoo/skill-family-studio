@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 // 文档阅读器主装配与正文异步加载、锚点定位渲染
 
+import { t, resolveServerMessage } from '../../i18n.mjs';
 import { humanizeDocumentBaseTitle } from '../../human-semantic-summary.mjs';
 import { ensureCleanShellState } from '../clean-shell-modules-ui.mjs';
 import {
@@ -43,7 +44,7 @@ export async function mountDocumentReader(container, item, options = {}) {
   container.replaceChildren();
   if (!item) {
     container.dataset.readerEmpty = '1';
-    container.append(el('div', '请在左侧或图谱中点击任意制品节点开始阅读与审阅。', 'st-prose-container st-muted-xs'));
+    container.append(el('div', t('requirements.left_graph_artifact_node_start_read_review'), 'st-prose-container st-muted-xs'));
     return;
   }
   container.dataset.readerEmpty = '0';
@@ -64,7 +65,7 @@ export async function mountDocumentReader(container, item, options = {}) {
     || state.navState?.previewRole === 'colleague'
     || state.navState?.consumerLockMode === 'locked_consumer',
   );
-  const itemHumanTitle = humanizeDocumentBaseTitle(item.path || '', item.title || '') || item.title || '当前制品';
+  const itemHumanTitle = humanizeDocumentBaseTitle(item.path || '', item.title || '') || item.title || t('requirements.current_artifact');
   const itemAnchor = {
     kind: 'artifact',
     uid: String(item.uid || rawTarget || ''),
@@ -113,13 +114,13 @@ export async function mountDocumentReader(container, item, options = {}) {
   });
 
   const jumpDockBar = el('div', null, 'st-jump-dock-bar');
-  const jumpDockBtn = el('button', '↓ 跳至批注签收区', 'st-btn');
+  const jumpDockBtn = el('button', t('requirements.skip_to_annotation_signoff'), 'st-btn');
   jumpDockBtn.type = 'button';
   jumpDockBtn.addEventListener('click', () => dockCol.scrollIntoView({ behavior: 'smooth', block: 'start' }));
-  jumpDockBar.append(el('span', '正在长文阅读模式', 'st-muted-xs'), jumpDockBtn);
+  jumpDockBar.append(el('span', t('requirements.in_progress_read_mode'), 'st-muted-xs'), jumpDockBtn);
 
   const proseWrap = el('article', null, 'st-prose-container');
-  proseWrap.append(el('p', '正在加载制品正文…', 'st-muted-xs'));
+  proseWrap.append(el('p', t('requirements.in_progress_load_artifact_body'), 'st-muted-xs'));
 
   mainCol.append(jumpDockBar, proseWrap);
   readerLayout.append(mainCol, dockCol);
@@ -139,7 +140,7 @@ export async function mountDocumentReader(container, item, options = {}) {
       state.docCache.set(cacheKey, doc);
     } catch (err) {
       if (myReaderLoadSeq !== docReaderLoadSeq || !container.isConnected) return;
-      proseWrap.replaceChildren(el('p', `读取原件失败：${err.message}`, 'st-muted-xs'));
+      proseWrap.replaceChildren(el('p', t('requirements.read_original_failed_err_message', { message: resolveServerMessage(err, 'common.status.failed') }), 'st-muted-xs'));
       return;
     }
   }
@@ -171,9 +172,9 @@ export async function mountDocumentReader(container, item, options = {}) {
       badgeEl.classList.add('st-badge-zinc');
       const rawSt = String(badgeEl.getAttribute('data-raw-status') || '').toLowerCase();
       if (rawSt === 'active' || rawSt === 'approved' || rawSt === 'verified') {
-        badgeEl.textContent = '正文已定稿（待人工审阅）';
+        badgeEl.textContent = t('requirements.body_human_review');
       } else {
-        badgeEl.textContent = String(badgeEl.textContent || '').replace(/^状态：/, '原文状态：');
+        badgeEl.textContent = String(badgeEl.textContent || '').replace(/^状态：/, t('requirements.status'));
       }
     });
   }
@@ -187,8 +188,8 @@ export async function mountDocumentReader(container, item, options = {}) {
     bodyDiv.addEventListener('click', e => {
       const jump = e.target.closest('[data-jump-target]');
       if (jump) {
-        const t = jump.dataset.jumpTarget;
-        const hit = (state.snap?.reviewItems || []).find(x => x.uid === t || x.target === t);
+        const target = jump.dataset.jumpTarget;
+        const hit = (state.snap?.reviewItems || []).find(x => x.uid === target || x.target === target);
         if (hit) {
           if (options.inModal) {
             mountDocumentReader(container, hit, { ...options, anchorId: null });
@@ -212,13 +213,13 @@ export async function mountDocumentReader(container, item, options = {}) {
           ensureCleanShellState(state).requirements.subView = 'review';
           appActions.switchCleanTab('requirements');
           requestAnimationFrame(() => {
-            const annTa = document.querySelector('.st-ann-box textarea, textarea[placeholder*="批注"]');
+            const annTa = document.querySelector(t('requirements.st_ann_box_textarea_placeholder_annotation'));
             if (annTa) {
               annTa.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
               annTa.focus?.();
             }
           });
-          showStudioToast('已切换至逐篇审阅并锁定该章节锚点，可直接填写批注。', { tone: 'indigo' });
+          showStudioToast(t('requirements.switched_item_by_item_review_lock_annotation'), { tone: 'indigo' });
           return;
         }
         dockApi.selectHeadingAnchor(hitAnchorId);

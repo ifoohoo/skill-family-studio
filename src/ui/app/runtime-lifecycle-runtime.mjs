@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 // 运行态总面板协调：聚合任务树、智能体会话编队、防伪轨迹核验、试跑沙箱与底层诊断。
 
+import { t, resolveServerMessage } from '../../i18n.mjs';
 import { mountFleetMonitor } from '../fleet-ui.mjs';
 import {
   mountSampleTrialPanel,
@@ -57,7 +58,7 @@ export async function renderRuntimePanel({ forceRefresh = true } = {}) {
   const host = document.getElementById('st-panel-runtime');
   const mySeq = ++runtimeLoadSeq;
   if (!state.runtime) {
-    host.replaceChildren(el('p', '正在采集 Foundation 运行态与会话编队快照…', 'st-muted-xs'));
+    host.replaceChildren(el('p', t('common.in_progress_foundation_runtime_session_fleet'), 'st-muted-xs'));
   }
   if (forceRefresh || !state.runtime || state.runtimeRepoId !== state.repoId) {
     try {
@@ -75,7 +76,7 @@ export async function renderRuntimePanel({ forceRefresh = true } = {}) {
       if (trialsRes) state.trials = trialsRes;
     } catch (err) {
       if (mySeq !== runtimeLoadSeq) return;
-      host.replaceChildren(el('p', `读取运行态失败：${err.message}`, 'st-muted-xs'));
+      host.replaceChildren(el('p', t('common.read_runtime_failed_err_message', { message: resolveServerMessage(err?.payload || err, '') }), 'st-muted-xs'));
       return;
     }
   }
@@ -110,11 +111,11 @@ export async function renderRuntimePanel({ forceRefresh = true } = {}) {
 
     const runSampleTrialWithGuard = async ({ presetId, subjectId, promptText }, triggerBtn) => {
       if (!state.writable) {
-        showStudioToast('当前处于只读模式（--readonly），无法启动最小样例试跑沙箱。', { tone: 'warn' });
+        showStudioToast(t('common.current_place_readonly_mode_readonly_none_start_minimal_sample_trial_run_sandbox'), { tone: 'warn' });
         return;
       }
       const prevTxt = triggerBtn?.textContent;
-      if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.textContent = '隔离沙箱试跑与对账中…'; }
+      if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.textContent = t('common.isolated_sandbox_trial_run_reconcile'); }
       try {
         const csrf = await apiJson('/api/studio/driver/csrf', {
           headers: { 'X-Studio-Request': '1' },
@@ -133,30 +134,30 @@ export async function renderRuntimePanel({ forceRefresh = true } = {}) {
         if (res.stbEntry?.id) state.rtSelectedStbId = res.stbEntry.id;
         showStudioToast(
           res.trial?.suspectedFabrication
-            ? `试跑捕获疑似伪造完成硬闸红牌：${res.trial.bundleId}`
-            : `隔离沙箱最小样例试跑完成：${res.trial?.bundleId || ''}`,
+            ? t('common.trial_run_fabrication_done_red_card_res_trial_bundleid', { bundle_id: res.trial.bundleId })
+            : t('common.isolated_sandbox_minimal_sample_trial_run_done_res_trial_bundleid', { bundle_id: res.trial?.bundleId || '' }),
           { tone: res.trial?.suspectedFabrication ? 'warn' : 'emerald' },
         );
         renderRuntimePanel({ forceRefresh: true });
       } catch (err) {
-        showStudioToast(`最小样例试跑失败：${err.message}`, { tone: 'error' });
+        showStudioToast(t('common.minimal_sample_trial_run_failed_err_message', { message: resolveServerMessage(err?.payload || err, '') }), { tone: 'error' });
       } finally {
-        if (triggerBtn) { triggerBtn.disabled = !state.writable; triggerBtn.textContent = prevTxt || '在隔离沙箱启动最小样例试跑'; }
+        if (triggerBtn) { triggerBtn.disabled = !state.writable; triggerBtn.textContent = prevTxt || t('common.isolated_sandbox_start_minimal_sample_trial_run'); }
       }
     };
 
     const runLiveStbDemoWithHitl = async (mode, triggerBtn) => {
       if (!state.writable) {
-        showStudioToast('当前处于只读模式（--readonly），无法启动执行驱动实跑演练。', { tone: 'warn' });
+        showStudioToast(t('common.current_place_readonly_mode_readonly_none_start_execute_driver_drill'), { tone: 'warn' });
         return;
       }
-      const label = mode === 'clean' ? '净室通过轨迹' : '疑似伪造完成拦截演练';
+      const label = mode === 'clean' ? t('common.passed_trace') : t('common.fabrication_done_intercept_drill');
       const confirmed = window.confirm(
-        `【人工显式确认】\n即将于本地禁网隔离临时沙箱中启动执行驱动子进程执行「${label}」，并调用防伪审计对账。\n是否确认授权执行？`,
+        t('common.manual_confirm_n_local_isolated_sandbox_start_execute_driver_child_process_execute_label_anticounterfeit_audit', { label: label }),
       );
       if (!confirmed) return;
       const prevTxt = triggerBtn?.textContent;
-      if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.textContent = '沙箱执行与对账中…'; }
+      if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.textContent = t('common.sandbox_execute_reconcile'); }
       try {
         const csrf = await apiJson('/api/studio/driver/csrf', {
           headers: { 'X-Studio-Request': '1' },
@@ -172,29 +173,29 @@ export async function renderRuntimePanel({ forceRefresh = true } = {}) {
         if (res.entry?.id) state.rtSelectedStbId = res.entry.id;
         showStudioToast(
           res.entry?.suspectedFabrication
-            ? `已捕获并亮起疑似伪造完成红牌：${res.entry.bundleId}`
-            : `净室沙箱轨迹对账通过：${res.entry?.bundleId || ''}`,
+            ? t('common.fabrication_done_red_card_res_entry_bundleid', { bundle_id: res.entry.bundleId })
+            : t('common.sandbox_trace_reconcile_passed_res_entry_bundleid', { bundle_id: res.entry?.bundleId || '' }),
           { tone: res.entry?.suspectedFabrication ? 'warn' : 'emerald' },
         );
         renderRuntimePanel({ forceRefresh: true });
       } catch (err) {
-        showStudioToast(`执行驱动演练失败：${err.message}`, { tone: 'error' });
+        showStudioToast(t('common.execute_driver_drill_failed_err_message', { message: resolveServerMessage(err?.payload || err, '') }), { tone: 'error' });
       } finally {
-        if (triggerBtn) { triggerBtn.disabled = !state.writable; triggerBtn.textContent = prevTxt || '实跑演练'; }
+        if (triggerBtn) { triggerBtn.disabled = !state.writable; triggerBtn.textContent = prevTxt || t('common.drill'); }
       }
     };
 
     const runSandboxWithGuard = async triggerBtn => {
       const prevTxt = triggerBtn?.textContent;
-      if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.textContent = '演练中…'; }
+      if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.textContent = t('common.drill_ui_0897'); }
       try {
         await apiJsonWithSilentCsrf('/api/studio/runtime/sandbox', {});
-        showStudioToast('已生成隔离沙箱演练数据（含多级任务树、多会话编队与排他写锁）', { tone: 'emerald' });
+        showStudioToast(t('common.generated_isolated_sandbox_drill_data_task_tree_session_fleet_lock'), { tone: 'emerald' });
         renderRuntimePanel({ forceRefresh: true });
       } catch (err) {
-        showStudioToast(`启动沙箱演练失败：${err.message}`, { tone: 'error' });
+        showStudioToast(t('common.start_sandbox_drill_failed_err_message', { message: resolveServerMessage(err?.payload || err, '') }), { tone: 'error' });
       } finally {
-        if (triggerBtn) { triggerBtn.disabled = !state.writable; triggerBtn.textContent = prevTxt || '运行隔离沙箱演练'; }
+        if (triggerBtn) { triggerBtn.disabled = !state.writable; triggerBtn.textContent = prevTxt || t('common.run_isolated_sandbox_drill'); }
       }
     };
 
@@ -202,10 +203,10 @@ export async function renderRuntimePanel({ forceRefresh = true } = {}) {
       if (triggerBtn) triggerBtn.disabled = true;
       try {
         await apiJsonWithSilentCsrf('/api/studio/runtime/sandbox/release', {});
-        showStudioToast('已释放沙箱排他写锁', { tone: 'emerald' });
+        showStudioToast(t('common.release_sandbox_lock'), { tone: 'emerald' });
         renderRuntimePanel({ forceRefresh: true });
       } catch (err) {
-        showStudioToast(`释放沙箱锁失败：${err.message}`, { tone: 'error' });
+        showStudioToast(t('common.release_sandbox_lock_failed_err_message', { message: resolveServerMessage(err?.payload || err, '') }), { tone: 'error' });
       } finally {
         if (triggerBtn) triggerBtn.disabled = !state.writable;
       }
@@ -213,7 +214,7 @@ export async function renderRuntimePanel({ forceRefresh = true } = {}) {
 
     const handleEditTarget = target => {
       if (!state.writable) {
-        showStudioToast('当前处于只读模式（--readonly），无法编辑日志来源。', { tone: 'warn' });
+        showStudioToast(t('common.current_place_readonly_mode_readonly_none_edit_log_source'), { tone: 'warn' });
         return;
       }
       openRegisterRuntimeModal(() => renderRuntimePanel({ forceRefresh: true }), target);
@@ -221,16 +222,16 @@ export async function renderRuntimePanel({ forceRefresh = true } = {}) {
 
     const handleRemoveTarget = async target => {
       if (!state.writable) {
-        showStudioToast('当前处于只读模式（--readonly），无法移除日志来源。', { tone: 'warn' });
+        showStudioToast(t('common.current_place_readonly_mode_readonly_none_remove_log_source'), { tone: 'warn' });
         return;
       }
       try {
         await apiJsonWithSilentCsrf('/api/studio/runtime/unregister', { id: target.id });
         if (state.rtSelectedTargetId === target.id) state.rtSelectedTargetId = '__all__';
-        showStudioToast(`已移除自定义日志来源「${target.id}」`, { tone: 'emerald' });
+        showStudioToast(t('common.removed_custom_log_source_target_id', { id: target.id }), { tone: 'emerald' });
         renderRuntimePanel({ forceRefresh: true });
       } catch (err) {
-        showStudioToast(`移除运行源失败：${err.message}`, { tone: 'error' });
+        showStudioToast(t('common.remove_runtime_source_failed_err_message', { message: resolveServerMessage(err?.payload || err, '') }), { tone: 'error' });
       }
     };
 
@@ -249,11 +250,11 @@ export async function renderRuntimePanel({ forceRefresh = true } = {}) {
     const topNavRow = el('div', null, 'st-rt-subtabs-head');
     const subBar = el('div', null, 'st-graph-controls');
     for (const [vk, dotTone, vl, tipKey] of [
-      ['tasks', null, '任务推进树', 'rt:view:tasks'],
-      ['fleet', null, `智能体会话编队 (${fleetFamCount})`, 'rt:view:fleet'],
-      ['stb', stbRedCount > 0 ? 'rose' : null, `会话轨迹防伪核验 (${stbRedCount > 0 ? `${stbRedCount} 红牌` : `${stbTotalCount} 份`})`, 'rt:view:stb'],
-      ['trial', null, `最小样例试跑 (${trialCount})`, 'rt:view:trial'],
-      ['diag', sWarnCount > 0 ? 'amber' : 'emerald', `异常排障 (${sWarnCount > 0 ? `${sWarnCount} 告警` : '无卡死'})`, 'rt:view:diag'],
+      ['tasks', null, t('common.task_advance_tree'), 'rt:view:tasks'],
+      ['fleet', null, t('common.agent_session_fleet_fleetfamcount', { fleet_fam_count: fleetFamCount }), 'rt:view:fleet'],
+      ['stb', stbRedCount > 0 ? 'rose' : null, stbRedCount > 0 ? t('common.runtime_session_trace_verify_red_cards', { count: stbRedCount }) : t('common.runtime_session_trace_verify_total', { count: stbTotalCount }), 'rt:view:stb'],
+      ['trial', null, t('common.minimal_sample_trial_run_trialcount', { trial_count: trialCount }), 'rt:view:trial'],
+      ['diag', sWarnCount > 0 ? 'amber' : 'emerald', sWarnCount > 0 ? t('common.runtime_pipeline_anomaly_warn', { count: sWarnCount }) : t('common.runtime_pipeline_anomaly_ok'), 'rt:view:diag'],
     ]) {
       const b = el('button', null, `st-btn${state.rtView === vk ? ' is-active' : ''}`);
       b.type = 'button';
@@ -266,9 +267,9 @@ export async function renderRuntimePanel({ forceRefresh = true } = {}) {
 
     const rightBar = el('div', null, 'st-graph-controls');
     const ssePill = el('span', null, 'st-live-pill');
-    ssePill.append(el('span', null, 'st-live-dot'), el('span', state.rtSseStatus === 'connected' ? '实时同步中' : '重连中…'));
+    ssePill.append(el('span', null, 'st-live-dot'), el('span', state.rtSseStatus === 'connected' ? t('common.syncing') : t('common.reconnect')));
 
-    const sbxBtn = el('button', '运行隔离沙箱演练', appActions.isCleanShellActive() ? 'st-btn' : 'st-btn st-btn-primary');
+    const sbxBtn = el('button', t('common.run_isolated_sandbox_drill'), appActions.isCleanShellActive() ? 'st-btn' : 'st-btn st-btn-primary');
     sbxBtn.type = 'button';
     sbxBtn.disabled = !state.writable;
     sbxBtn.hidden = hideDuplicateSandboxCta;
@@ -276,7 +277,7 @@ export async function renderRuntimePanel({ forceRefresh = true } = {}) {
 
     rightBar.append(ssePill, sbxBtn);
     if (rt.hasActiveSandboxLock) {
-      const relBtn = el('button', '释放沙箱锁', 'st-btn st-btn-amber');
+      const relBtn = el('button', t('common.release_sandbox_lock_ui_0914'), 'st-btn st-btn-amber');
       relBtn.type = 'button';
       relBtn.disabled = !state.writable;
       relBtn.addEventListener('click', () => releaseSandboxWithGuard(relBtn));
@@ -384,7 +385,7 @@ export async function renderRuntimePanel({ forceRefresh = true } = {}) {
           const ts = Date.parse(n.dataset.lockAcquiredAt || '');
           if (!Number.isFinite(ts)) continue;
           const ageMs = Math.max(0, now - ts);
-          n.textContent = `已持锁 ${formatDurationMs(ageMs)}`;
+          n.textContent = t('common.lock_formatdurationms_agems', { format_duration_ms: formatDurationMs(ageMs) });
         }
       }, 1000);
     }

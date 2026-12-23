@@ -21,7 +21,7 @@ export async function handlePostSessionsUiStateRoutes(ctx, mut, req, res, url, p
 if (pathname === '/api/studio/ui-state') {
   await (async () => {
           if (ctx.readonlyLocked || !ctx.activeWritable) {
-            sendJson(res, 403, { ok: false, code: 'READONLY_LOCKED', error: '当前控制台处于只读状态，禁止修改界面持久化状态。' });
+            sendJson(res, 403, { ok: false, code: 'READONLY_LOCKED', i18nKey: 'server.error.routes_post_sessions_ui_state_1', i18nParams: {  }, error: '当前控制台处于只读状态，禁止修改界面持久化状态。' });
             return;
           }
           if (!mut.requireV1Csrf()) return;
@@ -60,19 +60,19 @@ if (pathname === '/api/studio/ui-state') {
               if (candidateConsumerLockMode === 'editable' || mut.body.consumerLockMode === 'editable') {
                 return {
                   status: 403,
-                  payload: { ok: false, code: 'CONSUMER_LOCKED_READONLY', error: '只读锁定消费态禁止解锁编辑模式。' },
+                  payload: { ok: false, code: 'CONSUMER_LOCKED_READONLY', i18nKey: 'server.error.routes_post_sessions_ui_state_2', i18nParams: {  }, error: '只读锁定消费态禁止解锁编辑模式。' },
                 };
               }
               if (basePayload.entryRole === 'author' || mut.body.entryRole === 'author') {
                 return {
                   status: 403,
-                  payload: { ok: false, code: 'CONSUMER_LOCKED_READONLY', error: '只读锁定消费态禁止切换为制作者编辑视角。' },
+                  payload: { ok: false, code: 'CONSUMER_LOCKED_READONLY', i18nKey: 'server.error.routes_post_sessions_ui_state_3', i18nParams: {  }, error: '只读锁定消费态禁止切换为制作者编辑视角。' },
                 };
               }
               if (candidateSecurityTier !== undefined && candidateSecurityTier !== curState.securityTier) {
                 return {
                   status: 403,
-                  payload: { ok: false, code: 'CONSUMER_LOCKED_READONLY', error: '只读锁定消费态禁止篡改安全档位 securityTier。' },
+                  payload: { ok: false, code: 'CONSUMER_LOCKED_READONLY', i18nKey: 'server.error.routes_post_sessions_ui_state_4', i18nParams: {  }, error: '只读锁定消费态禁止篡改安全档位 securityTier。' },
                 };
               }
               const prevOnb = curState.onboarding || { completed: false, dismissed: false, currentStepId: null };
@@ -80,7 +80,7 @@ if (pathname === '/api/studio/ui-state') {
                 if (!candOnb || typeof candOnb !== 'object' || Array.isArray(candOnb)) {
                   return {
                     status: 403,
-                    payload: { ok: false, code: 'CONSUMER_LOCKED_READONLY', error: '只读锁定消费态禁止修改新手引导状态。' },
+                    payload: { ok: false, code: 'CONSUMER_LOCKED_READONLY', i18nKey: 'server.error.routes_post_sessions_ui_state_5', i18nParams: {  }, error: '只读锁定消费态禁止修改新手引导状态。' },
                   };
                 }
                 const normCand = {
@@ -97,7 +97,7 @@ if (pathname === '/api/studio/ui-state') {
                 ) {
                   return {
                     status: 403,
-                    payload: { ok: false, code: 'CONSUMER_LOCKED_READONLY', error: '只读锁定消费态禁止修改新手引导状态。' },
+                    payload: { ok: false, code: 'CONSUMER_LOCKED_READONLY', i18nKey: 'server.error.routes_post_sessions_ui_state_5', i18nParams: {  }, error: '只读锁定消费态禁止修改新手引导状态。' },
                   };
                 }
               }
@@ -105,7 +105,7 @@ if (pathname === '/api/studio/ui-state') {
                 if (JSON.stringify(togglesCandidate) !== JSON.stringify(curState.pipelineNodeToggles || {})) {
                   return {
                     status: 403,
-                    payload: { ok: false, code: 'CONSUMER_LOCKED_READONLY', error: '只读锁定消费态禁止变更环节组装配置。' },
+                    payload: { ok: false, code: 'CONSUMER_LOCKED_READONLY', i18nKey: 'server.error.routes_post_sessions_ui_state_6', i18nParams: {  }, error: '只读锁定消费态禁止变更环节组装配置。' },
                   };
                 }
               }
@@ -120,7 +120,7 @@ if (pathname === '/api/studio/ui-state') {
                   if (changedProtected) {
                     return {
                       status: 403,
-                      payload: { ok: false, code: 'CONSUMER_LOCKED_READONLY', error: '只读锁定消费态禁止篡改已锁定模块规则。' },
+                      payload: { ok: false, code: 'CONSUMER_LOCKED_READONLY', i18nKey: 'server.error.routes_post_sessions_ui_state_7', i18nParams: {  }, error: '只读锁定消费态禁止篡改已锁定模块规则。' },
                     };
                   }
                 }
@@ -282,7 +282,7 @@ if (pathname === '/api/studio/ui-state') {
 
 if (pathname === '/api/studio/explore/send' || pathname === '/api/studio/sessions/send') {
   await (async () => {
-          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
           if (!mut.requireV1Csrf()) return;
           if (await mut.rejectIfConsumerLocked('发送流式协作会话指令')) return;
           const target = await ctx.resolveTargetRepoFromRequest({
@@ -290,7 +290,7 @@ if (pathname === '/api/studio/explore/send' || pathname === '/api/studio/session
             bodyRepo: mut.body.repo ?? mut.body.repoId,
           });
           if (target.notFoundRepo) {
-            sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+            sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
             return;
           }
           const [uiCur, extraSecrets] = await Promise.all([
@@ -318,6 +318,7 @@ if (pathname === '/api/studio/explore/send' || pathname === '/api/studio/session
                 reasons: sens.reasons,
                 maskedText: sens.maskedText,
                 sensitiveColumns: sens.sensitiveColumns,
+                ...(sens.i18nKey ? { i18nKey: sens.i18nKey, i18nParams: sens.i18nParams || {} } : (sens.message ? { i18nKey: 'server.error.dynamic_detail', i18nParams: { detail: sens.message } } : { i18nKey: 'server.error.public_sensitive_input_explore_send', i18nParams: {} })),
                 error: sens.message || '检测到未脱敏凭据或公网商密敏感信息，已拦截探索发送。',
                 ...mut.issueNextCsrfFields(),
               });
@@ -419,7 +420,7 @@ if (pathname === '/api/studio/explore/send' || pathname === '/api/studio/session
 
 if (pathname === '/api/studio/explore/steer' || pathname === '/api/studio/sessions/steer') {
   await (async () => {
-          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
           if (!mut.requireV1Csrf()) return;
           if (await mut.rejectIfConsumerLocked('向运行中的协作会话发送纠偏指令')) return;
           const target = await ctx.resolveTargetRepoFromRequest({
@@ -427,7 +428,7 @@ if (pathname === '/api/studio/explore/steer' || pathname === '/api/studio/sessio
             bodyRepo: mut.body.repo ?? mut.body.repoId,
           });
           if (target.notFoundRepo) {
-            sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+            sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
             return;
           }
           const [uiCur, extraSecrets] = await Promise.all([
@@ -453,6 +454,7 @@ if (pathname === '/api/studio/explore/steer' || pathname === '/api/studio/sessio
                 reasons: sens.reasons,
                 maskedText: sens.maskedText,
                 sensitiveColumns: sens.sensitiveColumns,
+                ...(sens.i18nKey ? { i18nKey: sens.i18nKey, i18nParams: sens.i18nParams || {} } : (sens.message ? { i18nKey: 'server.error.dynamic_detail', i18nParams: { detail: sens.message } } : { i18nKey: 'server.error.public_sensitive_input_steer', i18nParams: {} })),
                 error: sens.message || '检测到未脱敏凭据或公网商密敏感信息，已拦截纠偏发送。',
                 ...mut.issueNextCsrfFields(),
               });
@@ -473,7 +475,7 @@ if (pathname === '/api/studio/explore/steer' || pathname === '/api/studio/sessio
 
 if (pathname === '/api/studio/explore/abort' || pathname === '/api/studio/sessions/abort') {
   await (async () => {
-          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
           if (!mut.requireV1Csrf()) return;
           if (pathname === '/api/studio/sessions/abort' && await mut.rejectIfConsumerLocked('中止协作会话执行')) return;
           const aborted = await ctx.sessionRegistry.abortRun({
@@ -488,7 +490,7 @@ if (pathname === '/api/studio/explore/abort' || pathname === '/api/studio/sessio
 
 if (pathname === '/api/studio/explore/fork' || pathname === '/api/studio/sessions/fork') {
   await (async () => {
-          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
           if (!mut.requireV1Csrf()) return;
           if (await mut.rejectIfConsumerLocked('分叉探索会话')) return;
           const target = await ctx.resolveTargetRepoFromRequest({
@@ -496,7 +498,7 @@ if (pathname === '/api/studio/explore/fork' || pathname === '/api/studio/session
             bodyRepo: mut.body.repo ?? mut.body.repoId,
           });
           if (target.notFoundRepo) {
-            sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+            sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
             return;
           }
           const extraSecrets = await ctx.getExtraSecrets();
@@ -521,7 +523,7 @@ if (pathname === '/api/studio/explore/fork' || pathname === '/api/studio/session
 
 if (pathname === '/api/studio/sessions/authorize-continue') {
   await (async () => {
-          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
           if (!mut.requireV1Csrf()) return;
           if (await mut.rejectIfConsumerLocked('授权并续跑权限中断会话')) return;
           const target = await ctx.resolveTargetRepoFromRequest({
@@ -529,7 +531,7 @@ if (pathname === '/api/studio/sessions/authorize-continue') {
             bodyRepo: mut.body.repo ?? mut.body.repoId,
           });
           if (target.notFoundRepo) {
-            sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+            sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
             return;
           }
           const requestedContinueProfile = String(mut.body.toolProfile || 'code_and_test').trim().toLowerCase();

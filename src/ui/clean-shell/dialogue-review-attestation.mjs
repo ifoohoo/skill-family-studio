@@ -1,7 +1,11 @@
 // @requirement REQ-STUDIO-029
 // @spec SPEC-STUDIO-ZERO-EXTERNAL-AGY-20261214
+// @requirement REQ-STUDIO-031
+// @spec SPEC-STUDIO-P0P1-DOGFOOD-REMEDIATION-20261222
 // support 仓无 L2 模型写入溯源时的人工外部作者声明内联表单（严格零预填、规范家族受控下拉与本地冲突拦截）。
 
+import { t } from '../../i18n.mjs';
+import { inferModelFamily, inferModelLineage, isHeterogeneousModelLineage } from './model-lineage.mjs';
 export const ALLOWED_ATTESTATION_FAMILIES = Object.freeze([
   'gemini',
   'claude',
@@ -23,18 +27,36 @@ const FORBIDDEN_HOST_TOKENS = new Set([
   'qoder',
 ]);
 
+function normalizeLineageToken(raw) {
+  if (typeof raw !== 'string') return null;
+  const clean = raw.trim().toLowerCase();
+  if (!clean || clean === 'unknown' || clean === 'none') return null;
+  return clean;
+}
+
 export function detectExplicitModelFamilyFromId(modelId) {
   const lower = String(modelId || '').trim().toLowerCase();
   if (!lower || lower === 'unknown' || lower === 'none' || lower === 'auto' || lower === 'default') {
     return null;
   }
-  if (lower.includes('deepseek')) return 'deepseek';
-  if (lower.includes('kimi') || lower.includes('moonshot') || /(?:^|\/)k[23][\d._-]/.test(lower)) return 'kimi';
-  if (lower.includes('claude') || lower.includes('sonnet') || lower.includes('opus') || lower.includes('haiku')) return 'claude';
-  if (lower.includes('gpt-') || lower.includes('codex') || /(?:^|\/)o[134](?:$|[-_])/.test(lower) || lower.includes('openai')) return 'openai';
-  if (lower.includes('gemini')) return 'gemini';
-  if (lower.includes('qwen')) return 'qwen';
-  return null;
+  return inferModelFamily(null, lower);
+}
+
+export function resolveAuthorModelLineage(modelFamily, modelId) {
+  const trimmedId = String(modelId || '').trim();
+  if (trimmedId) {
+    const fromId = normalizeLineageToken(inferModelLineage(null, trimmedId));
+    if (fromId) return fromId;
+  }
+  const fam = String(modelFamily || '').trim().toLowerCase();
+  if (!fam) return null;
+  return normalizeLineageToken(inferModelLineage(null, fam)) || fam;
+}
+
+export function resolveReviewerModelLineage(reviewerHostId, reviewerModelId, reviewerLineage = null) {
+  const explicit = normalizeLineageToken(reviewerLineage);
+  if (explicit) return explicit;
+  return normalizeLineageToken(inferModelLineage(reviewerHostId || null, reviewerModelId || null));
 }
 
 export function validateExternalAiModelIdConflict(selectedFamily, rawModelId) {
@@ -43,13 +65,31 @@ export function validateExternalAiModelIdConflict(selectedFamily, rawModelId) {
   if (!trimmedId) return '';
   const lowerId = trimmedId.toLowerCase();
   if (FORBIDDEN_HOST_TOKENS.has(lowerId)) {
-    return `精确模型标识（modelId）请填写具体模型名称，勿填写宿主或工具名「${trimmedId}」。`;
+    return t('dialogue.model_modelid_model_name_host_tool_trimmedid', { trimmed_id: trimmedId });
   }
   const detected = detectExplicitModelFamilyFromId(trimmedId);
   if (fam && detected && detected !== fam) {
-    return `所填模型标识「${trimmedId}」归属 ${detected} 家族，与所选外部作者家族「${fam}」冲突，请核对后修正。`;
+    return t('dialogue.model_trimmedid_detected_author_fam_check', { trimmed_id: trimmedId, detected: detected, fam: fam });
   }
   return '';
+}
+
+export function validateExternalAuthorReviewerConflict({
+  modelFamily = '',
+  modelId = '',
+  reviewerHostId = null,
+  reviewerModelId = null,
+  reviewerLineage = null,
+} = {}) {
+  const reviewerLine = resolveReviewerModelLineage(reviewerHostId, reviewerModelId, reviewerLineage);
+  if (!reviewerLine) return '';
+  const authorLine = resolveAuthorModelLineage(modelFamily, modelId);
+  if (!authorLine) return '';
+  if (isHeterogeneousModelLineage(reviewerLine, [authorLine])) return '';
+  return t('dialogue.author_model_lineage_conflict_with_reviewer_block', {
+    reviewer_lineage: reviewerLine,
+    author_lineage: authorLine,
+  });
 }
 
 function ensureZeroPrefillDraft(dlg, turnId) {
@@ -85,6 +125,9 @@ export function renderExternalAuthorAttestationForm({
   dlg,
   turnId,
   pendingIntent = null,
+  reviewerHostId = null,
+  reviewerModelId = null,
+  reviewerLineage = null,
   onSubmitAttestation,
   onCancel,
 } = {}) {
@@ -95,11 +138,11 @@ export function renderExternalAuthorAttestationForm({
   formBox.setAttribute('data-testid', 'external-author-attestation-form');
 
   const titleText = pendingIntent?.partialOnly
-    ? '补充外部作者声明（仅归档已通过子集）'
-    : '补充外部作者声明（support 仓异构门禁核验）';
+    ? t('dialogue.author_archive_approved')
+    : t('dialogue.author_support_repo_heterogeneous_verify');
   formBox.append(
     mk('strong', titleText),
-    mk('div', '未检出工作台 L2 模型写入溯源记录，请如实声明受审文档的真实撰写来源（默认不预选任何项）：', 'st-muted-xs'),
+    mk('div', t('dialogue.workbench_l2_model_write_record_reviewed_doc_source_default_item'), 'st-muted-xs'),
   );
 
   const modeGroupName = `ext-author-mode-${String(turnId || 'turn').replace(/[^a-zA-Z0-9_-]/g, '-')}`;
@@ -113,7 +156,7 @@ export function renderExternalAuthorAttestationForm({
   extRadio.value = 'external_ai';
   extRadio.checked = draft.mode === 'external_ai';
   extRadio.setAttribute('data-testid', 'attestation-mode-external-ai');
-  extRadioLbl.append(extRadio, mk('span', '外部大模型参与撰写（external_ai）', 'st-muted-xs'));
+  extRadioLbl.append(extRadio, mk('span', t('dialogue.model_external_ai'), 'st-muted-xs'));
 
   const humanRadioLbl = mk('label', null, 'st-graph-controls');
   const humanRadio = mk('input');
@@ -122,7 +165,7 @@ export function renderExternalAuthorAttestationForm({
   humanRadio.value = 'human_only';
   humanRadio.checked = draft.mode === 'human_only';
   humanRadio.setAttribute('data-testid', 'attestation-mode-human-only');
-  humanRadioLbl.append(humanRadio, mk('span', '纯人工撰写（human_only）', 'st-muted-xs'));
+  humanRadioLbl.append(humanRadio, mk('span', t('dialogue.human_only'), 'st-muted-xs'));
 
   modeRow.append(extRadioLbl, humanRadioLbl);
   formBox.append(modeRow);
@@ -132,7 +175,7 @@ export function renderExternalAuthorAttestationForm({
 
   const familySelect = mk('select', null, 'st-select');
   familySelect.setAttribute('data-testid', 'attestation-family-select');
-  const placeholderOpt = mk('option', '请选择外部作者模型家族');
+  const placeholderOpt = mk('option', t('dialogue.select_author_model'));
   placeholderOpt.value = '';
   if (!draft.modelFamily) placeholderOpt.selected = true;
   familySelect.append(placeholderOpt);
@@ -147,13 +190,13 @@ export function renderExternalAuthorAttestationForm({
   const modelIdInput = mk('input', null, 'st-input');
   modelIdInput.type = 'text';
   modelIdInput.setAttribute('data-testid', 'attestation-model-id-input');
-  modelIdInput.placeholder = '可选填精确模型标识（如 gemini-2.5-pro 或 claude-sonnet-4-6）';
+  modelIdInput.placeholder = t('dialogue.model_gemini_2_5_pro_claude_sonnet_4_6');
   modelIdInput.value = draft.modelId || '';
 
   const noteInput = mk('input', null, 'st-input');
   noteInput.type = 'text';
   noteInput.setAttribute('data-testid', 'attestation-note-input');
-  noteInput.placeholder = '可选填简短来源说明（如外部网页端起草后拷入仓库）';
+  noteInput.placeholder = t('dialogue.source_description_repo');
   noteInput.value = draft.note || '';
 
   extFieldsBox.append(familySelect, modelIdInput, noteInput);
@@ -168,7 +211,7 @@ export function renderExternalAuthorAttestationForm({
   humanConfirmCb.setAttribute('data-testid', 'attestation-human-confirm-checkbox');
   humanConfirmLbl.append(
     humanConfirmCb,
-    mk('span', '确认上述目标文档由纯人工撰写，无大模型代写', 'st-muted-xs'),
+    mk('span', t('dialogue.confirm_doc_human_none_model'), 'st-muted-xs'),
   );
   humanFieldsBox.append(humanConfirmLbl);
   formBox.append(humanFieldsBox);
@@ -176,18 +219,21 @@ export function renderExternalAuthorAttestationForm({
   const errorEl = mk('div', draft.errorMessage || '', 'st-wb-inline-error');
   errorEl.setAttribute('data-testid', 'attestation-inline-error');
   errorEl.hidden = !draft.errorMessage;
-  formBox.append(errorEl);
+  const reviewerConflictEl = mk('div', '', 'st-notice-banner is-warn');
+  reviewerConflictEl.setAttribute('data-testid', 'attestation-reviewer-lineage-conflict');
+  reviewerConflictEl.hidden = true;
+  formBox.append(errorEl, reviewerConflictEl);
 
   const btnRow = mk('div', null, 'st-graph-controls');
   const submitBtn = mk(
     'button',
-    pendingIntent?.partialOnly ? '确认声明并归档已通过子集' : '确认声明并归档审阅收据',
+    pendingIntent?.partialOnly ? t('dialogue.confirm_archive_approved') : t('dialogue.confirm_archive_review_receipt'),
     'st-btn st-btn-emerald st-btn-xs',
   );
   submitBtn.type = 'button';
   submitBtn.setAttribute('data-testid', 'attestation-submit-btn');
 
-  const cancelBtn = mk('button', '取消', 'st-btn st-btn-xs');
+  const cancelBtn = mk('button', t('dialogue.cancel'), 'st-btn st-btn-xs');
   cancelBtn.type = 'button';
   cancelBtn.setAttribute('data-testid', 'attestation-cancel-btn');
   btnRow.append(submitBtn, cancelBtn);
@@ -206,17 +252,30 @@ export function renderExternalAuthorAttestationForm({
     humanConfirmCb.hidden = !isHuman;
 
     let conflictMsg = '';
+    let reviewerConflictMsg = '';
     if (isExt) {
       conflictMsg = validateExternalAiModelIdConflict(draft.modelFamily, draft.modelId);
+      if (!conflictMsg) {
+        reviewerConflictMsg = validateExternalAuthorReviewerConflict({
+          modelFamily: draft.modelFamily,
+          modelId: draft.modelId,
+          reviewerHostId,
+          reviewerModelId,
+          reviewerLineage,
+        });
+      }
     }
     const effectiveErr = conflictMsg || draft.errorMessage || '';
     errorEl.textContent = effectiveErr;
     errorEl.hidden = !effectiveErr;
+    reviewerConflictEl.textContent = reviewerConflictMsg;
+    reviewerConflictEl.hidden = !reviewerConflictMsg;
+    formBox.dataset.reviewerLineageConflict = reviewerConflictMsg ? '1' : '0';
 
     let canSubmit = false;
     if (!draft.busy) {
       if (isExt) {
-        canSubmit = ALLOWED_FAMILY_SET.has(draft.modelFamily) && !conflictMsg;
+        canSubmit = ALLOWED_FAMILY_SET.has(draft.modelFamily) && !conflictMsg && !reviewerConflictMsg;
       } else if (isHuman) {
         canSubmit = draft.confirmed === true;
       }
@@ -282,7 +341,7 @@ export function renderExternalAuthorAttestationForm({
     if (draft.mode === 'external_ai') {
       draft.modelFamily = ALLOWED_FAMILY_SET.has(rawFam) ? rawFam : '';
       if (!draft.modelFamily) {
-        draft.errorMessage = '请先选择规范的外部作者模型家族。';
+        draft.errorMessage = t('dialogue.select_spec_author_model');
         syncFormState();
         return;
       }
@@ -292,15 +351,27 @@ export function renderExternalAuthorAttestationForm({
         syncFormState();
         return;
       }
+      const reviewerConflict = validateExternalAuthorReviewerConflict({
+        modelFamily: draft.modelFamily,
+        modelId: draft.modelId,
+        reviewerHostId,
+        reviewerModelId,
+        reviewerLineage,
+      });
+      if (reviewerConflict) {
+        draft.errorMessage = '';
+        syncFormState();
+        return;
+      }
     } else if (draft.mode === 'human_only') {
       draft.confirmed = Boolean(humanConfirmCb.checked);
       if (!draft.confirmed) {
-        draft.errorMessage = '请先勾选纯人工撰写确认项。';
+        draft.errorMessage = t('dialogue.human_confirm_item');
         syncFormState();
         return;
       }
     } else {
-      draft.errorMessage = '请先选择外部作者声明模式。';
+      draft.errorMessage = t('dialogue.select_author');
       syncFormState();
       return;
     }

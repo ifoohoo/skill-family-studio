@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 // 项目上下文条、发布门禁气泡与首页意图启动器。
 
+import { t, resolveServerMessage } from '../../i18n.mjs';
 import {
   callV1ApiWithFallback,
   isPlainLanguageMode,
@@ -63,12 +64,12 @@ function renderPublishGateInline() {
     return sp;
   };
   lamps.append(
-    mkLamp('lamp-input-ready', '1. 业务规则输入就绪', true),
-    mkLamp('lamp-rules-locked', '2. 红线措施已人工锁定', true),
-    mkLamp('lamp-redlines-passed', evalPassed ? '3. 全部回归测试已通过' : '3. 待运行验证绿灯解锁', evalPassed),
+    mkLamp('lamp-input-ready', t('dialogue.x_1_rule_input_ready'), true),
+    mkLamp('lamp-rules-locked', t('dialogue.x_2_manually_locked'), true),
+    mkLamp('lamp-redlines-passed', evalPassed ? t('dialogue.x_3_all_test_approved') : t('dialogue.x_3_run_verify_unlock'), evalPassed),
   );
 
-  const confirmBtn = el('button', evalPassed ? `确认发布正式版 (${asset?.draftVersion || '新版'})` : '请先在左侧运行验证解锁', 'pill-btn primary');
+  const confirmBtn = el('button', evalPassed ? t('dialogue.publish_confirm_with_version', { version: asset?.draftVersion || t('dialogue.publish_confirm_version_fallback') }) : t('dialogue.left_run_verify_unlock'), 'pill-btn primary');
   confirmBtn.type = 'button';
   confirmBtn.id = 'lockAsDailyToolBtn';
   confirmBtn.setAttribute('data-testid', 'lock-as-daily-tool-btn');
@@ -114,11 +115,11 @@ function renderPublishGateInline() {
       promoteAssetDraftRelease(v8.dualTrackAssets, asset?.assetId);
       v8.publishPopoverOpen = false;
       await appActions.flushUiStateSave();
-      showStudioToast(`已正式发布 ${nextVer}！左侧资产列表已收口为绿标 ${nextVer}`, { tone: 'emerald' });
+      showStudioToast(t('dialogue.official_publish_nextver_left_column_nextver', { next_ver: nextVer, next_ver_2: nextVer }), { tone: 'emerald' });
       appActions.renderTriView();
     } catch (err) {
       if (asset) asset.evalPassed = false;
-      showStudioToast(`发布失败：${err?.message || '请先完成服务端验证门禁'}`, { tone: 'warn' });
+      showStudioToast(t('dialogue.publish_failed_reason', { message: resolveServerMessage(err, 'dialogue.publish_validation_gate_required') }), { tone: 'warn' });
       appActions.renderTriView();
     }
   });
@@ -163,7 +164,7 @@ export function renderProjectContextChrome() {
 
   if (breadcrumb) {
     breadcrumb.replaceChildren(
-      el('span', asset && isAssetScenario ? asset.title : '当前构建工作台', 'badge badge-blue'),
+      el('span', asset && isAssetScenario ? asset.title : t('dialogue.current_workbench'), 'badge badge-blue'),
     );
   }
 
@@ -172,7 +173,7 @@ export function renderProjectContextChrome() {
     const showSitA = !isColleague && isAssetScenario && !hasDraft;
     pubPill.classList.toggle('hidden', !showSitA);
     if (showSitA) {
-      pubPill.textContent = `线上正式版 ${asset.publishedVersion} 运行中（同事使用不受影响）`;
+      pubPill.textContent = t('dialogue.online_stable_asset_publishedversion_running_colleague', { published_version: asset.publishedVersion });
     }
   }
   if (startIterBtn) {
@@ -181,7 +182,7 @@ export function renderProjectContextChrome() {
     if (showStart) {
       const m = /^v(\d+)\.(\d+)$/i.exec(asset?.publishedVersion || 'v2.1');
       const nextVer = m ? `v${m[1]}.${Number(m[2]) + 1}` : 'v2.2';
-      startIterBtn.textContent = `继续迭代（${nextVer} 草稿）`;
+      startIterBtn.textContent = t('dialogue.continue_iteration_nextver_draft', { next_ver: nextVer });
     }
   }
   if (trackSw) {
@@ -198,7 +199,7 @@ export function renderProjectContextChrome() {
   // Right controls
   if (vgBadge) {
     const isPlain = isPlainLanguageMode(nav);
-    vgBadge.textContent = isPlain ? '纯净词表' : '制作人';
+    vgBadge.textContent = isPlain ? t('dialogue.text_ui_1246') : t('dialogue.text_ui_1247');
     vgBadge.className = `badge ${isPlain ? 'badge-green' : 'badge-blue'}`;
   }
   if (densityGuidedBtn && densityWorkbenchBtn) {
@@ -210,18 +211,18 @@ export function renderProjectContextChrome() {
     const canToggleColleaguePreview = nav.entryRole !== 'colleague' && nav.consumerLockMode !== 'locked_consumer';
     roleBtn.hidden = !canToggleColleaguePreview;
     roleBtn.disabled = !canToggleColleaguePreview;
-    roleBtn.textContent = (isColleague && canToggleColleaguePreview) ? '退出同事预览' : '预览同事视图';
+    roleBtn.textContent = (isColleague && canToggleColleaguePreview) ? t('dialogue.exit_colleague') : t('dialogue.preview_colleague_view');
   }
   if (canvasToggleBtn) {
-    canvasToggleBtn.textContent = nav.rightCanvasOpen !== false ? '画布已开启' : '展开画布';
+    canvasToggleBtn.textContent = nav.rightCanvasOpen !== false ? t('dialogue.canvas_enabled') : t('dialogue.expand_canvas');
   }
   if (evalBtn) {
     evalBtn.classList.toggle('hidden', isColleague || !showStrip);
-    evalBtn.textContent = asset?.evalPassed ? '回归验证已通过 ✓' : '运行验证';
+    evalBtn.textContent = asset?.evalPassed ? t('dialogue.regression_verify_approved') : t('dialogue.run_verify');
   }
   if (pubGateBtn) {
     pubGateBtn.classList.toggle('hidden', isColleague || !showStrip);
-    pubGateBtn.textContent = '发布';
+    pubGateBtn.textContent = t('dialogue.publish');
   }
 
   renderPublishGateInline();
@@ -235,8 +236,8 @@ export function renderHomeIntentLauncher(host) {
 
   const hero = el('div', null, 'launcher-hero');
   hero.append(
-    el('h1', '今天想构建或核对什么任务？'),
-    el('p', '直接用大白话描述目标并附带规范或材料，系统自动为您隔离保护工作副本。', 'st-muted-xs'),
+    el('h1', t('dialogue.check_task')),
+    el('p', t('dialogue.spec_auto_isolated_protect_working_copy'), 'st-muted-xs'),
   );
   host.append(hero);
 
@@ -250,16 +251,16 @@ export function renderHomeIntentLauncher(host) {
     const realBar = el('div', null, 'slim-banner real-launcher-bar');
     realBar.setAttribute('data-testid', 'launcher-real-repo-bar');
     realBar.append(
-      el('span', `已发现 ${state.repos.length} 个本地真实项目（当前：${sanitizeSidebarLabel(primaryReal?.displayName || primaryReal?.name || '本地工作区')}）`, 'st-muted-xs'),
+      el('span', t('dialogue.local_repos_found_current', { count: state.repos.length, current: sanitizeSidebarLabel(primaryReal?.displayName || primaryReal?.name || t('dialogue.local_workspace_fallback')) }), 'st-muted-xs'),
       (() => {
         const g = el('div', null, 'st-focus-title-row');
-        const openBtn = el('button', '打开真实项目全景画布 ->', 'pill-btn outlined');
+        const openBtn = el('button', t('dialogue.open_project_canvas'), 'pill-btn outlined');
         openBtn.type = 'button';
         openBtn.setAttribute('data-testid', 'launcher-open-real-repo-btn');
         openBtn.addEventListener('click', () => {
           if (primaryReal) void appActions.openRealProjectInStudio(primaryReal.id);
         });
-        const dirBtn = el('button', '＋ 打开本地目录', 'pill-btn outlined');
+        const dirBtn = el('button', t('dialogue.open_local_dir'), 'pill-btn outlined');
         dirBtn.type = 'button';
         dirBtn.disabled = nav.consumerLockMode === 'locked_consumer';
         dirBtn.addEventListener('click', () => appActions.openAddRepoModal({ allowUnconfigured: true }));
@@ -275,10 +276,10 @@ export function renderHomeIntentLauncher(host) {
     resumeBar.setAttribute('data-testid', 'launcher-resume-banner');
     resumeBar.id = 'launcherResumeBanner';
     resumeBar.append(
-      el('span', '继续上次草稿：ITSM 月度工单聚类核对 (v1.5 修订工作台)', 'st-muted-xs'),
+      el('span', t('dialogue.continue_draft_itsm_ticket_cluster_check_v1_5_revision_workbench'), 'st-muted-xs'),
       (() => {
         const g = el('div', null, 'st-focus-title-row');
-        const go = el('button', '继续迭代 ->', 'pill-btn outlined');
+        const go = el('button', t('dialogue.continue_iteration'), 'pill-btn outlined');
         go.type = 'button';
         go.setAttribute('data-testid', 'launcher-resume-btn');
         go.addEventListener('click', () => {
@@ -287,7 +288,7 @@ export function renderHomeIntentLauncher(host) {
           nav.activeScreen = 'project';
           appActions.switchTriViewAndRender('wizard');
         });
-        const dis = el('button', '收起', 'pill-btn');
+        const dis = el('button', t('dialogue.collapse_ui_0180_3'), 'pill-btn');
         dis.type = 'button';
         dis.setAttribute('data-testid', 'launcher-resume-dismiss-btn');
         dis.addEventListener('click', () => {
@@ -309,7 +310,7 @@ export function renderHomeIntentLauncher(host) {
   const ta = el('textarea', null, 'launcher-textarea');
   ta.id = 'st-focus-chat-input';
   ta.setAttribute('data-testid', 'wizard-rule-instruction-input');
-  ta.placeholder = '描述想新建的自动化工具、代码审查规则或业务检查口径；支持按需挂入规范文档或项目目录...';
+  ta.placeholder = t('dialogue.create_automated_tool_code_audit_rule_check_baseline_spec_doc_project_dir');
   ta.value = v8.launcherDraftText || '';
   ta.addEventListener('input', () => { v8.launcherDraftText = ta.value; });
   starterInner.append(ta);
@@ -322,7 +323,7 @@ export function renderHomeIntentLauncher(host) {
     const rmBtn = el('button', '×', 'attach-chip-remove');
     rmBtn.type = 'button';
     rmBtn.setAttribute('data-testid', `launcher-chip-remove-${chipFile.id}`);
-    rmBtn.setAttribute('aria-label', `移除 ${chipFile.name}`);
+    rmBtn.setAttribute('aria-label', t('dialogue.remove_chipfile_name', { name: chipFile.name }));
     rmBtn.addEventListener('click', () => {
       v8.launcherAttachedFiles = v8.launcherAttachedFiles.filter(f => f.id !== chipFile.id);
       if (v8.launcherAttachedFiles.length === 0) v8.launcherAttachment = null;
@@ -342,12 +343,12 @@ export function renderHomeIntentLauncher(host) {
     const row = el('div', null, 'st-focus-card-head');
     const sel = el('select', null, 'pill-btn');
     sel.setAttribute('data-testid', 'scratch-sheet-select');
-    for (const sn of ['报价主表', '供应商明细表']) {
+    for (const sn of [t('dialogue.text_ui_1260'), t('dialogue.text_ui_1261')]) {
       const op = el('option', sn);
       op.value = sn;
       sel.append(op);
     }
-    const replaceBtn = el('button', '换表', 'pill-btn');
+    const replaceBtn = el('button', t('dialogue.text_ui_1262'), 'pill-btn');
     replaceBtn.type = 'button';
     replaceBtn.setAttribute('data-testid', 'scratch-replace-sheet-btn');
     row.append(sel, replaceBtn);
@@ -364,12 +365,12 @@ export function renderHomeIntentLauncher(host) {
       return l;
     };
     confRow.append(
-      mkConf('price', 'scratch-sensitive-col-price', '进货底价脱敏'),
-      mkConf('idcard', 'scratch-sensitive-col-idcard', '联系人证件号掩码'),
+      mkConf('price', 'scratch-sensitive-col-price', t('dialogue.redact')),
+      mkConf('idcard', 'scratch-sensitive-col-idcard', t('dialogue.text_ui_1264')),
     );
     const extraDet = el('details', null);
     extraDet.setAttribute('data-testid', 'scratch-extra-columns-details');
-    extraDet.append(el('summary', '其余非保密字段共 14 项'));
+    extraDet.append(el('summary', t('dialogue.field_total_14_item')));
     probeInner.append(row, confRow, extraDet);
     probeOuter.append(probeInner);
     starterInner.append(probeOuter);
@@ -377,11 +378,11 @@ export function renderHomeIntentLauncher(host) {
 
   const footRow = el('div', null, 'st-focus-cta-bar');
   const leftTools = el('div', null, 'st-focus-title-row');
-  const pickBtn = el('button', '＋ 添加目录或文件', 'pill-btn outlined');
+  const pickBtn = el('button', t('dialogue.add_dir_file'), 'pill-btn outlined');
   pickBtn.type = 'button';
   pickBtn.setAttribute('data-testid', 'scratch-pick-local-file-btn');
   pickBtn.addEventListener('click', () => {
-    v8.launcherAttachedFiles = [{ id: 'custom-dir', name: '本地工作目录 (已索引)' }];
+    v8.launcherAttachedFiles = [{ id: 'custom-dir', name: t('dialogue.local_dir') }];
     appActions.renderFocusView();
   });
 
@@ -389,18 +390,18 @@ export function renderHomeIntentLauncher(host) {
   const isExcelQuote = v8.launcherAttachment === 'excel_quote';
 
   if (!isExcelQuote) {
-    const loadCodeBtn = el('button', '挂载代码规范样例', 'pill-btn');
+    const loadCodeBtn = el('button', t('dialogue.code_spec_sample'), 'pill-btn');
     loadCodeBtn.type = 'button';
     loadCodeBtn.id = 'scratchLoadCodeSpecBtn';
     loadCodeBtn.setAttribute('data-testid', 'scratch-load-code-spec-btn');
     loadCodeBtn.addEventListener('click', () => {
       v8.launcherAttachment = 'code_spec';
       v8.launcherAttachedFiles = [
-        { id: 'glaf4-spec', name: 'GLAF4代码安全审查规范.md' },
+        { id: 'glaf4-spec', name: t('dialogue.glaf4_code_security_audit_spec_md') },
         { id: 'java-auth', name: 'UserAuthService.java' },
       ];
       if (!v8.launcherDraftText) {
-        v8.launcherDraftText = '基于 GLAF4 规范核查认证过滤与空口令放行漏洞';
+        v8.launcherDraftText = t('dialogue.glaf4_spec_filter_row');
       }
       appActions.renderFocusView();
     });
@@ -409,15 +410,15 @@ export function renderHomeIntentLauncher(host) {
 
   // TC-013 严格门禁：挂入代码规范后严格隐藏报价表样例按钮且 launcher 内零「表格/空值/敏感列/Excel」文本
   if (!isCodeSpec) {
-    const loadQuoteBtn = el('button', '挂载含敏感列报价表样例', 'pill-btn');
+    const loadQuoteBtn = el('button', t('dialogue.sensitive_column_sample'), 'pill-btn');
     loadQuoteBtn.type = 'button';
     loadQuoteBtn.id = 'scratchLoadSampleBtn';
     loadQuoteBtn.setAttribute('data-testid', 'scratch-load-sample-btn');
     loadQuoteBtn.addEventListener('click', () => {
       v8.launcherAttachment = 'excel_quote';
-      v8.launcherAttachedFiles = [{ id: 'quote-xlsx', name: '2026Q4供应商报价清单.xlsx' }];
+      v8.launcherAttachedFiles = [{ id: 'quote-xlsx', name: t('dialogue.x_2026q4_list_xlsx') }];
       if (!v8.launcherDraftText) {
-        v8.launcherDraftText = '核对供应商报价超限项，并隔离保护底价列';
+        v8.launcherDraftText = t('dialogue.check_item_isolated_protect_column');
       }
       appActions.renderFocusView();
     });
@@ -425,7 +426,7 @@ export function renderHomeIntentLauncher(host) {
   }
 
   if (v8.launcherDraftText) {
-    const clrBtn = el('button', '清空', 'pill-btn');
+    const clrBtn = el('button', t('dialogue.clear'), 'pill-btn');
     clrBtn.type = 'button';
     clrBtn.setAttribute('data-testid', 'scratch-clear-rule-btn');
     clrBtn.addEventListener('click', () => {
@@ -436,7 +437,7 @@ export function renderHomeIntentLauncher(host) {
   }
   leftTools.prepend(pickBtn);
 
-  const expandBtn = el('button', '开始构建 ->', 'pill-btn primary');
+  const expandBtn = el('button', t('dialogue.start_ui_1275'), 'pill-btn primary');
   expandBtn.type = 'button';
   expandBtn.id = 'scratchExpandWorkbenchBtn';
   expandBtn.setAttribute('data-testid', 'scratch-expand-workbench-btn');
@@ -473,16 +474,16 @@ export function renderHomeIntentLauncher(host) {
     return bo;
   };
   grid3.append(
-    mkCard('launcher-card-scratch', '从零构建专属能力', '挂入代码仓、规范或文档即刻开始试做与验证', () => expandBtn.click()),
-    mkCard('launcher-card-handoff', '承接外部助手交接包', '无缝接力 WorkBuddy / Claude Code / Codex / Kimi 上下文', () => {
-      v8.handoffData = { id: 'demo-handoff', fromHost: 'workbuddy', title: 'ITSM 交接清单' };
+    mkCard('launcher-card-scratch', t('dialogue.capability'), t('dialogue.code_repo_spec_doc_start_verify'), () => expandBtn.click()),
+    mkCard('launcher-card-handoff', t('dialogue.assistant_handoff'), t('dialogue.none_workbuddy_claude_code_codex_kimi_context'), () => {
+      v8.handoffData = { id: 'demo-handoff', fromHost: 'workbuddy', title: t('dialogue.itsm_handoff_list') };
       v8.handoffIncorporated = false;
       v8.selectedAssetId = 'itsm';
       nav.activeScenario = 'itsm';
       nav.activeScreen = 'project';
       appActions.switchTriViewAndRender('wizard');
     }),
-    mkCard('launcher-card-daily', '直接运行已发布工具', '使用同事已验收的正式版本开展日常业务', () => {
+    mkCard('launcher-card-daily', t('dialogue.run_published_tool'), t('dialogue.colleague_acceptance_stable'), () => {
       v8.launcherDailyExpanded = !v8.launcherDailyExpanded;
       appActions.renderFocusView();
     }, v8.launcherDailyExpanded),

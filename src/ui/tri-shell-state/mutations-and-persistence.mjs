@@ -18,6 +18,7 @@
 // @scenario S-027
 // 双游标视图切换、形态无损转换、草稿放弃、状态脱敏序列化与防抖持久化。
 
+import { t } from '../../i18n.mjs';
 import { DENSITY_MODES, TRI_VIEWS } from './density-and-vocab.mjs';
 import {
   ARTIFACT_KINDS,
@@ -74,7 +75,7 @@ export function switchSliceKindLossless(navState, sliceId, nextKind) {
   const slice = navState?.wizardBySlice?.[normalized];
   if (!slice || !ARTIFACT_KINDS.includes(nextKind)) return { ok: false, slice: null };
   if (navState.consumerLockMode === 'locked_consumer') {
-    return { ok: false, error: '当前处于只读锁定模式，禁止切换形态。' };
+    return { ok: false, error: t('common.current_place_readonly_lock_mode_forbid_switch') };
   }
 
   const prevKind = slice.artifactKind;
@@ -88,7 +89,7 @@ export function switchSliceKindLossless(navState, sliceId, nextKind) {
       ...(slice.legacyCarrierNotes || []),
       {
         fromKind: prevKind,
-        text: `已从「${getArtifactKindLabel(prevKind)}」无损切换至「${getArtifactKindLabel(nextKind)}」，原载体专用说明已转入备忘并脱离技能托管载体目录。`,
+        text: t('common.getartifactkindlabel_prevkind_lossless_switch_getartifactkindlabel_nextkind_note_skill_dir', { get_artifact_kind_label: getArtifactKindLabel(prevKind), get_artifact_kind_label_2: getArtifactKindLabel(nextKind) }),
         migratedAt: new Date().toISOString(),
       },
     ];
@@ -111,7 +112,7 @@ export function discardSliceDraft(navState, sliceId, baselineMap = {}) {
   const cur = navState?.wizardBySlice?.[normalized];
   if (!cur) return { ok: false };
   if (navState.consumerLockMode === 'locked_consumer') {
-    return { ok: false, error: '当前处于只读锁定模式，禁止放弃修改。' };
+    return { ok: false, error: t('common.current_place_readonly_lock_mode_forbid_discard_modify') };
   }
 
   const base = baselineMap?.[normalized] || null;

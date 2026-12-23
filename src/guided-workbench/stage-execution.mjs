@@ -37,6 +37,7 @@ import {
   runSkillFamilyStageAction,
 } from './stage-actions-skill-family.mjs';
 import { runSopReverseEngineering } from './sop-reverse.mjs';
+import { projectA2Value } from '../i18n/a2-projection.mjs';
 import { syncFoundationRelockForExplicitFiles } from '../requirements-manager/foundation-relock.mjs';
 
 const MAX_JOBS = 40;
@@ -65,7 +66,7 @@ function appendBoundedOutput(state, key, chunk, maxBytes) {
  * - 仅显式 warning / info 归入非阻断 warningGroups；
  * - error、缺失 severity、未知 severity 以及解析失败/超限截断/非空 stderr 一律 fail-safe 归入阻断区。
  */
-export function buildArtifactValidateSummary({
+function buildArtifactValidateSummaryCore({
   stdout = '',
   stderr = '',
   rawTruncated = false,
@@ -651,4 +652,8 @@ export function subscribeExecutionJob(jobId, res, { lastEventId = null } = {}) {
   res.once('close', cleanup);
   res.once('error', cleanup);
   return { ok: true };
+}
+
+export function buildArtifactValidateSummary(options = {}) {
+  return projectA2Value(buildArtifactValidateSummaryCore(options), options?.locale ?? null);
 }

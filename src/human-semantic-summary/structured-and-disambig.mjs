@@ -6,6 +6,7 @@
  * 结构化 JSON 人读摘要与智能重名消歧算法（前后端同构，零 Node 内置依赖）。
  */
 
+import { createTranslator, getLocale } from '../i18n.mjs';
 import {
   formatHumanStatus,
   humanizeDocumentBaseTitle,
@@ -13,21 +14,22 @@ import {
   stripLeadingMachineIdPrefix,
 } from './identity.mjs';
 
-export function summarizeStructuredJsonForHumans(parsedJson, fallbackTitle = '') {
-  const titleHint = stripLeadingMachineIdPrefix(fallbackTitle) || '结构化记录';
+export function summarizeStructuredJsonForHumans(parsedJson, fallbackTitle = '', locale = null) {
+  const t = createTranslator(locale && typeof locale === 'object' ? locale.locale : (locale ?? getLocale())).t;
+  const titleHint = stripLeadingMachineIdPrefix(fallbackTitle) || t('semantics.structured_record');
   if (!parsedJson || typeof parsedJson !== 'object') {
-    return { headline: `${titleHint}：暂无可解析的结构化条目`, bullets: [] };
+    return { headline: t('semantics.titlehint_none_structured_item', { title_hint: titleHint }), bullets: [] };
   }
 
   if (Array.isArray(parsedJson)) {
     return {
-      headline: `${titleHint}：共包含 ${parsedJson.length} 条记录`,
+      headline: t('semantics.titlehint_total_parsedjson_length_item_count_record', { title_hint: titleHint, length: parsedJson.length }),
       bullets: parsedJson.slice(0, 4).map((item, idx) => {
         if (item && typeof item === 'object') {
           const itemLabel = stripLeadingMachineIdPrefix(item.title || item.description || item.summary || item.name || '');
-          return itemLabel || `第 ${idx + 1} 条记录`;
+          return itemLabel || t('semantics.idx_1_item_count_record', { idx: idx + 1 });
         }
-        return String(item ?? `第 ${idx + 1} 条记录`);
+        return String(item ?? t('semantics.idx_1_item_count_record', { idx: idx + 1 }));
       }),
     };
   }
@@ -50,18 +52,18 @@ export function summarizeStructuredJsonForHumans(parsedJson, fallbackTitle = '')
       else if (r?.passed === true || verd === 'passed' || verd === 'pass') passed++;
       else failed++;
     }
-    const parts = [`共核验 ${runList.length} 项`, `通过 ${passed} 项`];
-    if (skipped > 0) parts.push(`按范围跳过 ${skipped} 项`);
-    if (failed > 0) parts.push(`未通过 ${failed} 项`);
+    const parts = [t('semantics.total_verify_runlist_length_item', { length: runList.length }), t('semantics.pass_passed_item', { passed: passed })];
+    if (skipped > 0) parts.push(t('semantics.skipped_by_scope_skipped_item', { skipped: skipped }));
+    if (failed > 0) parts.push(t('semantics.failed_item', { failed: failed }));
     const bullets = runList.slice(0, 5).map(r => {
-      const label = stripLeadingMachineIdPrefix(r.title || r.description || r.reason || '') || '验证项';
+      const label = stripLeadingMachineIdPrefix(r.title || r.description || r.reason || '') || t('semantics.verify_item');
       const st = (String(r?.disposition || '').includes('skip') || r?.verdict === 'not-evaluated')
-        ? '已跳过'
-        : (r?.passed === true || r?.verdict === 'passed' ? '通过' : '未通过');
+        ? t('semantics.skipped')
+        : (r?.passed === true || r?.verdict === 'passed' ? t('semantics.pass') : t('semantics.failed'));
       return `${st}：${label}`;
     });
     return {
-      headline: `自动化实测收据：${parts.join('，')}`,
+      headline: t('semantics.automated_measured_receipt_parts_join', { join: parts.join('，') }),
       bullets,
     };
   }
@@ -71,11 +73,13 @@ export function summarizeStructuredJsonForHumans(parsedJson, fallbackTitle = '')
     const acs = parsedJson.acceptanceCriteria;
     const planItems = Array.isArray(parsedJson.items) ? parsedJson.items : [];
     const bullets = acs.slice(0, 5).map((ac, i) => {
-      const desc = stripLeadingMachineIdPrefix(ac?.description || ac?.title || '') || `验收条件 ${i + 1}`;
-      return ac?.requireDirectBehavior ? `${desc}（要求直接行为验证）` : desc;
+      const desc = stripLeadingMachineIdPrefix(ac?.description || ac?.title || '') || t('semantics.acceptance_condition_i_1', { i: i + 1 });
+      return ac?.requireDirectBehavior ? t('semantics.desc_require_direct_behavior_verify', { desc: desc }) : desc;
     });
     return {
-      headline: `测试验收方案：共定义 ${acs.length} 条验收标准${planItems.length ? `与 ${planItems.length} 项测试任务` : ''}`,
+      headline: planItems.length
+        ? t('semantics.test_plan_headline_with_tasks', { acsCount: acs.length, planCount: planItems.length })
+        : t('semantics.test_plan_headline_no_tasks', { acsCount: acs.length }),
       bullets,
     };
   }
@@ -85,16 +89,16 @@ export function summarizeStructuredJsonForHumans(parsedJson, fallbackTitle = '')
     const locks = parsedJson.locks;
     const implCount = locks.filter(l => String(l?.relation || l?.kind || '').includes('implement')).length;
     const verCount = locks.filter(l => String(l?.relation || l?.kind || '').includes('verif')).length;
-    const detailParts = [`共锁定 ${locks.length} 条追溯关系`];
+    const detailParts = [t('semantics.total_lock_locks_length_item_count_trace_relation', { length: locks.length })];
     if (implCount || verCount) {
-      detailParts.push(`含代码实现 ${implCount} 条、测试验证 ${verCount} 条`);
+      detailParts.push(t('semantics.implements_implcount_item_count_verifies_vercount_item_count', { impl_count: implCount, ver_count: verCount }));
     }
     return {
-      headline: `制品与代码版本锁：${detailParts.join('，')}`,
+      headline: t('semantics.artifact_code_version_lock_detailparts_join', { join: detailParts.join('，') }),
       bullets: locks.slice(0, 4).map(l => {
-        const art = humanizeDocumentBaseTitle(l?.artifact?.path || '', '');
-        const src = humanizeDocumentBaseTitle(l?.source?.path || '', '');
-        return art && src ? `${art} ← ${src}` : (art || src || '已锁定文件哈希');
+        const art = humanizeDocumentBaseTitle(l?.artifact?.path || '', '', locale);
+        const src = humanizeDocumentBaseTitle(l?.source?.path || '', '', locale);
+        return art && src ? `${art} ← ${src}` : (art || src || t('semantics.locked_file_hash'));
       }),
     };
   }
@@ -104,27 +108,30 @@ export function summarizeStructuredJsonForHumans(parsedJson, fallbackTitle = '')
     const items = parsedJson.items;
     const activeCount = items.filter(it => !['deferred', 'merged', 'abandoned'].includes(String(it?.disposition || ''))).length;
     return {
-      headline: `跨项目需求拆派清单：共登记 ${items.length} 项需求（活跃交付 ${activeCount} 项）`,
-      bullets: items.slice(0, 5).map(it => `${stripLeadingMachineIdPrefix(it?.title || '') || '需求条目'}：${formatHumanStatus(it?.disposition || 'allocated')}`),
+      headline: t('semantics.project_requirement_allocation_list_total_register_items_length_item_requirement_active_delivery', { length: items.length, active_count: activeCount }),
+      bullets: items.slice(0, 5).map(it => t('semantics.allocation_item_line', {
+        item: stripLeadingMachineIdPrefix(it?.title || '') || t('semantics.requirement_item'),
+        status: formatHumanStatus(it?.disposition || 'allocated', locale),
+      })),
     };
   }
 
   // 5. 上游规划绑定清单 (upstream-bindings)
   if (Array.isArray(parsedJson.bindings)) {
     return {
-      headline: `上游规划绑定清单：共关联 ${parsedJson.bindings.length} 项上游设计依据`,
-      bullets: parsedJson.bindings.slice(0, 5).map(b => stripLeadingMachineIdPrefix(b?.upstreamTitle || b?.localTitle || '') || humanizeDocumentBaseTitle(b?.localPath || '')),
+      headline: t('semantics.upstream_binding_list_total_parsedjson_bindings_length_item_upstream_design_basis', { length: parsedJson.bindings.length }),
+      bullets: parsedJson.bindings.slice(0, 5).map(b => stripLeadingMachineIdPrefix(b?.upstreamTitle || b?.localTitle || '') || humanizeDocumentBaseTitle(b?.localPath || '', '', locale)),
     };
   }
 
   // 6. 失效清单 / 变更分流记录
   if (Array.isArray(parsedJson.items) && parsedJson.items.length > 0) {
     return {
-      headline: `${titleHint}：共记录 ${parsedJson.items.length} 个事项`,
+      headline: t('semantics.titlehint_total_record_parsedjson_items_length_count_item', { title_hint: titleHint, length: parsedJson.items.length }),
       bullets: parsedJson.items.slice(0, 5).map((it, idx) => (
         stripLeadingMachineIdPrefix(it?.title || it?.summary || it?.description || it?.reason || '')
-        || humanizeDocumentBaseTitle(it?.path || it?.filePath || '', '')
-        || `第 ${idx + 1} 项`
+        || humanizeDocumentBaseTitle(it?.path || it?.filePath || '', '', locale)
+        || t('semantics.idx_1_item', { idx: idx + 1 })
       )),
     };
   }
@@ -132,14 +139,14 @@ export function summarizeStructuredJsonForHumans(parsedJson, fallbackTitle = '')
   // 7. 插件或包配置 (package.json / plugin.json)
   if (typeof parsedJson.name === 'string' && (parsedJson.version || parsedJson.description || parsedJson.displayName)) {
     const label = parsedJson.displayName || parsedJson.description || parsedJson.name;
-    const ver = parsedJson.version ? `（版本 v${String(parsedJson.version).replace(/^v/i, '')}）` : '';
+    const ver = parsedJson.version ? t('semantics.version_v_string_parsedjson_version_replace_v_i', { parsed_json: String(parsedJson.version).replace(/^v/i, '') }) : '';
     const bullets = [];
     if (parsedJson.description && parsedJson.description !== label) bullets.push(String(parsedJson.description));
     if (parsedJson.scripts && typeof parsedJson.scripts === 'object') {
-      bullets.push(`内置可执行脚本 ${Object.keys(parsedJson.scripts).length} 项`);
+      bullets.push(t('semantics.row_object_keys_parsedjson_scripts_length_item', { keys: Object.keys(parsedJson.scripts).length }));
     }
     if (parsedJson.dependencies && typeof parsedJson.dependencies === 'object') {
-      bullets.push(`声明运行依赖 ${Object.keys(parsedJson.dependencies).length} 项`);
+      bullets.push(t('semantics.run_object_keys_parsedjson_dependencies_length_item', { keys: Object.keys(parsedJson.dependencies).length }));
     }
     return {
       headline: `${stripLeadingMachineIdPrefix(label)}${ver}`,
@@ -158,7 +165,7 @@ export function summarizeStructuredJsonForHumans(parsedJson, fallbackTitle = '')
 
   const entryCount = Object.keys(parsedJson).filter(k => !k.startsWith('_') && k !== '$schema').length;
   return {
-    headline: `${titleHint}（共记录 ${entryCount} 项配置与状态信息）`,
+    headline: t('semantics.titlehint_total_record_entrycount_item_config_and_status', { title_hint: titleHint, entry_count: entryCount }),
     bullets: [],
   };
 }
@@ -189,12 +196,14 @@ export function computeDisambiguatedLabels(items, {
   getTitle = item => item?.displayTitle || item?.title || '',
   getId = item => item?.id || item?.code || item?.uid || '',
   getContextHint = item => extractPathDisambiguator(item?.path || item?.relPath || item?.sourcePath || '', ''),
+  locale = null,
 } = {}) {
   if (!Array.isArray(items) || items.length === 0) return [];
+  const t = createTranslator(locale && typeof locale === 'object' ? locale.locale : (locale ?? getLocale())).t;
 
   const groups = new Map();
   const entries = items.map((item, index) => {
-    const rawTitle = String(getTitle(item, index) ?? '').trim() || '未命名条目';
+    const rawTitle = String(getTitle(item, index) ?? '').trim() || t('semantics.unnamed_item');
     const norm = normalizeDisambigTitle(rawTitle);
     const id = String(getId(item, index) ?? '').trim();
     const contextHint = String(getContextHint?.(item, index) ?? '').trim();
@@ -235,10 +244,11 @@ export function computeDisambiguatedLabels(items, {
   });
 }
 
-export function disambiguateItems(items, getTitle, getDisambiguator) {
+export function disambiguateItems(items, getTitle, getDisambiguator, locale = null) {
   return computeDisambiguatedLabels(items, {
     getTitle,
     getId: (item, idx) => item?.id || item?.code || item?.uid || String(idx + 1),
     getContextHint: getDisambiguator,
+    locale,
   });
 }

@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 // 洁净壳仓库切换与六站模块主视图装配渲染
 
+import { t } from '../../i18n.mjs';
 import {
   ensureCleanShellState,
   mountCleanDialogueModule,
@@ -182,11 +183,23 @@ export function renderCleanShell() {
     renderCleanShell();
   };
 
+  const openProjectSwitcher = () => {
+    const pop = typeof document !== 'undefined' ? document.getElementById('st-repo-popover') : null;
+    const trig = typeof document !== 'undefined' ? document.getElementById('st-repo-trigger') : null;
+    if (!pop) return;
+    appActions.closeTopbarHealthPopover?.();
+    appActions.closeTopbarOverflowMenu?.();
+    pop.hidden = false;
+    trig?.setAttribute('aria-expanded', 'true');
+    if (typeof appActions.renderRepoPopover === 'function') appActions.renderRepoPopover();
+    document.getElementById('st-repo-search')?.focus?.();
+  };
   const sharedCleanCtx = {
     isReadOnlyConsumer,
     lifecycleProgress: appActions.getEffectiveLifecycleProgress(),
     envState: state.env || state.envState || null,
     onRefreshEnvAndRail,
+    onOpenProjectSwitcher: openProjectSwitcher,
     onRefreshRail: () => { appActions.renderCleanCollabRail?.(); },
     onUserBusinessAction: () => {
       if (shouldShowFirstRunOnboarding() && !state.onboardingAutoCollapsed) {
@@ -305,9 +318,9 @@ export function renderCleanShell() {
             state.reviewMode = 'reader';
             appActions.renderReviewPanel();
           } else if (allCompleted) {
-            showStudioToast('当前仓库人读审阅项已全部签收完成，可直接前往「③ 开发与任务」推进实现', {
+            showStudioToast(t('shell.current_repo_review_item_all_complete_go_develop_task_implementation'), {
               tone: 'emerald',
-              actionLabel: '前往 ③ 开发与任务 →',
+              actionLabel: t('shell.go_develop_task'),
               onAction: () => switchCleanTab('orchestration'),
             });
           }
@@ -344,6 +357,9 @@ export function renderCleanShell() {
         onOpenRequirementDecompose: openReqDecomposeHandler,
         onOpenArtifactEditor: openArtifactEditHandler,
         onGoDialogueProfiles: () => {
+          state.returnCleanTab = 'graph';
+          state.returnSubView = null;
+          state.returnTabBeforeProfileDrawer = 'graph';
           ensureCleanShellState(state).dialogue.activeToolDrawer = 'profiles';
           switchCleanTab('dialogue');
         },
@@ -426,7 +442,7 @@ export function renderCleanShell() {
           });
           if (state.repoId) await appActions.fetchRealOrchestration(state.repoId, { force: true });
           await doSilentRefresh({ refresh: true });
-          showStudioToast(action === 'archive' ? '已归档隐藏该探索会话' : (action === 'undo' ? '已撤回任务归属绑定' : `已将探索会话归属至 ${taskId}`), { tone: 'emerald' });
+          showStudioToast(action === 'archive' ? t('shell.archived_hidden_session') : (action === 'undo' ? t('shell.withdrawn_task') : t('shell.session_taskid', { task_id: taskId })), { tone: 'emerald' });
           renderCleanShell();
         },
         mountExistingRuntimePanel: rtSlot => {

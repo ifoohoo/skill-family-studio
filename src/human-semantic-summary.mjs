@@ -8,6 +8,7 @@
  */
 
 export {
+  classifyWorkspaceFileGroup,
   describeDocumentIdentity,
   formatHumanStatus,
   humanizeDocumentBaseTitle,

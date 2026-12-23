@@ -18,6 +18,7 @@
 // @scenario S-027
 // 三态视图路由解析、单切片默认状态、全局导航状态构造与演示预设。
 
+import { t } from '../../i18n.mjs';
 import { resolveInitialDensityState } from './density-and-vocab.mjs';
 import {
   ARTIFACT_KINDS,
@@ -182,7 +183,7 @@ export function createDefaultSliceState(overrides = {}) {
   const now = new Date().toISOString();
   return {
     sliceId,
-    displayName: overrides.displayName || '① 主规则模块',
+    displayName: overrides.displayName || t('common.rule_module'),
     orderIndex: Number.isFinite(overrides.orderIndex) ? overrides.orderIndex : 1,
     artifactKind: ARTIFACT_KINDS.includes(overrides.artifactKind) ? overrides.artifactKind : 'skill_assistant',
     subProfile: overrides.subProfile || null,
@@ -212,10 +213,10 @@ export function createDefaultSliceState(overrides = {}) {
     theater: overrides.theater
       ? { ...overrides.theater }
       : {
-          draft: { status: 'pending', note: '等待开始' },
-          deterministic: { status: 'pending', note: '等待校验' },
-          review: { status: 'pending', note: '等待复核', reworking: false },
-          ready: { status: 'pending', note: '等待完成' },
+          draft: { status: 'pending', note: t('common.pending_start') },
+          deterministic: { status: 'pending', note: t('common.verify_ui_3901') },
+          review: { status: 'pending', note: t('common.pending_review_ui_3902'), reworking: false },
+          ready: { status: 'pending', note: t('common.pending') },
         },
     liveBroadcast: overrides.liveBroadcast || '',
     techLogs: Array.isArray(overrides.techLogs) ? [...overrides.techLogs] : [],
@@ -240,8 +241,8 @@ export function createDefaultSliceState(overrides = {}) {
       : [
           {
             caseId: 'case-01',
-            title: '边界测试 1：满足豁免条件的特批报销单（附审批截图）',
-            note: '特批豁免边界核对',
+            title: t('common.boundary_tests_1_waiver_condition_batch_expense_single_approval_screenshot'),
+            note: t('common.batch_waiver_boundary_check'),
             isSimulatedNegative: false,
             humanExpectedVerdict: null,
             lastActualVerdict: 'allow',
@@ -249,8 +250,8 @@ export function createDefaultSliceState(overrides = {}) {
           },
           {
             caseId: 'case-02',
-            title: '边界测试 2：连续手撕出租车票无电子行程单',
-            note: '拆分票据合规拦截核对',
+            title: t('common.boundary_tests_2_taxi_none_e_invoice_itinerary'),
+            note: t('common.intercept_check'),
             isSimulatedNegative: true,
             humanExpectedVerdict: null,
             lastActualVerdict: 'block',
@@ -258,8 +259,8 @@ export function createDefaultSliceState(overrides = {}) {
           },
           {
             caseId: 'case-03',
-            title: '边界测试 3：因公改期机票改签费（附客户确认函）',
-            note: '合理因公变更边界核对',
+            title: t('common.boundary_tests_3_flight_change_fee_confirm'),
+            note: t('common.change_boundary_check'),
             isSimulatedNegative: false,
             humanExpectedVerdict: null,
             lastActualVerdict: 'allow',
@@ -405,7 +406,7 @@ export function createDefaultNavigationState({
   const wizardBySlice = {};
   const seedList = Array.isArray(slices) && slices.length > 0
     ? slices
-    : [createDefaultSliceState({ sliceId: 'primary-slice', displayName: envState?.activeProjectName || '① 主规则模块' })];
+    : [createDefaultSliceState({ sliceId: 'primary-slice', displayName: envState?.activeProjectName || t('common.rule_module') })];
 
   seedList.forEach((rawSlice, idx) => {
     const normalizedId = normalizeSliceId(rawSlice.sliceId || rawSlice.displayName || `slice-${idx + 1}`);
@@ -507,7 +508,7 @@ export function createDefaultNavigationState({
       subView: firstVerifiedSlice?.artifactKind === 'internal_webapp' || firstVerifiedSlice?.artifactKind === 'hybrid_skill_webapp'
         ? 'webapp'
         : (firstVerifiedSlice?.artifactKind === 'process_governance' ? 'process' : 'audit'),
-      signoffStatus: '待复核',
+      signoffStatus: t('common.pending_review_ui_3330'),
       signoffNote: '',
       signoffLedger: [],
     },
@@ -523,7 +524,7 @@ export function createDemoMultiSlicePreset(count = 6) {
     {
       sliceId: 'slice-1-expense',
       orderIndex: 1,
-      displayName: '① 差旅报销审单助手',
+      displayName: t('common.travel_expense_single_assistant'),
       artifactKind: 'skill_assistant',
       dependsOnSliceIds: [],
       verifiedReleaseId: 'v1.0',
@@ -534,24 +535,24 @@ export function createDemoMultiSlicePreset(count = 6) {
     {
       sliceId: 'slice-2-travel',
       orderIndex: 2,
-      displayName: '② 外币差旅津贴计算器',
+      displayName: t('common.text_ui_5324'),
       artifactKind: 'skill_assistant',
       dependsOnSliceIds: ['slice-1-expense'],
       verifiedReleaseId: 'v1.0',
       focusStep: 'decision',
       runStatus: 'paused',
       draftDirty: true,
-      pauseSupplementDraft: '补充说明：港澳地区按境内一线城市 1.2 倍计算。',
+      pauseSupplementDraft: t('common.supplement_note_1_2'),
       lastCheckpointCard: {
         stageId: 'reverse_and_contract',
         capturedAt: '2026-12-01T00:00:00.000Z',
-        summary: '已保留检查点：识别出港澳地区币种与境内标准衔接疑问。',
+        summary: t('common.keep_checkpoint_standard'),
       },
     },
     {
       sliceId: 'slice-3-booking',
       orderIndex: 3,
-      displayName: '③ 会议室与设备借还小网页',
+      displayName: t('common.meeting_webapp'),
       artifactKind: 'hybrid_skill_webapp',
       dependsOnSliceIds: ['slice-1-expense'],
       verifiedReleaseId: 'v1.1',
@@ -562,7 +563,7 @@ export function createDemoMultiSlicePreset(count = 6) {
     {
       sliceId: 'slice-4-process',
       orderIndex: 4,
-      displayName: '④ 采购应急付款流程包',
+      displayName: t('common.process'),
       artifactKind: 'process_governance',
       dependsOnSliceIds: ['slice-2-travel', 'slice-3-booking'],
       requiredUpstreamContracts: { 'slice-3-booking': 2 },
@@ -573,7 +574,7 @@ export function createDemoMultiSlicePreset(count = 6) {
     {
       sliceId: 'slice-5-vendor',
       orderIndex: 5,
-      displayName: '⑤ 供应商对账单核对助手',
+      displayName: t('common.reconcile_single_check_assistant'),
       artifactKind: 'skill_assistant',
       dependsOnSliceIds: ['slice-4-process'],
       verifiedReleaseId: 'v1.0',
@@ -583,7 +584,7 @@ export function createDemoMultiSlicePreset(count = 6) {
     {
       sliceId: 'slice-6-archive',
       orderIndex: 6,
-      displayName: '⑥ 月度归档台账导出包',
+      displayName: t('common.archive_ledger_export'),
       artifactKind: 'internal_webapp',
       dependsOnSliceIds: ['slice-5-vendor'],
       verifiedReleaseId: 'v1.0',

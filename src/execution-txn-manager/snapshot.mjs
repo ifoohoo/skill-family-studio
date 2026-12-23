@@ -15,6 +15,7 @@ import {
 import { join, relative, resolve } from 'node:path';
 import {
   DEFAULT_SKIP_DIRS,
+  isSkippedReleaseSkillPath,
   isSkippedSnapshotFileName,
   sha256Hex,
   toPosixRelPath,
@@ -48,13 +49,16 @@ export async function captureUnlimitedTreeSnapshot(
     for (const dirent of dirList) {
       if (dirent.isSymbolicLink()) continue;
       const fullPath = join(dirAbs, dirent.name);
+      const relPath = toPosixRelPath(relative(absRoot, fullPath));
       if (dirent.isDirectory()) {
         if (skipDirs.has(dirent.name)) continue;
+        if (isSkippedReleaseSkillPath(relPath, true)) continue;
         await walk(fullPath);
         continue;
       }
       if (!dirent.isFile()) continue;
       if (isSkippedSnapshotFileName(dirent.name)) continue;
+      if (isSkippedReleaseSkillPath(relPath, false)) continue;
       let st;
       try {
         st = await lstat(fullPath);
@@ -62,7 +66,6 @@ export async function captureUnlimitedTreeSnapshot(
         continue;
       }
       if (!st.isFile() || st.isSymbolicLink()) continue;
-      const relPath = toPosixRelPath(relative(absRoot, fullPath));
       const prev = prevEntries?.get(relPath);
       let sha256;
       let bytes = null;
@@ -113,6 +116,7 @@ export function diffTreeSnapshots(preSnapshot, postSnapshot, agentTouchedPaths =
     const norm = toPosixRelPath(p);
     if (norm) touchedSet.add(norm);
   }
+  const touchedDirPrefixes = [...touchedSet].filter(p => p.endsWith('/'));
   const changes = [];
   const allPaths = new Set([
     ...(preSnapshot?.entries?.keys() || []),
@@ -131,7 +135,9 @@ export function diffTreeSnapshots(preSnapshot, postSnapshot, agentTouchedPaths =
       op = 'modified';
     }
     if (!op) continue;
-    const attribution = touchedSet.has(relPath) ? 'agent' : 'unattributed';
+    const attribution = (touchedSet.has(relPath) || touchedDirPrefixes.some(prefix => relPath.startsWith(prefix)))
+      ? 'agent'
+      : 'unattributed';
     changes.push({
       relPath,
       op,

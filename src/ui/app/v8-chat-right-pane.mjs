@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 // 工作台右侧产物看板、虚拟宽表视图与差异补丁预览面板。
 
+import { t, formatList } from '../../i18n.mjs';
 import { callV1ApiWithFallback } from '../tri-shell-state.mjs';
 import { appActions, el, state } from './state-and-dom.mjs';
 import { fetchV1WithCsrf } from './api-and-feedback.mjs';
@@ -55,19 +56,19 @@ export function renderRightPaneCanvas(host) {
   };
 
   tabsRow.append(
-    mkTab('right-pane-tab-report', 'report', scKey === 'itsm' ? 'Cluster 125 看板' : '产物预览'),
+    mkTab('right-pane-tab-report', 'report', scKey === 'itsm' ? t('dialogue.cluster_125') : t('dialogue.text_ui_1284')),
   );
   if (!isCodeOrBlank) {
-    tabsRow.append(mkTab('right-pane-tab-grid', 'grid', '数据与样本'));
+    tabsRow.append(mkTab('right-pane-tab-grid', 'grid', t('dialogue.sample')));
   }
-  tabsRow.append(mkTab('right-pane-tab-diff', 'diff', '代码与规则变更'));
+  tabsRow.append(mkTab('right-pane-tab-diff', 'diff', t('dialogue.code_rule_change')));
 
   // 红点告警仅在 studio 场景下呈现
-  const studioAlertBadge = scKey === 'studio' ? el('span', '2 告警', 'badge badge-red') : null;
+  const studioAlertBadge = scKey === 'studio' ? el('span', t('dialogue.x_2_alert'), 'badge badge-red') : null;
   const ovTabBtn = el('button', null, 'pill-btn');
   ovTabBtn.type = 'button';
   ovTabBtn.setAttribute('data-testid', 'right-pane-tab-overview');
-  ovTabBtn.append(el('span', '任务与子会话'));
+  ovTabBtn.append(el('span', t('dialogue.task_and_subsession')));
   if (studioAlertBadge) ovTabBtn.append(studioAlertBadge);
   ovTabBtn.addEventListener('click', () => {
     nav.activeScenario = 'studio';
@@ -83,20 +84,20 @@ export function renderRightPaneCanvas(host) {
     const searchInp = el('input', null, 'st-input');
     searchInp.type = 'search';
     searchInp.setAttribute('data-testid', 'report-search-input');
-    searchInp.placeholder = scKey === 'itsm' ? '筛选 Cluster 125 工单（如 #08412 / VPN）…' : '筛选命中项或规则样本…';
+    searchInp.placeholder = scKey === 'itsm' ? t('dialogue.cluster_125_ticket_08412_vpn') : t('dialogue.item_rule_sample');
     searchInp.value = v8.rightSearchQuery || '';
     const sampleListHost = el('div', null, 'st-focus-stack');
 
     const sampleItems = scKey === 'itsm'
       ? [
-          { id: '#08412', title: '工单 #08412 | VPN 网关断开误归入硬件维修', note: '应归入：网络与 VPN 异常' },
-          { id: '#08488', title: '工单 #08488 | 无线接入超时缺失位置标签', note: '应归入：待补充设备编码' },
-          { id: '#08503', title: '工单 #08503 | 同事退回 #RET-202607-01 样本', note: '待发布 v1.5' },
+          { id: '#08412', title: t('dialogue.ticket_08412_vpn'), note: t('dialogue.vpn_error') },
+          { id: '#08488', title: t('dialogue.ticket_08488_none_mount_timeout_label'), note: t('dialogue.pending_fill_ui_1294') },
+          { id: '#08503', title: t('dialogue.ticket_08503_colleague_ret_202607_01_sample'), note: t('dialogue.publish_v1_5') },
         ]
       : (scKey === 'travel'
         ? v8.travelEvals
         : [
-            { id: 'SEC-01', title: 'UserAuthService.java:42 空口令直接返回 allow', note: 'GLAF4 规范高危拦截' },
+            { id: 'SEC-01', title: t('dialogue.userauthservice_java_42_back_allow'), note: t('dialogue.glaf4_spec_intercept') },
           ]);
 
     const renderSampleCards = () => {
@@ -116,7 +117,7 @@ export function renderRightPaneCanvas(host) {
         if (item.verdict) {
           const asset = appActions.getActiveAsset();
           const showNewCovered = item.coveredAfterEval && asset?.evalPassed;
-          top.append(el('span', showNewCovered ? '新规已覆盖' : item.verdict, `badge ${showNewCovered || item.tone === 'green' ? 'badge-green' : 'badge-yellow'}`));
+          top.append(el('span', showNewCovered ? t('dialogue.coverage') : item.verdict, `badge ${showNewCovered || item.tone === 'green' ? 'badge-green' : 'badge-yellow'}`));
         }
         card.append(top, el('div', item.note || '', 'st-muted-xs'));
 
@@ -125,8 +126,8 @@ export function renderRightPaneCanvas(host) {
           : (scKey === 'code_review' ? 'code-review' : (appActions.getActiveAsset()?.assetId || 'primary-slice'));
         const actRow = el('div', null, 'st-focus-title-row');
         if (isPinned) {
-          actRow.append(el('span', `已加入永久回归用例 (#${v8.pinnedSamples.indexOf(item.id) + 1})`, 'badge badge-green'));
-          const undoBtn = el('button', '撤回此条', 'pill-btn');
+          actRow.append(el('span', t('dialogue.case_v8_pinnedsamples_indexof_item_id_1', { index_of: v8.pinnedSamples.indexOf(item.id) + 1 }), 'badge badge-green'));
+          const undoBtn = el('button', t('dialogue.item_count_ui_1301'), 'pill-btn');
           undoBtn.type = 'button';
           const isPrimaryUndo = item.id === v8.selectedSampleId || (!v8.pinnedSamples.includes(v8.selectedSampleId) && firstPinned?.id === item.id);
           undoBtn.setAttribute('data-testid', isPrimaryUndo ? 'undo-sample-gate-btn' : `undo-sample-gate-btn-${cleanId}`);
@@ -168,7 +169,7 @@ export function renderRightPaneCanvas(host) {
           });
           actRow.append(undoBtn);
         } else {
-          const pinBtn = el('button', '加入回归验证并修正 (+1)', 'pill-btn primary');
+          const pinBtn = el('button', t('dialogue.regression_verify_1'), 'pill-btn primary');
           pinBtn.type = 'button';
           const isPrimaryPin = (v8.selectedSampleId === item.id && !v8.pinnedSamples.includes(item.id)) || ((!v8.selectedSampleId || v8.pinnedSamples.includes(v8.selectedSampleId)) && firstUnpinned?.id === item.id);
           pinBtn.setAttribute('data-testid', isPrimaryPin ? 'sample-send-and-gate-btn' : `sample-send-and-gate-btn-${cleanId}`);
@@ -184,7 +185,7 @@ export function renderRightPaneCanvas(host) {
                 body: JSON.stringify({
                   sliceId: targetSliceId,
                   sampleId: item.id,
-                  anchor: `#row_id=${cleanId}|sheet=工单全量表|col=分类`,
+                  anchor: t('dialogue.row_id_cleanid_sheet_ticket_col', { clean_id: cleanId }),
                   title: item.title,
                   originalExcerpt: `${item.id} ${item.title} ${item.note || ''}`.trim(),
                   expectedVerdict: 'block',
@@ -232,11 +233,11 @@ export function renderRightPaneCanvas(host) {
     bar.style.height = '36px';
     if (isGridReady) {
       bar.setAttribute('data-testid', 'inline-pack-enabled-bar-studio-pack-data-workbench');
-      bar.append(el('span', '已启用 大数据虚拟表格包 (MIT)，69 列虚拟分页与跳末行就绪', 'inline-pack-desc'));
+      bar.append(el('span', t('dialogue.enabled_sheet_mit_69_column_row_ready'), 'inline-pack-desc'));
     } else {
       bar.setAttribute('data-testid', 'inline-pack-enable-bar-studio-pack-data-workbench');
-      bar.append(el('span', '大数据虚拟表格包 | MIT | 69 列双向虚拟滚动', 'inline-pack-desc'));
-      const enBtn = el('button', '就地启用', 'pill-btn primary inline-pack-btn');
+      bar.append(el('span', t('dialogue.sheet_mit_69_column'), 'inline-pack-desc'));
+      const enBtn = el('button', t('dialogue.enable'), 'pill-btn primary inline-pack-btn');
       enBtn.type = 'button';
       enBtn.setAttribute('data-testid', 'inline-pack-enable-btn-studio-pack-data-workbench');
       enBtn.addEventListener('click', () => { void appActions.handleInstallOrEnablePack('studio-pack-data-workbench'); });
@@ -248,9 +249,9 @@ export function renderRightPaneCanvas(host) {
     const gSearch = el('input', null, 'st-input');
     gSearch.type = 'search';
     gSearch.setAttribute('data-testid', 'grid-search-input');
-    gSearch.placeholder = '按行号或工单编号过滤 69 列宽表…';
+    gSearch.placeholder = t('dialogue.row_ticket_id_filter_69_column_wide_grid');
     gSearch.value = v8.rightSearchQuery || '';
-    const jumpLastBtn = el('button', v8.wideGridJumpedToEnd ? '返回首屏' : '跳至末行 #21,328 核验', 'pill-btn outlined');
+    const jumpLastBtn = el('button', v8.wideGridJumpedToEnd ? t('dialogue.back') : t('dialogue.skip_to_row_21_328_verify'), 'pill-btn outlined');
     jumpLastBtn.type = 'button';
     jumpLastBtn.setAttribute('data-testid', 'grid-jump-last-row-btn');
     jumpLastBtn.addEventListener('click', async () => {
@@ -262,8 +263,8 @@ export function renderRightPaneCanvas(host) {
 
     if (v8.wideGridRows.length === 0) {
       v8.wideGridRows = [
-        { rowIndex: 1, ticketId: '#00001', cluster: 'Cluster 101', category: '账号权限申请', extraCols: '69 列样本字段 | row 1' },
-        { rowIndex: 8412, ticketId: '#08412', cluster: 'Cluster 125 (待复核)', category: '网络与 VPN 异常', extraCols: '69 列样本字段 | row 8412' },
+        { rowIndex: 1, ticketId: '#00001', cluster: 'Cluster 101', category: t('dialogue.permission'), extraCols: t('dialogue.x_69_column_sample_field_row_1') },
+        { rowIndex: 8412, ticketId: '#08412', cluster: t('dialogue.cluster_125_review'), category: t('dialogue.vpn_error_ui_1313'), extraCols: t('dialogue.x_69_column_sample_field_row_8412') },
       ];
     }
     const vp = el('div', null, 'vgrid-wrap');
@@ -275,13 +276,13 @@ export function renderRightPaneCanvas(host) {
     const hr = el('tr');
     const headerLabels = (v8.wideGridColumns && v8.wideGridColumns.length >= 4)
       ? [
-          '行号',
-          v8.wideGridColumns[0]?.headerName || '编号',
-          v8.wideGridColumns[1]?.headerName || '分组',
-          v8.wideGridColumns[2]?.headerName || '分类',
-          `扩展列 (共 ${v8.wideGridTotalCols || 69} 列)`,
+          t('dialogue.row_ui_1315'),
+          v8.wideGridColumns[0]?.headerName || t('dialogue.id'),
+          v8.wideGridColumns[1]?.headerName || t('dialogue.text_ui_1317'),
+          v8.wideGridColumns[2]?.headerName || t('dialogue.text_ui_1318'),
+          t('dialogue.plugin_column_total_v8_widegridtotalcols_69_column', { wide_grid_total_cols: v8.wideGridTotalCols || 69 }),
         ]
-      : ['行号', '编号', '分组', '分类', `扩展列 (共 ${v8.wideGridTotalCols || 69} 列)`];
+      : [t('dialogue.row_ui_1315'), t('dialogue.id'), t('dialogue.text_ui_1317'), t('dialogue.text_ui_1318'), t('dialogue.plugin_column_total_v8_widegridtotalcols_69_column', { wide_grid_total_cols: v8.wideGridTotalCols || 69 })];
     for (const h of headerLabels) hr.append(el('th', h));
     thead.append(hr);
     const tbody = el('tbody');
@@ -292,8 +293,8 @@ export function renderRightPaneCanvas(host) {
         ? v8.wideGridColumns.filter(c => String(c.headerName || c.colLetter || '').toLowerCase().includes(q))
         : [];
       colSearchInfo.textContent = q && matchedCols.length > 0
-        ? `命中列 (${matchedCols.length}/${v8.wideGridTotalCols || 69})：${matchedCols.slice(0, 6).map(c => `${c.colLetter}:${c.headerName}`).join('、')}`
-        : `总规模：${Number(v8.wideGridTotalRows || 21328).toLocaleString()} 行 × ${v8.wideGridTotalCols || 69} 列`;
+        ? t('dialogue.wide_grid_matched_columns', { matched: matchedCols.length, total: v8.wideGridTotalCols || 69, columns: formatList(matchedCols.slice(0, 6).map(c => `${c.colLetter}:${c.headerName}`)) })
+        : t('dialogue.number_v8_widegridtotalrows_21328_tolocalestring_row_v8_widegridtotalcols_69_column', { v8: Number(v8.wideGridTotalRows || 21328).toLocaleString(), wide_grid_total_cols: v8.wideGridTotalCols || 69 });
       const rowMatchedCols = matchedCols.length > 0 && !v8.wideGridRows.some(r => `${r.rowIndex} ${r.ticketId} ${r.cluster} ${r.category} ${(r.cells || []).join(' ')}`.toLowerCase().includes(q));
       const visibleRows = v8.wideGridRows.filter(r => !q || rowMatchedCols || `${r.rowIndex} ${r.ticketId} ${r.cluster} ${r.category} ${r.extraCols || ''} ${(r.cells || []).join(' ')}`.toLowerCase().includes(q));
       for (const row of visibleRows) {
@@ -319,7 +320,7 @@ export function renderRightPaneCanvas(host) {
   } else {
     const diffCard = el('div', null, 'st-focus-subpanel');
     diffCard.append(
-      el('strong', scKey === 'itsm' ? '建议补丁：cluster-125-rule.md (+6 / -1)' : '建议补丁：UserAuthService.java (+4 / -2)'),
+      el('strong', scKey === 'itsm' ? t('dialogue.cluster_125_rule_md_6_1') : t('dialogue.userauthservice_java_4_2')),
       el('pre', '+ if (token == null || token.isBlank()) return AuthResult.reject("EMPTY_TOKEN");\n- if (token == null) return AuthResult.allowGuest();', 'st-code-block'),
     );
     body.append(diffCard);

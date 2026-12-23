@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 // 首次六站新手引导、高亮聚焦与侧栏自动折叠逻辑
 
+import { t } from '../../i18n.mjs';
 import { ensureCleanShellState } from '../clean-shell-modules-ui.mjs';
 import {
   FIRST_RUN_ONBOARDING_STEPS,
@@ -245,7 +246,7 @@ async function completeFirstRunOnboarding() {
   if (state.writable && state.navState?.consumerLockMode !== 'locked_consumer') {
     await appActions.flushUiStateSave().catch(() => {});
   }
-  showStudioToast('已完成六站新手引导，随时可在顶部「手册」重新查看', { tone: 'emerald' });
+  showStudioToast(t('shell.completed_six_step_onboarding_manual'), { tone: 'emerald' });
 }
 
 export async function startReplayOnboarding() {
@@ -377,7 +378,7 @@ export function syncFirstRunOnboardingBar() {
   const textCol = el('div', null, 'st-onboarding-copy');
   const headLine = el('div', null, 'st-onboarding-head');
   headLine.append(
-    el('span', `新手引导 ${step.stepNum}/${step.totalSteps}`, 'st-badge st-badge-indigo'),
+    el('span', t('shell.onboarding_step_stepnum_step_totalsteps', { step_num: step.stepNum, total_steps: step.totalSteps }), 'st-badge st-badge-indigo'),
     el('strong', step.title, 'st-onboarding-title'),
   );
   const layoutLine = el('div', step.layoutSummary, 'st-onboarding-desc');
@@ -386,20 +387,20 @@ export function syncFirstRunOnboardingBar() {
 
   const actions = el('div', null, 'st-onboarding-actions');
   if (stepIdx > 0) {
-    const prevBtn = el('button', '上一步', 'st-btn st-btn-xs');
+    const prevBtn = el('button', t('shell.prev'), 'st-btn st-btn-xs');
     prevBtn.type = 'button';
     prevBtn.setAttribute('data-testid', 'onboarding-prev-btn');
     prevBtn.addEventListener('click', () => { void activateOnboardingStep(stepIdx - 1); });
     actions.append(prevBtn);
   }
-  const nextBtn = el('button', isLast ? '完成引导，开始使用' : '下一步', 'st-btn st-btn-xs st-btn-onboarding-next');
+  const nextBtn = el('button', isLast ? t('shell.complete_guide_start') : t('shell.next'), 'st-btn st-btn-xs st-btn-onboarding-next');
   nextBtn.type = 'button';
   nextBtn.setAttribute('data-testid', isLast ? 'onboarding-finish-btn' : 'onboarding-next-btn');
   nextBtn.addEventListener('click', () => {
     if (isLast) void completeFirstRunOnboarding();
     else void activateOnboardingStep(stepIdx + 1);
   });
-  const skipBtn = el('button', '跳过引导', 'st-btn st-btn-xs st-btn-onboarding-skip');
+  const skipBtn = el('button', t('shell.skipped_guide'), 'st-btn st-btn-xs st-btn-onboarding-skip');
   skipBtn.type = 'button';
   skipBtn.setAttribute('data-testid', 'onboarding-skip-btn');
   skipBtn.addEventListener('click', () => { void dismissFirstRunOnboarding(); });
@@ -438,7 +439,7 @@ export function syncAutoSidebarState({ showFirstCollapseToast = false } = {}) {
       }
     } catch {}
     if (!alreadyShown) {
-      showStudioToast('项目列表已收进左侧窄轨，点 ☰ 或按 ⌘\\ 展开', { tone: 'zinc', durationMs: 2800, dismissible: true });
+      showStudioToast(t('shell.project_column_expand'), { tone: 'zinc', durationMs: 2800, dismissible: true });
     }
   }
 }

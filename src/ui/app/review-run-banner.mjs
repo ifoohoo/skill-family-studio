@@ -6,6 +6,7 @@
 // @design design-studio-ui-architecture
 // 顶栏独立评审状态胶囊与 Stage 2 评审实时状态条（零新增 SSE，客户端本地秒级计时）
 
+import { t, resolveServerMessage } from '../../i18n.mjs';
 const VISIBLE_STATUSES = ['queued', 'running', 'fallback_retrying', 'awaiting_confirmation', 'failed'];
 const ACTIVE_TIMER_STATUSES = ['queued', 'running', 'fallback_retrying'];
 const STATUS_TONE = {
@@ -16,13 +17,12 @@ const STATUS_TONE = {
   failed: 'rose',
 };
 const STATUS_TITLE = {
-  queued: '独立评审排队中',
-  running: '独立评审执行中',
-  fallback_retrying: '额度受限已切备选模型',
-  awaiting_confirmation: '独立评审待归档',
-  failed: '独立评审受阻',
+  get queued() { return t('requirements.independent_ui_0797'); },
+  get running() { return t('requirements.independent_execute'); },
+  get fallback_retrying() { return t('requirements.restricted_model'); },
+  get awaiting_confirmation() { return t('requirements.independent_archive'); },
+  get failed() { return t('requirements.independent_blocked'); },
 };
-
 let activePillTimer = null;
 
 function clearActivePillTimer() {
@@ -40,7 +40,7 @@ function mk(doc, tag, className, text) {
 }
 
 function resolveModelLabel(run) {
-  return String(run?.activeModelId || run?.detectedModelId || run?.reviewerModelId || '受管审阅模型');
+  return String(run?.activeModelId || run?.detectedModelId || run?.reviewerModelId || t('requirements.managed_review_model'));
 }
 
 function computeElapsedSec(run, nowMs = Date.now()) {
@@ -62,10 +62,10 @@ export function isVisibleReviewRun(run) {
 export function formatReviewRunPillText(run, nowMs = Date.now()) {
   if (!isVisibleReviewRun(run)) return '';
   const elapsedSec = computeElapsedSec(run, nowMs);
-  if (run.status === 'queued' || run.status === 'running') return `独立评审中 ${elapsedSec}s`;
-  if (run.status === 'fallback_retrying') return `额度受限已切备选 ${elapsedSec}s`;
-  if (run.status === 'awaiting_confirmation') return '独立评审待归档';
-  if (run.status === 'failed') return '独立评审受阻';
+  if (run.status === 'queued' || run.status === 'running') return t('requirements.independent_elapsedsec_s', { elapsed_sec: elapsedSec });
+  if (run.status === 'fallback_retrying') return t('requirements.restricted_elapsedsec_s', { elapsed_sec: elapsedSec });
+  if (run.status === 'awaiting_confirmation') return t('requirements.independent_archive');
+  if (run.status === 'failed') return t('requirements.independent_blocked');
   return '';
 }
 
@@ -82,7 +82,7 @@ export function renderTopbarReviewRunPill(doc, slotEl, { run, onOpenReview = nul
   btn.setAttribute('data-testid', 'topbar-review-run-pill');
   btn.style.whiteSpace = 'nowrap';
   btn.dataset.reviewRunStatus = String(run.status);
-  btn.title = `${initialText} | 模型：${resolveModelLabel(run)} | 点击前往方案审阅`;
+  btn.title = t('requirements.initialtext_model_resolvemodellabel_run_go_proposal_review', { initial_text: initialText, resolve_model_label: resolveModelLabel(run) });
   btn.addEventListener('click', () => { onOpenReview?.(); });
   slotEl.replaceChildren(btn);
 
@@ -117,23 +117,23 @@ export function renderStage2ReviewRunLiveStrip(doc, {
   infoGroup.append(mk(doc, 'span', `st-badge st-badge-${tone}`, STATUS_TITLE[run.status] || formatReviewRunPillText(run)));
 
   if (run.mockedForTest === true) {
-    const mockBadge = mk(doc, 'span', 'st-badge st-badge-amber', '[沙箱模拟]');
+    const mockBadge = mk(doc, 'span', 'st-badge st-badge-amber', t('requirements.text_ui_0806'));
     mockBadge.setAttribute('data-testid', 'review-run-mocked-tag');
     infoGroup.append(mockBadge);
   }
 
   const hostLabel = String(run.activeHostId || run.hostId || run.executorHost || '').trim();
   const modelLabel = resolveModelLabel(run);
-  infoGroup.append(mk(doc, 'span', '', hostLabel ? `执行宿主：${hostLabel} | 当前模型：${modelLabel}` : `当前模型：${modelLabel}`));
+  infoGroup.append(mk(doc, 'span', '', hostLabel ? t('requirements.execute_host_hostlabel_current_model_modellabel', { host_label: hostLabel, model_label: modelLabel }) : t('requirements.current_model_modellabel', { model_label: modelLabel })));
 
   if (run.fallbackReason || run.status === 'fallback_retrying') {
-    const reasonEl = mk(doc, 'span', 'st-badge st-badge-amber', `切换原因：${run.fallbackReason || '主模型额度受限，已自动切换备选模型继续评审'}`);
+    const reasonEl = mk(doc, 'span', 'st-badge st-badge-amber', t('requirements.review_fallback_reason', { reason: run.fallbackReason || t('requirements.review_fallback_reason_default') }));
     reasonEl.setAttribute('data-testid', 'review-run-fallback-reason');
     infoGroup.append(reasonEl);
   }
 
   if (run.status === 'failed' && (run.errorMessage || run.failureReason || run.message)) {
-    const errEl = mk(doc, 'span', '', `受阻原因：${run.errorMessage || run.failureReason || run.message}`);
+    const errEl = mk(doc, 'span', '', t('requirements.blocked_reason_run_errormessage_run_failurereason_run_message', { error_message: run.errorMessage || run.failureReason || run.message }));
     errEl.setAttribute('data-testid', 'review-run-error-reason');
     infoGroup.append(errEl);
   }
@@ -155,24 +155,24 @@ export function renderStage2ReviewRunLiveStrip(doc, {
       } catch (err) {
         btn.disabled = false;
         btn.textContent = prevText;
-        onToast?.(err?.message || '操作失败，请稍后重试', { tone: 'warn' });
+        onToast?.(resolveServerMessage(err, 'requirements.action_failed_retry'), { tone: 'warn' });
       }
     };
 
     if (ACTIVE_TIMER_STATUSES.includes(run.status)) {
-      const cancelBtn = mk(doc, 'button', 'st-btn st-btn-xs', '取消评审');
+      const cancelBtn = mk(doc, 'button', 'st-btn st-btn-xs', t('requirements.cancel'));
       cancelBtn.type = 'button';
       cancelBtn.setAttribute('data-testid', 'review-run-cancel-btn');
       cancelBtn.addEventListener('click', () => {
-        void invokeAction(cancelBtn, '/api/studio/reviews/runs/cancel', '正在取消…', '已取消当前独立评审');
+        void invokeAction(cancelBtn, '/api/studio/reviews/runs/cancel', t('requirements.in_progress_cancel'), t('requirements.cancel_current_independent'));
       });
       actionsGroup.append(cancelBtn);
     } else if (run.status === 'awaiting_confirmation') {
-      const archiveBtn = mk(doc, 'button', 'st-btn st-btn-xs st-btn-emerald', '确认归档评审收据');
+      const archiveBtn = mk(doc, 'button', 'st-btn st-btn-xs st-btn-emerald', t('requirements.confirm_archive_receipt'));
       archiveBtn.type = 'button';
       archiveBtn.setAttribute('data-testid', 'review-run-archive-btn');
       archiveBtn.addEventListener('click', () => {
-        void invokeAction(archiveBtn, '/api/studio/reviews/runs/archive', '正在归档…', '已确认归档独立评审收据');
+        void invokeAction(archiveBtn, '/api/studio/reviews/runs/archive', t('requirements.in_progress_archive'), t('requirements.confirmed_archive_independent_receipt'));
       });
       actionsGroup.append(archiveBtn);
     }

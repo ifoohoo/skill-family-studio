@@ -9,6 +9,7 @@
 // @scenario S-027
 // @design design-studio-ui-architecture
 
+import { t, resolveServerMessage } from '../../i18n.mjs';
 import { humanizeDocumentBaseTitle } from '../../human-semantic-summary.mjs';
 import { mountSanitizedMarkdown } from '../rich-content-sanitized-mount.mjs';
 import { createDom } from './shared-dom.mjs';
@@ -67,29 +68,34 @@ export function renderPreEntryReadinessCard(doc, { state, dlg, opts, apiPost, on
 
   const head = mk('div', null, 'st-focus-card-head');
   const titleWrap = mk('div', null, 'st-graph-controls');
-  titleWrap.append(mk('strong', '环境与工作流扩展就绪检查'));
+  titleWrap.append(mk('strong', t('dialogue.environment_plugin_ready_check')));
   if (isZeroEngine) {
-    titleWrap.append(badge('未检测到可用执行引擎', 'amber', { withDot: true }));
+    titleWrap.append(badge(t('dialogue.undetected_engine'), 'amber', { withDot: true }));
   } else if (isMissingOptionalExtensions) {
     const missPlugAll = (pluginClosure?.plugins || []).filter(p => !p.ok);
     const missCompAll = (pluginClosure?.companionClis || []).filter(c => !c.available);
     const missCount = missPlugAll.length + missCompAll.length || Number(pluginClosure?.requiredMissingCount || 0) + Number(pluginClosure?.companionMissingCount || 0) || 1;
-    titleWrap.append(
-      badge(`已连上 ${formatStudioHostLabel(pluginClosure?.hostId || availableCliHosts[0]?.hostId)}`, 'emerald', { withDot: true }),
-      badge(`有 ${missCount} 项推荐工作流扩展可按需补装（不影响对话与测试）`, 'zinc'),
-    );
+    const hostLabel = formatStudioHostLabel(pluginClosure?.hostId || availableCliHosts[0]?.hostId);
+    if (!isReadinessExpanded && !isAuthOrQuotaWarn) {
+      titleWrap.append(badge(t('dialogue.hostlabel_misscount_item_recommended_plugin_install_missing', { host_label: hostLabel, miss_count: missCount }), 'zinc'));
+    } else {
+      titleWrap.append(
+        badge(t('dialogue.hostlabel', { host_label: hostLabel }), 'emerald', { withDot: true }),
+        badge(t('dialogue.misscount_item_recommended_plugin_install_missing_dialogue_test', { miss_count: missCount }), 'zinc'),
+      );
+    }
   } else if (isAuthOrQuotaWarn) {
-    titleWrap.append(badge('环境探查异常待核查', 'amber', { withDot: true }));
+    titleWrap.append(badge(t('dialogue.environment_error'), 'amber', { withDot: true }));
   } else if (isSingleCli) {
-    titleWrap.append(badge(`已就绪 1 个智能体（${formatStudioHostLabel(availableCliHosts[0]?.hostId || availableCliHosts[0]?.id)}）`, 'indigo', { withDot: true }));
+    titleWrap.append(badge(t('dialogue.ready_1_count_agent_formatstudiohostlabel_availableclihosts_0_hostid_availableclihosts_0_id', { format_studio_host_label: formatStudioHostLabel(availableCliHosts[0]?.hostId || availableCliHosts[0]?.id) }), 'indigo', { withDot: true }));
   } else {
-    titleWrap.append(badge(`多智能体池就绪 (${availableCliHosts.length} 个可用)`, 'emerald', { withDot: true }));
+    titleWrap.append(badge(t('dialogue.agent_ready_availableclihosts_length_count', { length: availableCliHosts.length }), 'emerald', { withDot: true }));
   }
 
   const headBtns = mk('div', null, 'st-graph-controls');
   if (isReadinessExpanded) {
     headBtns.append(testBtn(
-      dlg.envRecheckBusy ? '重检中…' : (isZeroEngine ? '↻ 重新检测执行引擎' : '↻ 重新检测'),
+      dlg.envRecheckBusy ? t('dialogue.text_ui_2015') : (isZeroEngine ? t('dialogue.engine_ui_2016') : t('dialogue.text_ui_2017')),
       'clean-recheck-agents-btn',
       `st-btn st-btn-xs${dlg.envRecheckBusy ? ' is-loading' : ''}`,
       async () => {
@@ -99,11 +105,11 @@ export function renderPreEntryReadinessCard(doc, { state, dlg, opts, apiPost, on
         try {
           const res = await apiPost('/api/studio/agents/recheck', {});
           syncEnvDataOverride(state, dlg, opts, res);
-          dlg.credProbeMessage = '已完成本机智能体与工作流扩展复检。';
+          dlg.credProbeMessage = t('dialogue.completed_agent_plugin');
           await opts.onRefreshEnvAndRail?.();
           onToast?.(dlg.credProbeMessage, { tone: 'emerald' });
         } catch (err) {
-          dlg.credProbeMessage = err?.message || '重新检测环境失败';
+          dlg.credProbeMessage = resolveServerMessage(err, 'dialogue.environment_failed');
           onToast?.(dlg.credProbeMessage, { tone: 'warn' });
         } finally {
           dlg.envRecheckBusy = false;
@@ -115,10 +121,10 @@ export function renderPreEntryReadinessCard(doc, { state, dlg, opts, apiPost, on
   }
   if (!mustExpandReadiness) {
     const toggleLabel = isAuthOrQuotaWarn
-      ? (isReadinessExpanded ? '收起 ▴' : '查看环境状态 ▾')
+      ? (isReadinessExpanded ? t('dialogue.collapse_ui_2020') : t('dialogue.environment_status'))
       : (isMissingOptionalExtensions
-        ? (isReadinessExpanded ? '收起 ▴' : '查看可选扩展 ▾')
-        : (isReadinessExpanded ? '收起设置 ▴' : '展开环境设置 ▾'));
+        ? (isReadinessExpanded ? t('dialogue.collapse_ui_2020') : t('dialogue.plugin'))
+        : (isReadinessExpanded ? t('dialogue.collapse_settings') : t('dialogue.expand_environment_settings')));
     headBtns.append(testBtn(
       toggleLabel,
       'clean-toggle-readiness-btn',
@@ -150,12 +156,12 @@ export function renderPreEntryReadinessCard(doc, { state, dlg, opts, apiPost, on
     guide.setAttribute('data-testid', isZeroEngine ? 'clean-zero-cli-guide' : 'clean-missing-plugins-guide');
     if (isZeroEngine) {
       guide.append(
-        mk('strong', '未检测到可用执行引擎（尚未发现已安装的智能体引擎）'),
+        mk('strong', t('dialogue.undetected_engine_not_yet_install_agent_engine')),
         mk(
           'div',
           hasPendingConfirmPlan
-            ? '请核对下方官方白名单与目标安装目录；经你确认后才会联网安装到本机命令目录，全程不修改当前项目文件夹内的任何文档与代码。'
-            : '请先安装 Claude Code、Codex、Kimi Code 或 DeepSeek Harness 里的任意一个。你可点击下方「一键安装缺失组件」预览官方白名单与目标目录，经你确认后联网安装到本机命令目录，全程不修改当前项目文件夹内的任何文档与代码；装好后点「重新检测」即可开始使用。',
+            ? t('dialogue.check_install_dir_confirm_install_command_dir_do_not_modify_current_project_folder_doc_and_code')
+            : t('dialogue.install_claude_code_codex_kimi_code_deepseek_harness_count_install_component_dir'),
           'st-muted-xs',
         ),
       );
@@ -164,18 +170,18 @@ export function renderPreEntryReadinessCard(doc, { state, dlg, opts, apiPost, on
       const missPlug = (pluginClosure?.plugins || []).filter(p => !p.ok);
       const missComp = (pluginClosure?.companionClis || []).filter(c => !c.available);
       const formatPlugMissingReason = reason => {
-        if (reason === 'disabled') return '已安装但被禁用';
-        if (reason === 'other_project_scope') return '仅安装在其他项目作用域';
-        if (reason === 'broken_install_path') return '安装目录已失效';
-        return '尚未安装';
+        if (reason === 'disabled') return t('dialogue.install');
+        if (reason === 'other_project_scope') return t('dialogue.install_project');
+        if (reason === 'broken_install_path') return t('dialogue.install_dir');
+        return t('dialogue.not_yet_install');
       };
       guide.append(
-        mk('strong', `已连上 ${hostLabel}，尚有 ${missPlug.length + missComp.length} 项推荐工作流扩展（可选，不阻断当前使用）`),
+        mk('strong', t('dialogue.hostlabel_missplug_length_misscomp_length_item_recommended_plugin_current', { host_label: hostLabel, length: missPlug.length + missComp.length })),
         mk(
           'div',
           hasPendingConfirmPlan
-            ? '请核对下方官方白名单与目标安装目录；仅本次联网拉取至本机命令目录或智能体插件目录，全程不修改当前项目文件夹内的任何项目文件。'
-            : '用于进阶需求对齐与自动签收（可按需点「查看并安装推荐扩展」先看清单再决定，绝不改动任何项目文件）。',
+            ? t('dialogue.check_install_dir_command_dir_agent_dir_do_not_modify_current_project_folder_project_file')
+            : t('dialogue.requirement_alignment_auto_install_recommended_plugin_list_project_file_suffix'),
           'st-muted-xs',
         ),
       );
@@ -183,13 +189,13 @@ export function renderPreEntryReadinessCard(doc, { state, dlg, opts, apiPost, on
         // 与 buildSetupInstallPlan 保持完全一致顺序：先配套命令行工具，再工作流扩展
         const missList = mk('div', null, 'st-setup-missing-list');
         for (const c of missComp) {
-          const row = mk('div', `${c.displayName}（命令未装）`, 'st-muted-xs');
+          const row = mk('div', t('dialogue.c_displayname_command_not_installed', { display_name: c.displayName }), 'st-muted-xs');
           row.dataset.companionBin = c.bin;
           missList.append(row);
         }
         for (const p of missPlug) {
-          const reasonShort = p.missingReason ? formatPlugMissingReason(p.missingReason) : '未装';
-          const row = mk('div', `${p.displayName}（${reasonShort === '尚未安装' ? '未装' : reasonShort}）`, 'st-muted-xs');
+          const reasonShort = p.missingReason ? formatPlugMissingReason(p.missingReason) : t('dialogue.not_installed');
+          const row = mk('div', t('dialogue.readiness_plugin_missing_row', { name: p.displayName, reason: reasonShort === t('dialogue.not_yet_install') ? t('dialogue.not_installed') : reasonShort }), 'st-muted-xs');
           row.dataset.pluginId = p.pluginId;
           missList.append(row);
         }
@@ -211,7 +217,7 @@ export function renderPreEntryReadinessCard(doc, { state, dlg, opts, apiPost, on
     if (fallbackSteps.length > 0) {
       fbFoldEl = mk('details', null, 'st-setup-manual-fold');
       fbFoldEl.setAttribute('data-testid', 'setup-manual-fallback-fold');
-      fbFoldEl.append(mk('summary', '离线或安装失败？查看手动方式'));
+      fbFoldEl.append(mk('summary', t('dialogue.install_failed_manual')));
       for (const s of fallbackSteps) {
         fbFoldEl.append(mk('div', s, 'st-muted-xs'));
       }
@@ -225,7 +231,7 @@ export function renderPreEntryReadinessCard(doc, { state, dlg, opts, apiPost, on
           const cliSel = mk('select', null, 'st-select');
           cliSel.style.maxWidth = '210px';
           cliSel.setAttribute('data-testid', 'setup-cli-choice-select');
-          for (const [cid, lbl] of [['claude-code', 'Claude Code（一键安装）'], ['codex', 'Codex（一键安装）']]) {
+          for (const [cid, lbl] of [['claude-code', t('dialogue.claude_code_install')], ['codex', t('dialogue.codex_install')]]) {
             const o = mk('option', lbl);
             o.value = cid;
             if (instState.selectedCliId === cid) o.selected = true;
@@ -241,8 +247,8 @@ export function renderPreEntryReadinessCard(doc, { state, dlg, opts, apiPost, on
 
         actRow.append(testBtn(
           instState.planLoading
-            ? '正在生成安装清单…'
-            : (instState.running ? '正在安装中…' : (isZeroEngine ? '一键安装缺失组件' : '查看并安装推荐扩展')),
+            ? t('dialogue.in_progress_generate_install_list')
+            : (instState.running ? t('dialogue.in_progress_install') : (isZeroEngine ? t('dialogue.install_component') : t('dialogue.install_recommended_plugin'))),
           'setup-oneclick-install-btn',
           isZeroEngine ? 'st-btn st-btn-xs st-btn-install-cta' : 'st-btn st-btn-xs',
           async () => {
@@ -265,10 +271,10 @@ export function renderPreEntryReadinessCard(doc, { state, dlg, opts, apiPost, on
               } else {
                 instState.plan = null;
                 await opts.onRefreshEnvAndRail?.();
-                onToast?.(planRes?.summary || '必需组件已全部就绪，无需额外安装。', { tone: 'emerald' });
+                onToast?.(planRes?.summary || t('dialogue.component_all_ready_none_install'), { tone: 'emerald' });
               }
             } catch (err) {
-              instState.error = err?.message || '生成安装清单失败';
+              instState.error = resolveServerMessage(err, 'dialogue.generate_install_list_failed');
               onToast?.(instState.error, { tone: 'warn' });
             } finally {
               instState.planLoading = false;
@@ -278,14 +284,14 @@ export function renderPreEntryReadinessCard(doc, { state, dlg, opts, apiPost, on
           instState.planLoading || instState.running,
         ));
         if (instState.running) {
-          actRow.append(testBtn('取消安装', 'setup-install-abort-btn', 'st-btn st-btn-xs', async () => {
+          actRow.append(testBtn(t('dialogue.cancel_install'), 'setup-install-abort-btn', 'st-btn st-btn-xs', async () => {
             try {
               const cRes = await apiPost('/api/studio/setup/install/cancel', {});
               instState.status = cRes;
               instState.running = false;
               onRerender();
             } catch (err) {
-              instState.error = err?.message || '取消安装请求失败，请稍后重试';
+              instState.error = resolveServerMessage(err, 'dialogue.cancel_install_failed');
               onToast?.(instState.error, { tone: 'warn' });
               onRerender();
             }
@@ -305,18 +311,18 @@ export function renderPreEntryReadinessCard(doc, { state, dlg, opts, apiPost, on
       if (instState.plan && !instState.running && Array.isArray(instState.plan.items) && instState.plan.items.length > 0) {
         const confirmBox = mk('div', null, 'st-setup-confirm-strip');
         confirmBox.setAttribute('data-testid', 'setup-install-confirm-strip');
-        confirmBox.append(mk('strong', '确认安装以下官方白名单组件（仅本次联网拉取）'));
+        confirmBox.append(mk('strong', t('dialogue.confirm_install_component')));
         for (const item of instState.plan.items) {
-          const r = mk('div', `• ${item.displayName}（来源：${item.sourceLabel}；目录：${item.targetSummary}）`, 'st-muted-xs');
+          const r = mk('div', t('dialogue.item_displayname_source_item_sourcelabel_dir_item_targetsummary', { display_name: item.displayName, source_label: item.sourceLabel, target_summary: item.targetSummary }), 'st-muted-xs');
           r.dataset.installItemId = item.itemId;
           confirmBox.append(r);
           if (item.postInstallNote) {
-            confirmBox.append(mk('div', `提示：${item.postInstallNote}`, 'st-muted-xs'));
+            confirmBox.append(mk('div', t('dialogue.item_postinstallnote', { post_install_note: item.postInstallNote }), 'st-muted-xs'));
           }
         }
         const cBtns = mk('div', null, 'st-graph-controls');
         cBtns.append(
-          testBtn('确认并开始安装', 'setup-install-confirm-btn', 'st-btn st-btn-xs st-btn-install-cta', async () => {
+          testBtn(t('dialogue.confirm_start_install'), 'setup-install-confirm-btn', 'st-btn st-btn-xs st-btn-install-cta', async () => {
             if (instState.running) return;
             instState.running = true;
             instState.error = null;
@@ -346,11 +352,11 @@ export function renderPreEntryReadinessCard(doc, { state, dlg, opts, apiPost, on
                       const rec = await apiPost('/api/studio/agents/recheck', {}).catch(() => null);
                       if (rec) syncEnvDataOverride(state, dlg, opts, rec);
                       await opts.onRefreshEnvAndRail?.();
-                      onToast?.('缺失组件已全部安装并复检通过', { tone: 'emerald' });
+                      onToast?.(t('dialogue.component_all_install_pass'), { tone: 'emerald' });
                     } else if (st.state === 'failed') {
                       const failedItems = (st.items || []).filter(it => it.status === 'failed');
-                      const firstReason = failedItems[0]?.errorMessage || failedItems[0]?.errorCode || '请展开下方手动方式或检查网络代理';
-                      instState.error = `安装未全部成功（${failedItems.length} 项失败）：${firstReason}`;
+                      const firstReason = failedItems[0]?.errorMessage || failedItems[0]?.errorCode || t('dialogue.expand_manual_check');
+                      instState.error = t('dialogue.install_all_success_faileditems_length_item_failed_firstreason', { length: failedItems.length, first_reason: firstReason });
                       onToast?.(instState.error, { tone: 'warn' });
                     }
                     onRerender();
@@ -364,11 +370,11 @@ export function renderPreEntryReadinessCard(doc, { state, dlg, opts, apiPost, on
               void poll();
             } catch (err) {
               instState.running = false;
-              instState.error = err?.message || '启动安装失败';
+              instState.error = resolveServerMessage(err, 'dialogue.start_install_failed');
               onRerender();
             }
           }),
-          testBtn('取消', 'setup-install-cancel-plan-btn', 'st-btn st-btn-xs', () => {
+          testBtn(t('dialogue.cancel'), 'setup-install-cancel-plan-btn', 'st-btn st-btn-xs', () => {
             instState.plan = null;
             onRerender();
           }),
@@ -382,8 +388,8 @@ export function renderPreEntryReadinessCard(doc, { state, dlg, opts, apiPost, on
         progBox.setAttribute('data-testid', 'setup-install-progress');
         for (const it of instState.status.items) {
           const stLabel = it.status === 'succeeded'
-            ? '已完成'
-            : (it.status === 'running' ? '安装中…' : (it.status === 'failed' ? `失败：${it.errorMessage || it.errorCode || '请查看手动方式'}` : '排队中'));
+            ? t('dialogue.completed')
+            : (it.status === 'running' ? t('dialogue.install_ui_2056') : (it.status === 'failed' ? t('dialogue.readiness_install_step_failed', { reason: it.errorMessage || it.errorCode || t('dialogue.readiness_manual_guide_fallback') }) : t('dialogue.text_ui_2058')));
           progBox.append(mk('div', `${it.displayName}：${stLabel}`, 'st-muted-xs'));
         }
         guide.append(progBox);
@@ -398,20 +404,20 @@ export function renderPreEntryReadinessCard(doc, { state, dlg, opts, apiPost, on
   } else if (isSingleCli && isReadinessExpanded) {
     card.append(mk(
       'div',
-      '当前仅检测到 1 个可用智能体。同模型自审不计入独立审阅门禁，建议再安装第二个受支持智能体以支持异构独立复核。',
+      t('dialogue.current_1_count_agent_model_independent_review_install_count_agent_heterogeneous_independent'),
       'st-notice-banner is-warn',
     ));
   }
 
   if (isReadinessExpanded && availableCliHosts.length > 0 && (!isMissingOptionalExtensions || Boolean(dlg.readinessExpanded))) {
     const hostRow = mk('div', null, 'st-graph-controls');
-    const hostLbl = mk('span', '默认主执行者：', 'st-muted-xs');
+    const hostLbl = mk('span', t('dialogue.default_row'), 'st-muted-xs');
     const sel = mk('select', null, 'st-select');
     sel.style.maxWidth = '260px';
     sel.setAttribute('data-testid', 'clean-preferred-host-select');
     const currentPreferred = envData?.preferredHostId || 'auto';
 
-    const autoOpt = mk('option', '自动选择可用执行引擎');
+    const autoOpt = mk('option', t('dialogue.auto_select_engine'));
     autoOpt.value = 'auto';
     if (currentPreferred === 'auto') autoOpt.selected = true;
     sel.append(autoOpt);
@@ -431,9 +437,9 @@ export function renderPreEntryReadinessCard(doc, { state, dlg, opts, apiPost, on
         const res = await apiPost('/api/studio/env', { patch: { preferredHostId: sel.value } });
         syncEnvDataOverride(state, dlg, opts, res);
         await opts.onRefreshEnvAndRail?.();
-        onToast?.(`已切换默认主执行引擎为 ${formatStudioHostLabel(sel.value)}`, { tone: 'emerald' });
+        onToast?.(t('dialogue.switched_default_engine_formatstudiohostlabel_sel_value', { format_studio_host_label: formatStudioHostLabel(sel.value) }), { tone: 'emerald' });
       } catch (err) {
-        onToast?.(err?.message || '切换默认主执行引擎失败', { tone: 'warn' });
+        onToast?.(resolveServerMessage(err, 'dialogue.switch_default_engine_failed'), { tone: 'warn' });
       } finally {
         onRerender();
       }
@@ -485,19 +491,19 @@ export function renderInlinePreviewDrawer(doc, {
   const previewHumanTitle = activePreviewPath
     ? (activePreviewTitle || humanizeDocumentBaseTitle(activePreviewPath, pData?.title || '') || activePreviewPath)
     : '';
-  const previewTitleEl = mk('strong', activePreviewPath ? `内联预览：${previewHumanTitle}` : '内联文件预览（点选左侧文件即可展开）');
-  if (activePreviewPath) previewTitleEl.title = `文件路径：${activePreviewPath}`;
+  const previewTitleEl = mk('strong', activePreviewPath ? t('dialogue.previewhumantitle', { preview_human_title: previewHumanTitle }) : t('dialogue.file_left_file_expand'));
+  if (activePreviewPath) previewTitleEl.title = t('dialogue.file_path_activepreviewpath', { active_preview_path: activePreviewPath });
   titleRow.append(
     previewTitleEl,
-    ...(isSpreadsheet ? [badge('流式表格分页', 'emerald')] : []),
+    ...(isSpreadsheet ? [badge(t('dialogue.sheet_ui_2067'), 'emerald')] : []),
   );
   const acts = mk('div', null, 'st-graph-controls');
   if (activePreviewPath) {
     acts.append(
-      testBtn('@引用', 'dialogue-preview-cite-btn', 'st-btn st-btn-xs', () => {
+      testBtn(t('dialogue.text_ui_2068'), 'dialogue-preview-cite-btn', 'st-btn st-btn-xs', () => {
         insertTokenIntoComposer(getComposerEl(), dlg, activePreviewPath);
       }),
-      testBtn('刷新', 'dialogue-preview-refresh-btn', 'st-btn st-btn-xs', () => {
+      testBtn(t('dialogue.refresh'), 'dialogue-preview-refresh-btn', 'st-btn st-btn-xs', () => {
         delete dlg.previewByKey[pKey];
         if (isSpreadsheet) delete dlg.sheetPreviewByPath[pKey];
         loadFilePreview(activePreviewPath, { rerender: true });
@@ -507,7 +513,7 @@ export function renderInlinePreviewDrawer(doc, {
     );
   }
   acts.append(testBtn(
-    isPreviewExpanded ? '收起预览 ▴' : '展开预览 ▾',
+    isPreviewExpanded ? t('dialogue.collapse_ui_2069') : t('dialogue.expand_ui_2070'),
     'dialogue-preview-close-btn',
     'st-btn st-btn-xs',
     () => {
@@ -521,7 +527,7 @@ export function renderInlinePreviewDrawer(doc, {
   ));
   if (activePreviewPath || isPreviewExpanded) {
     acts.append(testBtn(
-      '关闭预览',
+      t('dialogue.close'),
       'dialogue-preview-dismiss-btn',
       'st-btn st-btn-xs',
       () => {
@@ -548,14 +554,14 @@ export function renderInlinePreviewDrawer(doc, {
   let rawText = '';
 
   if (!activePreviewPath) {
-    previewBody.append(mk('p', '从左侧目录树点选任意文件，即可在对话区内联展开只读预览（绝不挤压右侧进度树）。', 'st-muted-xs'));
+    previewBody.append(mk('p', t('dialogue.left_dir_file_dialogue_expand_readonly_progress'), 'st-muted-xs'));
   } else if (isSpreadsheet) {
     const sState = dlg.sheetPreviewByPath[pKey];
     if (!sState && typeof apiPost === 'function') {
       loadSheetPage(activePreviewPath, 0, 20);
     }
     if (!sState || sState.loading) {
-      previewBody.append(mk('div', `正在流式分页读取工作表 ${activePreviewPath}…`, 'st-muted-xs'));
+      previewBody.append(mk('div', t('dialogue.in_progress_read_sheet_activepreviewpath', { active_preview_path: activePreviewPath }), 'st-muted-xs'));
     } else if (sState.error) {
       previewBody.append(mk('div', sState.error, 'st-wb-inline-error'));
     } else if (sState.data) {
@@ -571,19 +577,19 @@ export function renderInlinePreviewDrawer(doc, {
 
       const metaBar = mk('div', null, 'st-focus-card-head');
       metaBar.append(
-        mk('span', `工作表：${pg.sheetName || 'Sheet1'} | 共 ${totalRows} 行 × ${totalCols} 列 | 当前第 ${startRow}–${endRow} 行`, 'st-muted-xs st-tabular'),
+        mk('span', t('dialogue.readiness_sheet_meta', { sheet: pg.sheetName || 'Sheet1', rows: totalRows, cols: totalCols, start: startRow, end: endRow }), 'st-muted-xs st-tabular'),
         (() => {
           const navBtns = mk('div', null, 'st-graph-controls');
           const atFirst = offsetRow <= 0 || sState.loading;
           const atEnd = offsetRow + pageSize >= totalRows || sState.loading;
           navBtns.append(
-            testBtn('◀ 上一页', 'clean-sheet-prev-btn', 'st-btn st-btn-xs', () => {
+            testBtn(t('dialogue.text_ui_2074'), 'clean-sheet-prev-btn', 'st-btn st-btn-xs', () => {
               loadSheetPage(activePreviewPath, Math.max(0, offsetRow - pageSize), pageSize);
             }, atFirst),
-            testBtn('下一页 ▶', 'clean-sheet-next-btn', 'st-btn st-btn-xs', () => {
+            testBtn(t('dialogue.text_ui_2075'), 'clean-sheet-next-btn', 'st-btn st-btn-xs', () => {
               loadSheetPage(activePreviewPath, offsetRow + pageSize, pageSize);
             }, atEnd),
-            testBtn('跳至末行', 'clean-sheet-last-page-btn', 'st-btn st-btn-xs', () => {
+            testBtn(t('dialogue.skip_to_row'), 'clean-sheet-last-page-btn', 'st-btn st-btn-xs', () => {
               const lastOffset = Math.max(0, totalRows - pageSize);
               loadSheetPage(activePreviewPath, lastOffset, pageSize);
             }, totalRows <= 0 || atEnd),
@@ -598,20 +604,25 @@ export function renderInlinePreviewDrawer(doc, {
       tbl.setAttribute('data-testid', 'clean-sheet-grid-table');
       const thead = mk('thead');
       const htr = mk('tr');
-      htr.append(mk('th', '行号'));
+      htr.append(mk('th', t('dialogue.row')));
       const colCount = cols.length > 0
         ? cols.length
         : (rows[0]?.cells?.length || 0);
       for (let ci = 0; ci < colCount; ci += 1) {
         const cMeta = cols[ci];
-        const hLabel = cMeta ? `${cMeta.headerName || cMeta.colLetter || `列${ci + 1}`}${cMeta.sensitive ? '（高敏）' : ''}` : `列${ci + 1}`;
+        const baseColName = cMeta
+          ? (cMeta.headerName || cMeta.colLetter || t('dialogue.readiness_column_default_name', { index: ci + 1 }))
+          : t('dialogue.readiness_column_default_name', { index: ci + 1 });
+        const hLabel = cMeta?.sensitive
+          ? t('dialogue.readiness_column_sensitive_header', { name: baseColName })
+          : baseColName;
         htr.append(mk('th', hLabel));
       }
       thead.append(htr);
       const tbody = mk('tbody');
       if (rows.length === 0) {
         const tr = mk('tr');
-        const td = mk('td', '当前分页暂无数据行。', 'st-muted-xs');
+        const td = mk('td', t('dialogue.current_none_row'), 'st-muted-xs');
         td.colSpan = Math.max(1, colCount + 1);
         tr.append(td);
         tbody.append(tr);
@@ -631,15 +642,15 @@ export function renderInlinePreviewDrawer(doc, {
       previewBody.append(tblWrap);
     }
   } else if (dlg.previewLoadingKey === pKey || !pData) {
-    previewBody.append(mk('p', `正在读取 ${activePreviewPath}…`, 'st-muted-xs'));
+    previewBody.append(mk('p', t('dialogue.in_progress_read_activepreviewpath', { active_preview_path: activePreviewPath }), 'st-muted-xs'));
   } else if (!pData.ok) {
-    previewBody.append(mk('div', pData.error || '暂时无法读取该文件内容。', 'st-muted-xs'));
+    previewBody.append(mk('div', resolveServerMessage(pData, 'dialogue.none_read_file'), 'st-muted-xs'));
   } else {
     rawText = String(pData.content ?? pData.markdown ?? '');
     if (pData.binary) {
       previewBody.append(
-        mk('div', `二进制数据文件：${activePreviewPath}（体积 ${pData.sizeBytes ?? 0} 字节）`, 'st-muted-xs'),
-        mk('div', '为保障工作区安全与隐私防泄密，请使用上方「表格隐私扫描与替身」按工作表勾选读取。', 'st-muted-xs'),
+        mk('div', t('dialogue.file_activepreviewpath_pdata_sizebytes_0_byte', { active_preview_path: activePreviewPath, size_bytes: pData.sizeBytes ?? 0 }), 'st-muted-xs'),
+        mk('div', t('dialogue.security_privacy_sheet_privacy_scan_surrogate_sheet_read'), 'st-muted-xs'),
       );
     } else if (ext === '.html' || ext === '.htm' || pData.kind === 'html') {
       const frame = doc.createElement('iframe');
@@ -653,10 +664,10 @@ export function renderInlinePreviewDrawer(doc, {
       mountSanitizedMarkdown(mdHost, rawText, { doc });
       previewBody.append(mdHost);
     } else {
-      previewBody.append(mk('pre', rawText || '(空文件)', 'st-code-block'));
+      previewBody.append(mk('pre', rawText || t('dialogue.file_ui_2083'), 'st-code-block'));
     }
     if (pData.truncated) {
-      previewBody.append(mk('div', '提示：文件体积较大，已截断展示前置预览片段。', 'st-muted-xs'));
+      previewBody.append(mk('div', t('dialogue.file_ui_2084'), 'st-muted-xs'));
     }
   }
 

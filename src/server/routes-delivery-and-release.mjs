@@ -16,14 +16,14 @@ import { maskDeepStringsWithSecrets, sendJson } from './http-security.mjs';
 export async function handleReadDeliveryGitRoutes(ctx, req, res, url, pathname, reqMethod) {
   if (pathname === '/api/studio/delivery/git-diff-preview' || pathname === '/api/studio/delivery/git-branches') {
     await (async () => {
-      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {  }, error: '仅支持 GET 请求。' }); return; }
       const uiStateCheck = await readUiState({
         workspaceRoot: ctx.activeRootReal,
         homeDir: ctx.effectiveHomeDir,
         runtimeBaseDir: ctx.runtimeBaseDir,
       }).catch(() => null);
       if (uiStateCheck?.state?.consumerLockMode === 'locked_consumer') {
-        sendJson(res, 403, { ok: false, code: 'CONSUMER_LOCKED_READONLY', error: '只读锁定消费态（locked_consumer）禁止访问 Git 分支与改动详情。' });
+        sendJson(res, 403, { ok: false, code: 'CONSUMER_LOCKED_READONLY', i18nKey: 'server.error.routes_delivery_and_release_1', i18nParams: {  }, error: '只读锁定消费态（locked_consumer）禁止访问 Git 分支与改动详情。' });
         return;
       }
       const target = await ctx.resolveTargetRepoFromRequest({
@@ -31,7 +31,7 @@ export async function handleReadDeliveryGitRoutes(ctx, req, res, url, pathname, 
         fallbackPrimaryWhenOmitted: true,
       });
       if (target.notFoundRepo) {
-        sendJson(res, 404, { ok: false, error: `未找到指定仓库：${target.notFoundRepo}` });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定仓库：${target.notFoundRepo}` });
         return;
       }
       const extraSecrets = await ctx.getExtraSecrets();
@@ -70,7 +70,7 @@ async function resolveDeliveryWriteTarget(ctx, mut, res, url) {
       sendJson(res, 400, {
         ok: false,
         code: 'EXPLICIT_REPO_REQUIRED',
-        error: '当前工作区包含多个已注册仓库，请显式指定目标仓库 repo 参数后再执行写入操作。',
+        i18nKey: 'server.error.routes_delivery_and_release_2', i18nParams: {  }, error: '当前工作区包含多个已注册仓库，请显式指定目标仓库 repo 参数后再执行写入操作。',
         ...mut.issueNextCsrfFields(),
       });
       return null;
@@ -82,7 +82,7 @@ async function resolveDeliveryWriteTarget(ctx, mut, res, url) {
     fallbackPrimaryWhenOmitted: true,
   });
   if (target.notFoundRepo) {
-    sendJson(res, 404, { ok: false, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+    sendJson(res, 404, { ok: false, i18nKey: 'server.error.repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
     return null;
   }
   return target;
@@ -91,7 +91,7 @@ async function resolveDeliveryWriteTarget(ctx, mut, res, url) {
 export async function handlePostDeliveryAndReleaseRoutes(ctx, mut, req, res, url, pathname, reqMethod) {
   if (pathname === '/api/studio/delivery/git-checkout') {
     await (async () => {
-      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (!mut.requireV1Csrf()) return;
       if (await mut.rejectIfConsumerLocked('切换或新建本地 Git 分支')) return;
       const target = await resolveDeliveryWriteTarget(ctx, mut, res, url);
@@ -108,7 +108,7 @@ export async function handlePostDeliveryAndReleaseRoutes(ctx, mut, req, res, url
 
   if (pathname === '/api/studio/delivery/commit') {
     await (async () => {
-      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (!mut.requireV1Csrf()) return;
       if (await mut.rejectIfConsumerLocked('执行受控本地 Git 提交')) return;
       const target = await resolveDeliveryWriteTarget(ctx, mut, res, url);
@@ -141,6 +141,9 @@ export async function handlePostDeliveryAndReleaseRoutes(ctx, mut, req, res, url
           ok: false,
           ...(err?.blocked ? { blocked: true } : {}),
           code: err?.code || 'GIT_COMMIT_FAILED',
+          ...(err?.message
+            ? { i18nKey: 'server.error.dynamic_detail', i18nParams: { detail: err.message } }
+            : { i18nKey: 'server.error.git_commit_failed', i18nParams: {} }),
           error: err?.message || '受控提交失败',
           ...(err?.reviewGate ? { reviewGate: err.reviewGate } : {}),
           ...(err?.reasons ? { reasons: err.reasons } : {}),
@@ -154,7 +157,7 @@ export async function handlePostDeliveryAndReleaseRoutes(ctx, mut, req, res, url
 
   if (pathname === '/api/studio/delivery/push') {
     await (async () => {
-      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (!mut.requireV1Csrf()) return;
       if (await mut.rejectIfConsumerLocked('推送分支至远端仓库')) return;
       const target = await resolveDeliveryWriteTarget(ctx, mut, res, url);
@@ -175,7 +178,7 @@ export async function handlePostDeliveryAndReleaseRoutes(ctx, mut, req, res, url
           ok: false,
           blocked: true,
           code: 'PENDING_CONFIRM_UNRESOLVED',
-          error: `当前仓库尚有 ${pc.pendingConfirmCount} 项待人工确认改动事务（pending_confirm），请先确认或回滚后再推送远端。`,
+          i18nKey: 'server.error.routes_delivery_and_release_3', i18nParams: { p1: pc.pendingConfirmCount }, error: `当前仓库尚有 ${pc.pendingConfirmCount} 项待人工确认改动事务（pending_confirm），请先确认或回滚后再推送远端。`,
           ...mut.issueNextCsrfFields(),
         });
         return;
@@ -194,7 +197,7 @@ export async function handlePostDeliveryAndReleaseRoutes(ctx, mut, req, res, url
 
   if (pathname === '/api/studio/release/workflow') {
     await (async () => {
-      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (!mut.requireV1Csrf()) return;
       if (await mut.rejectIfConsumerLocked('执行 release-skill 发布工作流步骤')) return;
       const target = await resolveDeliveryWriteTarget(ctx, mut, res, url);
@@ -219,7 +222,7 @@ export async function handlePostDeliveryAndReleaseRoutes(ctx, mut, req, res, url
             ok: false,
             blocked: true,
             code: 'PENDING_CONFIRM_UNRESOLVED',
-            error: `当前仓库尚有 ${pc.pendingConfirmCount} 项待人工确认改动事务，请先处理后再执行对账恢复（reconcile）。`,
+            i18nKey: 'server.error.routes_delivery_and_release_4', i18nParams: { p1: pc.pendingConfirmCount }, error: `当前仓库尚有 ${pc.pendingConfirmCount} 项待人工确认改动事务，请先处理后再执行对账恢复（reconcile）。`,
             ...mut.issueNextCsrfFields(),
           });
           return;
@@ -238,14 +241,14 @@ export async function handlePostDeliveryAndReleaseRoutes(ctx, mut, req, res, url
           if (!lp?.profileExitGates?.allBlockingPassed) {
             const reasons = lp?.profileExitGates?.blockingReasons || lp?.reworkReasons || [];
             throw Object.assign(
-              new Error(`项目画像交付门禁未达标，禁止执行 release-skill (${stepId})：${reasons[0] || '请补齐所有阻断门禁项'}。`),
+              Object.assign(new Error(`项目画像交付门禁未达标，禁止执行 release-skill (${stepId})：${reasons[0] || '请补齐所有阻断门禁项'}。`), { i18nKey: 'server.error.routes_delivery_and_release_5', i18nParams: { p1: stepId, p2: reasons[0] || '请补齐所有阻断门禁项' } }),
               { statusCode: 409, code: 'PROFILE_EXIT_GATE_FAILED', blocked: true, reworkReasons: reasons },
             );
           }
         } else if (!lp?.threeTruthGate?.passed) {
           const reasons = lp?.reworkReasons || [];
           throw Object.assign(
-            new Error(`三真值出向门禁未通过，禁止执行 release-skill (${stepId})：${reasons[0] || '请确认审阅清零、测试通过且盲测通过'}。`),
+            Object.assign(new Error(`三真值出向门禁未通过，禁止执行 release-skill (${stepId})：${reasons[0] || '请确认审阅清零、测试通过且盲测通过'}。`), { i18nKey: 'server.error.routes_delivery_and_release_6', i18nParams: { p1: stepId, p2: reasons[0] || '请确认审阅清零、测试通过且盲测通过' } }),
             {
               statusCode: 409,
               code: 'THREE_TRUTH_GATE_FAILED',

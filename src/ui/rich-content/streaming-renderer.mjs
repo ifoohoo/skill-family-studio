@@ -3,6 +3,7 @@
 // @scenario S-023
 // 高频流式分块冻结渲染器（StreamingBlockRenderer）与扩展包原地增强/降级。
 
+import { t } from '../../i18n.mjs';
 import { FENCE_ENHANCE_DEBOUNCE_MS, fnv1aHex, renderPreservingScroll } from './sanitize.mjs';
 import { detectBlockPackRequirement, segmentStreamingMarkdown } from './streaming-segmenter.mjs';
 import { mountSanitizedMarkdown } from './markdown-and-dom.mjs';
@@ -63,7 +64,7 @@ export class StreamingBlockRenderer {
     if (isReady) {
       bar.setAttribute('data-testid', `inline-pack-enabled-bar-${packMeta.packId}`);
       bar.append(
-        this._mk('span', `已启用 ${packMeta.title} (${packMeta.license})，当前区块已原地增强`, 'inline-pack-desc'),
+        this._mk('span', t('requirements.enabled_packmeta_title_packmeta_license_current', { title: packMeta.title, license: packMeta.license }), 'inline-pack-desc'),
       );
       return bar;
     }
@@ -73,12 +74,12 @@ export class StreamingBlockRenderer {
       `${packMeta.title} | ${packMeta.license} | ${packMeta.sizeHint}`,
       'inline-pack-desc',
     );
-    const btn = this._mk('button', '就地启用', 'pill-btn primary inline-pack-btn');
+    const btn = this._mk('button', t('requirements.enable'), 'pill-btn primary inline-pack-btn');
     btn.type = 'button';
     btn.setAttribute('data-testid', `inline-pack-enable-btn-${packMeta.packId}`);
     btn.addEventListener('click', async () => {
       btn.disabled = true;
-      btn.textContent = '启用中…';
+      btn.textContent = t('requirements.enable_ui_3010');
       try {
         if (typeof this.onEnablePack === 'function') {
           await this.onEnablePack(packMeta.packId);
@@ -86,7 +87,7 @@ export class StreamingBlockRenderer {
         await this.rehydratePack(packMeta.packId);
       } catch {
         btn.disabled = false;
-        btn.textContent = '重试启用';
+        btn.textContent = t('requirements.retry_enable');
       }
     });
     bar.append(info, btn);

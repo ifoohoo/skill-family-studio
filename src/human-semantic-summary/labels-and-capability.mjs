@@ -6,58 +6,67 @@
  * 能力模块归类、模型/发布/会话职责人读化与变更原因清洗（前后端同构，零 Node 内置依赖）。
  */
 
-export function classifyCapabilityModule(relPath = '') {
-  const norm = String(relPath ?? '').replace(/\\/g, '/').replace(/^\/+/, '').trim();
-  const lower = norm.toLowerCase();
-  if (!lower) return '业务逻辑实现';
+import { createTranslator, getLocale } from '../i18n.mjs';
 
-  if (/\/ui\/|\.css$|index\.html$|prototypes\/.*\.html$/i.test(norm)) {
-    return '工作台界面交互';
-  }
-  if (/(?:^|\/)(?:server|studio-collector-server|webapp-supervisor|app-installer)\.mjs$/i.test(norm)) {
-    return '本地服务与接口守卫';
-  }
-  if (/execution-driver|(?:^|\/)(?:stage-pipeline|runtime-bridge|runtime-store|session-fleet|task-session-binding|handoff-collector|stb-bridge)\.mjs$/i.test(norm)) {
-    return '智能体执行驱动与流水线';
-  }
-  if (/artifacts\/requirements\/|requirements-manager\.mjs$|requirements-ledger/i.test(norm)) {
-    return '业务需求台账';
-  }
-  if (/artifacts\/(?:user-)?stories\/|user-story/i.test(norm)) {
-    return '用户故事';
-  }
-  if (/artifacts\/features\/|artifacts\/prd/i.test(norm)) {
-    return '产品特性定义';
-  }
-  if (/artifacts\/scenarios\/|artifacts\/e2e\/|blind-eval/i.test(norm)) {
-    return '业务场景剧本';
-  }
-  if (/artifacts\/(?:design|architecture|domain)\/|archify|graph-layout\.mjs$|diagram-svg\.mjs$/i.test(norm)) {
-    return '架构与交互设计';
-  }
-  if (/artifacts\/(?:specs|plans)\/|^plans\//i.test(norm)) {
-    return '实施规格与变更计划';
-  }
-  if (/(?:^|\/)(?:test|tests|__tests__)\/|\.(?:test|spec)\.[a-z0-9]+$|artifacts\/tests\/|test-suite-runner\.mjs$/i.test(norm)) {
-    return '自动化验证用例';
-  }
-  if (/(?:^|\/)skills\/|skill\.md$|\.agents\/|\.claude\/|(?:^|\/)(?:agents|claude)\.md$/i.test(norm)) {
-    return '技能指令与规则';
-  }
-  if (/(?:^|\/)(?:package\.json|pnpm-[^/]+|plugin\.json|artifact-graph\.config\.ya?ml|public-release\.json|profile\.json|mkdocs\.yml)|\.projen|release-skill|^scripts\//i.test(norm)) {
-    return '工程与发布配置';
-  }
-  if (/\.(?:xlsx|xls|csv|tsv)$|sheet-guard\.mjs$/i.test(norm)) {
-    return '业务数据表格';
-  }
-  if (/\.(?:md|mdx|txt)$|^docs\/|(?:^|\/)(?:readme|user-guide|changelog)\.md$/i.test(norm)) {
-    return '说明与规范文档';
-  }
-  return '业务逻辑实现';
+function translatorFor(locale) {
+  return createTranslator(locale && typeof locale === 'object' ? locale.locale : (locale ?? getLocale()));
 }
 
-export function summarizePathsByCapability(paths, { maxAreas = 3, verb = '涉及' } = {}) {
+export function classifyCapabilityModule(relPath = '', locale = null) {
+  const t = translatorFor(locale).t;
+  const norm = String(relPath ?? '').replace(/\\/g, '/').replace(/^\/+/, '').trim();
+  const lower = norm.toLowerCase();
+  if (!lower) return t('semantics.implementation');
+
+  if (/\/ui\/|\.css$|index\.html$|prototypes\/.*\.html$/i.test(norm)) {
+    return t('semantics.workbench_ui');
+  }
+  if (/(?:^|\/)(?:server|studio-collector-server|webapp-supervisor|app-installer)\.mjs$/i.test(norm)) {
+    return t('semantics.local_api');
+  }
+  if (/execution-driver|(?:^|\/)(?:stage-pipeline|runtime-bridge|runtime-store|session-fleet|task-session-binding|handoff-collector|stb-bridge)\.mjs$/i.test(norm)) {
+    return t('semantics.agent_row');
+  }
+  if (/artifacts\/requirements\/|requirements-manager\.mjs$|requirements-ledger/i.test(norm)) {
+    return t('semantics.requirement_ledger');
+  }
+  if (/artifacts\/(?:user-)?stories\/|user-story/i.test(norm)) {
+    return t('semantics.user_story');
+  }
+  if (/artifacts\/features\/|artifacts\/prd/i.test(norm)) {
+    return t('semantics.feature_define');
+  }
+  if (/artifacts\/scenarios\/|artifacts\/e2e\/|blind-eval/i.test(norm)) {
+    return t('semantics.scenario_sem_identity');
+  }
+  if (/artifacts\/(?:design|architecture|domain)\/|archify|graph-layout\.mjs$|diagram-svg\.mjs$/i.test(norm)) {
+    return t('semantics.design_sem_identity');
+  }
+  if (/artifacts\/(?:specs|plans)\/|^plans\//i.test(norm)) {
+    return t('semantics.spec_sem_identity');
+  }
+  if (/(?:^|\/)(?:test|tests|__tests__)\/|\.(?:test|spec)\.[a-z0-9]+$|artifacts\/tests\/|test-suite-runner\.mjs$/i.test(norm)) {
+    return t('semantics.automated_verify_sem_labels_and_capability');
+  }
+  if (/(?:^|\/)skills\/|skill\.md$|\.agents\/|\.claude\/|(?:^|\/)(?:agents|claude)\.md$/i.test(norm)) {
+    return t('semantics.skill_sem_identity');
+  }
+  if (/(?:^|\/)(?:package\.json|pnpm-[^/]+|plugin\.json|artifact-graph\.config\.ya?ml|public-release\.json|profile\.json|mkdocs\.yml)|\.projen|release-skill|^scripts\//i.test(norm)) {
+    return t('semantics.release_config_sem_identity');
+  }
+  if (/\.(?:xlsx|xls|csv|tsv)$|sheet-guard\.mjs$/i.test(norm)) {
+    return t('semantics.business_data_table');
+  }
+  if (/\.(?:md|mdx|txt)$|^docs\/|(?:^|\/)(?:readme|user-guide|changelog)\.md$/i.test(norm)) {
+    return t('semantics.description_spec_doc');
+  }
+  return t('semantics.implementation');
+}
+
+export function summarizePathsByCapability(paths, { maxAreas = 3, verb = '', locale = null } = {}) {
   if (!Array.isArray(paths) || paths.length === 0) return '';
+  const tr = translatorFor(locale);
+  const t = tr.t;
   const uniquePaths = [];
   const seen = new Set();
   for (const raw of paths) {
@@ -71,22 +80,30 @@ export function summarizePathsByCapability(paths, { maxAreas = 3, verb = '涉及
 
   const areaCounts = new Map();
   for (const p of uniquePaths) {
-    const area = classifyCapabilityModule(p);
+    const area = classifyCapabilityModule(p, locale);
     areaCounts.set(area, (areaCounts.get(area) || 0) + 1);
   }
   const orderedAreas = [...areaCounts.entries()]
     .sort((a, b) => b[1] - a[1])
     .map(([name]) => name);
-
-  const countSuffix = total === 1 ? '（1 处）' : `（共 ${total} 处改动）`;
-  if (orderedAreas.length === 1) {
-    return `${verb}${orderedAreas[0]}${countSuffix}`;
-  }
+  const verbText = verb || t('semantics.text_sem_labels_and_capability');
   const cap = Math.max(1, Number(maxAreas) || 3);
-  if (orderedAreas.length <= cap) {
-    return `${verb}${orderedAreas.join('、')}${countSuffix}`;
+
+  if (orderedAreas.length === 1) {
+    return total === 1
+      ? t('semantics.path_summary_single_area_one', { verb: verbText, area: orderedAreas[0] })
+      : t('semantics.path_summary_single_area_many', { verb: verbText, area: orderedAreas[0], total: total });
   }
-  return `${verb}${orderedAreas.slice(0, cap).join('、')}等 ${orderedAreas.length} 个模块${countSuffix}`;
+  if (orderedAreas.length <= cap) {
+    const areas = tr.formatList(orderedAreas);
+    return total === 1
+      ? t('semantics.path_summary_areas_one', { verb: verbText, areas: areas })
+      : t('semantics.path_summary_areas_many', { verb: verbText, areas: areas, total: total });
+  }
+  const limitedAreas = tr.formatList(orderedAreas.slice(0, cap));
+  return total === 1
+    ? t('semantics.path_summary_more_areas_one', { verb: verbText, areas: limitedAreas, areaCount: orderedAreas.length })
+    : t('semantics.path_summary_more_areas_many', { verb: verbText, areas: limitedAreas, areaCount: orderedAreas.length, total: total });
 }
 
 function capitalizeWord(word = '') {
@@ -94,11 +111,12 @@ function capitalizeWord(word = '') {
   return s ? `${s[0].toUpperCase()}${s.slice(1).toLowerCase()}` : '';
 }
 
-export function humanizeModelLabel(modelId, host = '') {
+export function humanizeModelLabel(modelId, host = '', locale = null) {
+  const t = translatorFor(locale).t;
   const raw = String(modelId ?? '').trim();
   if (!raw) {
     const hostFallback = String(host ?? '').trim();
-    return hostFallback ? `${hostFallback} 默认模型` : '';
+    return hostFallback ? t('semantics.hostfallback_default_model', { host_fallback: hostFallback }) : '';
   }
   const core = raw
     .replace(/[-_]+(?:minimal|low|medium|x*high|max|preview|latest)$/i, '')
@@ -149,7 +167,8 @@ export function humanizeModelLabel(modelId, host = '') {
   return cleanTokens.join(' ') || raw;
 }
 
-export function humanizeReleaseLabel(releaseId, version = '', projectTitle = '') {
+export function humanizeReleaseLabel(releaseId, version = '', projectTitle = '', locale = null) {
+  const t = translatorFor(locale).t;
   const cleanVer = String(version ?? '').trim();
   const cleanRel = String(releaseId ?? '').trim();
   const cleanProj = String(projectTitle ?? '').trim();
@@ -160,87 +179,92 @@ export function humanizeReleaseLabel(releaseId, version = '', projectTitle = '')
       verPart = cleanVer;
     } else {
       const normalizedV = /^v\d/i.test(cleanVer) ? cleanVer : (/^\d/.test(cleanVer) ? `v${cleanVer}` : cleanVer);
-      verPart = `${normalizedV} 正式版`;
+      verPart = t('semantics.normalizedv_stable', { normalized_v: normalizedV });
     }
   } else {
     const embeddedVer = /(?:^|[-_])(v\d+(?:\.\d+)*)(?:[-_]|$)/i.exec(cleanRel);
-    verPart = embeddedVer ? `${embeddedVer[1].toLowerCase()} 正式版` : 'v1.0 正式版';
+    verPart = embeddedVer ? t('semantics.embeddedver_1_tolowercase_stable', { embedded_ver: embeddedVer[1].toLowerCase() }) : t('semantics.v1_0_stable');
   }
 
   return cleanProj ? `${cleanProj}（${verPart}）` : verPart;
 }
 
-const ENGLISH_ROLE_PHRASES = [
-  [/\bui\s+architecture\b/gi, '界面架构'],
-  [/\bfrontend\s+ui\b/gi, '前端界面'],
-  [/\bclean\s+shell\b/gi, '干净外壳'],
-  [/\bbackend\s+api\b/gi, '后端接口'],
-  [/\bbackend\s+projection\b/gi, '后端数据投影'],
-  [/\be2e\s+test\b/gi, '端到端测试'],
-  [/\bartifact\s+contract\b/gi, '制品契约'],
-  [/\bblind\s+walk(?:er)?\b/gi, '盲测走查'],
-  [/\bblueprint\s+baseline\b/gi, '蓝图基线'],
-  [/\btest\s+runner\b/gi, '测试运行器'],
-  [/\btest\s+contract\b/gi, '测试契约'],
-  [/\buser\s+journeys?\b/gi, '用户旅程'],
-  [/\bcodebase\b/gi, '代码库'],
-  [/\brequirements?\b/gi, '需求管理'],
-  [/\binteraction\b/gi, '交互'],
-  [/\bremediation\b/gi, '问题修复'],
-  [/\bvisual\b/gi, '视觉排版'],
-  [/\bovernight\b/gi, '长程巡检'],
-  [/\bui\b/gi, '界面'],
-  [/\bfrontend\b/gi, '前端'],
-  [/\bbackend\b/gi, '后端'],
-  [/\barchitecture\b/gi, '架构'],
-  [/\bapi\b/gi, '接口'],
-  [/\bdatabase\b/gi, '数据存储'],
-  [/\bsecurity\b/gi, '安全边界'],
-  [/\bresearcher\b/gi, '调研'],
-  [/\bexplorer\b/gi, '盘点'],
-  [/\breviewer\b/gi, '独立审阅'],
-  [/\bauditor\b/gi, '合规审计'],
-  [/\bdebugger\b/gi, '故障排查'],
-  [/\btester\b/gi, '验证测试'],
-  [/\bverifier\b/gi, '结果核验'],
-  [/\bqualifier\b/gi, '资格核验'],
-  [/\bmaintainer\b/gi, '维护升级'],
-  [/\bengineer\b/gi, '研发实现'],
-  [/\bimplementer\b/gi, '功能实现'],
-  [/\bbuilder\b/gi, '模块构建'],
-  [/\bworker\b/gi, '执行子会话'],
-  [/\bcoordinator\b/gi, '主控统筹'],
-];
+const ENGLISH_ROLE_PHRASES_I18N = Object.freeze({
+  list: [
+  [/\bui\s+architecture\b/gi, 'semantics.ui'],
+  [/\bfrontend\s+ui\b/gi, 'semantics.frontend_ui'],
+  [/\bclean\s+shell\b/gi, 'semantics.text_sem_labels_and_capability_2'],
+  [/\bbackend\s+api\b/gi, 'semantics.backend_api'],
+  [/\bbackend\s+projection\b/gi, 'semantics.backend'],
+  [/\be2e\s+test\b/gi, 'semantics.test'],
+  [/\bartifact\s+contract\b/gi, 'semantics.artifact_contract'],
+  [/\bblind\s+walk(?:er)?\b/gi, 'semantics.blind_test'],
+  [/\bblueprint\s+baseline\b/gi, 'semantics.baseline'],
+  [/\btest\s+runner\b/gi, 'semantics.test_run'],
+  [/\btest\s+contract\b/gi, 'semantics.test_contract'],
+  [/\buser\s+journeys?\b/gi, 'semantics.user'],
+  [/\bcodebase\b/gi, 'semantics.code'],
+  [/\brequirements?\b/gi, 'semantics.requirement'],
+  [/\binteraction\b/gi, 'semantics.text_sem_labels_and_capability_3'],
+  [/\bremediation\b/gi, 'semantics.text_sem_labels_and_capability_4'],
+  [/\bvisual\b/gi, 'semantics.text_sem_labels_and_capability_5'],
+  [/\bovernight\b/gi, 'semantics.text_sem_labels_and_capability_6'],
+  [/\bui\b/gi, 'semantics.ui_sem_labels_and_capability'],
+  [/\bfrontend\b/gi, 'semantics.frontend'],
+  [/\bbackend\b/gi, 'semantics.backend_sem_labels_and_capability'],
+  [/\barchitecture\b/gi, 'semantics.text_sem_labels_and_capability_7'],
+  [/\bapi\b/gi, 'semantics.api'],
+  [/\bdatabase\b/gi, 'semantics.text_sem_labels_and_capability_8'],
+  [/\bsecurity\b/gi, 'semantics.security'],
+  [/\bresearcher\b/gi, 'semantics.text_sem_labels_and_capability_9'],
+  [/\bexplorer\b/gi, 'semantics.text_sem_labels_and_capability_10'],
+  [/\breviewer\b/gi, 'semantics.separate_review'],
+  [/\bauditor\b/gi, 'semantics.audit'],
+  [/\bdebugger\b/gi, 'semantics.text_sem_labels_and_capability_11'],
+  [/\btester\b/gi, 'semantics.verify_test'],
+  [/\bverifier\b/gi, 'semantics.verify_sem_labels_and_capability'],
+  [/\bqualifier\b/gi, 'semantics.verify_sem_labels_and_capability_2'],
+  [/\bmaintainer\b/gi, 'semantics.text_sem_labels_and_capability_12'],
+  [/\bengineer\b/gi, 'semantics.implementation_sem_labels_and_capability'],
+  [/\bimplementer\b/gi, 'semantics.implementation_sem_labels_and_capability_2'],
+  [/\bbuilder\b/gi, 'semantics.module'],
+  [/\bworker\b/gi, 'semantics.row_subsession'],
+  [/\bcoordinator\b/gi, 'semantics.master'],
+  ],
+});
 
-export function humanizeSessionDuty(rawDuty = '', sessionId = '', { isParent = false } = {}) {
+export function humanizeSessionDuty(rawDuty = '', sessionId = '', { isParent = false, locale = null } = {}) {
+  const t = translatorFor(locale).t;
   const clean = String(rawDuty ?? '').replace(/\u00b7/g, ' ').replace(/\s+/g, ' ').trim();
   const cleanSid = String(sessionId ?? '').trim();
 
   if (!clean || clean === cleanSid || /^(?:sess-|conv-|agent-|subagent-|[0-9a-f]{8}-[0-9a-f-]{12,})/i.test(clean)) {
-    return isParent ? '主控统筹会话' : '专项执行子会话';
+    return isParent ? t('semantics.master_session') : t('semantics.item_row_subsession');
   }
   if (/[\u4e00-\u9fff]/.test(clean)) {
     return clean;
   }
 
-  let translated = clean.replace(/\s*(?:&|\band\b|,|\/)\s*/gi, '与');
+  const dutyConjunction = t('semantics.duty_conjunction');
+  let translated = clean.replace(/\s*(?:&|\band\b|,|\/)\s*/gi, dutyConjunction);
   let hitCount = 0;
-  for (const [re, zh] of ENGLISH_ROLE_PHRASES) {
+  for (const [re, key] of ENGLISH_ROLE_PHRASES_I18N.list) {
     if (re.test(translated)) {
       hitCount++;
-      translated = translated.replace(re, zh);
+      translated = translated.replace(re, () => t(key));
     }
   }
   if (hitCount > 0 && !/[A-Za-z]{4,}/.test(translated)) {
-    return translated.replace(/\s+/g, '').replace(/与{2,}/g, '与').replace(/^与|与$/g, '') || clean;
+    return translated.replace(/\s+/g, '').replace(/与{2,}/g, dutyConjunction).replace(/^与|与$/g, '') || clean;
   }
   if (hitCount > 0) {
-    return translated.replace(/\s{2,}/g, ' ').replace(/与{2,}/g, '与').replace(/^与|与$/g, '').trim() || clean;
+    return translated.replace(/\s{2,}/g, ' ').replace(/与{2,}/g, dutyConjunction).replace(/^与|与$/g, '').trim() || clean;
   }
-  return isParent ? `主控统筹（${clean}）` : `专项子会话（${clean}）`;
+  return isParent ? t('semantics.master_clean', { clean: clean }) : t('semantics.item_subsession_clean', { clean: clean });
 }
 
-export function cleanChangeReasonText(rawReason = '', titleMap = null) {
+export function cleanChangeReasonText(rawReason = '', titleMap = null, locale = null) {
+  const t = translatorFor(locale).t;
   let txt = String(rawReason ?? '').replace(/\u00b7/g, ' ').replace(/`/g, '').replace(/\s+/g, ' ').trim();
   if (!txt) return '';
   if (titleMap && typeof titleMap.get === 'function') {
@@ -269,9 +293,9 @@ export function cleanChangeReasonText(rawReason = '', titleMap = null) {
     })
     .replace(/\s*[\/、,，]\s*\b(?:STU\d+|AC\d+|TC-[A-Za-z0-9_-]+|REQ-[A-Za-z0-9_-]+|S-\d+|US-[A-Za-z0-9_-]+|SPEC-[A-Za-z0-9_-]+|E2E-[A-Za-z0-9_-]+|CHG-[A-Za-z0-9_-]+)(?:…|\.{2,})?\b(?:\s*[~～\-]\s*(?:STU\d+|AC\d+|TC-[A-Za-z0-9_-]+|S-\d+))?/gi, '')
     .replace(/\b(?:STU\d+|AC\d+|TC-[A-Za-z0-9_-]+|REQ-[A-Za-z0-9_-]+|S-\d+|US-[A-Za-z0-9_-]+|SPEC-[A-Za-z0-9_-]+|E2E-[A-Za-z0-9_-]+|CHG-[A-Za-z0-9_-]+)(?:…|\.{2,})?(?:\s*[~～\-]\s*(?:STU\d+|AC\d+|TC-[A-Za-z0-9_-]+|S-\d+))?\s*[\/、,，]?\s*/gi, '')
-    .replace(/§\d+\s*HANDOFF_NOTE/gi, '交接说明')
-    .replace(/\bJSON\s+ABI\b/gi, '结构化调用协议')
-    .replace(/\bABI\b/g, '接口调用协议')
+    .replace(/§\d+\s*HANDOFF_NOTE/gi, t('semantics.handoff_note'))
+    .replace(/\bJSON\s+ABI\b/gi, t('semantics.structured_invocation_protocol'))
+    .replace(/\bABI\b/g, t('semantics.api_invocation_protocol'))
     .replace(/([\u4e00-\u9fff])\s+([\u4e00-\u9fff])/g, '$1$2')
     .replace(/\s+/g, ' ')
     .replace(/^[\s,，、/—\-:：]+|[\s,，、/—\-:：]+$/g, '')
@@ -279,15 +303,16 @@ export function cleanChangeReasonText(rawReason = '', titleMap = null) {
   return txt;
 }
 
-export function formatEntityHoverTooltip({ title = '', id = '', path = '', extra = null } = {}) {
+export function formatEntityHoverTooltip({ title = '', id = '', path = '', extra = null, locale = null } = {}) {
+  const t = translatorFor(locale).t;
   const lines = [];
   const cleanTitle = String(title ?? '').replace(/\u00b7/g, ' ').trim();
   const cleanId = String(id ?? '').replace(/\u00b7/g, ' ').trim();
   const cleanPath = String(path ?? '').replace(/\u00b7/g, ' ').trim();
 
   if (cleanTitle) lines.push(cleanTitle);
-  if (cleanId && cleanId !== cleanTitle) lines.push(`标识：${cleanId}`);
-  if (cleanPath && cleanPath !== cleanId) lines.push(`位置：${cleanPath}`);
+  if (cleanId && cleanId !== cleanTitle) lines.push(t('semantics.cleanid', { clean_id: cleanId }));
+  if (cleanPath && cleanPath !== cleanId) lines.push(t('semantics.cleanpath', { clean_path: cleanPath }));
 
   if (Array.isArray(extra)) {
     for (const line of extra) {

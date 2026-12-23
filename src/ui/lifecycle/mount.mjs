@@ -2,6 +2,7 @@
 // @feature STU005
 // @feature STU008
 
+import { t } from '../../i18n.mjs';
 /**
  * 技能族全生命周期协同驾驶舱挂载与子视图路由装配器。
  */
@@ -37,18 +38,18 @@ export function mountLifecyclePanel(host, {
     if (!data || !data.available) {
       const empty = mk('div', null, 'st-card st-guide-section');
       empty.append(
-        mk('h3', '当前项目为独立工作区，未启用跨仓协同总览', 'st-lc-sec-title'),
-        mk('p', '跨仓生态横展矩阵仅在多仓组合治理工作区配置后自动启用；常规单项目研发请直接沿「① 构想与对话」至「⑤ 试用与发布」推进。', 'st-muted-xs'),
+        mk('h3', t('release.current_project_independent_workspace_disabled_cross_repo_collab_overview'), 'st-lc-sec-title'),
+        mk('p', t('release.cross_repo_expansion_matrix_multi_repo_group_governance_workspace_config_auto_enable_single_project_concept_dialogue'), 'st-muted-xs'),
       );
       if (typeof onOpenWorkbench === 'function') {
-        const backBtn = mk('button', '返回当前项目工作台', 'st-btn st-btn-sm');
+        const backBtn = mk('button', t('release.back_current_project_workbench'), 'st-btn st-btn-sm');
         backBtn.type = 'button';
         backBtn.setAttribute('data-testid', 'lifecycle-empty-back-btn');
         backBtn.addEventListener('click', () => { onOpenWorkbench(); });
         empty.append(backBtn);
       }
       if (typeof onOpenGuide === 'function') {
-        const guideBtn = mk('button', '查看如何启用多仓协同', 'st-btn st-btn-sm');
+        const guideBtn = mk('button', t('release.view_example_enable_multi_repo_collab'), 'st-btn st-btn-sm');
         guideBtn.type = 'button';
         guideBtn.setAttribute('data-testid', 'lifecycle-empty-guide-btn');
         guideBtn.addEventListener('click', () => { onOpenGuide(); });
@@ -69,37 +70,37 @@ export function mountLifecyclePanel(host, {
     const bLeft = mk('div');
     const bTitleRow = mk('div', null, 'st-graph-controls');
     bTitleRow.append(
-      badge(kpi.subjectKind === 'ecosystem' ? '全生态元平台视角' : '单技能族项目视角', 'indigo'),
-      mk('h2', kpi.subjectTitle || data.subject?.title || '技能族全生命周期协同驾驶舱', 'st-lc-hero-title'),
-      badge(`修订 ${data.updatedAt || '—'}`, 'zinc'),
+      badge(kpi.subjectKind === 'ecosystem' ? t('release.ecosystem_view') : t('release.single_skill_family_project_view'), 'indigo'),
+      mk('h2', kpi.subjectTitle || data.subject?.title || t('release.skill_family_collab'), 'st-lc-hero-title'),
+      badge(t('release.revise_data_updatedat', { updated_at: data.updatedAt || '—' }), 'zinc'),
     );
     bLeft.append(
       bTitleRow,
-      mk('p', data.subject?.parameterizationNote || '基于唯一注册表契约与实时只读机器探针驱动，严守三环边界，支持单技能族项目无缝复用。', 'st-muted-xs'),
+      mk('p', data.subject?.parameterizationNote || t('release.register_contract_readonly_probe_driver_boundary_support_single_skill_family_project_none'), 'st-muted-xs'),
     );
 
     const bRight = mk('div', null, 'st-graph-controls');
     if (docs.architectureDocPath && typeof onOpenDoc === 'function') {
-      const archBtn = mk('button', '阅读协同架构总纲', 'st-btn');
+      const archBtn = mk('button', t('release.read_collab_architecture'), 'st-btn');
       archBtn.type = 'button';
       archBtn.addEventListener('click', () => onOpenDoc(data.hostRepoId, docs.architectureDocPath));
       bRight.append(archBtn);
     }
     if (docs.roadmapSpecPath && typeof onOpenDoc === 'function') {
-      const specBtn = mk('button', '阅读迁移路线规格', 'st-btn');
+      const specBtn = mk('button', t('release.read_spec'), 'st-btn');
       specBtn.type = 'button';
       specBtn.addEventListener('click', () => onOpenDoc(data.hostRepoId, docs.roadmapSpecPath));
       bRight.append(specBtn);
     }
     if (typeof onOpenWorkbench === 'function') {
-      const wbBtn = mk('button', '打开引导向导', 'st-btn');
+      const wbBtn = mk('button', t('release.open_guided_wizard'), 'st-btn');
       wbBtn.type = 'button';
       wbBtn.dataset.action = 'open-guided-workbench';
       wbBtn.addEventListener('click', () => onOpenWorkbench());
       bRight.append(wbBtn);
     }
     if (typeof onRefresh === 'function') {
-      const refBtn = mk('button', '重跑实时探针', 'st-btn st-btn-primary');
+      const refBtn = mk('button', t('release.rerun_probe'), 'st-btn st-btn-primary');
       refBtn.type = 'button';
       refBtn.addEventListener('click', () => onRefresh(refBtn));
       bRight.append(refBtn);
@@ -119,33 +120,33 @@ export function mountLifecyclePanel(host, {
       kpiStrip.append(c);
     };
     addKpi(
-      '建模主体 (subject.title)',
-      kpi.subjectTitle || '技能族生态',
-      kpi.reusableForSingleFamily ? '支持单技能族参数化复用' : '全域生态模型',
+      t('release.subject_title'),
+      kpi.subjectTitle || t('release.skill_family'),
+      kpi.reusableForSingleFamily ? t('release.support_single_skill_family_param') : t('release.model'),
       'indigo',
     );
     addKpi(
-      '生命周期主干拓扑',
-      `${kpi.phasesCount ?? 8} 大生命周期阶段 × ${kpi.planesCount ?? 4} 横切平面`,
-      `含 ${kpi.feedbackLoopsCount ?? 3} 条受控回流流程`,
+      t('release.topology'),
+      t('release.kpi_phasescount_8_stage_kpi_planescount_4', { phases_count: kpi.phasesCount ?? 8, planes_count: kpi.planesCount ?? 4 }),
+      t('release.kpi_feedbackloopscount_3_entry_controlled_process', { feedback_loops_count: kpi.feedbackLoopsCount ?? 3 }),
       'purple',
     );
     addKpi(
-      '内环核心仓就绪 / 实测收据数',
-      `${kpi.coreWithReceipt ?? 0}/${kpi.coreTotal ?? 0} 收据 | ${kpi.coreWithLock ?? 0}/${kpi.coreTotal ?? 0} 追溯锁`,
-      `高阶需求 ${kpi.portfolioVerifiedSatisfied ?? 0}/${kpi.portfolioAllocatedTotal ?? 0} 已验证满足`,
+      t('release.core_ring_repo_ready_measured_receipt'),
+      t('release.kpi_corewithreceipt_0_kpi_coretotal_0_receipt_kpi_corewithlock_0_kpi_coretotal_0_trace_lock', { core_with_receipt: kpi.coreWithReceipt ?? 0, core_total: kpi.coreTotal ?? 0, core_with_lock: kpi.coreWithLock ?? 0, core_total_2: kpi.coreTotal ?? 0 }),
+      t('release.requirement_kpi_portfolioverifiedsatisfied_0_kpi_portfolioallocatedtotal_0_verified_satisfied', { portfolio_verified_satisfied: kpi.portfolioVerifiedSatisfied ?? 0, portfolio_allocated_total: kpi.portfolioAllocatedTotal ?? 0 }),
       'emerald',
     );
     addKpi(
-      '实时检出架构风险数',
-      `${kpi.activeRiskCount ?? 0} 项活跃风险`,
-      `共监控 ${kpi.totalRiskCount ?? 0} 类断代与环路探针`,
+      t('release.architecture'),
+      t('release.kpi_activeriskcount_0_item_active', { active_risk_count: kpi.activeRiskCount ?? 0 }),
+      t('release.total_monitor_kpi_totalriskcount_0_probe', { total_risk_count: kpi.totalRiskCount ?? 0 }),
       (kpi.activeRiskCount ?? 0) > 0 ? 'rose' : 'emerald',
     );
     addKpi(
-      '阶段 0 里程碑达成率',
+      t('release.stage_0_milestone'),
       `${kpi.stage0Passed ?? 0}/${kpi.stage0Total ?? 0} (${kpi.stage0Percent ?? 0}%)`,
-      kpi.stage0Window || '阶段 0 止血与边界锁定',
+      kpi.stage0Window || t('release.stage_0_boundary_lock'),
       (kpi.stage0Percent ?? 0) === 100 ? 'emerald' : 'indigo',
     );
     host.append(kpiStrip);
@@ -154,13 +155,13 @@ export function mountLifecyclePanel(host, {
     const subNav = mk('div', null, 'st-card st-lc-subnav');
     const subBtns = mk('div', null, 'st-graph-controls');
     for (const [svKey, svLabel] of [
-      ['matrix', '① 阶段 × 三环矩阵'],
-      ['rollout', '自举与横展矩阵'],
-      ['contracts', '② 契约流与架构体检'],
-      ['catalog', '③ 全谱系能力与采用现状'],
-      ['roadmap', '④ 迁移路线与架构裁决（现状 → 理想态）'],
-      ['blueprint', '⑤ 编排蓝图画布 (M2-1)'],
-      ['wizard', '⑥ 模板建项向导 (P1)'],
+      ['matrix', t('release.stage_matrix')],
+      ['rollout', t('release.expansion_matrix')],
+      ['contracts', t('release.contract_architecture')],
+      ['catalog', t('release.capability')],
+      ['roadmap', t('release.architecture_ui_4587')],
+      ['blueprint', t('release.workflow_blueprint_canvas_m2_1')],
+      ['wizard', t('release.template_item_wizard_p1')],
     ]) {
       const b = mk('button', svLabel, `st-btn${state.lcSubView === svKey ? ' is-active' : ''}`);
       b.type = 'button';
@@ -173,9 +174,9 @@ export function mountLifecyclePanel(host, {
     }
     const rightHint = mk('div', null, 'st-graph-controls');
     if (data.modelSummary) {
-      rightHint.append(badge(`${data.modelSummary.id} | ${data.modelSummary.objectsCount} 实体对象`, 'zinc'));
+      rightHint.append(badge(t('release.data_modelsummary_id_data_modelsummary_objectscount', { id: data.modelSummary.id, objects_count: data.modelSummary.objectsCount }), 'zinc'));
     }
-    rightHint.append(badge('100% 零写入只读探针', 'emerald'));
+    rightHint.append(badge(t('release.x_100_write_readonly_probe'), 'emerald'));
     subNav.append(subBtns, rightHint);
     host.append(subNav);
 

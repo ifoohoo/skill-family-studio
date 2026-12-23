@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 // V8 外壳交互事件绑定（侧栏、页签键盘导航、扩展包抽屉、双轨发布与演示路由）
 
+import { resolveServerMessage, t } from '../../i18n.mjs';
 import { ensureCleanShellState } from '../clean-shell-modules-ui.mjs';
 import { createDefaultTaskFleetState } from '../overview-ui.mjs';
 import { openTemplateWizardModal } from '../template-wizard-ui.mjs';
@@ -75,12 +76,18 @@ export function bindV8ShellEvents() {
         doc: document,
         apiJson,
         onCreated: async created => {
+          const cleanActive = appActions.isCleanShellActive();
+          if (cleanActive) state.cleanTab = 'dialogue';
           if (created?.ecosystem) {
             await appActions.applyEcosystemUpdate(created.ecosystem, created.addedRepoId);
           }
-          showStudioToast(`已通过模板向导创建并挂载项目「${created?.project?.projectName || created?.project?.projectId || ''}」`, { tone: 'emerald' });
+          showStudioToast(t('shell.approved_template_wizard_created_and_mounted_project_created_project_projectname_created_project_projectid', { project_name: created?.project?.projectName || created?.project?.projectId || '' }), { tone: 'emerald' });
           if (created?.addedRepoId) {
-            await appActions.selectCleanRepo(created.addedRepoId, { preferredTab: 'dialogue' });
+            if (state.repoId !== created.addedRepoId) {
+              await appActions.selectCleanRepo(created.addedRepoId, { preferredTab: 'dialogue' });
+            } else if (cleanActive) {
+              appActions.syncCleanModuleTabs?.();
+            }
           }
         },
       });
@@ -98,7 +105,7 @@ export function bindV8ShellEvents() {
   const exitCopyBtnEl = document.getElementById('workspaceCopyExitBtn');
   exitCopyBtnEl?.addEventListener('click', () => {
     const targetRepo = state.repos.find(r => r.id === state.repoId);
-    const label = targetRepo?.displayName || targetRepo?.name || state.repoId || '当前目录';
+    const label = targetRepo?.displayName || targetRepo?.name || state.repoId || t('shell.current_dir');
     appActions.requestUnregisterRepo(state.repoId, label, { allowEmpty: true });
   });
 
@@ -241,7 +248,7 @@ export function bindV8ShellEvents() {
     const btn = document.getElementById('runRedlineGateBtn');
     if (btn) {
       btn.disabled = true;
-      btn.textContent = '验证运行中…';
+      btn.textContent = t('shell.verify_running');
     }
     try {
       const evalRes = await callV1ApiWithFallback(
@@ -271,14 +278,15 @@ export function bindV8ShellEvents() {
           state.navState.wizardBySlice[sliceId].blindTested = true;
         }
         v8.publishPopoverOpen = true;
-        showStudioToast('服务端回归验证已通过绿灯，已解锁发布确认按钮', { tone: 'emerald' });
+        showStudioToast(t('shell.server_regression_verify_approved_unlocked_release_confirm_button'), { tone: 'emerald' });
       } else {
         if (asset) asset.evalPassed = false;
-        showStudioToast('服务端验证未通过，禁止解锁发布确认按钮', { tone: 'warn' });
+        showStudioToast(t('shell.server_verify_failed_forbid_unlock_release_confirm_button'), { tone: 'warn' });
       }
     } catch (err) {
       if (asset) asset.evalPassed = false;
-      showStudioToast(`服务端验证失败：${err?.message || '请检查回归样本与规则配置'}`, { tone: 'warn' });
+      const verifyMessage = resolveServerMessage(err, 'shell.boot_verify_failed_fallback');
+      showStudioToast(t('shell.boot_verify_failed_detail', { message: verifyMessage }), { tone: 'warn' });
     } finally {
       if (btn) btn.disabled = false;
       appActions.renderTriView();

@@ -42,6 +42,7 @@ import {
 } from './core.mjs';
 import { loadBoundCredentialSecrets } from './credentials.mjs';
 import { readCurrentReleasePointer } from './releases.mjs';
+import { hydrateA2Metadata } from '../i18n/a2-projection.mjs';
 
 export function createDefaultSliceState(rawSliceId = 'primary-slice', overrides = {}) {
   const effectiveOverrides = rawSliceId && typeof rawSliceId === 'object' && !Array.isArray(rawSliceId)
@@ -252,6 +253,12 @@ export function normalizeReturnSampleItem(rawItem) {
       : {}),
     sampleId: String(cleanTodo.sampleId ?? '').slice(0, 120),
     summary: String(cleanTodo.summary ?? '').slice(0, 400),
+    ...(typeof cleanTodo.summaryI18nKey === 'string' && cleanTodo.summaryI18nKey.trim()
+      ? { summaryI18nKey: cleanTodo.summaryI18nKey.trim().slice(0, 120) }
+      : {}),
+    ...(cleanTodo.summaryI18nParams && typeof cleanTodo.summaryI18nParams === 'object' && !Array.isArray(cleanTodo.summaryI18nParams)
+      ? { summaryI18nParams: { ...cleanTodo.summaryI18nParams } }
+      : {}),
     ...(typeof cleanTodo.oldCat === 'string' ? { oldCat: cleanTodo.oldCat.slice(0, 80) } : {}),
     ...(typeof cleanTodo.targetCat === 'string' ? { targetCat: cleanTodo.targetCat.slice(0, 80) } : {}),
     ...(['clarify', 'design', 'build', 'verify'].includes(cleanTodo.targetStage)
@@ -569,7 +576,7 @@ export function migrateUiStateV1ToV2(
 /**
  * 读取仓外 ui-state.json；支持遗留 .skill-family-studio/exploratory-draft.json 只读导入与损坏/高版本原子备份降级恢复。
  */
-export async function readUiState({
+async function readUiStateCore({
   workspaceRoot = '.',
   homeDir = null,
   runtimeBaseDir = null,
@@ -703,6 +710,14 @@ export async function readUiState({
     backupPath,
     notice: sliceCorrupt ? '已安全恢复界面布局，原异常界面缓存已备份，线上已启用版本未受影响' : null,
   };
+}
+
+export async function readUiState(options = {}) {
+  const result = await readUiStateCore(options);
+  if (!result || !result.state) return result;
+  const locale = options?.locale ?? null;
+  const hydrated = hydrateA2Metadata(result.state, locale);
+  return hydrated === result.state ? result : { ...result, state: hydrated };
 }
 
 /**

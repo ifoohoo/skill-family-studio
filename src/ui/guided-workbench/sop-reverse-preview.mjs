@@ -4,6 +4,7 @@
 // @scenario S-014
 // @scenario S-027
 
+import { t, resolveServerMessage } from '../../i18n.mjs';
 /**
  * 入口 ①（对话 / SOP 逆推）只读预演卡片、行内微调与二步隔离草稿写入确认栏。
  */
@@ -27,26 +28,26 @@ export function renderSopReversePreviewCard(doc, state, opts, { scannedFiles, se
     .map(p => scannedFiles.find(x => x.path === p))
     .filter(Boolean);
   const pvDisplayTitle = selectedDocsMeta.length > 1
-    ? `${selectedDocsMeta[0].displayTitle} 等 ${selectedDocsMeta.length} 份文档聚合提取`
-    : (selectedDocDisplayTitle || pv.title || '候选需求草稿');
+    ? t('requirements.selecteddocsmeta_0_displaytitle_selecteddocsmeta_length_copies_doc', { selected_docs_meta: selectedDocsMeta[0].displayTitle, length: selectedDocsMeta.length })
+    : (selectedDocDisplayTitle || pv.title || t('requirements.requirement_draft'));
   const detectedStepCount = detectSopPreviewStepCount(pv);
   const cleanedStories = (pv.userStories || []).map(us => ({
     ...us,
     cleanTitle: sanitizePreviewLineForHumans(
-      String(us.title || '业务故事').replace(/^(?:US-CAND-[A-Za-z0-9_-]+\s*[|：:]\s*)/i, ''),
+      String(us.title || t('requirements.story_ui_4370')).replace(/^(?:US-CAND-[A-Za-z0-9_-]+\s*[|：:]\s*)/i, ''),
       { stepCount: detectedStepCount },
-    ) || '业务故事',
+    ) || t('requirements.story_ui_4370'),
     cleanRole: sanitizeRolePhraseForHumans(us.role),
-    cleanAction: sanitizePreviewLineForHumans(us.action || '待确认业务动作', { stepCount: detectedStepCount }),
-    cleanValue: sanitizePreviewLineForHumans(us.value || '待确认业务价值', { stepCount: detectedStepCount }),
+    cleanAction: sanitizePreviewLineForHumans(us.action || t('requirements.pending_confirm_ui_4371'), { stepCount: detectedStepCount }),
+    cleanValue: sanitizePreviewLineForHumans(us.value || t('requirements.pending_confirm_ui_4372'), { stepCount: detectedStepCount }),
   }));
   const previewModel = pv.previewModel && typeof pv.previewModel === 'object' ? pv.previewModel : null;
   const storiesToRender = Array.isArray(previewModel?.userStories) && previewModel.userStories.length > 0
     ? previewModel.userStories.map(us => ({
-        cleanTitle: us.title || '业务故事',
-        cleanRole: us.role || '待补充角色',
-        cleanAction: us.action || '待确认业务动作',
-        cleanValue: us.value || '待确认业务价值',
+        cleanTitle: us.title || t('requirements.story_ui_4370'),
+        cleanRole: us.role || t('requirements.pending_fill_role_ui_4373'),
+        cleanAction: us.action || t('requirements.pending_confirm_ui_4371'),
+        cleanValue: us.value || t('requirements.pending_confirm_ui_4372'),
         acceptanceCriteria: us.acceptanceCriteria || [],
       }))
     : cleanedStories;
@@ -59,9 +60,9 @@ export function renderSopReversePreviewCard(doc, state, opts, { scannedFiles, se
   let pendingConfirmCount = 0;
   for (const [usIdx, us] of storiesToRender.entries()) {
     for (const [fieldKey, defaultVal] of [
-      [`us:${usIdx}:role`, `角色：${us.cleanRole || ''}`],
-      [`us:${usIdx}:action`, `行动：${us.cleanAction || ''}`],
-      [`us:${usIdx}:value`, `价值：${us.cleanValue || ''}`],
+      [`us:${usIdx}:role`, t('requirements.role_us_cleanrole', { clean_role: us.cleanRole || '' })],
+      [`us:${usIdx}:action`, t('requirements.row_us_cleanaction', { clean_action: us.cleanAction || '' })],
+      [`us:${usIdx}:value`, t('requirements.us_cleanvalue', { clean_value: us.cleanValue || '' })],
     ]) {
       if (state.wbSopPreviewExcluded[fieldKey]) continue;
       const effVal = Object.hasOwn(state.wbSopPreviewItemEdits, fieldKey)
@@ -85,17 +86,17 @@ export function renderSopReversePreviewCard(doc, state, opts, { scannedFiles, se
   pvCard.setAttribute('data-testid', 'sop-preview-result-card');
   const pvHead = mk('div', null, 'st-wb-card-head st-sop-card-fixed-head');
   const statusLabel = !pv.validation?.ok
-    ? '待补全'
+    ? t('requirements.pending_fill')
     : (pendingConfirmCount > 0
-      ? `含 ${pendingConfirmCount} 项待确认（已标黄）`
-      : (isIncompleteDraft ? '初步提取完成（含待确认项）' : '全部条目已核对'));
+      ? t('requirements.pendingconfirmcount_items_pending_confirm', { pending_confirm_count: pendingConfirmCount })
+      : (isIncompleteDraft ? t('requirements.steps_done_pending_confirm_items') : t('requirements.all_item_check')));
   const statusTone = isIncompleteDraft ? 'amber' : 'emerald';
   const pvHeadLeft = mk('div', null, 'st-sop-head-title-col');
   pvHeadLeft.append(
-    mk('h3', `预演结果：${pvDisplayTitle}`, 'st-wb-h3'),
+    mk('h3', t('requirements.preview_result_pvdisplaytitle', { pv_display_title: pvDisplayTitle }), 'st-wb-h3'),
     mk(
       'span',
-      '当前仅内存预演（原文件夹零改动）：可直接微调或剔除条目，确认后将写入隔离草稿区，不改动原始文档。',
+      t('requirements.current_preview_original_folder_no_change_item_confirm_write_isolated_draft_original_doc'),
       'st-muted-xs',
     ),
   );
@@ -103,7 +104,7 @@ export function renderSopReversePreviewCard(doc, state, opts, { scannedFiles, se
   const pvScrollBody = mk('div', null, 'st-sop-scroll-body');
   let jumpPendingBtn = null;
   if (pendingConfirmCount > 0) {
-    jumpPendingBtn = mk('button', `定位待确认项 (${pendingConfirmCount}) ↓`, 'st-btn st-btn-xs st-btn-amber');
+    jumpPendingBtn = mk('button', t('requirements.pending_confirm_items_pendingconfirmcount', { pending_confirm_count: pendingConfirmCount }), 'st-btn st-btn-xs st-btn-amber');
     jumpPendingBtn.type = 'button';
     jumpPendingBtn.setAttribute('data-testid', 'sop-jump-pending-btn');
     jumpPendingBtn.addEventListener('click', () => {
@@ -136,11 +137,11 @@ export function renderSopReversePreviewCard(doc, state, opts, { scannedFiles, se
     const rem = pvCard.querySelectorAll ? pvCard.querySelectorAll('.st-sop-review-row.is-pending-confirm').length : 0;
     if (jumpPendingBtn) {
       jumpPendingBtn.hidden = rem === 0;
-      if (rem > 0) jumpPendingBtn.textContent = `定位待确认项 (${rem}) ↓`;
+      if (rem > 0) jumpPendingBtn.textContent = t('requirements.pending_confirm_items_rem', { rem: rem });
     }
     if (statusBadgeEl) {
       const nextTone = rem > 0 ? 'amber' : 'emerald';
-      const nextText = rem > 0 ? `含 ${rem} 项待确认（已标黄）` : '全部条目已核对';
+      const nextText = rem > 0 ? t('requirements.rem_items_pending_confirm', { rem: rem }) : t('requirements.all_item_check');
       statusBadgeEl.className = `st-badge st-badge-${nextTone}`;
       const nextLblSpan = doc.createElement('span');
       nextLblSpan.textContent = nextText;
@@ -154,8 +155,8 @@ export function renderSopReversePreviewCard(doc, state, opts, { scannedFiles, se
     }
     if (pendingHintSpan) {
       pendingHintSpan.textContent = rem > 0
-        ? `含 ${rem} 项标黄待确认，核对后可写入隔离草稿`
-        : '全部条目已核对，可写入隔离草稿（不改动原文件夹）';
+        ? t('requirements.rem_items_pending_confirm_check_writable_isolated_draft', { rem: rem })
+        : t('requirements.all_item_check_writable_isolated_draft_original_folder');
     }
   };
 
@@ -169,7 +170,7 @@ export function renderSopReversePreviewCard(doc, state, opts, { scannedFiles, se
     const keepCb = mk('input');
     keepCb.type = 'checkbox';
     keepCb.checked = !excluded;
-    keepCb.setAttribute('aria-label', '保留该候选条目');
+    keepCb.setAttribute('aria-label', t('requirements.retained_item'));
     keepCb.setAttribute('data-testid', 'sop-preview-item-toggle');
     keepCb.addEventListener('change', () => {
       state.wbSopPreviewExcluded[itemKey] = !keepCb.checked;
@@ -180,8 +181,8 @@ export function renderSopReversePreviewCard(doc, state, opts, { scannedFiles, se
     textInp.value = currentText;
     textInp.disabled = excluded;
     textInp.setAttribute('data-testid', 'sop-preview-item-input');
-    const pBadge = badge('待确认（请补充）', 'amber');
-    pBadge.title = '在左侧文本框填入具体角色或业务价值后即可消黄确认';
+    const pBadge = badge(t('requirements.pending_confirm_supplement'), 'amber');
+    pBadge.title = t('requirements.left_role_confirm');
     pBadge.hidden = !needsConfirm;
     textInp.addEventListener('input', () => {
       state.wbSopPreviewItemEdits[itemKey] = textInp.value;
@@ -197,19 +198,19 @@ export function renderSopReversePreviewCard(doc, state, opts, { scannedFiles, se
   if (selectedDocsMeta.length > 1) {
     const sourceBar = mk('div', null, 'st-sop-source-summary');
     sourceBar.append(
-      mk('span', `已按 ${selectedDocsMeta.length} 份来源文档分组提取：`, 'st-muted-xs'),
+      mk('span', t('requirements.selecteddocsmeta_length_copies_source_doc', { length: selectedDocsMeta.length }), 'st-muted-xs'),
       ...selectedDocsMeta.map(d => badge(d.displayTitle, 'zinc')),
     );
     pvScrollBody.append(sourceBar);
   }
 
   const c1 = mk('div', null, 'st-wb-subcard');
-  c1.append(mk('h4', '1. 业务需求候选（按来源分组）', 'st-wb-h4'));
+  c1.append(mk('h4', t('requirements.x_1_requirement_source'), 'st-wb-h4'));
   const reqSections = Array.isArray(previewModel?.reqSections) && previewModel.reqSections.length > 0
     ? previewModel.reqSections
     : parseStructuredPreviewCards(
         pv.requirementMarkdown,
-        [{ title: pvDisplayTitle, items: ['已从源文档提取业务需求草稿'] }],
+        [{ title: pvDisplayTitle, items: [t('requirements.doc_requirement_draft')] }],
         sanitizeOpts,
       ).filter(sec => sec.items.length > 0 && !/\.md$/i.test(sec.title));
   for (const [secIdx, sec] of reqSections.slice(0, 8).entries()) {
@@ -218,7 +219,7 @@ export function renderSopReversePreviewCard(doc, state, opts, { scannedFiles, se
     const secHead = mk('div', null, 'st-focus-card-head');
     secHead.append(mk('strong', sec.title));
     if (sec.sourcePath && sec.sourcePath.replace(/\.[^.]+$/, '') !== sec.title) {
-      secHead.append(badge(`文件：${sec.sourcePath}`, 'zinc'));
+      secHead.append(badge(t('requirements.file_sec_sourcepath', { source_path: sec.sourcePath }), 'zinc'));
     }
     box.append(secHead);
     const ul = mk('ul', null, 'st-sop-review-list');
@@ -230,19 +231,19 @@ export function renderSopReversePreviewCard(doc, state, opts, { scannedFiles, se
   }
 
   const c2 = mk('div', null, 'st-wb-subcard');
-  c2.append(mk('h4', '2. 涉及角色与业务诉求', 'st-wb-h4'));
+  c2.append(mk('h4', t('requirements.x_2_role'), 'st-wb-h4'));
   for (const [usIdx, us] of storiesToRender.entries()) {
     const uBox = mk('div', null, 'st-wb-story-item');
     uBox.append(mk('strong', us.cleanTitle));
     const kvList = mk('ul', null, 'st-sop-review-list');
     kvList.append(
-      renderEditableBulletRow(`us:${usIdx}:role`, `角色：${us.cleanRole}`),
-      renderEditableBulletRow(`us:${usIdx}:action`, `行动：${us.cleanAction}`),
-      renderEditableBulletRow(`us:${usIdx}:value`, `价值：${us.cleanValue}`),
+      renderEditableBulletRow(`us:${usIdx}:role`, t('requirements.role_us_cleanrole_ui_4396', { clean_role: us.cleanRole })),
+      renderEditableBulletRow(`us:${usIdx}:action`, t('requirements.row_us_cleanaction_ui_4397', { clean_action: us.cleanAction })),
+      renderEditableBulletRow(`us:${usIdx}:value`, t('requirements.us_cleanvalue_ui_4398', { clean_value: us.cleanValue })),
     );
     for (const [acIdx, ac] of (us.acceptanceCriteria || []).entries()) {
       const cleanAc = sanitizePreviewLineForHumans(ac, sanitizeOpts);
-      if (cleanAc) kvList.append(renderEditableBulletRow(`us:${usIdx}:ac:${acIdx}`, `规则：${cleanAc}`));
+      if (cleanAc) kvList.append(renderEditableBulletRow(`us:${usIdx}:ac:${acIdx}`, t('requirements.rule_cleanac', { clean_ac: cleanAc })));
     }
     uBox.append(kvList);
     c2.append(uBox);
@@ -250,7 +251,7 @@ export function renderSopReversePreviewCard(doc, state, opts, { scannedFiles, se
   if ((pv.openQuestions || []).length > 0) {
     const oq = mk('div', null, 'st-wb-open-q');
     oq.hidden = pendingConfirmCount === 0;
-    oq.append(mk('strong', '待确认问题'));
+    oq.append(mk('strong', t('requirements.pending_confirm_ui_4400')));
     for (const q of pv.openQuestions) {
       const cleanQ = sanitizePreviewLineForHumans(q, sanitizeOpts);
       if (cleanQ) oq.append(mk('div', `• ${cleanQ}`, 'st-muted-xs'));
@@ -260,12 +261,12 @@ export function renderSopReversePreviewCard(doc, state, opts, { scannedFiles, se
   }
 
   const c3 = mk('div', null, 'st-wb-subcard');
-  c3.append(mk('h4', '3. 验收核对场景（前提 / 动作 / 预期）', 'st-wb-h4'));
+  c3.append(mk('h4', t('requirements.x_3_acceptance_check_scenario'), 'st-wb-h4'));
   const scenSections = Array.isArray(previewModel?.scenSections) && previewModel.scenSections.length > 0
     ? previewModel.scenSections
     : parseStructuredPreviewCards(
         pv.scenariosMarkdown,
-        [{ title: '基础业务验收场景', items: ['请结合业务边界补充前提条件与预期结果'] }],
+        [{ title: t('requirements.acceptance_scenario_ui_4402'), items: [t('requirements.boundary_supplement_items_result')] }],
         sanitizeOpts,
       ).filter(sec => sec.items.length > 0);
   for (const [secIdx, sec] of scenSections.slice(0, 8).entries()) {
@@ -286,18 +287,18 @@ export function renderSopReversePreviewCard(doc, state, opts, { scannedFiles, se
   // 底层工程原始文本折叠在诊断区，不打扰业务用户阅读
   const rawFold = mk('details', null, 'st-inline-files-fold st-sop-raw-fold');
   rawFold.setAttribute('data-testid', 'sop-raw-diagnostics-fold');
-  rawFold.append(mk('summary', '展开技术诊断（原始扫描草稿与溯源摘要，可选）'));
+  rawFold.append(mk('summary', t('requirements.expand_diagnostic_original_scan_draft_summary_optional')));
   const rawBody = mk('div', null, 'st-wb-section-stack');
   if (pv.engine) {
-    rawBody.append(mk('div', `解析方式：${pv.engine}`, 'st-muted-xs'));
+    rawBody.append(mk('div', t('requirements.parse_pv_engine', { engine: pv.engine }), 'st-muted-xs'));
   }
   const diagReq = pv.rawDiagnostics?.requirementMarkdown || pv.requirementMarkdown;
   const diagScen = pv.rawDiagnostics?.scenariosMarkdown || pv.scenariosMarkdown;
   if (diagReq) {
-    rawBody.append(mk('div', '原始需求草稿全文：', 'st-muted-xs'), mk('pre', diagReq, 'st-wb-pre'));
+    rawBody.append(mk('div', t('requirements.original_requirement_draft'), 'st-muted-xs'), mk('pre', diagReq, 'st-wb-pre'));
   }
   if (diagScen) {
-    rawBody.append(mk('div', '原始验收场景全文：', 'st-muted-xs'), mk('pre', diagScen, 'st-wb-pre'));
+    rawBody.append(mk('div', t('requirements.original_acceptance_scenario'), 'st-muted-xs'), mk('pre', diagScen, 'st-wb-pre'));
   }
   rawFold.append(rawBody);
   pvScrollBody.append(rawFold);
@@ -310,7 +311,7 @@ export function renderSopReversePreviewCard(doc, state, opts, { scannedFiles, se
     const leftGroup = mk('div', null, 'st-sop-footer-left');
     const rightGroup = mk('div', null, 'st-sop-footer-right');
 
-    const changeDocBtn = mk('button', '重新选择文档', 'st-btn');
+    const changeDocBtn = mk('button', t('requirements.select_doc'), 'st-btn');
     changeDocBtn.type = 'button';
     changeDocBtn.setAttribute('data-testid', 'sop-change-doc-btn');
     changeDocBtn.addEventListener('click', () => {
@@ -332,14 +333,14 @@ export function renderSopReversePreviewCard(doc, state, opts, { scannedFiles, se
       state.wbSopUserCleared = true;
       state.wbSopPreviewItemEdits = {};
       state.wbSopPreviewExcluded = {};
-      onToast?.('已放弃本次预演，未写入任何本地文件，原始文件夹零改动。', { tone: 'emerald' });
+      onToast?.(t('requirements.discard_preview_write_local_file_original_folder_no_change'), { tone: 'emerald' });
       onStateChange();
       resetWorkbenchScrollTop(doc);
     };
 
     const discardBtn = mk(
       'button',
-      state.wbSopDiscardConfirmOpen ? '再次点击确认放弃修改' : '放弃本次预演',
+      state.wbSopDiscardConfirmOpen ? t('requirements.confirm_discard_change') : t('requirements.discard_preview'),
       state.wbSopDiscardConfirmOpen ? 'st-btn st-btn-amber' : 'st-btn',
     );
     discardBtn.type = 'button';
@@ -349,7 +350,7 @@ export function renderSopReversePreviewCard(doc, state, opts, { scannedFiles, se
         || Object.values(state.wbSopPreviewExcluded || {}).some(Boolean);
       if (hasUnsavedNow && !state.wbSopDiscardConfirmOpen) {
         state.wbSopDiscardConfirmOpen = true;
-        onToast?.('您已在预演中微调条目；再次点击「放弃本次预演」即可清空并返回。', { tone: 'amber' });
+        onToast?.(t('requirements.preview_item_discard_preview_clear_back'), { tone: 'amber' });
         onStateChange();
         return;
       }
@@ -359,15 +360,15 @@ export function renderSopReversePreviewCard(doc, state, opts, { scannedFiles, se
 
     const enterWriteBtn = mk(
       'button',
-      '确认写入隔离草稿 →',
+      t('requirements.confirm_write_isolated_draft'),
       !writable ? 'st-btn' : (isIncompleteDraft ? 'st-btn st-btn-amber' : 'st-btn st-btn-install-cta'),
     );
     enterWriteBtnRef = enterWriteBtn;
     if (pendingConfirmCount > 0) {
-      pendingHintSpan = mk('span', `含 ${pendingConfirmCount} 项标黄待确认，核对后可写入隔离草稿`, 'st-muted-xs');
+      pendingHintSpan = mk('span', t('requirements.pendingconfirmcount_items_pending_confirm_check_writable_isolated_draft', { pending_confirm_count: pendingConfirmCount }), 'st-muted-xs');
       rightGroup.append(pendingHintSpan);
     } else if (isIncompleteDraft) {
-      pendingHintSpan = mk('span', '核对后可写入隔离草稿（不改动原文件夹）', 'st-muted-xs');
+      pendingHintSpan = mk('span', t('requirements.check_writable_isolated_draft_original_folder'), 'st-muted-xs');
       rightGroup.append(pendingHintSpan);
     }
     enterWriteBtn.type = 'button';
@@ -380,7 +381,7 @@ export function renderSopReversePreviewCard(doc, state, opts, { scannedFiles, se
       onStateChange();
     });
     if ((pv.writtenPaths || []).length > 0) {
-      rightGroup.append(badge(`已写入 ${(pv.writtenPaths || []).length} 份候选草稿`, 'emerald'));
+      rightGroup.append(badge(t('requirements.write_pv_writtenpaths_length_copies_draft', { pv: (pv.writtenPaths || []).length }), 'emerald'));
     }
     rightGroup.append(enterWriteBtn);
     readonlyBar.append(leftGroup, rightGroup);
@@ -389,8 +390,8 @@ export function renderSopReversePreviewCard(doc, state, opts, { scannedFiles, se
     const writeBox = mk('div', null, 'st-wb-hitl-bar st-sop-write-confirm-step st-sop-action-footer');
     writeBox.setAttribute('data-testid', 'sop-write-confirm-step');
     writeBox.append(
-      mk('strong', '第二步：确认将核对后的候选需求草稿写入项目草稿目录'),
-      mk('div', '说明：原始文档保持只读不修改；确认后将保留行内微调与勾选剔除结果，仅在项目草稿子目录（artifacts/user-stories/）中新建候选文件。', 'st-muted-xs'),
+      mk('strong', t('requirements.steps_confirm_check_requirement_draft_write_project_draft_dir')),
+      mk('div', t('requirements.note_original_doc_keep_readonly_do_not_modify_confirm_retained_row_result_project_draft'), 'st-muted-xs'),
     );
     const chkWrap = mk('label', null, 'st-wb-check-label');
     const chk = mk('input');
@@ -402,10 +403,10 @@ export function renderSopReversePreviewCard(doc, state, opts, { scannedFiles, se
       state.wbSopHitl = chk.checked;
       onStateChange();
     });
-    chkWrap.append(chk, mk('span', '我已核对预演内容，确认在项目草稿目录中新建候选需求文件（原文档只读不动）'));
+    chkWrap.append(chk, mk('span', t('requirements.check_preview_confirm_project_draft_dir_create_requirement_file_doc_readonly')));
 
     const stepBtns = mk('div', null, 'st-wb-action-bar');
-    const cancelWriteBtn = mk('button', '取消，返回只读预演', 'st-btn');
+    const cancelWriteBtn = mk('button', t('requirements.cancel_back_readonly_preview'), 'st-btn');
     cancelWriteBtn.type = 'button';
     cancelWriteBtn.setAttribute('data-testid', 'sop-cancel-write-step-btn');
     cancelWriteBtn.addEventListener('click', () => {
@@ -413,7 +414,7 @@ export function renderSopReversePreviewCard(doc, state, opts, { scannedFiles, se
       state.wbSopHitl = false;
       onStateChange();
     });
-    const writeBtn = mk('button', state.wbSopWriting ? '正在写入候选草稿…' : '确认写入候选草稿', 'st-btn st-btn-emerald');
+    const writeBtn = mk('button', state.wbSopWriting ? t('requirements.in_progress_write_draft') : t('requirements.confirm_write_draft'), 'st-btn st-btn-emerald');
     writeBtn.type = 'button';
     writeBtn.id = 'st-wb-sop-write-btn';
     writeBtn.disabled = !writable || !state.wbSopHitl || Boolean(state.wbSopWriting);
@@ -447,10 +448,10 @@ export function renderSopReversePreviewCard(doc, state, opts, { scannedFiles, se
         });
         state.wbSopPreview = written;
         state.wbSopWriteStepOpen = false;
-        onToast?.(`已写入 ${(written.writtenPaths || []).length} 份候选需求草稿（原文件未修改）`, { tone: 'emerald' });
+        onToast?.(t('requirements.write_written_writtenpaths_length_copies_requirement_draft_original_file_change', { written: (written.writtenPaths || []).length }), { tone: 'emerald' });
         await onRefreshRepo?.();
       } catch (err) {
-        onToast?.(err?.message || '写入失败', { tone: 'warn' });
+        onToast?.(resolveServerMessage(err, 'requirements.write_failed'), { tone: 'warn' });
       } finally {
         state.wbSopWriting = false;
         onStateChange();
@@ -459,7 +460,7 @@ export function renderSopReversePreviewCard(doc, state, opts, { scannedFiles, se
     stepBtns.append(cancelWriteBtn, writeBtn);
     writeBox.append(chkWrap, stepBtns);
     if ((pv.writtenPaths || []).length > 0) {
-      writeBox.append(badge(`已写入 ${(pv.writtenPaths || []).length} 份候选草稿`, 'emerald'));
+      writeBox.append(badge(t('requirements.write_pv_writtenpaths_length_copies_draft', { pv: (pv.writtenPaths || []).length }), 'emerald'));
     }
     pvCard.append(writeBox);
   }

@@ -1,23 +1,30 @@
 // @requirement REQ-STUDIO-026
 // @feature STU027
 // @scenario S-032
+// @requirement REQ-STUDIO-031
+// @spec SPEC-STUDIO-P0P1-DOGFOOD-REMEDIATION-20261222
 // @design design-studio-ui-architecture
 // 阶段②受控需求原位编辑表单（支持摘要重算保留 <=/>=）与已有下游制品通用编辑正门
 
+import { t, resolveServerMessage } from '../../i18n.mjs';
 import { formatHumanStatus, humanizeDocumentBaseTitle } from '../../human-semantic-summary.mjs';
 import { createDom } from './shared-dom.mjs';
 import { refreshLedgerAfterArtifactWrite } from './requirements-mod-downstream.mjs';
+import { setActiveStage2Drawer } from './requirements-mod-drawer-host.mjs';
+import { mergeOptimisticArtifactIntoPayload, mergeOptimisticRequirementIntoPayload } from '../app/repo-refresh.mjs';
 import {
   renderBusinessRelationMultiPicker,
   resolveRelationFieldMeta,
 } from './requirements-mod-relation-picker.mjs';
 
-const DISP_OPTIONS = Object.freeze([
-  ['retained', '保留'],
-  ['deferred', '暂缓执行'],
-  ['merged', '已合并去重'],
-  ['abandoned', '已放弃'],
-]);
+function dispositionOptions() {
+  return [
+    ['retained', t('requirements.retained')],
+    ['deferred', t('requirements.deferred_execute')],
+    ['merged', t('requirements.merged')],
+    ['abandoned', t('requirements.discard')],
+  ];
+}
 
 function makeField(mk, labelText, control) {
   const box = mk('label', null, 'st-field');
@@ -64,8 +71,8 @@ export function renderRequirementInlineEditForm(doc, req, ctx) {
 
   const hdr = mk('div', null, 'st-focus-card-head');
   hdr.append(
-    mk('strong', `编辑需求内容与摘要 - ${reqId}`),
-    badge(writable ? '受控写盘并同步刷新版本锁' : '只读预览模式', writable ? 'indigo' : 'amber'),
+    mk('strong', t('requirements.edit_requirement_summary_reqid', { req_id: reqId })),
+    badge(writable ? t('requirements.controlled_sync_refresh_version_lock') : t('requirements.readonly_preview_mode'), writable ? 'indigo' : 'amber'),
   );
   panel.append(hdr);
 
@@ -86,27 +93,27 @@ export function renderRequirementInlineEditForm(doc, req, ctx) {
     statusSel.append(opt);
   }
   statusSel.addEventListener('change', () => { form.status = statusSel.value; });
-  rowTop.append(makeField(mk, '需求标题 *', titleInp), makeField(mk, '生命周期状态', statusSel));
+  rowTop.append(makeField(mk, t('requirements.requirement_title'), titleInp), makeField(mk, t('requirements.status_ui_2767'), statusSel));
   panel.append(rowTop);
 
   const rowMeta = mk('div', null, 'grid-2');
   const sumInp = mk('input', null, 'st-input');
   sumInp.type = 'text';
   sumInp.value = form.summary;
-  sumInp.placeholder = '保留 <= / >= 等数学符号；留空或点击右侧按钮可按期望结果自动重算';
+  sumInp.placeholder = t('requirements.retained_leave_blank_button_result_auto');
   sumInp.setAttribute('data-testid', 'req-edit-summary-input');
   sumInp.addEventListener('input', () => { form.summary = sumInp.value; });
 
   const dispSel = mk('select', null, 'st-select');
   dispSel.setAttribute('data-testid', 'req-edit-disposition-select');
-  for (const [dv, dl] of DISP_OPTIONS) {
+  for (const [dv, dl] of dispositionOptions()) {
     const opt = mk('option', dl);
     opt.value = dv;
     if (dv === form.disposition) opt.selected = true;
     dispSel.append(opt);
   }
   dispSel.addEventListener('change', () => { form.disposition = dispSel.value; });
-  rowMeta.append(makeField(mk, '一句话摘要（保留比较运算符）', sumInp), makeField(mk, '处置安排', dispSel));
+  rowMeta.append(makeField(mk, t('requirements.summary_retained'), sumInp), makeField(mk, t('requirements.places_ui_2770'), dispSel));
   panel.append(rowMeta);
 
   const quoteTa = mk('textarea', null, 'st-textarea');
@@ -130,15 +137,15 @@ export function renderRequirementInlineEditForm(doc, req, ctx) {
   const qTa = mk('textarea', null, 'st-textarea');
   qTa.rows = 2;
   qTa.value = form.openQuestionsText;
-  qTa.placeholder = '每行一条开放问题（无则留空）';
+  qTa.placeholder = t('requirements.row_items_none_leave_blank');
   qTa.setAttribute('data-testid', 'req-edit-questions-input');
   qTa.addEventListener('input', () => { form.openQuestionsText = qTa.value; });
 
   panel.append(
-    makeField(mk, '原始诉求（用户原话）', quoteTa),
-    makeField(mk, '核心问题与处境', ctxTa),
-    makeField(mk, '期望目标与验收口径', outTa),
-    makeField(mk, '待确认与开放问题', qTa),
+    makeField(mk, t('requirements.original_user_quote'), quoteTa),
+    makeField(mk, t('requirements.places_ui_2773'), ctxTa),
+    makeField(mk, t('requirements.acceptance_baseline'), outTa),
+    makeField(mk, t('requirements.pending_confirm_ui_2775'), qTa),
   );
 
   if (form.error) {
@@ -171,17 +178,30 @@ export function renderRequirementInlineEditForm(doc, req, ctx) {
       }
       const res = await apiPost('/api/studio/requirements/update', bodyPayload);
       if (res?.ok === false) {
-        form.error = res.message || res.error || '当前仅生成预览，未写入仓库。';
+        form.error = resolveServerMessage(res, 'requirements.current_generate_preview_write_repo');
         onToast?.(form.error, { tone: 'warn' });
       } else {
         if (res?.updated?.summary !== undefined) form.summary = res.updated.summary;
+        const optimisticReq = {
+          id: reqId,
+          title: form.title,
+          status: form.status,
+          disposition: form.disposition,
+          summary: form.summary,
+          quote: form.rawQuote,
+          rawQuote: form.rawQuote,
+          problemContext: form.problemContext,
+          expectedOutcome: form.expectedOutcome,
+          openQuestions: String(form.openQuestionsText || '').split('\n').map(s => s.trim()).filter(Boolean),
+        };
+        mergeOptimisticRequirementIntoPayload(rq.dataByRepo?.[curRepoId], optimisticReq);
         delete rq.reqEditFormById[reqId];
         rq.editOpenReqId = null;
-        await refreshLedgerAfterArtifactWrite(ctx);
-        onToast?.(`已保存需求 ${reqId} 的正文与摘要修订`, { tone: 'emerald' });
+        void refreshLedgerAfterArtifactWrite(ctx);
+        onToast?.(t('requirements.saved_requirement_reqid_body_summary_revision', { req_id: reqId }), { tone: 'emerald' });
       }
     } catch (err) {
-      form.error = err?.message || '需求保存失败';
+      form.error = resolveServerMessage(err, 'requirements.requirement_save_failed');
       onToast?.(form.error, { tone: 'warn' });
     } finally {
       form.busy = false;
@@ -191,13 +211,13 @@ export function renderRequirementInlineEditForm(doc, req, ctx) {
 
   const actRow = mk('div', null, 'st-graph-controls');
   actRow.append(
-    testBtn(form.busy ? '正在保存...' : '保存需求修订并刷新版本锁', 'req-edit-save-btn', 'st-btn st-btn-emerald st-btn-xs', () => {
+    testBtn(form.busy ? t('requirements.in_progress_save') : t('requirements.save_requirement_revision_refresh_version_lock'), 'req-edit-save-btn', 'st-btn st-btn-emerald st-btn-xs', () => {
       void submitReqUpdate(false);
     }, form.busy || !writable),
-    testBtn('按期望结果重算摘要并保存', 'req-edit-recompute-summary-btn', 'st-btn st-btn-xs', () => {
+    testBtn(t('requirements.result_summary_save'), 'req-edit-recompute-summary-btn', 'st-btn st-btn-xs', () => {
       void submitReqUpdate(true);
     }, form.busy || !writable),
-    testBtn('取消', 'req-edit-cancel-btn', 'st-btn st-btn-xs', () => {
+    testBtn(t('common.action.cancel'), 'req-edit-cancel-btn', 'st-btn st-btn-xs', () => {
       rq.editOpenReqId = null;
       delete rq.reqEditFormById[reqId];
       remountRequirementsIfActive();
@@ -225,9 +245,9 @@ export function renderDownstreamArtifactEditorCard(doc, ctx) {
   ];
 
   const isEditableMdItem = item => Boolean(item && (item.id || item.uid) && String(item.path || '').endsWith('.md'));
-  const dedupeEditableList = (t, rawList) => {
+  const dedupeEditableList = (typeName, rawList) => {
     const filtered = (rawList || []).filter(isEditableMdItem);
-    if (t !== 'e2e_test') return filtered;
+    if (typeName !== 'e2e_test') return filtered;
     const seenPaths = new Set();
     return filtered.filter(it => {
       if (seenPaths.has(it.path)) return false;
@@ -236,8 +256,8 @@ export function renderDownstreamArtifactEditorCard(doc, ctx) {
     });
   };
   const allNodes = [];
-  for (const t of allTypes) {
-    for (const item of dedupeEditableList(t, existingByType[t])) {
+  for (const typeName of allTypes) {
+    for (const item of dedupeEditableList(typeName, existingByType[typeName])) {
       allNodes.push(item);
     }
   }
@@ -247,18 +267,18 @@ export function renderDownstreamArtifactEditorCard(doc, ctx) {
 
   const hdr = mk('div', null, 'st-focus-card-head');
   hdr.append(
-    mk('h3', '编辑已有下游与受管制品（正文、状态、关联边）', 'st-wb-h3'),
-    badge(writable ? '受控写盘 + 内存图谱校验 + 自动刷新版本锁' : '只读浏览模式', writable ? 'indigo' : 'amber'),
+    mk('h3', t('requirements.edit_downstream_managed_artifact_body_status_link'), 'st-wb-h3'),
+    badge(writable ? t('requirements.controlled_graph_validate_auto_refresh_version_lock') : t('requirements.readonly_mode'), writable ? 'indigo' : 'amber'),
   );
   card.append(hdr);
 
   if (allNodes.length === 0) {
     const emptyMsg = rq.loadingByRepo?.[curRepoId]
-      ? '正在加载已登记的受管 Markdown 制品列表...'
-      : '当前仓库尚无已登记的受管 Markdown 制品，请先新增需求或点击「＋ 新建下游制品」创建。';
+      ? t('requirements.in_progress_load_register_managed_markdown_artifact_column')
+      : t('requirements.current_repo_none_register_managed_markdown_artifact_add_requirement_create_downstream_artifact');
     card.append(mk('div', emptyMsg, 'st-muted-xs'));
-    card.append(testBtn('收起', 'artifact-edit-close-btn', 'st-btn st-btn-xs', () => {
-      rq.artifactEditOpen = false;
+    card.append(testBtn(t('requirements.collapse'), 'artifact-edit-close-btn', 'st-btn st-btn-xs', () => {
+      setActiveStage2Drawer(rq, null);
       remountRequirementsIfActive();
     }));
     return card;
@@ -270,18 +290,18 @@ export function renderDownstreamArtifactEditorCard(doc, ctx) {
   }
   const selectedTarget = String(rq.editingArtifactTarget || '');
 
-  const pickerRow = mk('div', null, 'st-graph-controls');
-  const targetSel = mk('select', null, 'st-select');
+  const pickerRow = mk('div', null, 'st-graph-controls st-drawer-picker-row');
+  const targetSel = mk('select', null, 'st-select st-drawer-title-select');
   targetSel.setAttribute('data-testid', 'artifact-edit-target-select');
-  for (const t of allTypes) {
-    const list = dedupeEditableList(t, existingByType[t]);
+  for (const typeName of allTypes) {
+    const list = dedupeEditableList(typeName, existingByType[typeName]);
     if (list.length === 0) continue;
     const og = doc.createElement('optgroup');
-    const cMeta = (payload?.artifactMeta?.creatableTypes || []).find(c => c.type === t);
-    og.label = cMeta?.displayName || t;
+    const cMeta = (payload?.artifactMeta?.creatableTypes || []).find(c => c.type === typeName);
+    og.label = cMeta?.displayName || typeName;
     for (const it of list) {
       const val = it.uid || it.id;
-      const displayId = t === 'e2e_test' && String(it.id || '').includes(':') ? String(it.id).split(':')[0] : it.id;
+      const displayId = typeName === 'e2e_test' && String(it.id || '').includes(':') ? String(it.id).split(':')[0] : it.id;
       const opt = mk('option', `${displayId} - ${humanizeDocumentBaseTitle(it.path || '', it.title || '') || it.title || displayId}`);
       opt.value = val;
       if (val === selectedTarget || it.id === selectedTarget || it.path === selectedTarget) {
@@ -337,11 +357,11 @@ export function renderDownstreamArtifactEditorCard(doc, ctx) {
             },
           };
         } else {
-          rq.artifactEditError = res?.error || '读取制品失败';
+          rq.artifactEditError = resolveServerMessage(res, 'requirements.read_artifact_failed');
         }
       })
       .catch(err => {
-        rq.artifactEditError = err?.message || '读取制品失败';
+        rq.artifactEditError = resolveServerMessage(err, 'requirements.read_artifact_failed');
       })
       .finally(() => {
         rq.loadingArtifactEdit = false;
@@ -349,14 +369,14 @@ export function renderDownstreamArtifactEditorCard(doc, ctx) {
       });
   }
 
-  pickerRow.append(testBtn('收起', 'artifact-edit-close-btn', 'st-btn st-btn-xs', () => {
-    rq.artifactEditOpen = false;
+  pickerRow.append(testBtn(t('requirements.collapse'), 'artifact-edit-close-btn', 'st-btn st-btn-xs', () => {
+    setActiveStage2Drawer(rq, null);
     remountRequirementsIfActive();
   }));
   card.append(pickerRow);
 
   if (rq.loadingArtifactEdit) {
-    card.append(mk('div', `正在加载制品 ${selectedTarget}...`, 'st-muted-xs'));
+    card.append(mk('div', t('requirements.in_progress_load_artifact_selectedtarget', { selected_target: selectedTarget }), 'st-muted-xs'));
     return card;
   }
   if (rq.artifactEditError) {
@@ -364,12 +384,12 @@ export function renderDownstreamArtifactEditorCard(doc, ctx) {
     return card;
   }
   if (!matchesLoaded) {
-    card.append(mk('div', '请选择需要编辑的制品条目。', 'st-muted-xs'));
+    card.append(mk('div', t('requirements.select_edit_artifact_item'), 'st-muted-xs'));
     return card;
   }
 
   const form = rq.loadedArtifactEdit.form;
-  card.append(mk('div', `文件路径：${loaded.path} | 编号：${loaded.id} (${loaded.typeLabel || loaded.type})`, 'st-muted-xs st-tabular'));
+  card.append(mk('div', t('requirements.file_path_loaded_path_id_loaded_id_loaded_typelabel_loaded_type', { path: loaded.path, id: loaded.id, type_label: loaded.typeLabel || loaded.type }), 'st-muted-xs st-tabular'));
 
   const rowTop = mk('div', null, 'grid-2');
   const titleInp = mk('input', null, 'st-input');
@@ -391,16 +411,16 @@ export function renderDownstreamArtifactEditorCard(doc, ctx) {
     statusSel.append(opt);
   }
   statusSel.addEventListener('change', () => { form.status = statusSel.value; });
-  rowTop.append(makeField(mk, '制品标题 *', titleInp), makeField(mk, '生命周期状态', statusSel));
+  rowTop.append(makeField(mk, t('requirements.artifact_title_ui_2791'), titleInp), makeField(mk, t('requirements.status_ui_2767'), statusSel));
   card.append(rowTop);
 
   const sumInp = mk('input', null, 'st-input');
   sumInp.type = 'text';
   sumInp.value = form.summary;
-  sumInp.placeholder = '可选：更新一句话摘要';
+  sumInp.placeholder = t('requirements.optional_update_summary');
   sumInp.setAttribute('data-testid', 'artifact-edit-summary-input');
   sumInp.addEventListener('input', () => { form.summary = sumInp.value; });
-  card.append(makeField(mk, '一句话摘要（可选）', sumInp));
+  card.append(makeField(mk, t('requirements.summary_optional_ui_2715'), sumInp));
 
   const relFields = Array.isArray(loaded.relationFields) ? loaded.relationFields : [];
   if (relFields.length > 0) {
@@ -424,7 +444,7 @@ export function renderDownstreamArtifactEditorCard(doc, ctx) {
   bodyTa.value = form.body;
   bodyTa.setAttribute('data-testid', 'artifact-edit-body-input');
   bodyTa.addEventListener('input', () => { form.body = bodyTa.value; });
-  card.append(makeField(mk, '制品正文（Markdown）', bodyTa));
+  card.append(makeField(mk, t('requirements.artifact_body_markdown'), bodyTa));
 
   if (rq.artifactEditSaveMsg) {
     card.append(mk('div', rq.artifactEditSaveMsg, 'st-notice-banner'));
@@ -432,7 +452,7 @@ export function renderDownstreamArtifactEditorCard(doc, ctx) {
 
   const saveRow = mk('div', null, 'st-graph-controls');
   saveRow.append(
-    testBtn(form.busy ? '正在保存...' : '保存制品修订（写盘并刷新追溯锁）', 'artifact-edit-save-btn', 'st-btn st-btn-emerald st-btn-xs', async () => {
+    testBtn(form.busy ? t('requirements.in_progress_save') : t('requirements.save_artifact_revision_refresh_trace_lock'), 'artifact-edit-save-btn', 'st-btn st-btn-emerald st-btn-xs', async () => {
       if (form.busy || typeof apiPost !== 'function') return;
       form.busy = true;
       rq.artifactEditSaveMsg = null;
@@ -449,21 +469,30 @@ export function renderDownstreamArtifactEditorCard(doc, ctx) {
           body: form.body,
         });
         if (res?.ok === false) {
-          rq.artifactEditSaveMsg = res.message || res.error || '只读模式下未修改文件';
-          onToast?.(rq.artifactEditSaveMsg, { tone: 'warn' });
+          rq.artifactEditSaveMsg = resolveServerMessage(res, 'requirements.readonly_mode_change_file');
         } else {
-          rq.loadedArtifactEdit = null;
-          const revInfo = res?.updatedLinksCount > 0 ? `，已同步双向更新 ${res.updatedLinksCount} 份关联制品` : '';
+          const updatedId = res?.updated?.id || loaded.id || '';
+          const optimisticArtifact = {
+            id: updatedId,
+            uid: res?.updated?.uid || loaded.uid || `${loaded.type}:${updatedId}`,
+            type: loaded.type || res?.updated?.type,
+            title: form.title,
+            status: form.status,
+            path: loaded.path,
+            typeLabel: loaded.typeLabel || loaded.type,
+            summary: form.summary,
+          };
+          mergeOptimisticArtifactIntoPayload(rq.dataByRepo?.[curRepoId], optimisticArtifact);
+          const revInfo = res?.updatedLinksCount > 0 ? t('requirements.synced_update_res_updatedlinkscount_copies_link_artifact', { updated_links_count: res.updatedLinksCount }) : '';
           const warnInfo = res?.validation?.errorCount > 0 || res?.validation?.warningCount > 0
-            ? `（图谱检查：${res.validation.errorCount} 错误 / ${res.validation.warningCount} 警告${revInfo}）`
-            : `（图谱校验通过并已刷新版本锁${revInfo}）`;
-          rq.artifactEditSaveMsg = `已保存 ${res?.updated?.id || loaded.id}${warnInfo}`;
-          await refreshLedgerAfterArtifactWrite(ctx);
-          onToast?.(rq.artifactEditSaveMsg, { tone: res?.validation?.errorCount > 0 ? 'warn' : 'emerald' });
+            ? t('requirements.graph_check_res_validation_errorcount_error_res_validation_warningcount_warning_revinfo', { error_count: res.validation.errorCount, warning_count: res.validation.warningCount, rev_info: revInfo })
+            : t('requirements.graph_validate_pass_refresh_version_lock_revinfo', { rev_info: revInfo });
+          rq.artifactEditSaveMsg = t('requirements.saved_res_updated_id_loaded_id_warninfo', { id: updatedId, warn_info: warnInfo });
+          void refreshLedgerAfterArtifactWrite(ctx, { optimisticArtifact });
+          return;
         }
       } catch (err) {
-        rq.artifactEditSaveMsg = err?.message || '保存失败';
-        onToast?.(rq.artifactEditSaveMsg, { tone: 'warn' });
+        rq.artifactEditSaveMsg = resolveServerMessage(err, 'requirements.save_failed');
       } finally {
         form.busy = false;
         remountRequirementsIfActive();

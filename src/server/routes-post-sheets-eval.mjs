@@ -49,12 +49,12 @@ export async function handlePostSheetsEvalRoutes(ctx, mut, req, res, url, pathna
             throw err;
           });
           if (!st || !st.isFile() || st.isSymbolicLink()) {
-            throw Object.assign(new Error(`未找到受管样本文件：${rawSample}`), { statusCode: 404, code: 'SAMPLE_NOT_FOUND' });
+            throw Object.assign(Object.assign(new Error(`未找到受管样本文件：${rawSample}`), { i18nKey: 'server.error.routes_post_sheets_eval_1', i18nParams: { p1: rawSample } }), { statusCode: 404, code: 'SAMPLE_NOT_FOUND' });
           }
           targetXlsxPath = safeSamplePath;
         }
         if (!targetXlsxPath) {
-          throw Object.assign(new Error('请提供合法的 xlsxPath、sampleId 或 Base64 工作簿文件。'), { statusCode: 400 });
+          throw Object.assign(Object.assign(new Error('请提供合法的 xlsxPath、sampleId 或 Base64 工作簿文件。'), { i18nKey: 'server.error.routes_post_sheets_eval_2', i18nParams: {  } }), { statusCode: 400 });
         }
         const uiCurForTier = await readUiState({
           workspaceRoot: ctx.activeRootReal,
@@ -163,7 +163,7 @@ export async function handlePostSheetsEvalRoutes(ctx, mut, req, res, url, pathna
     await (async () => {
       if (!mut.requireV1Csrf()) return;
       const out = await mut.withTempWorkbookPath(xlsxPath => {
-        if (!xlsxPath) throw Object.assign(new Error('请提供合法的 xlsxPath 或 Base64 工作簿文件。'), { statusCode: 400 });
+        if (!xlsxPath) throw Object.assign(Object.assign(new Error('请提供合法的 xlsxPath 或 Base64 工作簿文件。'), { i18nKey: 'server.error.routes_post_sheets_eval_3', i18nParams: {  } }), { statusCode: 400 });
         return inspectWorkbookSheets({ xlsxPath });
       });
       sendJson(res, 200, { ...out, ...mut.issueNextCsrfFields() });
@@ -184,7 +184,7 @@ export async function handlePostSheetsEvalRoutes(ctx, mut, req, res, url, pathna
         requestedEndpointTier: mut.body.endpointTier,
       });
       const scanOut = await mut.withTempWorkbookPath(async xlsxPath => {
-        if (!xlsxPath) throw Object.assign(new Error('请提供合法的 xlsxPath 或 Base64 工作簿文件。'), { statusCode: 400 });
+        if (!xlsxPath) throw Object.assign(Object.assign(new Error('请提供合法的 xlsxPath 或 Base64 工作簿文件。'), { i18nKey: 'server.error.routes_post_sheets_eval_3', i18nParams: {  } }), { statusCode: 400 });
         const selectedNames = Array.isArray(mut.body.selectedSheetNames)
           ? mut.body.selectedSheetNames
           : (Array.isArray(mut.body.sheets) ? mut.body.sheets : []);
@@ -248,7 +248,7 @@ export async function handlePostSheetsEvalRoutes(ctx, mut, req, res, url, pathna
 
   if (pathname === '/api/studio/blind-eval/cases') {
     await (async () => {
-      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (!mut.requireV1Csrf()) return;
       if (await mut.rejectIfConsumerLocked('新增或更新盲测题库样本')) return;
       const explicitRepo = cleanString(mut.body.repo || mut.body.repoId || '', 240);
@@ -257,7 +257,7 @@ export async function handlePostSheetsEvalRoutes(ctx, mut, req, res, url, pathna
         const cat = await ctx.getCatalog(false);
         const rec = cat?.byId?.get(explicitRepo) || null;
         if (!rec) {
-          sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${explicitRepo}`, ...mut.issueNextCsrfFields() });
+          sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: explicitRepo }, error: `未找到指定的技能族仓库：${explicitRepo}`, ...mut.issueNextCsrfFields() });
           return;
         }
         storageRoot = ctx.resolveStorageRootForRecord(rec, true);
@@ -293,7 +293,7 @@ export async function handlePostSheetsEvalRoutes(ctx, mut, req, res, url, pathna
           sendJson(res, 400, {
             ok: false,
             code: 'BLIND_EVAL_SAMPLE_REQUIRED',
-            error: '新增非数值规则盲测样本必须提供非空 sampleInput 或脱敏摘录。',
+            i18nKey: 'server.error.routes_post_sheets_eval_4', i18nParams: {  }, error: '新增非数值规则盲测样本必须提供非空 sampleInput 或脱敏摘录。',
             ...mut.issueNextCsrfFields(),
           });
           return;
@@ -353,7 +353,7 @@ export async function handlePostSheetsEvalRoutes(ctx, mut, req, res, url, pathna
       if (explicitRepo) {
         targetRecord = catalog?.byId?.get(explicitRepo) || null;
         if (!targetRecord) {
-          sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${explicitRepo}`, ...mut.issueNextCsrfFields() });
+          sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: explicitRepo }, error: `未找到指定的技能族仓库：${explicitRepo}`, ...mut.issueNextCsrfFields() });
           return;
         }
       } else if (catalog?.primaryRepoId) {
@@ -387,7 +387,7 @@ export async function handlePostSheetsEvalRoutes(ctx, mut, req, res, url, pathna
           ok: false,
           blocked: true,
           code: 'HUMAN_ORACLE_DIGEST_MISMATCH',
-          error: '人工定标真值摘要与当前题库不一致，请重新确认定标。',
+          i18nKey: 'server.error.routes_post_sheets_eval_5', i18nParams: {  }, error: '人工定标真值摘要与当前题库不一致，请重新确认定标。',
           humanOracleDigest: vaultRes.humanOracleDigest,
           ...mut.issueNextCsrfFields(),
         });

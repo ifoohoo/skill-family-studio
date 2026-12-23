@@ -17,6 +17,7 @@
 // @scenario S-027
 // 部门流程与会议包回传台子视图
 
+import { t } from '../../i18n.mjs';
 import { callV1ApiWithFallback } from '../tri-shell-state.mjs';
 import { createDom, getDefaultFetch } from './state.mjs';
 
@@ -30,12 +31,12 @@ export function renderProcessSubView(doc, state, navState, extra, opts) {
   const row = mk('div', null, 'st-focus-card-head');
   const info = mk('div');
   info.append(
-    mk('strong', '部门流程与会议包回传台'),
-    mk('div', '原始制度文件保持一字未改；缺失明确依据的环节标记为待确认项，绝不擅自脑补连线。', 'st-muted-xs'),
+    mk('strong', t('release.department_process_meeting_package_hub_ui_3556')),
+    mk('div', t('release.source_policy_file_keep_unchanged_missing_explicit_basis_step_mark_to_confirm_never_without_permission_fabricate_link'), 'st-muted-xs'),
   );
   const btns = mk('div', null, 'st-focus-title-row');
   btns.append(
-    testBtn('导出离线评审会议包', 'process-export-meeting-package-btn', 'st-btn st-btn-xs', async () => {
+    testBtn(t('release.export_offline_review_meeting_package'), 'process-export-meeting-package-btn', 'st-btn st-btn-xs', async () => {
       await callV1ApiWithFallback(
         fetchFn,
         '/api/studio/process/export-meeting',
@@ -46,17 +47,17 @@ export function renderProcessSubView(doc, state, navState, extra, opts) {
         },
         () => ({ ok: true }),
       );
-      opts.onToast?.('已导出单文件离线评审会议包（版本 2.2.0），可直接投屏讨论确认', { tone: 'emerald' });
+      opts.onToast?.(t('release.exported_single_file_offline_review_meeting_package_version_2_2_0_screen_cast_discuss_confirm'), { tone: 'emerald' });
     }),
-    testBtn('导入会议终审定稿版', 'process-import-meeting-package-btn', 'st-btn st-btn-emerald st-btn-xs', () => {
+    testBtn(t('release.import_meeting_final_draft'), 'process-import-meeting-package-btn', 'st-btn st-btn-emerald st-btn-xs', () => {
       extra.activeModal = 'meeting_import';
       opts.onStateChange?.();
     }),
-    testBtn('导出干净分享包', 'export-skillpack-btn', 'st-btn st-btn-xs', () => {
+    testBtn(t('release.export_clean_skillpack'), 'export-skillpack-btn', 'st-btn st-btn-xs', () => {
       extra.activeModal = 'export_skillpack';
       opts.onStateChange?.();
     }),
-    testBtn('导入分享包升级', 'import-skillpack-btn', 'st-btn st-btn-xs', () => {
+    testBtn(t('release.import_skillpack_upgrade'), 'import-skillpack-btn', 'st-btn st-btn-xs', () => {
       extra.activeModal = 'import_skillpack';
       opts.onStateChange?.();
     }),
@@ -69,8 +70,8 @@ export function renderProcessSubView(doc, state, navState, extra, opts) {
   const gapsCard = mk('div', null, 'st-card st-focus-card');
   const gapsHead = mk('div', null, 'st-focus-card-head');
   gapsHead.append(
-    mk('strong', '待确认项清单'),
-    badge(unresolvedCount > 0 ? `${unresolvedCount} 处待确认` : '全部已确认', unresolvedCount > 0 ? 'amber' : 'emerald'),
+    mk('strong', t('release.to_confirm_list')),
+    badge(unresolvedCount > 0 ? t('release.unresolvedcount_to_confirm', { unresolved_count: unresolvedCount }) : t('release.all_confirmed'), unresolvedCount > 0 ? 'amber' : 'emerald'),
   );
   gapsCard.append(gapsHead);
   for (const g of extra.processGaps) {
@@ -78,16 +79,16 @@ export function renderProcessSubView(doc, state, navState, extra, opts) {
     const itemHead = mk('div', null, 'st-focus-card-head');
     itemHead.append(
       mk('strong', `${g.codeLabel}：${g.title}`),
-      badge(g.resolved ? '会议终审定稿版已确认' : '待确认项', g.resolved ? 'emerald' : 'amber'),
+      badge(g.resolved ? t('release.meeting_final_draft_confirmed') : t('release.to_confirm'), g.resolved ? 'emerald' : 'amber'),
     );
-    item.append(itemHead, mk('div', `原文依据：${g.source}`, 'st-muted-xs'));
+    item.append(itemHead, mk('div', t('release.source_basis_g_source', { source: g.source }), 'st-muted-xs'));
     gapsCard.append(item);
   }
 
   const artCard = mk('div', null, 'st-card st-focus-card');
-  const revLabel = unresolvedCount === 0 ? '第 2 轮修订稿（已按会议终审定稿版无损同步）' : '第 1 轮初稿';
-  artCard.append(mk('strong', '四件套同步产物状态'));
-  for (const title of ['业务流程图', '流程说明卡片', '关键活动一览表', '会议决定与断点追溯报告']) {
+  const revLabel = unresolvedCount === 0 ? t('release.round_2_revision_draft_meeting_final_draft_lossless_sync') : t('release.round_1_draft');
+  artCard.append(mk('strong', t('release.four_piece_suite_sync_artifact_status')));
+  for (const title of [t('release.business_flow_diagram'), t('release.process_card'), t('release.key_activity_table'), t('release.meeting_decision_breakpoint_trace_report')]) {
     artCard.append(mk('div', `${title} | ${revLabel}`, 'st-focus-subpanel'));
   }
 

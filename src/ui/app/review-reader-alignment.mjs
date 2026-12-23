@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 // 三层双向一致性与代码互锁体检总览面板
 
+import { t } from '../../i18n.mjs';
 import {
   formatEntityHoverTooltip,
   formatHumanStatus,
@@ -50,7 +51,7 @@ export function renderAlignmentOverview(host, { onRefreshReviewPanel } = {}) {
   const wrap = el('div', null, 'st-alignment-panel');
   const al = state.alignment;
   if (!al) {
-    wrap.append(el('div', '正在计算三层双向一致性与代码互锁体检…', 'st-card st-guide-section st-muted-xs'));
+    wrap.append(el('div', t('requirements.in_progress_code_lock'), 'st-card st-guide-section st-muted-xs'));
     host.append(wrap);
     return;
   }
@@ -63,24 +64,24 @@ export function renderAlignmentOverview(host, { onRefreshReviewPanel } = {}) {
     headRow.style.padding = '0 0 12px 0';
     const leftTitle = el('div');
     leftTitle.append(
-      el('h2', pf.title || '高阶需求进展与双向对齐总览表', ''),
-      el('p', '满足概况由下游存在性、摘要互锁与代码/测试双锁自动派生；悬停表头可查看口径规则，点击条目或下游胶囊可直接阅读原文或跨仓跳入子技能。', 'st-muted-xs'),
+      el('h2', pf.title || t('requirements.requirement_alignment_overview'), ''),
+      el('p', t('requirements.downstream_summary_lock_code_test_lock_auto_baseline_rule_item_downstream_pill'), 'st-muted-xs'),
     );
     leftTitle.firstChild.style.margin = '0 0 4px 0';
     leftTitle.lastChild.style.margin = '0';
 
     const filterGroup = el('div', null, 'st-graph-controls');
-    const stepNextBtn = el('button', '下一步：开始逐篇审阅正文 →', appActions.isCleanShellActive() ? 'st-btn' : 'st-btn st-btn-primary');
+    const stepNextBtn = el('button', t('requirements.next_start_item_by_item_review_body'), appActions.isCleanShellActive() ? 'st-btn' : 'st-btn st-btn-primary');
     stepNextBtn.type = 'button';
     stepNextBtn.addEventListener('click', startGuidedReview);
     const alertTotal = (sum.driftCount ?? 0) + (sum.missingCount ?? 0) + (sum.unallocated ?? 0);
     for (const [fKey, fDotTone, fLabel] of [
-      ['all', null, `全部 (${sum.total ?? 0})`],
-      ['alerts', 'rose', `双向告警 (${alertTotal})`],
-      ['in_progress', 'indigo', `推进/部分 (${(sum.allocatedInProgress ?? 0) + (sum.partiallyAllocated ?? 0)})`],
-      ['traceability_locked', 'indigo', `追溯双锁齐备 (${sum.traceabilityLocked ?? 0})`],
-      ['verified', 'emerald', `已验证满足 (${sum.verifiedSatisfied ?? 0})`],
-      ['not_applicable', 'zinc', `按处置不计 (${sum.notApplicable ?? 0})`],
+      ['all', null, t('requirements.all_sum_total_0', { total: sum.total ?? 0 })],
+      ['alerts', 'rose', t('requirements.alert_alerttotal', { alert_total: alertTotal })],
+      ['in_progress', 'indigo', t('requirements.sum_allocatedinprogress_0_sum_partiallyallocated_0', { sum: (sum.allocatedInProgress ?? 0) + (sum.partiallyAllocated ?? 0) })],
+      ['traceability_locked', 'indigo', t('requirements.traceability_lock_sum_traceabilitylocked_0', { traceability_locked: sum.traceabilityLocked ?? 0 })],
+      ['verified', 'emerald', t('requirements.verified_satisfied_sum_verifiedsatisfied_0', { verified_satisfied: sum.verifiedSatisfied ?? 0 })],
+      ['not_applicable', 'zinc', t('requirements.places_sum_notapplicable_0', { not_applicable: sum.notApplicable ?? 0 })],
     ]) {
       const b = el('button', null, `st-btn${state.alignFilter === fKey ? ' is-active' : ''}`);
       b.type = 'button';
@@ -94,7 +95,7 @@ export function renderAlignmentOverview(host, { onRefreshReviewPanel } = {}) {
     qInp.id = 'st-align-search';
     qInp.type = 'search';
     qInp.style.width = '240px';
-    qInp.placeholder = '按需求标题、摘要、编号或目标仓搜索…';
+    qInp.placeholder = t('requirements.requirement_title_summary_id_repo_search');
     qInp.value = state.alignQuery;
     headRow.append(leftTitle, filterGroup);
 
@@ -107,10 +108,10 @@ export function renderAlignmentOverview(host, { onRefreshReviewPanel } = {}) {
     const thead = el('thead');
     const hr = el('tr');
     for (const [hLbl, tipKey] of [
-      ['需求标题与摘要', 'col:alignItem'],
-      ['业务处置与承接去向', 'col:alignDisposition'],
-      ['实际满足度（机器派生）', 'col:alignSatisfaction'],
-      ['双向对齐结论', 'col:alignHealth'],
+      [t('requirements.requirement_title_summary'), 'col:alignItem'],
+      [t('requirements.places_ui_0530'), 'col:alignDisposition'],
+      [t('requirements.text'), 'col:alignSatisfaction'],
+      [t('requirements.alignment_conclusion'), 'col:alignHealth'],
     ]) {
       const th = el('th', hLbl);
       if (tipKey && GLOSSARY[tipKey]?.short) th.title = GLOSSARY[tipKey].short;
@@ -140,14 +141,14 @@ export function renderAlignmentOverview(host, { onRefreshReviewPanel } = {}) {
         td.colSpan = 4;
         const emptyBox = el('div', null, 'st-empty-actions');
         emptyBox.style.marginTop = '0';
-        const clrBtn = el('button', '清空筛选条件', 'st-btn');
+        const clrBtn = el('button', t('requirements.clear_items'), 'st-btn');
         clrBtn.type = 'button';
         clrBtn.addEventListener('click', () => {
           state.alignFilter = 'all';
           state.alignQuery = '';
           onRefreshReviewPanel?.();
         });
-        emptyBox.append(el('span', '当前筛选条件下无匹配的高阶需求记录。', 'st-muted-xs'), clrBtn);
+        emptyBox.append(el('span', t('requirements.current_items_none_requirement_record'), 'st-muted-xs'), clrBtn);
         td.append(emptyBox);
         emptyTr.append(td);
         tbody.append(emptyTr);
@@ -162,7 +163,7 @@ export function renderAlignmentOverview(host, { onRefreshReviewPanel } = {}) {
           title: item.title,
           summary: item.sourceSummary,
           code: item.sourceCode || item.sourceUid,
-          typeLabel: item.sourceTypeLabel || '高阶需求',
+          typeLabel: item.sourceTypeLabel || t('requirements.requirement'),
           path: item.sourcePath,
         }));
         srcBtn.addEventListener('click', () => jumpToRepoAndItem(state.repoId, item.sourceUid, 'review', 'reader'));
@@ -201,8 +202,8 @@ export function renderAlignmentOverview(host, { onRefreshReviewPanel } = {}) {
             allocHead.append(el('span', ringBadge.label, `st-badge st-badge-${ringBadge.tone || 'zinc'}`));
           }
           const lockBadgeText = (alRowItem.codeLocksFresh && alRowItem.executionVerified)
-            ? '实测收据与版本已对齐'
-            : (alRowItem.codeLocksFresh ? '追溯版本已对齐' : '待补代码/测试锁');
+            ? t('requirements.measured_receipt_version_alignment')
+            : (alRowItem.codeLocksFresh ? t('requirements.traceability_version_alignment') : t('requirements.pending_fill_code_test_lock'));
           const lockBadgeTone = (alRowItem.codeLocksFresh && alRowItem.executionVerified)
             ? 'emerald'
             : (alRowItem.codeLocksFresh ? 'indigo' : 'amber');
@@ -216,7 +217,7 @@ export function renderAlignmentOverview(host, { onRefreshReviewPanel } = {}) {
           allocWrap.append(aRow);
         }
         if (allAllocs.length > 4) {
-          const toggleAllocBtn = el('button', isAllocExpanded ? `收起（共 ${allAllocs.length} 项）` : `+${allAllocs.length - 4} 展开`, 'st-btn st-btn-xs st-alloc-more-btn');
+          const toggleAllocBtn = el('button', isAllocExpanded ? t('requirements.collapse_total_allallocs_length_items', { length: allAllocs.length }) : t('requirements.allallocs_length_4_expand', { length: allAllocs.length - 4 }), 'st-btn st-btn-xs st-alloc-more-btn');
           toggleAllocBtn.type = 'button';
           toggleAllocBtn.addEventListener('click', () => {
             if (state.expandedAllocKeys.has(allocKey)) state.expandedAllocKeys.delete(allocKey);
@@ -234,13 +235,13 @@ export function renderAlignmentOverview(host, { onRefreshReviewPanel } = {}) {
           const ul = el('ul');
           ul.style.margin = '6px 0 0 16px';
           ul.style.padding = '0';
-          for (const rem of item.remainingScope) ul.append(el('li', `剩余范围：${rem}`, 'st-muted-xs'));
+          for (const rem of item.remainingScope) ul.append(el('li', t('requirements.remaining_scope_rem', { rem: rem }), 'st-muted-xs'));
           tdSat.append(ul);
         }
 
         const tdHealth = el('td');
         const h = item.health || {};
-        tdHealth.append(createStatusBadgeNode(document, h.label || '未知', h.tone || 'zinc'));
+        tdHealth.append(createStatusBadgeNode(document, h.label || t('requirements.unknown'), h.tone || 'zinc'));
         for (const iss of item.issues || []) {
           const issLine = el('div', null, 'st-graph-controls');
           issLine.style.marginTop = '4px';
@@ -268,16 +269,16 @@ export function renderAlignmentOverview(host, { onRefreshReviewPanel } = {}) {
     const up = al.upstreamBindings;
     const upCard = el('div', null, 'st-card st-guide-section');
     upCard.append(
-      el('h2', `上游高阶规划绑定（来自 ${up.upstreamRepoName}）`, ''),
-      el('p', '核对本仓详细设计与上游高阶规划仓的摘要一致性；点击条目可直接阅读本仓原文或跨仓跳回高阶需求。', 'st-muted-xs'),
+      el('h2', t('requirements.upstream_up_upstreamreponame', { upstream_repo_name: up.upstreamRepoName }), ''),
+      el('p', t('requirements.check_current_repo_design_upstream_portfolio_repo_summary_item_read_current_repo_cross_repo_requirement'), 'st-muted-xs'),
     );
     const tbl = el('table', null, 'st-prose-table');
     const thead = el('thead');
     const hr = el('tr');
     for (const [hLbl, tipKey] of [
-      ['本仓条目标记', 'col:upstreamLocal'],
-      ['对应高阶规划来源', 'col:upstreamSource'],
-      ['双向互锁健康度', 'col:upstreamHealth'],
+      [t('requirements.current_repo_item'), 'col:upstreamLocal'],
+      [t('requirements.source'), 'col:upstreamSource'],
+      [t('requirements.lock_health'), 'col:upstreamHealth'],
     ]) {
       const th = el('th', hLbl);
       if (tipKey && GLOSSARY[tipKey]?.short) th.title = GLOSSARY[tipKey].short;
@@ -294,7 +295,7 @@ export function renderAlignmentOverview(host, { onRefreshReviewPanel } = {}) {
         title: b.localTitle || b.localUid,
         summary: b.localSummary,
         code: b.localCode || b.localUid,
-        typeLabel: b.localTypeLabel || '本仓详设',
+        typeLabel: b.localTypeLabel || t('requirements.current_repo'),
         path: b.localPath,
       }));
       localBtn.addEventListener('click', () => jumpToRepoAndItem(state.repoId, b.localUid, 'review', 'reader'));
@@ -302,7 +303,7 @@ export function renderAlignmentOverview(host, { onRefreshReviewPanel } = {}) {
 
       const tdUp = el('td');
       if (b.upstreamRepoId || up.upstreamRepoId) {
-        const upHuman = humanizeDocumentBaseTitle(b.upstreamPath || '', b.upstreamTitle || '') || b.upstreamTitle || '高阶需求';
+        const upHuman = humanizeDocumentBaseTitle(b.upstreamPath || '', b.upstreamTitle || '') || b.upstreamTitle || t('requirements.requirement');
         const upBtn = el('button', `↖ ${up.upstreamRepoName} | ${upHuman}`, 'st-jump-pill');
         upBtn.type = 'button';
         upBtn.dataset.upstreamCode = String(b.upstreamCode || b.upstreamUid || '');
@@ -318,12 +319,12 @@ export function renderAlignmentOverview(host, { onRefreshReviewPanel } = {}) {
         title: b.upstreamTitle || b.upstreamUid,
         summary: b.upstreamSummary,
         code: b.upstreamCode || b.upstreamUid,
-        typeLabel: b.upstreamTypeLabel || '上游高阶',
+        typeLabel: b.upstreamTypeLabel || t('requirements.upstream'),
         path: b.upstreamPath,
       }, { compact: true }));
 
       const tdHealth = el('td');
-      tdHealth.append(createStatusBadgeNode(document, b.health?.label || '已绑定', b.health?.tone || 'zinc'));
+      tdHealth.append(createStatusBadgeNode(document, b.health?.label || t('requirements.text_ui_0550'), b.health?.tone || 'zinc'));
       for (const iss of b.issues || []) {
         const row = el('div', null, 'st-graph-controls');
         row.dataset.issueCode = String(iss.code || '');
@@ -352,10 +353,10 @@ export function renderAlignmentOverview(host, { onRefreshReviewPanel } = {}) {
   const codeCard = el('div', null, 'st-card st-guide-section');
   const codeHead = el('div', null, 'st-repo-opt-head');
   codeHead.style.marginBottom = '10px';
-  codeHead.append(el('h2', '单仓内部「详设 ↔ 代码与测试」双向互锁体检', ''));
+  codeHead.append(el('h2', t('requirements.single_repo_internal_code_test_lock'), ''));
   codeHead.firstChild.style.margin = '0';
   if (!al.portfolio?.present) {
-    const stepNextBtn = el('button', '下一步：开始逐篇审阅正文 →', appActions.isCleanShellActive() ? 'st-btn' : 'st-btn st-btn-primary');
+    const stepNextBtn = el('button', t('requirements.next_start_item_by_item_review_body'), appActions.isCleanShellActive() ? 'st-btn' : 'st-btn st-btn-primary');
     stepNextBtn.type = 'button';
     stepNextBtn.addEventListener('click', startGuidedReview);
     codeHead.append(stepNextBtn);
@@ -368,14 +369,14 @@ export function renderAlignmentOverview(host, { onRefreshReviewPanel } = {}) {
     const lblEl = el('span', lbl, 'st-muted-xs');
     if (tipKey && GLOSSARY[tipKey]?.short) lblEl.title = GLOSSARY[tipKey].short;
     top.append(lblEl);
-    const badgeTxt = statusLabel || (tone === 'emerald' ? '覆盖正常' : (tone === 'zinc' ? '无需代码锁' : '需关注'));
+    const badgeTxt = statusLabel || (tone === 'emerald' ? t('requirements.coverage') : (tone === 'zinc' ? t('requirements.none_code_lock') : t('requirements.text_ui_0554')));
     c.append(top, el('div', val, 'st-kpi-val'), createStatusBadgeNode(document, badgeTxt, tone));
     kpiRow.append(c);
   };
-  mkBox('代码实现锁 (implements)', `${ic.implementsCount ?? 0} 条`, (ic.implementsCount ?? 0) > 0 ? 'emerald' : (ic.requireCodeLocks ? 'rose' : 'zinc'), 'lockCard:implements', isPortfolioNoCode ? '高阶规划仓豁免' : null);
-  mkBox('测试验证锁 (verifies)', `${ic.verifiesCount ?? 0} 条`, (ic.verifiesCount ?? 0) > 0 ? 'emerald' : 'zinc', 'lockCard:verifies', isPortfolioNoCode ? '高阶规划仓豁免' : null);
-  mkBox('声明式代码/技能入口', `${ic.matchedEntriesCount ?? 0} 个`, isPortfolioNoCode ? 'zinc' : ((ic.unclaimedEntries?.length ?? 0) === 0 ? 'emerald' : 'amber'), 'lockCard:entries', isPortfolioNoCode ? '仅含高阶规划' : null);
-  mkBox('未认领入口与锁漂移', `${(ic.unclaimedEntries?.length ?? 0) + (ic.drifts?.length ?? 0)} 项`, ic.healthy ? 'emerald' : 'rose', 'lockCard:unclaimed', isPortfolioNoCode && ic.healthy ? '零漂移' : null);
+  mkBox(t('requirements.implements_lock_implements'), t('requirements.count_items_unit', { count: ic.implementsCount ?? 0 }), (ic.implementsCount ?? 0) > 0 ? 'emerald' : (ic.requireCodeLocks ? 'rose' : 'zinc'), 'lockCard:implements', isPortfolioNoCode ? t('requirements.portfolio_repo') : null);
+  mkBox(t('requirements.verifies_lock_verifies'), t('requirements.count_items_unit', { count: ic.verifiesCount ?? 0 }), (ic.verifiesCount ?? 0) > 0 ? 'emerald' : 'zinc', 'lockCard:verifies', isPortfolioNoCode ? t('requirements.portfolio_repo') : null);
+  mkBox(t('requirements.code_skill_entry'), t('requirements.count_entries_unit', { count: ic.matchedEntriesCount ?? 0 }), isPortfolioNoCode ? 'zinc' : ((ic.unclaimedEntries?.length ?? 0) === 0 ? 'emerald' : 'amber'), 'lockCard:entries', isPortfolioNoCode ? t('requirements.text_ui_0559') : null);
+  mkBox(t('requirements.entry_lock_drift'), t('common.count_items', { count: (ic.unclaimedEntries?.length ?? 0) + (ic.drifts?.length ?? 0) }), ic.healthy ? 'emerald' : 'rose', 'lockCard:unclaimed', isPortfolioNoCode && ic.healthy ? t('requirements.drift') : null);
   codeCard.append(kpiRow);
 
   if (state.snap?.independentReviewSummary?.totalReceipts > 0) {
@@ -392,11 +393,11 @@ export function renderAlignmentOverview(host, { onRefreshReviewPanel } = {}) {
     if (indSummaryBanner) codeCard.append(indSummaryBanner);
   }
 
-  const unclaimedDetails = ic.unclaimedEntryDetails || (ic.unclaimedEntries || []).map(p => ({ path: p, title: humanizeDocumentBaseTitle(p, ''), typeLabel: '待绑定源码入口' }));
+  const unclaimedDetails = ic.unclaimedEntryDetails || (ic.unclaimedEntries || []).map(p => ({ path: p, title: humanizeDocumentBaseTitle(p, ''), typeLabel: t('requirements.source_entry') }));
   if (unclaimedDetails.length > 0) {
     const warnLine = el('div', null, 'st-graph-controls');
     warnLine.dataset.issueCode = 'UNCLAIMED_IMPLEMENTATION_ENTRY';
-    const warnTxt = el('span', '以下核心入口文件尚未绑定至制品与代码版本锁：', 'st-muted-xs');
+    const warnTxt = el('span', t('requirements.entry_file_not_yet_artifact_code_version_lock'), 'st-muted-xs');
     warnTxt.title = GLOSSARY['err:UNCLAIMED_IMPLEMENTATION_ENTRY']?.meaning || 'UNCLAIMED_IMPLEMENTATION_ENTRY';
     warnLine.append(createStatusDotNode(document, 'amber'), warnTxt);
     const list = el('div', null, 'st-md-list');
@@ -406,7 +407,7 @@ export function renderAlignmentOverview(host, { onRefreshReviewPanel } = {}) {
   const driftDetails = ic.driftDetails || ic.drifts || [];
   if (driftDetails.length > 0) {
     const driftLine = el('div', null, 'st-graph-controls');
-    driftLine.append(createStatusDotNode(document, 'amber'), el('span', '以下代码/测试锁存在摘要漂移（修改后尚未刷新 version-lock）：', 'st-muted-xs'));
+    driftLine.append(createStatusDotNode(document, 'amber'), el('span', t('requirements.code_test_lock_summary_drift_change_not_yet_refresh_version_lock'), 'st-muted-xs'));
     codeCard.append(driftLine);
     const list = el('div', null, 'st-md-list');
     for (const d of driftDetails) {
@@ -414,17 +415,17 @@ export function renderAlignmentOverview(host, { onRefreshReviewPanel } = {}) {
         title: d.title || d.path || d.code,
         summary: d.summary,
         code: d.code,
-        typeLabel: d.typeLabel || '锁漂移',
+        typeLabel: d.typeLabel || t('requirements.lock_drift'),
         path: d.path,
       }, { compact: true }));
     }
     codeCard.append(list);
   }
   if (isPortfolioNoCode && ic.healthy) {
-    codeCard.append(el('p', '高阶规划仓不直接承载业务代码锁（通过上方跨仓分配总账互锁）。', 'st-muted-xs'));
+    codeCard.append(el('p', t('requirements.portfolio_repo_code_lock_pass_cross_repo_lock'), 'st-muted-xs'));
   } else if (ic.healthy) {
     const okP = el('p', null, 'st-muted-xs st-focus-title-row');
-    okP.append(createStatusDotNode(document, 'emerald'), el('span', '本仓核心源码、SKILL.md 入口与测试文件均已完成双向版本锁绑定且版本已对齐。'));
+    okP.append(createStatusDotNode(document, 'emerald'), el('span', t('requirements.current_repo_source_skill_md_entry_test_file_completed_version_lock_version_alignment')));
     codeCard.append(okP);
   }
 
@@ -434,8 +435,8 @@ export function renderAlignmentOverview(host, { onRefreshReviewPanel } = {}) {
     fBox.style.marginTop = '12px';
     const leftF = el('div');
     const titleLine = el('div', null, 'st-graph-controls');
-    const tierTitle = al.role === 'portfolio' ? '高阶规划仓' : (fa.repoTierLabel || '业务仓');
-    const faStrong = el('strong', `底座依赖协同体检 | ${tierTitle}`);
+    const tierTitle = al.role === 'portfolio' ? t('requirements.portfolio_repo_ui_0568') : (fa.repoTierLabel || t('requirements.business_repo'));
+    const faStrong = el('strong', t('requirements.collab_tiertitle', { tier_title: tierTitle }));
     faStrong.title = GLOSSARY['foundation:alignment']?.short || '';
     titleLine.append(faStrong);
     leftF.append(titleLine, el('div', fa.headline, 'st-muted-xs'));

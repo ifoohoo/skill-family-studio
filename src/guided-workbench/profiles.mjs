@@ -32,6 +32,7 @@ import {
   discoverRepoCustomProfilePacks,
   mergeProfilePacksConfigNode,
 } from './profiles-custom.mjs';
+import { projectA2Value } from '../i18n/a2-projection.mjs';
 import {
   assertNoSymlinkAncestors,
   isContainedNonSymlinkFile,
@@ -108,7 +109,7 @@ const PROFILE_QA_QUESTIONS = Object.freeze([
 /**
  * 入口 ②：问答式项目画像选型与正向分解（直调 artifact-graph@1.3.0 Profile Pack API）。
  */
-export async function getWorkbenchProfilesPayload(repoReal = null) {
+async function getWorkbenchProfilesPayloadCore(repoReal = null) {
   const rawPacks = listBuiltInProfilePacks();
   const packs = rawPacks.map(pack => {
     const tierIds = Object.keys(pack.tiers || {});
@@ -347,7 +348,7 @@ export function composeWorkbenchProfiles({
   };
 }
 
-export async function composeWorkbenchProfilesWithCustom({
+async function composeWorkbenchProfilesWithCustomCore({
   repoReal = null,
   customPaths = null,
   ...rest
@@ -700,4 +701,13 @@ export async function applyWorkbenchProfile({
     stackSignals: composed.stackSignals || null,
     projectCheck: sanitizedCheck,
   };
+}
+
+export async function getWorkbenchProfilesPayload(repoReal = null, localeOrOptions = null) {
+  const locale = localeOrOptions && typeof localeOrOptions === 'object' ? (localeOrOptions.locale ?? null) : localeOrOptions;
+  return projectA2Value(await getWorkbenchProfilesPayloadCore(repoReal), locale);
+}
+
+export async function composeWorkbenchProfilesWithCustom(options = {}) {
+  return projectA2Value(await composeWorkbenchProfilesWithCustomCore(options), options?.locale ?? null);
 }

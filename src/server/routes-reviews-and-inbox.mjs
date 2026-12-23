@@ -88,6 +88,7 @@ async function sendMaskedRunError(ctx, mut, res, err) {
   const masked = maskDeepStringsWithSecrets({
     ok: false,
     code: err?.code || 'REVIEW_RUN_ERROR',
+    ...(err?.i18nKey ? { i18nKey: err.i18nKey, i18nParams: err.i18nParams || {} } : (err?.message ? { i18nKey: 'server.error.dynamic_detail', i18nParams: { detail: err.message } } : { i18nKey: 'server.error.review_run_failed', i18nParams: {} })),
     error: err?.message || '受管独立审阅任务执行失败。',
   }, extraSecrets);
   sendJson(res, statusCode, { ...masked, ...mut.issueNextCsrfFields() });
@@ -96,14 +97,14 @@ async function sendMaskedRunError(ctx, mut, res, err) {
 export async function handleReadReviewsAndModelsRoutes(ctx, req, res, url, pathname, reqMethod) {
   if (pathname === '/api/studio/env/models') {
     await (async () => {
-      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {  }, error: '仅支持 GET 请求。' }); return; }
       const uiStateCheck = await readUiState({
         workspaceRoot: ctx.activeRootReal,
         homeDir: ctx.effectiveHomeDir,
         runtimeBaseDir: ctx.runtimeBaseDir,
       }).catch(() => null);
       if (uiStateCheck?.state?.consumerLockMode === 'locked_consumer') {
-        sendJson(res, 403, { ok: false, code: 'CONSUMER_LOCKED_READONLY', error: '只读锁定消费态（locked_consumer）禁止探测受管模型目录。' });
+        sendJson(res, 403, { ok: false, code: 'CONSUMER_LOCKED_READONLY', i18nKey: 'server.error.routes_reviews_and_inbox_1', i18nParams: {  }, error: '只读锁定消费态（locked_consumer）禁止探测受管模型目录。' });
         return;
       }
       const hostId = String(url.searchParams.get('hostId') || 'antigravity').trim();
@@ -111,7 +112,7 @@ export async function handleReadReviewsAndModelsRoutes(ctx, req, res, url, pathn
       const driver = await loadExecutionDriver();
       const out = typeof driver?.listHostModels === 'function'
         ? await driver.listHostModels(hostId, { forceRefresh, env: process.env })
-        : { ok: true, hostId, models: [], degraded: true, note: '当前驱动不支持模型目录探测' };
+        : { ok: true, hostId, models: [], degraded: true, i18nKey: 'server.error.routes_reviews_and_inbox_2', i18nParams: {  }, note: '当前驱动不支持模型目录探测' };
       sendJson(res, out.ok ? 200 : 400, out);
     })();
     return true;
@@ -119,14 +120,14 @@ export async function handleReadReviewsAndModelsRoutes(ctx, req, res, url, pathn
 
   if (pathname === '/api/studio/reviews/runs/active') {
     await (async () => {
-      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {  }, error: '仅支持 GET 请求。' }); return; }
       const uiStateCheck = await readUiState({
         workspaceRoot: ctx.activeRootReal,
         homeDir: ctx.effectiveHomeDir,
         runtimeBaseDir: ctx.runtimeBaseDir,
       }).catch(() => null);
       if (uiStateCheck?.state?.consumerLockMode === 'locked_consumer') {
-        sendJson(res, 403, { ok: false, code: 'CONSUMER_LOCKED_READONLY', error: '只读锁定消费态（locked_consumer）禁止访问受管独立审阅运行态。' });
+        sendJson(res, 403, { ok: false, code: 'CONSUMER_LOCKED_READONLY', i18nKey: 'server.error.routes_reviews_and_inbox_3', i18nParams: {  }, error: '只读锁定消费态（locked_consumer）禁止访问受管独立审阅运行态。' });
         return;
       }
       const target = await ctx.resolveTargetRepoFromRequest({
@@ -134,7 +135,7 @@ export async function handleReadReviewsAndModelsRoutes(ctx, req, res, url, pathn
         bodyRepo: null,
       });
       if (target.notFoundRepo) {
-        sendJson(res, 404, { ok: false, error: `未找到指定仓库：${target.notFoundRepo}` });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定仓库：${target.notFoundRepo}` });
         return;
       }
       const repoRecord = resolveTargetRecord(target, ctx.activeRootReal);
@@ -154,14 +155,14 @@ export async function handleReadReviewsAndModelsRoutes(ctx, req, res, url, pathn
   }
   if (pathname === '/api/studio/reviews/round-states') {
     await (async () => {
-      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {  }, error: '仅支持 GET 请求。' }); return; }
       const uiStateCheck = await readUiState({
         workspaceRoot: ctx.activeRootReal,
         homeDir: ctx.effectiveHomeDir,
         runtimeBaseDir: ctx.runtimeBaseDir,
       }).catch(() => null);
       if (uiStateCheck?.state?.consumerLockMode === 'locked_consumer') {
-        sendJson(res, 403, { ok: false, code: 'CONSUMER_LOCKED_READONLY', error: '只读锁定消费态（locked_consumer）禁止查询冷读轮次账本。' });
+        sendJson(res, 403, { ok: false, code: 'CONSUMER_LOCKED_READONLY', i18nKey: 'server.error.routes_reviews_and_inbox_4', i18nParams: {  }, error: '只读锁定消费态（locked_consumer）禁止查询冷读轮次账本。' });
         return;
       }
       const target = await ctx.resolveTargetRepoFromRequest({
@@ -169,7 +170,7 @@ export async function handleReadReviewsAndModelsRoutes(ctx, req, res, url, pathn
         bodyRepo: null,
       });
       if (target.notFoundRepo) {
-        sendJson(res, 404, { ok: false, error: `未找到指定仓库：${target.notFoundRepo}` });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定仓库：${target.notFoundRepo}` });
         return;
       }
       const targetRepoReal = target.targetRepoReal || ctx.activeRootReal;
@@ -189,7 +190,7 @@ export async function handleReadReviewsAndModelsRoutes(ctx, req, res, url, pathn
         sendJson(res, 200, { ok: true, ...roundStates });
       } catch (err) {
         const status = Number.isInteger(err?.statusCode) ? err.statusCode : 400;
-        sendJson(res, status, { ok: false, code: err?.code || 'ROUND_STATES_FAILED', error: err?.message || '查询冷读轮次失败' });
+        sendJson(res, status, { ok: false, code: err?.code || 'ROUND_STATES_FAILED', ...(err?.i18nKey ? { i18nKey: err.i18nKey, i18nParams: err.i18nParams || {} } : (err?.message ? { i18nKey: 'server.error.dynamic_detail', i18nParams: { detail: err.message } } : { i18nKey: 'server.error.round_states_failed', i18nParams: {} })), error: err?.message || '查询冷读轮次失败' });
       }
     })();
     return true;
@@ -201,7 +202,7 @@ export async function handleReadReviewsAndModelsRoutes(ctx, req, res, url, pathn
 export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, pathname, reqMethod) {
   if (pathname === '/api/studio/reviews/start-cold-review') {
     await (async () => {
-      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (!mut.requireV1Csrf()) return;
       if (await mut.rejectIfConsumerLocked('发起零历史冷读独立审阅')) return;
       const target = await ctx.resolveTargetRepoFromRequest({
@@ -209,7 +210,7 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
         bodyRepo: mut.body.repo ?? mut.body.repoId,
       });
       if (target.notFoundRepo) {
-        sendJson(res, 404, { ok: false, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
         return;
       }
       const targetRepoReal = target.targetRepoReal || ctx.activeRootReal;
@@ -224,7 +225,7 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
         sendJson(res, 409, {
           ok: false,
           code: 'MIXED_REVIEW_MODES_REQUIRE_SPLIT',
-          error: '当前选中文档混杂了全量冷读（第 1 至 3 轮）与定点复核（第 4 轮起），请拆分为同模式批次分别发起。',
+          i18nKey: 'server.error.routes_reviews_and_inbox_5', i18nParams: {  }, error: '当前选中文档混杂了全量冷读（第 1 至 3 轮）与定点复核（第 4 轮起），请拆分为同模式批次分别发起。',
           roundStates,
           ...mut.issueNextCsrfFields(),
         });
@@ -258,7 +259,7 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
 
   if (pathname === '/api/studio/reviews/archive-receipt') {
     await (async () => {
-      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (!mut.requireV1Csrf()) return;
       if (await mut.rejectIfConsumerLocked('归档独立审阅收据')) return;
       const target = await ctx.resolveTargetRepoFromRequest({
@@ -266,7 +267,7 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
         bodyRepo: mut.body.repo ?? mut.body.repoId,
       });
       if (target.notFoundRepo) {
-        sendJson(res, 404, { ok: false, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
         return;
       }
       const receiptPayload = mut.body.receiptPayload
@@ -307,7 +308,7 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
 
   if (pathname === '/api/studio/blindwalk/start-isolated') {
     await (async () => {
-      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (!mut.requireV1Csrf()) return;
       if (await mut.rejectIfConsumerLocked('制备物理隔离盲测或文档可用性工作区')) return;
       const target = await ctx.resolveTargetRepoFromRequest({
@@ -315,7 +316,7 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
         bodyRepo: mut.body.repo ?? mut.body.repoId,
       });
       if (target.notFoundRepo) {
-        sendJson(res, 404, { ok: false, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
         return;
       }
       await ctx.assertReviewGateClear({
@@ -344,7 +345,7 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
 
   if (pathname === '/api/studio/blindwalk/record-run') {
     await (async () => {
-      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (!mut.requireV1Csrf()) return;
       if (await mut.rejectIfConsumerLocked('登记隔离盲测或文档可用性运行收据')) return;
       const target = await ctx.resolveTargetRepoFromRequest({
@@ -352,7 +353,7 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
         bodyRepo: mut.body.repo ?? mut.body.repoId,
       });
       if (target.notFoundRepo) {
-        sendJson(res, 404, { ok: false, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
         return;
       }
       await ctx.assertReviewGateClear({
@@ -380,7 +381,7 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
 
   if (pathname === '/api/studio/inbox/add') {
     await (async () => {
-      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (!mut.requireV1Csrf()) return;
       if (await mut.rejectIfConsumerLocked('向关联仓跨仓登记收件箱条目')) return;
       const target = await ctx.resolveTargetRepoFromRequest({
@@ -388,7 +389,7 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
         bodyRepo: mut.body.targetRepoId ?? mut.body.targetRepo ?? mut.body.repo ?? mut.body.repoId,
       });
       if (target.notFoundRepo) {
-        sendJson(res, 404, { ok: false, error: `未找到目标关联仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.target_repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到目标关联仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
         return;
       }
       const extraSecrets = await ctx.getExtraSecrets();
@@ -410,7 +411,7 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
 
   if (pathname === '/api/studio/reviews/runs/start') {
     await (async () => {
-      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (!mut.requireV1Csrf()) return;
       if (await mut.rejectIfConsumerLocked('启动受管独立审阅任务')) return;
       const target = await ctx.resolveTargetRepoFromRequest({
@@ -418,7 +419,7 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
         bodyRepo: mut.body.repo ?? mut.body.repoId,
       });
       if (target.notFoundRepo) {
-        sendJson(res, 404, { ok: false, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
         return;
       }
       const repoRecord = resolveTargetRecord(target, ctx.activeRootReal);
@@ -456,7 +457,7 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
 
   if (pathname === '/api/studio/reviews/runs/cancel') {
     await (async () => {
-      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (!mut.requireV1Csrf()) return;
       if (await mut.rejectIfConsumerLocked('取消受管独立审阅任务')) return;
       const target = await ctx.resolveTargetRepoFromRequest({
@@ -464,12 +465,12 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
         bodyRepo: mut.body.repo ?? mut.body.repoId,
       });
       if (target.notFoundRepo) {
-        sendJson(res, 404, { ok: false, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
         return;
       }
       const runId = String(mut.body.runId || '').trim();
       if (!runId) {
-        sendJson(res, 400, { ok: false, code: 'MISSING_RUN_ID', error: '缺少要取消的审阅任务编号（runId）。', ...mut.issueNextCsrfFields() });
+        sendJson(res, 400, { ok: false, code: 'MISSING_RUN_ID', i18nKey: 'server.error.routes_reviews_and_inbox_6', i18nParams: {  }, error: '缺少要取消的审阅任务编号（runId）。', ...mut.issueNextCsrfFields() });
         return;
       }
       const repoRecord = resolveTargetRecord(target, ctx.activeRootReal);
@@ -497,7 +498,7 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
 
   if (pathname === '/api/studio/reviews/runs/archive') {
     await (async () => {
-      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (!mut.requireV1Csrf()) return;
       if (await mut.rejectIfConsumerLocked('归档受管独立审阅结果')) return;
       const target = await ctx.resolveTargetRepoFromRequest({
@@ -505,12 +506,12 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
         bodyRepo: mut.body.repo ?? mut.body.repoId,
       });
       if (target.notFoundRepo) {
-        sendJson(res, 404, { ok: false, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
         return;
       }
       const runId = String(mut.body.runId || '').trim();
       if (!runId) {
-        sendJson(res, 400, { ok: false, code: 'MISSING_RUN_ID', error: '缺少要归档的审阅任务编号（runId）。', ...mut.issueNextCsrfFields() });
+        sendJson(res, 400, { ok: false, code: 'MISSING_RUN_ID', i18nKey: 'server.error.routes_reviews_and_inbox_7', i18nParams: {  }, error: '缺少要归档的审阅任务编号（runId）。', ...mut.issueNextCsrfFields() });
         return;
       }
       const repoRecord = resolveTargetRecord(target, ctx.activeRootReal);
@@ -550,14 +551,14 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
 
   if (pathname === '/api/studio/reviews/round-states') {
     await (async () => {
-      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {  }, error: '仅支持 GET 请求。' }); return; }
       const uiStateCheck = await readUiState({
         workspaceRoot: ctx.activeRootReal,
         homeDir: ctx.effectiveHomeDir,
         runtimeBaseDir: ctx.runtimeBaseDir,
       }).catch(() => null);
       if (uiStateCheck?.state?.consumerLockMode === 'locked_consumer') {
-        sendJson(res, 403, { ok: false, code: 'CONSUMER_LOCKED_READONLY', error: '只读锁定消费态（locked_consumer）禁止查询冷读轮次账本。' });
+        sendJson(res, 403, { ok: false, code: 'CONSUMER_LOCKED_READONLY', i18nKey: 'server.error.routes_reviews_and_inbox_4', i18nParams: {  }, error: '只读锁定消费态（locked_consumer）禁止查询冷读轮次账本。' });
         return;
       }
       const target = await ctx.resolveTargetRepoFromRequest({
@@ -565,7 +566,7 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
         bodyRepo: null,
       });
       if (target.notFoundRepo) {
-        sendJson(res, 404, { ok: false, error: `未找到指定仓库：${target.notFoundRepo}` });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定仓库：${target.notFoundRepo}` });
         return;
       }
       const targetRepoReal = target.targetRepoReal || ctx.activeRootReal;
@@ -585,7 +586,7 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
         sendJson(res, 200, { ok: true, ...roundStates });
       } catch (err) {
         const status = Number.isInteger(err?.statusCode) ? err.statusCode : 400;
-        sendJson(res, status, { ok: false, code: err?.code || 'ROUND_STATES_FAILED', error: err?.message || '查询冷读轮次失败' });
+        sendJson(res, status, { ok: false, code: err?.code || 'ROUND_STATES_FAILED', ...(err?.i18nKey ? { i18nKey: err.i18nKey, i18nParams: err.i18nParams || {} } : (err?.message ? { i18nKey: 'server.error.dynamic_detail', i18nParams: { detail: err.message } } : { i18nKey: 'server.error.round_states_failed', i18nParams: {} })), error: err?.message || '查询冷读轮次失败' });
       }
     })();
     return true;

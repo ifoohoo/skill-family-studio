@@ -1,3 +1,5 @@
+// @requirement REQ-STUDIO-031
+// @spec SPEC-STUDIO-P0P1-DOGFOOD-REMEDIATION-20261222
 // @requirement REQ-STUDIO-026
 // @feature STU027
 // @scenario S-032
@@ -85,113 +87,199 @@ export function inferDirFromPaths(type, rawPaths) {
   return DEFAULT_DIRS_BY_TYPE[type] || `artifacts/${type}`;
 }
 
+function parseIdPattern(idPattern) {
+  const raw = String(idPattern || '').trim();
+  if (!raw) return null;
+  try { return { raw, rx: new RegExp(raw) }; } catch { return null; }
+}
+function compactTodayYmd(now = new Date()) {
+  return `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+}
+function extractPatternLiteralPrefix(pattern) {
+  const s = String(pattern || '').replace(/^\^/, '');
+  let out = '';
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i];
+    if (ch === '\\') { const nx = s[i + 1] || ''; if (nx === 'd' || nx === 'w' || nx === 's') break; out += nx; i += 1; continue; }
+    if ('[](){}.*+?|^$'.includes(ch)) break;
+    out += ch;
+  }
+  return out;
+}
+function extractPatternDigitWidth(pattern) {
+  const m = /\\d\{(\d+)(?:,\d*)?\}/.exec(String(pattern || ''));
+  return m ? Number.parseInt(m[1], 10) : 0;
+}
+const matchesPat = (cand, parsed) => !parsed || parsed.rx.test(String(cand || ''));
+function pickNumberedFamily(ids, parsed) {
+  const hyphen = new Map(); const solid = new Map();
+  for (const id of ids) {
+    if (!matchesPat(id, parsed)) continue;
+    const mh = /^([A-Za-z][A-Za-z0-9_-]*-)(\d+)([A-Za-z]?)$/.exec(id);
+    const ms = mh ? null : /^([A-Za-z]+)(\d+)([A-Za-z]?)$/.exec(id);
+    const m = mh || ms; if (!m) continue;
+    const map = mh ? hyphen : solid; const key = `${m[1]}|${m[3] || ''}`;
+    const num = Number.parseInt(m[2], 10);
+    const prev = map.get(key) || { prefix: m[1], suffix: m[3] || '', count: 0, maxNum: 0, width: m[2].length };
+    prev.count += 1; if (num > prev.maxNum) prev.maxNum = num; if (m[2].length > prev.width) prev.width = m[2].length;
+    map.set(key, prev);
+  }
+  const best = map => [...map.values()].sort((a, b) => b.count - a.count || b.maxNum - a.maxNum)[0] || null;
+  return [best(hyphen), best(solid)].filter(Boolean);
+}
+function curatedPrefixes(type, repoName) {
+  const slug = cleanSlugToken(repoName || 'studio').toUpperCase();
+  const map = {
+    user_story: [['US-', 3]], scenario: [['S-', 2]], decision: [['D-', 3], ['DEC-', 3], ['ADR-', 3]],
+    feature: [['FEAT', 2], ['STU', 3]], cli_contract: [['CLI-', 3]], api_contract: [['API-', 3]],
+    ui_contract: [['UI-', 3]], domain_model: [['DM-', 3]], data_contract: [['DATA-', 3]],
+    agent_skill: [['SKILL-', 3]], skill_test_plan: [['TESTPLAN-', 3]],
+    e2e_test: [[`E2E-${slug}:TC-`, 3]], test: [['test-', 3]],
+    'rule-golden-cases': [['RGC-', 3], ['RULE-GOLDEN-CASES-', 3]],
+    'test-strategy': [['TS-', 3], ['TEST-STRATEGY-', 3]],
+  };
+  if (map[type]) return map[type];
+  const upper = String(type || '').toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  const lower = String(type || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  const acronym = String(type || '').split(/[-_]/).filter(Boolean).map(w => w[0]).join('').toUpperCase();
+  const out = [];
+  if (upper) out.push([`${upper}-`, 3]);
+  if (lower && lower !== upper.toLowerCase()) out.push([`${lower}-`, 3]);
+  if (acronym && acronym !== upper) out.push([`${acronym}-`, 3]);
+  if (acronym) out.push([`${acronym.toLowerCase()}-`, 3]);
+  out.push([`${slug}-`, 3], [`${slug.toLowerCase()}-`, 3]);
+  return out;
+}
+function allocateValidatedCandidate(type, existingSet, parsed, repoName) {
+  const ids = [...existingSet];
+  if (type === 'spec') {
+    const lit = parsed ? extractPatternLiteralPrefix(parsed.raw) : '';
+    const prefix = lit.endsWith('-') ? lit : `SPEC-${cleanSlugToken(repoName || 'studio').toUpperCase()}-`;
+    const base = `${prefix}${compactTodayYmd()}`;
+    if (matchesPat(base, parsed) && !existingSet.has(base)) return base;
+    for (let i = 2; i <= 99; i += 1) {
+      const cand = `${base}-${i}`;
+      if (matchesPat(cand, parsed) && !existingSet.has(cand)) return cand;
+    }
+  }
+  if (type === 'e2e_test') {
+    const found = [];
+    for (const id of ids) {
+      if (!matchesPat(id, parsed)) continue;
+      const m = /^([A-Za-z0-9._-]+):TC-(\d+)([a-z]?)$/.exec(id);
+      if (m) found.push({ prefix: `${m[1]}:TC-`, num: Number.parseInt(m[2], 10), width: m[2].length });
+    }
+    const slug = cleanSlugToken(repoName || 'e2e').toUpperCase();
+    const prefixes = found.length > 0 ? [...new Set(found.map(x => x.prefix))] : [`E2E-${slug}:TC-`, `${slug}:TC-`, 'E2E:TC-'];
+    for (const prefix of prefixes) {
+      const same = found.filter(x => x.prefix === prefix);
+      let next = same.length > 0 ? Math.max(...same.map(x => x.num)) + 1 : 1;
+      const width = same[0]?.width || 3;
+      for (let g = 0; g < 500; g += 1, next += 1) {
+        const cand = `${prefix}${String(next).padStart(width, '0')}`;
+        if (matchesPat(cand, parsed) && !existingSet.has(cand)) return cand;
+      }
+    }
+  }
+  if (type === 'test') {
+    const extM = /\.(mjs|md|html)\b/.exec(String(parsed?.raw || ''));
+    const exts = extM ? [extM[1], ...['mjs', 'md', 'html'].filter(e => e !== extM[1])] : ['mjs', 'md', 'html'];
+    for (const id of ids) {
+      if (!matchesPat(id, parsed)) continue;
+      const m = /^(.*?)(\d+)(?:\.[a-z0-9]+)$/i.exec(id);
+      if (!m) continue;
+      const ext = (/\.([a-z0-9]+)$/i.exec(id) || [])[1] || exts[0];
+      let next = Number.parseInt(m[2], 10) + 1;
+      for (let g = 0; g < 500; g += 1, next += 1) {
+        const cand = `${m[1]}${String(next).padStart(m[2].length, '0')}.${ext}`;
+        if (matchesPat(cand, parsed) && !existingSet.has(cand)) return cand;
+      }
+    }
+    const lit = parsed ? extractPatternLiteralPrefix(parsed.raw) : '';
+    const prefixes = [lit && /[A-Za-z0-9]/.test(lit) ? lit : '', 'test-', `${cleanSlugToken(repoName || 'test')}-test-`].filter(Boolean);
+    for (const prefix of prefixes) for (const ext of exts) for (let next = 1; next <= 500; next += 1) {
+      const cand = `${prefix}${String(next).padStart(3, '0')}.${ext}`;
+      if (matchesPat(cand, parsed) && !existingSet.has(cand)) return cand;
+    }
+  }
+  const patternWidth = parsed ? extractPatternDigitWidth(parsed.raw) : 0;
+  for (const fam of pickNumberedFamily(ids, parsed)) {
+    let next = fam.maxNum + 1;
+    const useWidth = patternWidth > 0 ? Math.max(fam.width, patternWidth) : fam.width;
+    for (let g = 0; g < 500; g += 1, next += 1) {
+      const cand = `${fam.prefix}${String(next).padStart(useWidth, '0')}${fam.suffix || ''}`;
+      if (matchesPat(cand, parsed) && !existingSet.has(cand)) return cand;
+    }
+  }
+  const lit = parsed ? extractPatternLiteralPrefix(parsed.raw) : '';
+  const prefixes = [...(lit ? [[lit, patternWidth || 3]] : []), ...curatedPrefixes(type, repoName)];
+  for (const [prefix, width] of prefixes) for (const w of [...new Set([...(patternWidth > 0 ? [patternWidth] : []), width, 1, 2, 3, 4])]) for (let next = 1; next <= 500; next += 1) {
+    const cand = `${prefix}${String(next).padStart(Math.max(1, w), '0')}`;
+    if (matchesPat(cand, parsed) && !existingSet.has(cand)) return cand;
+  }
+  return null;
+}
+
 /**
  * 依据已有编号与仓库 idPattern 为指定制品类型顺延分配下一个合规编号。
  */
 export function allocateNextArtifactIdForType(type, existingIds = [], idPattern = null, repoName = '') {
   if (type === 'requirement') {
-    return allocateNextRequirementId(existingIds, idPattern, 'REQ-');
+    const parsedReq = parseIdPattern(idPattern);
+    const reqCandidate = allocateNextRequirementId(existingIds, idPattern, 'REQ-');
+    if (!parsedReq || parsedReq.rx.test(reqCandidate)) return reqCandidate;
+    const existingSet = new Set(existingIds.map(x => String(x || '').trim()).filter(Boolean));
+    return allocateValidatedCandidate('requirement', existingSet, parsedReq, repoName) || reqCandidate;
   }
-  const normalizedExisting = existingIds
-    .map(x => {
-      const s = String(x || '').trim();
-      if (type === 'e2e_test' && s.includes(':')) return s.split(':')[0].trim();
-      return s;
-    })
-    .filter(Boolean);
-  const existingSet = new Set(normalizedExisting);
-  const hyphenGroups = new Map();
-  const solidGroups = new Map();
-
-  for (const id of existingSet) {
-    const mh = /^([A-Za-z][A-Za-z0-9_-]*-)(\d+)[a-z]?$/.exec(id);
-    if (mh) {
-      const prefix = mh[1];
-      const num = Number.parseInt(mh[2], 10);
-      if (Number.isFinite(num)) {
-        const prev = hyphenGroups.get(prefix) || { prefix, count: 0, maxNum: 0, width: mh[2].length };
-        prev.count += 1;
-        if (num > prev.maxNum) prev.maxNum = num;
-        if (mh[2].length > prev.width) prev.width = mh[2].length;
-        hyphenGroups.set(prefix, prev);
-      }
-      continue;
-    }
-    const ms = /^([A-Za-z]+)(\d+)$/.exec(id);
-    if (ms) {
-      const prefix = ms[1];
-      const num = Number.parseInt(ms[2], 10);
-      if (Number.isFinite(num)) {
-        const prev = solidGroups.get(prefix) || { prefix, count: 0, maxNum: 0, width: ms[2].length };
-        prev.count += 1;
-        if (num > prev.maxNum) prev.maxNum = num;
-        if (ms[2].length > prev.width) prev.width = ms[2].length;
-        solidGroups.set(prefix, prev);
-      }
-    }
+  const normalizedExisting = existingIds.map(x => String(x || '').trim()).filter(Boolean);
+  const parsedPattern = parseIdPattern(idPattern);
+  if (parsedPattern) {
+    const validated = allocateValidatedCandidate(type, new Set(normalizedExisting), parsedPattern, repoName);
+    if (validated) return validated;
   }
-
-  let prefix = '';
-  let nextNum = 1;
-  let width = 3;
-
-  if (hyphenGroups.size > 0 && type !== 'feature') {
-    const best = [...hyphenGroups.values()].sort((a, b) => b.count - a.count || b.maxNum - a.maxNum)[0];
-    prefix = best.prefix;
-    nextNum = best.maxNum + 1;
-    width = best.width;
-  } else if (solidGroups.size > 0 && (type === 'feature' || hyphenGroups.size === 0)) {
-    const best = [...solidGroups.values()].sort((a, b) => b.count - a.count || b.maxNum - a.maxNum)[0];
-    prefix = best.prefix;
-    nextNum = best.maxNum + 1;
-    width = best.width;
-  } else if (hyphenGroups.size > 0) {
-    const best = [...hyphenGroups.values()].sort((a, b) => b.count - a.count || b.maxNum - a.maxNum)[0];
-    prefix = best.prefix;
-    nextNum = best.maxNum + 1;
-    width = best.width;
-  } else {
-    const pat = String(idPattern || '').trim();
-    const mHyphen = /^\^?([A-Za-z][A-Za-z0-9_-]*-)\\d/.exec(pat);
-    const mSolid = /^\^?([A-Za-z]+)\\d/.exec(pat);
-    if (mHyphen) {
-      prefix = mHyphen[1];
-      width = type === 'scenario' ? 2 : 3;
-    } else if (mSolid) {
-      prefix = mSolid[1];
-      width = 2;
-    } else if (type === 'user_story') prefix = 'US-';
-    else if (type === 'scenario') { prefix = 'S-'; width = 2; }
-    else if (type === 'decision') prefix = 'D-';
-    else if (type === 'feature') { prefix = 'FEAT'; width = 2; }
-    else if (type === 'cli_contract') prefix = 'CLI-';
-    else if (type === 'api_contract') prefix = 'API-';
-    else if (type === 'ui_contract') prefix = 'UI-';
-    else if (type === 'domain_model') prefix = 'DM-';
-    else if (type === 'e2e_test') { prefix = 'E2E-'; width = 3; }
-    else if (type === 'data_contract') prefix = 'DATA-';
-    else if (type === 'agent_skill') prefix = 'SKILL-';
-    else if (type === 'skill_test_plan') prefix = 'TESTPLAN-';
-    else if (type === 'spec') prefix = `SPEC-${cleanSlugToken(repoName || 'SPEC').toUpperCase()}-`;
-    else prefix = `${type.toUpperCase()}-`;
-  }
-
+  const existingSet = new Set(normalizedExisting.map(x => (type === 'e2e_test' && x.includes(':') ? x.split(':')[0].trim() : x)).filter(Boolean));
   if (type === 'design') {
     const repoPart = cleanSlugToken(repoName || 'studio');
     let idx = existingSet.size + 1;
     let cand = `design-${repoPart}-module-${idx}`;
-    while (existingSet.has(cand)) {
-      idx += 1;
-      cand = `design-${repoPart}-module-${idx}`;
-    }
+    while (existingSet.has(cand)) { idx += 1; cand = `design-${repoPart}-module-${idx}`; }
     return cand;
   }
-
-  let candidate = `${prefix}${String(nextNum).padStart(width, '0')}`;
-  while (existingSet.has(candidate)) {
-    nextNum += 1;
-    candidate = `${prefix}${String(nextNum).padStart(width, '0')}`;
+  if (type === 'spec') return `SPEC-${cleanSlugToken(repoName || 'studio').toUpperCase()}-${compactTodayYmd()}`;
+  const hyphenGroups = new Map(); const solidGroups = new Map();
+  for (const id of existingSet) {
+    const mh = /^([A-Za-z][A-Za-z0-9_-]*-)(\d+)[a-z]?$/.exec(id);
+    const ms = mh ? null : /^([A-Za-z]+)(\d+)$/.exec(id);
+    const m = mh || ms; if (!m) continue;
+    const map = mh ? hyphenGroups : solidGroups;
+    const num = Number.parseInt(m[2], 10);
+    if (!Number.isFinite(num)) continue;
+    const prev = map.get(m[1]) || { prefix: m[1], count: 0, maxNum: 0, width: m[2].length };
+    prev.count += 1; if (num > prev.maxNum) prev.maxNum = num; if (m[2].length > prev.width) prev.width = m[2].length;
+    map.set(m[1], prev);
   }
+  let prefix = ''; let nextNum = 1; let width = 3;
+  const choose = map => [...map.values()].sort((a, b) => b.count - a.count || b.maxNum - a.maxNum)[0];
+  if (hyphenGroups.size > 0 && type !== 'feature') {
+    const best = choose(hyphenGroups); prefix = best.prefix; nextNum = best.maxNum + 1; width = best.width;
+  } else if (solidGroups.size > 0) {
+    const best = choose(solidGroups); prefix = best.prefix; nextNum = best.maxNum + 1; width = best.width;
+  } else if (hyphenGroups.size > 0) {
+    const best = choose(hyphenGroups); prefix = best.prefix; nextNum = best.maxNum + 1; width = best.width;
+  } else {
+    const pat = String(idPattern || '').trim();
+    const mH = /^\^?([A-Za-z][A-Za-z0-9_-]*-)\\d/.exec(pat);
+    const mS = mH ? null : /^\^?([A-Za-z]+)\\d/.exec(pat);
+    if (mH) { prefix = mH[1]; width = type === 'scenario' ? 2 : 3; }
+    else if (mS) { prefix = mS[1]; width = 2; }
+    else {
+      const cur = curatedPrefixes(type, repoName)[0] || [`${String(type).toUpperCase()}-`, 3];
+      prefix = type === 'spec' ? `SPEC-${cleanSlugToken(repoName || 'SPEC').toUpperCase()}-` : cur[0];
+      width = cur[1] || 3;
+    }
+  }
+  let candidate = `${prefix}${String(nextNum).padStart(width, '0')}`;
+  while (existingSet.has(candidate)) { nextNum += 1; candidate = `${prefix}${String(nextNum).padStart(width, '0')}`; }
   return candidate;
 }
 

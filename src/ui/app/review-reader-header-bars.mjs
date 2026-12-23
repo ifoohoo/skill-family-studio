@@ -17,9 +17,12 @@
 // @feature STU020
 // @feature STU021
 // @feature STU022
+// @requirement REQ-STUDIO-031
+// @spec SPEC-STUDIO-P0P1-DOGFOOD-REMEDIATION-20261222
 // @design design-studio-ui-architecture
 // 文档阅读器顶部操作栏、独立审阅条、同源契约互跳条与上游绑定胶囊
 
+import { t } from '../../i18n.mjs';
 import {
   formatEntityHoverTooltip,
   humanizeDocumentBaseTitle,
@@ -41,6 +44,7 @@ import {
 } from './api-and-feedback.mjs';
 import { renderStage2ReviewRunLiveStrip } from './review-run-banner.mjs';
 import {
+  focusColdReviewPanel,
   jumpToRepoAndItem,
   resolveCompanionItem,
 } from './review-reader-core.mjs';
@@ -71,11 +75,11 @@ export function buildReaderTopBars({
     path: item.path || '',
   });
   const leftInfo = el('div', null, 'st-graph-controls');
-  const typeBadge = el('span', item.typeLabel || '受管文档', 'st-badge st-badge-indigo');
+  const typeBadge = el('span', item.typeLabel || t('requirements.managed_doc'), 'st-badge st-badge-indigo');
   typeBadge.dataset.entityCode = String(item.code || item.uid || '');
   const fmtBadge = el(
     'span',
-    item.formatLabel || (item.isMachineContract ? 'JSON 数据契约' : 'Markdown 阅读稿'),
+    item.formatLabel || (item.isMachineContract ? t('requirements.json_contract') : t('requirements.markdown_reading_copy')),
     `st-badge ${item.isMachineContract ? 'st-badge-amber' : 'st-badge-zinc'}`,
   );
   fmtBadge.title = GLOSSARY[item.isMachineContract ? 'docFmt:json' : 'docFmt:markdown']?.short || '';
@@ -87,12 +91,12 @@ export function buildReaderTopBars({
 
   const rightBtns = el('div', null, 'st-graph-controls');
   if (!isColleagueViewer) {
-    const discussBtn = el('button', '没看懂 / 先探讨一下', 'st-btn st-btn-xs');
+    const discussBtn = el('button', t('requirements.text_ui_0664'), 'st-btn st-btn-xs');
     discussBtn.type = 'button';
     discussBtn.disabled = !state.writable;
     discussBtn.title = state.writable
-      ? '在对话区发起只读解读，暂不修改文件'
-      : '当前处于只读浏览模式（--readonly），不可发起在线探讨会话';
+      ? t('requirements.dialogue_readonly_do_not_modify_file')
+      : t('requirements.current_places_readonly_mode_readonly_session');
     discussBtn.setAttribute('data-dispatch', 'think');
     discussBtn.setAttribute('data-testid', options.inGraphInspector ? 'graph-node-discuss-btn' : 'reader-discuss-artifact-btn');
     discussBtn.addEventListener('click', () => {
@@ -101,15 +105,15 @@ export function buildReaderTopBars({
         anchor: itemAnchor,
         dispatchTier: 'think',
         role: 'clarify',
-        title: `探讨：${itemHumanTitle}`,
-        prompt: `请用平实中文帮我解释「${itemHumanTitle}」的核心内容、上下游关联与关键边界，暂不修改文件。`,
+        title: t('requirements.itemhumantitle', { item_human_title: itemHumanTitle }),
+        prompt: t('requirements.itemhumantitle_downstream_link_boundary_do_not_modify_file', { item_human_title: itemHumanTitle }),
         autoSend: true,
       });
     });
     rightBtns.append(discussBtn);
 
     if (options.inGraphInspector) {
-      const goReviewAnnotateBtn = el('button', '前往逐篇批注与修订 →', 'st-btn st-btn-xs');
+      const goReviewAnnotateBtn = el('button', t('requirements.go_item_by_item_annotation_revision'), 'st-btn st-btn-xs');
       goReviewAnnotateBtn.type = 'button';
       goReviewAnnotateBtn.setAttribute('data-dispatch', 'exec');
       goReviewAnnotateBtn.setAttribute('data-testid', 'graph-node-revise-btn');
@@ -120,18 +124,18 @@ export function buildReaderTopBars({
         ensureCleanShellState(state).requirements.subView = 'review';
         appActions.switchCleanTab('requirements');
         requestAnimationFrame(() => {
-          const annTa = document.querySelector('.st-ann-box textarea, textarea[placeholder*="批注"]');
+          const annTa = document.querySelector(t('requirements.st_ann_box_textarea_placeholder_annotation'));
           if (annTa) {
             annTa.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
             annTa.focus?.();
           }
         });
-        showStudioToast(`已切换至逐篇审阅并定位到「${itemHumanTitle}」批注区。`, { tone: 'indigo' });
+        showStudioToast(t('requirements.switched_item_by_item_review_itemhumantitle_annotation', { item_human_title: itemHumanTitle }), { tone: 'indigo' });
       });
       rightBtns.append(goReviewAnnotateBtn);
       if (state.writable && !item.isMachineContract && typeof item.path === 'string' && item.path.endsWith('.md')) {
         const isReqItem = String(item.uid || '').startsWith('requirement:') || item.type === 'requirement';
-        const editDirectBtn = el('button', isReqItem ? '去需求清单拆解 ›' : '去需求清单编辑制品 ›', 'st-btn st-btn-xs');
+        const editDirectBtn = el('button', isReqItem ? t('requirements.requirement_list') : t('requirements.requirement_list_edit_artifact'), 'st-btn st-btn-xs');
         editDirectBtn.type = 'button';
         editDirectBtn.setAttribute('data-testid', 'graph-node-edit-artifact-btn');
         editDirectBtn.addEventListener('click', () => {
@@ -151,36 +155,66 @@ export function buildReaderTopBars({
       const curRepoForGate = state.repos.find(r => r.id === state.repoId) || null;
       const revProg = curRepoForGate ? countRepoProgress(curRepoForGate) : { hasUnreviewedBlocking: false, blockingCount: 0 };
       const devBlockedByReview = Boolean(revProg.hasUnreviewedBlocking);
-      const devBtn = el('button', '发起开发会话 ›', 'st-btn st-btn-xs');
+      const devBtn = el('button', t('requirements.develop_session'), 'st-btn st-btn-xs');
       devBtn.type = 'button';
       devBtn.setAttribute('data-testid', 'reader-launch-dev-session-btn');
       devBtn.setAttribute('data-dispatch', 'exec');
       devBtn.disabled = devBlockedByReview;
       devBtn.title = devBlockedByReview
-        ? `当前尚有 ${revProg.blockingCount || revProg.unresolvedAnnotations || 1} 项本轮内容未完成审阅签收，完成后方可进入开发`
-        : '打开锚定当前规格/需求的实时开发协作会话，预填结构化简报供确认后执行';
+        ? t('requirements.current_revprog_blockingcount_revprog_unresolvedannotations_1_items_round_done_review_signoff_only_after_complete', { blocking_count: revProg.blockingCount || revProg.unresolvedAnnotations || 1 })
+        : t('requirements.open_current_spec_requirement_develop_collab_session_structured_confirm_execute');
       devBtn.addEventListener('click', () => {
         if (devBlockedByReview) {
-          showStudioToast('存在未审阅内容，完成本轮审阅签收后方可发起开发会话', { tone: 'warn' });
+          showStudioToast(t('requirements.unreviewed_done_round_review_signoff_develop_session'), { tone: 'warn' });
           return;
         }
         const code = item.code || item.uid || '';
         const relPath = item.path || '';
-        const summaryTxt = item.summary ? `\n核心摘要：${item.summary}` : '';
-        void appActions.openAnchorCollaborationSession({
-          anchor: {
-            kind: itemType === 'requirement' ? 'requirement' : 'artifact',
-            uid: item.uid || code,
-            code,
-            path: relPath,
-            title: itemHumanTitle,
-          },
+        const summaryTxt = item.summary ? t('requirements.n_summary_item_summary', { summary: item.summary }) : '';
+        const anchorUid = item.uid || code;
+        const anchorObj = {
+          kind: itemType === 'requirement' ? 'requirement' : 'artifact',
+          uid: anchorUid,
+          code,
+          path: relPath,
+          title: itemHumanTitle,
+        };
+        const launchSpec = {
+          anchor: anchorObj,
+          anchorUid,
           dispatchTier: 'exec',
+          toolProfile: 'code_and_test',
           role: 'build',
-          title: `开发执行：${itemHumanTitle}`,
-          prompt: `请基于已定稿的「${itemHumanTitle}」（${code}${relPath ? `，文件：${relPath}` : ''}）推进代码实现与聚焦测试验证。${summaryTxt}\n请先核对关联需求与验收条件，给出最小变更范围后再受控落盘并跑通聚焦测试。`,
+          title: t('requirements.develop_execute_itemhumantitle', { item_human_title: itemHumanTitle }),
+          prompt: (relPath
+            ? t('requirements.reader_dev_prompt_with_file', { title: itemHumanTitle, code: code, path: relPath, summary: summaryTxt })
+            : t('requirements.reader_dev_prompt', { title: itemHumanTitle, code: code, summary: summaryTxt })),
           autoSend: false,
+        };
+        const cachedSessions = Array.isArray(state.studioSessionsByRepo?.[state.repoId]) ? state.studioSessionsByRepo[state.repoId] : [];
+        const completedHistory = cachedSessions.filter(s => {
+          if (!s || String(s.anchor?.uid || '') !== anchorUid) return false;
+          const st = String(s.status || s.runStatus || '').toLowerCase();
+          if (['running', 'queued', 'pending', 'pending_confirm', 'waiting_confirm', 'failed', 'error'].includes(st)) return false;
+          const turns = Array.isArray(s.turns) ? s.turns : [];
+          if (turns.some(t => t && (t.isStreaming || t.status === 'running' || t.stopReason === 'running'))) return false;
+          return st === 'completed' || st === 'done' || st === 'succeeded' || turns.some(t => t && t.role === 'assistant' && !t.isStreaming)
+            || (Array.isArray(s.messages) && s.messages.some(m => m && m.role === 'assistant'));
         });
+        if (completedHistory.length > 0) {
+          const dlg = ensureCleanShellState(state).dialogue;
+          dlg.anchorWaveChoice = {
+            repoId: state.repoId,
+            anchorUid,
+            anchor: anchorObj,
+            sessions: completedHistory,
+            selectedSessionId: completedHistory[0]?.sessionId || null,
+            spec: launchSpec,
+          };
+          onRemountReader?.();
+          return;
+        }
+        void appActions.openAnchorCollaborationSession(launchSpec);
       });
       rightBtns.append(devBtn);
     }
@@ -193,7 +227,7 @@ export function buildReaderTopBars({
       const nextNavItem = curNavIdx < navItems.length - 1 ? navItems[curNavIdx + 1] : null;
       const navGroup = el('div', null, 'st-graph-controls st-reader-seq-nav');
       navGroup.setAttribute('data-testid', 'reader-seq-nav');
-      const prevBtn = el('button', '← 上一篇', 'st-btn st-btn-xs');
+      const prevBtn = el('button', t('requirements.docs'), 'st-btn st-btn-xs');
       prevBtn.type = 'button';
       prevBtn.disabled = !prevNavItem;
       prevBtn.setAttribute('data-testid', 'reader-prev-doc-btn');
@@ -206,10 +240,10 @@ export function buildReaderTopBars({
           appActions.renderActiveTab();
         });
       }
-      const cursorPill = el('span', `全量制品第 ${curNavIdx + 1} / ${navItems.length} 篇`, 'st-badge st-badge-zinc st-tabular');
-      cursorPill.title = '这是全部入图制品的阅读位置，不等同于本轮人工签收进度';
+      const cursorPill = el('span', t('requirements.artifact_curnavidx_1_navitems_length_docs', { cur_nav_idx: curNavIdx + 1, length: navItems.length }), 'st-badge st-badge-zinc st-tabular');
+      cursorPill.title = t('requirements.all_artifact_read_round_human_signoff_progress');
       cursorPill.setAttribute('data-testid', 'reader-doc-cursor');
-      const nextBtn = el('button', '下一篇 →', 'st-btn st-btn-xs');
+      const nextBtn = el('button', t('requirements.docs_ui_0682'), 'st-btn st-btn-xs');
       nextBtn.type = 'button';
       nextBtn.disabled = !nextNavItem;
       nextBtn.setAttribute('data-testid', 'reader-next-doc-btn');
@@ -226,10 +260,10 @@ export function buildReaderTopBars({
       rightBtns.append(navGroup);
     }
   }
-  const reworkEntryBtn = el('button', '本地返工清单', 'st-btn st-btn-xs');
+  const reworkEntryBtn = el('button', t('requirements.local_rework_list'), 'st-btn st-btn-xs');
   reworkEntryBtn.type = 'button';
   reworkEntryBtn.setAttribute('data-testid', 'reader-top-rework-btn');
-  reworkEntryBtn.title = '跳到本页的人工审阅结论与本地返工清单，查看退回项及处理入口';
+  reworkEntryBtn.title = t('requirements.human_review_conclusion_local_rework_list_return_items_places_entry');
   reworkEntryBtn.addEventListener('click', () => {
     const scope = container || document;
     const pill = scope.querySelector('[data-testid="reader-local-rework-count"]');
@@ -238,13 +272,13 @@ export function buildReaderTopBars({
     pill.click();
   });
 
-  const returnToAuthorBtn = el('button', '正式退回…', 'st-btn st-btn-xs');
+  const returnToAuthorBtn = el('button', t('requirements.official_return'), 'st-btn st-btn-xs');
   returnToAuthorBtn.type = 'button';
   returnToAuthorBtn.setAttribute('data-testid', 'reader-return-to-author-btn');
-  returnToAuthorBtn.title = '先写一条批注或修改原因，再将该篇标记为「需修改」并进入返工清单';
+  returnToAuthorBtn.title = t('requirements.items_annotation_change_reason_docs_changes_requested_enter_rework_list');
   returnToAuthorBtn.disabled = !state.writable;
 
-  const approveNextBtn = el('button', '通过并审下一项 →', 'st-btn st-btn-xs st-btn-emerald');
+  const approveNextBtn = el('button', t('requirements.pass_items'), 'st-btn st-btn-xs st-btn-emerald');
   approveNextBtn.type = 'button';
   approveNextBtn.setAttribute('data-testid', 'reader-approve-next-btn');
   approveNextBtn.disabled = !state.writable;
@@ -252,6 +286,61 @@ export function buildReaderTopBars({
   rightBtns.append(reworkEntryBtn, returnToAuthorBtn, approveNextBtn);
   actionBar.append(leftInfo, rightBtns);
   container.append(actionBar);
+
+  const cleanDlg = ensureCleanShellState(state).dialogue;
+  const waveChoice = cleanDlg?.anchorWaveChoice || null;
+  const choiceUid = String(waveChoice?.anchorUid || '').trim();
+  const readerUids = [item?.uid, itemAnchor?.uid, itemAnchor?.id].map(v => String(v || '').trim()).filter(Boolean);
+  if (waveChoice && (!waveChoice.repoId || waveChoice.repoId === (state.repoId || waveChoice.repoId)) && choiceUid && readerUids.includes(choiceUid)) {
+    const choicePanel = el('div', null, 'st-notice-banner is-info st-focus-stack st-anchor-wave-choice-panel');
+    choicePanel.setAttribute('data-testid', 'anchor-wave-choice-panel');
+    choicePanel.append(
+      el('strong', t('orchestration.anchor_wave_choice_title'), 'st-primary-title'),
+      el('div', t('orchestration.anchor_wave_choice_hint'), 'st-muted-xs'),
+    );
+    const choiceRow = el('div', null, 'st-graph-controls');
+    const baseSpec = {
+      ...(waveChoice.spec || {}),
+      repoId: state.repoId || waveChoice.repoId || '',
+      anchor: waveChoice.anchor || waveChoice.spec?.anchor || { kind: 'artifact', uid: choiceUid },
+      anchorUid: choiceUid,
+      dispatchTier: 'exec',
+      toolProfile: 'code_and_test',
+      autoSend: false,
+    };
+    const runChoice = nextSpec => {
+      cleanDlg.anchorWaveChoice = null;
+      onRemountReader?.();
+      void appActions.openAnchorCollaborationSession?.(nextSpec);
+    };
+    const continueBtn = el('button', t('orchestration.continue_existing_session'), 'st-btn st-btn-xs st-btn-emerald');
+    continueBtn.type = 'button';
+    continueBtn.setAttribute('data-testid', 'anchor-wave-continue-btn');
+    continueBtn.addEventListener('click', () => {
+      runChoice({
+        ...baseSpec,
+        forceNew: false,
+        skipAnchorChoice: true,
+        resumeSessionId: waveChoice.selectedSessionId || waveChoice.sessions?.[0]?.sessionId || null,
+      });
+    });
+    const newWaveBtn = el('button', t('orchestration.new_wave_dev_session'), 'st-btn st-btn-xs');
+    newWaveBtn.type = 'button';
+    newWaveBtn.setAttribute('data-testid', 'anchor-wave-new-wave-btn');
+    newWaveBtn.addEventListener('click', () => {
+      runChoice({ ...baseSpec, forceNew: true, skipAnchorChoice: true, resumeSessionId: null });
+    });
+    const cancelBtn = el('button', t('orchestration.cancel_wave_choice'), 'st-btn st-btn-xs');
+    cancelBtn.type = 'button';
+    cancelBtn.setAttribute('data-testid', 'anchor-wave-cancel-btn');
+    cancelBtn.addEventListener('click', () => {
+      cleanDlg.anchorWaveChoice = null;
+      onRemountReader?.();
+    });
+    choiceRow.append(continueBtn, newWaveBtn, cancelBtn);
+    choicePanel.append(choiceRow);
+    container.append(choicePanel);
+  }
 
   if (!options.inModal && !options.inGraphInspector) {
     const liveStrip = renderStage2ReviewRunLiveStrip(document, {
@@ -302,21 +391,18 @@ export function buildReaderTopBars({
     missStrip.setAttribute('data-testid', 'reader-missing-independent-review-strip');
     const missLeft = el('div', null, 'st-graph-controls');
     missLeft.append(
-      createStatusBadgeNode(document, '尚缺异构独立审阅收据', 'amber', { withDot: true }),
-      el('span', 'support 仓须同时满足人工通过与异构独立审阅 PASS 收据后方可解锁代码与测试', 'st-muted-xs'),
+      createStatusBadgeNode(document, t('requirements.missing_heterogeneous_independent_review_receipt'), 'amber', { withDot: true }),
+      el('span', t('requirements.support_repo_human_pass_heterogeneous_independent_review_pass_receipt_unlock_code_test'), 'st-muted-xs'),
     );
     missStrip.append(missLeft);
     const canLaunchCold = Boolean(state.writable && !state.readonly && !state.isReadOnlyConsumer && state.repoAccessRole !== 'colleague');
     if (canLaunchCold) {
-      const goBtn = el('button', '前往发起冷读审阅', 'st-btn st-btn-xs');
+      const goBtn = el('button', t('requirements.go_cold_read_review'), 'st-btn st-btn-xs');
       goBtn.type = 'button';
       goBtn.setAttribute('data-testid', 'reader-goto-cold-review-btn');
       goBtn.addEventListener('click', () => {
-        const cleanDlg = ensureCleanShellState(state);
         const rel = String(item.path || item.relPath || '').trim().replace(/\\/g, '/');
-        if (rel) cleanDlg.coldReviewTargetPath = rel;
-        cleanDlg.coldReviewFoldOpen = true;
-        appActions.switchCleanTab?.('dialogue');
+        focusColdReviewPanel({ targetPath: rel, switchToDialogue: true });
       });
       missStrip.append(goBtn);
     }
@@ -329,10 +415,10 @@ export function buildReaderTopBars({
     const pairBar = el('div', null, 'st-contract-pair-bar');
     const pairLeft = el('div', null, 'st-graph-controls');
     if (companion) {
-      const compTitle = humanizeDocumentBaseTitle(companion.path || '', companion.title || '') || companion.title || '对应文档';
+      const compTitle = humanizeDocumentBaseTitle(companion.path || '', companion.title || '') || companion.title || t('requirements.doc');
       const jumpLabel = item.isMachineContract
-        ? `切换到对应的人读版 Markdown 文档（${compTitle}）→`
-        : `查看对应的结构化数据契约（${compTitle}）→`;
+        ? t('requirements.switch_markdown_doc_comptitle', { comp_title: compTitle })
+        : t('requirements.structured_contract_comptitle', { comp_title: compTitle });
       const jumpBtn = el('button', jumpLabel, 'st-jump-pill');
       jumpBtn.type = 'button';
       jumpBtn.dataset.entityCode = String(companion.code || companion.uid || '');
@@ -349,14 +435,14 @@ export function buildReaderTopBars({
       });
       pairLeft.append(jumpBtn);
     } else if (item.isMachineContract) {
-      pairLeft.append(el('span', '机器数据契约文件（供自动化校验读取；主阅读队列已默认跳过）', 'st-muted-xs'));
+      pairLeft.append(el('span', t('requirements.contract_file_automated_validate_read_column_default_skipped'), 'st-muted-xs'));
     }
     const pairRight = el('div', null, 'st-graph-controls');
     if (item.isMachineContract) {
-      const sumBtn = el('button', '结构化可读摘要', `st-btn${state.docViewMode === 'summary' ? ' is-active' : ''}`);
+      const sumBtn = el('button', t('requirements.structured_summary'), `st-btn${state.docViewMode === 'summary' ? ' is-active' : ''}`);
       sumBtn.type = 'button';
       sumBtn.addEventListener('click', () => { state.docViewMode = 'summary'; onRemountReader(item, options); });
-      const rawBtn = el('button', '{ } 原始源码', `st-btn${state.docViewMode === 'raw' ? ' is-active' : ''}`);
+      const rawBtn = el('button', t('requirements.original_source'), `st-btn${state.docViewMode === 'raw' ? ' is-active' : ''}`);
       rawBtn.type = 'button';
       rawBtn.addEventListener('click', () => { state.docViewMode = 'raw'; onRemountReader(item, options); });
       pairRight.append(sumBtn, rawBtn);
@@ -379,7 +465,7 @@ export function buildReaderTopBars({
       listToShow.push(b);
       if (directMatches.length === 0 && listToShow.length >= 3) break;
     }
-    const upTitlePrefix = directMatches.length > 0 ? '上游高阶来源' : '所属高阶规划';
+    const upTitlePrefix = directMatches.length > 0 ? t('requirements.upstream_source') : t('requirements.text_ui_0698');
     const buildUpItemsList = () => {
       const upLeft = el('div', null, 'st-graph-controls');
       if (!(options.inGraphInspector && listToShow.length >= 2)) {
@@ -388,7 +474,7 @@ export function buildReaderTopBars({
       for (const b of listToShow) {
         const cleanUpTitle = humanizeDocumentBaseTitle(b.upstreamPath || '', b.upstreamTitle || '')
           || b.upstreamTitle
-          || '上游规划条目';
+          || t('requirements.upstream_item');
         const itemPair = el('span', null, 'st-upstream-binding-pair');
         const pill = el('button', cleanUpTitle, 'st-jump-pill');
         pill.type = 'button';
@@ -403,8 +489,8 @@ export function buildReaderTopBars({
         pill.addEventListener('click', () => jumpToRepoAndItem(b.upstreamRepoId || upInfo.upstreamRepoId, b.upstreamUid, 'review', 'reader'));
         const tone = eff === 'approved' ? (b.health?.tone || 'zinc') : 'zinc';
         const healthLbl = eff === 'approved'
-          ? (b.health?.label || '已绑定')
-          : '已关联高阶规划';
+          ? (b.health?.label || t('requirements.text_ui_0550'))
+          : t('requirements.link_ui_0700');
         itemPair.append(pill, createStatusBadgeNode(document, healthLbl, tone));
         upLeft.append(itemPair);
       }
@@ -416,8 +502,8 @@ export function buildReaderTopBars({
       const fold = el('details', null, 'st-upstream-capsule-bar st-upstream-capsule-fold');
       const sum = el('summary', null, 'st-upstream-capsule-summary');
       sum.append(
-        el('span', `${upTitlePrefix}（${listToShow.length} 项）`, 'st-muted-xs'),
-        createStatusBadgeNode(document, allAligned ? '均与高阶规划双向一致' : (eff === 'approved' ? '点击展开查看' : '已关联高阶规划（点击展开）'), allAligned ? 'emerald' : 'zinc'),
+        el('span', t('requirements.reader_upstream_title_count', { prefix: upTitlePrefix, count: listToShow.length }), 'st-muted-xs'),
+        createStatusBadgeNode(document, allAligned ? t('requirements.text_ui_0701') : (eff === 'approved' ? t('requirements.expand') : t('requirements.link_expand')), allAligned ? 'emerald' : 'zinc'),
       );
       fold.append(sum, buildUpItemsList());
       container.append(fold);
@@ -430,7 +516,7 @@ export function buildReaderTopBars({
 
   if (archifyContext && Array.isArray(archifyContext.bindings) && archifyContext.bindings.length > 0) {
     const bindBar = el('div', null, 'st-archify-bindings');
-    bindBar.append(el('span', `图节点「${archifyContext.label || '业务节点'}」关联说明：`, 'st-muted-xs'));
+    bindBar.append(el('span', t('requirements.graph_node_assoc_note', { label: archifyContext.label || t('requirements.graph_node_default_label') }), 'st-muted-xs'));
     const seenArchKeys = new Set();
     const dedupedArch = [];
     for (const b of archifyContext.bindings) {
@@ -442,7 +528,7 @@ export function buildReaderTopBars({
     }
     for (const b of dedupedArch) {
       const targetItem = resolveStudioItemByPageId(b.pageId);
-      const targetHumanTitle = humanizeDocumentBaseTitle(targetItem?.path || '', targetItem?.title || '') || targetItem?.title || '关联说明';
+      const targetHumanTitle = humanizeDocumentBaseTitle(targetItem?.path || '', targetItem?.title || '') || targetItem?.title || t('requirements.link_note');
       const labelTxt = targetHumanTitle;
       const isCur = targetItem?.uid === item.uid && (b.anchor || null) === anchorId;
       const chipBtn = el('button', labelTxt, `st-btn${isCur ? ' is-active' : ''}`);
@@ -452,7 +538,7 @@ export function buildReaderTopBars({
         title: targetHumanTitle,
         id: String(targetItem?.code || b.pageId || ''),
         path: targetItem?.path || '',
-        extra: b.anchor ? `章节锚点：#${b.anchor}` : '',
+        extra: b.anchor ? t('requirements.b_anchor', { anchor: b.anchor }) : '',
       });
       chipBtn.style.height = '26px';
       chipBtn.style.fontSize = 'var(--fs-12)';

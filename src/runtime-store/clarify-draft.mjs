@@ -13,6 +13,7 @@ import {
 } from 'node:path';
 import { maskSensitiveLiterals } from '../sheet-guard/redaction.mjs';
 import { normalizePosixSlashes, normalizeSliceId } from './core.mjs';
+import { projectA2Value } from '../i18n/a2-projection.mjs';
 
 export const CLARIFY_DIMENSIONS_META = Object.freeze([
   Object.freeze({ id: 'C1', legacyId: 'D1', title: '工具定位与范围（做什么）', legacyTitle: '是什么 / 做什么', description: '做什么、输入什么与产出什么' }),
@@ -28,11 +29,34 @@ export const CLARIFY_DIMENSIONS_META_ENGINEERING = Object.freeze([
   Object.freeze({ id: 'C4', legacyId: 'D4', title: '验收标准与质量门禁', legacyTitle: '做法与错例验收', description: '端到端验收条件、异常边界与自动化校验' }),
 ]);
 
-export function getClarifyDimensionsMetaForProfile(profileContext = null) {
-  if (profileContext && profileContext.hasSkillFamilyPack === false) {
-    return CLARIFY_DIMENSIONS_META_ENGINEERING;
-  }
-  return CLARIFY_DIMENSIONS_META;
+const CLARIFY_DIM_META_I18N_KEYS = Object.freeze({
+  c1_title: 'server.a2.clarify_dim_c1_title', c1_legacy_title: 'server.a2.clarify_dim_c1_legacy_title', c1_description: 'server.a2.clarify_dim_c1_description',
+  c2_title: 'server.a2.clarify_dim_c2_title', c2_legacy_title: 'server.a2.clarify_dim_c2_legacy_title', c2_description: 'server.a2.clarify_dim_c2_description',
+  c3_title: 'server.a2.clarify_dim_c3_title', c3_legacy_title: 'server.a2.clarify_dim_c3_legacy_title', c3_description: 'server.a2.clarify_dim_c3_description',
+  c4_title: 'server.a2.clarify_dim_c4_title', c4_legacy_title: 'server.a2.clarify_dim_c4_legacy_title', c4_description: 'server.a2.clarify_dim_c4_description',
+});
+function clarifyDimMetaKeys(canonicalId) {
+  const prefix = String(canonicalId || '').toLowerCase();
+  return {
+    title: CLARIFY_DIM_META_I18N_KEYS[`${prefix}_title`],
+    legacyTitle: CLARIFY_DIM_META_I18N_KEYS[`${prefix}_legacy_title`],
+    description: CLARIFY_DIM_META_I18N_KEYS[`${prefix}_description`],
+  };
+}
+
+const CLARIFY_I18N_KEYS = Object.freeze({
+  rework_incomplete: 'server.a2.clarify_rework_incomplete',
+  rework_upstream_c1: 'server.a2.clarify_rework_upstream_c1',
+  rework_upstream_c4: 'server.a2.clarify_rework_upstream_c4',
+  sub_rework_parent: 'server.a2.clarify_sub_rework_parent',
+  sub_rework_incomplete: 'server.a2.clarify_sub_rework_incomplete',
+});
+
+export function getClarifyDimensionsMetaForProfile(profileContext = null, locale = null) {
+  const meta = (profileContext && profileContext.hasSkillFamilyPack === false)
+    ? CLARIFY_DIMENSIONS_META_ENGINEERING
+    : CLARIFY_DIMENSIONS_META;
+  return projectA2Value(meta, locale);
 }
 
 const CLARIFY_DIM_TO_CANONICAL = Object.freeze({
@@ -344,7 +368,7 @@ export const CLARIFY_CANONICAL_DIM_IDS = Object.freeze(['C1', 'C2', 'C3', 'C4'])
  */
 export function validateAndNormalizeClarifyDraft(
   rawDraft = {},
-  { repoRoot = null, extraSecrets = [], preferCanonicalIds = false } = {},
+  { repoRoot = null, extraSecrets = [], preferCanonicalIds = false, locale = null } = {},
 ) {
   const draft = rawDraft && typeof rawDraft === 'object' && !Array.isArray(rawDraft) ? rawDraft : {};
   const mask = val => maskSensitiveLiterals(String(val ?? ''), { extraSecrets });
@@ -471,17 +495,27 @@ export function validateAndNormalizeClarifyDraft(
 
     let status;
     let reworkReason = null;
+    let reworkReasonI18nKey = null;
+    let reworkReasonI18nParams = null;
     if (upstreamCheck.stale && wasEverCompleted && !p.reconfirm) {
       status = 'rework';
       reworkReason = upstreamCheck.reason;
+      reworkReasonI18nKey = upstreamCheck.reasonKey || null;
+      reworkReasonI18nParams = {};
     } else if (structurallyValid && (!upstreamCheck.stale || p.reconfirm)) {
       status = 'completed';
       everCanonicalSet.add(canonicalId);
     } else if (wasEverCompleted) {
       status = 'rework';
-      reworkReason = upstreamCheck.stale
-        ? upstreamCheck.reason
-        : `未满足完成条件（${reasons.join('、')}）`;
+      if (upstreamCheck.stale) {
+        reworkReason = upstreamCheck.reason;
+        reworkReasonI18nKey = upstreamCheck.reasonKey || null;
+        reworkReasonI18nParams = {};
+      } else {
+        reworkReason = `未满足完成条件（${reasons.join('、')}）`;
+        reworkReasonI18nKey = CLARIFY_I18N_KEYS.rework_incomplete;
+        reworkReasonI18nParams = { reasons: reasons.join('、') };
+      }
     } else if (canBeProposed) {
       status = 'proposed';
     } else {
@@ -503,6 +537,12 @@ export function validateAndNormalizeClarifyDraft(
       ? (status === 'completed' ? c1Digest : prevBasedOnFirst)
       : undefined;
 
+    const metaKeys = clarifyDimMetaKeys(canonicalId);
+    const defaultTitle = useLegacyOutputKeys ? p.meta.legacyTitle : p.meta.title;
+    const explicitTitleRaw = typeof p.raw.title === 'string' ? p.raw.title.trim() : '';
+    const titleWasDefault = !explicitTitleRaw || explicitTitleRaw === defaultTitle;
+    const titleKey = titleWasDefault ? (useLegacyOutputKeys ? metaKeys.legacyTitle : metaKeys.title) : null;
+    const labelKey = useLegacyOutputKeys ? metaKeys.legacyTitle : metaKeys.title;
     const dimRecord = {
       id: outId,
       canonicalId,
@@ -518,8 +558,14 @@ export function validateAndNormalizeClarifyDraft(
       evidence: p.evidenceInfo.normalized,
       evidenceValid: p.evidenceInfo.valid,
       evidenceDigest: p.evidenceInfo.digest,
+      ...(titleKey ? { titleI18nKey: titleKey, titleI18nParams: {} } : {}),
+      labelI18nKey: labelKey,
+      labelI18nParams: {},
+      descriptionI18nKey: metaKeys.description,
+      descriptionI18nParams: {},
       ...(nextBasedOnFirst !== undefined ? { basedOnD1Digest: nextBasedOnFirst, basedOnC1Digest: nextBasedOnFirst } : {}),
       ...(reworkReason ? { reworkReason } : {}),
+      ...(reworkReason ? (reworkReasonI18nKey ? { reworkReasonI18nKey, reworkReasonI18nParams: reworkReasonI18nParams || {} } : {}) : {}),
       ...(p.lockedUserEdits ? { lockedUserEdits: p.lockedUserEdits } : {}),
     };
     normalizedDims[outId] = dimRecord;
@@ -538,6 +584,7 @@ export function validateAndNormalizeClarifyDraft(
     finalizeDim(cid, {
       stale: staleByDigest || staleByParentRework,
       reason: '前序第 1 维（工具定位与范围）口径已变动，请重新核对本维依据与结论。',
+      reasonKey: CLARIFY_I18N_KEYS.rework_upstream_c1,
     });
   }
 
@@ -554,6 +601,7 @@ export function validateAndNormalizeClarifyDraft(
   finalizeDim('C4', {
     stale: c4StaleByDigest || c4StaleByUpstreamRework,
     reason: '前序范围、依据或完成标准发生改动，操作步骤与红线须同步复核。',
+    reasonKey: CLARIFY_I18N_KEYS.rework_upstream_c4,
   });
   const c4OutKey = outputKeyFor('C4');
   const nextC4Upstream = canonicalDims.C4.status === 'completed'
@@ -598,15 +646,21 @@ export function validateAndNormalizeClarifyDraft(
 
     let sqStatus;
     let sqReason = null;
+    let sqReasonKey = null;
+    let sqReasonParams = null;
     if (sqStale && wasEver && !sqReconfirm) {
       sqStatus = 'rework';
       sqReason = `父维 ${parentOutId} 已调整或待复核，子问题需重新确认。`;
+      sqReasonKey = CLARIFY_I18N_KEYS.sub_rework_parent;
+      sqReasonParams = { parent: parentOutId };
     } else if (sqStructValid && (!sqStale || sqReconfirm)) {
       sqStatus = 'completed';
       everSubSet.add(subId);
     } else if (wasEver) {
       sqStatus = 'rework';
       sqReason = '子问题待补充有效结论与依据。';
+      sqReasonKey = CLARIFY_I18N_KEYS.sub_rework_incomplete;
+      sqReasonParams = {};
     } else if (!sq.confirmed && (sq.status === 'proposed' || sq.proposed === true) && sqConcValid) {
       sqStatus = 'proposed';
     } else {
@@ -627,6 +681,7 @@ export function validateAndNormalizeClarifyDraft(
       evidence: sqEvidence.normalized,
       basedOnParentDigest: sqStatus === 'completed' ? parentDigest : (sq.basedOnParentDigest ?? null),
       ...(sqReason ? { reworkReason: sqReason } : {}),
+      ...(sqReason && sqReasonKey ? { reworkReasonI18nKey: sqReasonKey, reworkReasonI18nParams: sqReasonParams || {} } : {}),
     });
   }
 
@@ -641,7 +696,7 @@ export function validateAndNormalizeClarifyDraft(
     ...everSubSet,
   ];
 
-  return {
+  return projectA2Value({
     ok: true,
     dimensionSchema: useLegacyOutputKeys ? 'legacy_d1_d4' : 'canonical_c1_c4',
     dimensions: normalizedDims,
@@ -663,5 +718,5 @@ export function validateAndNormalizeClarifyDraft(
     ...(draft.lockedUserEdits && typeof draft.lockedUserEdits === 'object' && !Array.isArray(draft.lockedUserEdits)
       ? { lockedUserEdits: draft.lockedUserEdits }
       : {}),
-  };
+  }, locale);
 }

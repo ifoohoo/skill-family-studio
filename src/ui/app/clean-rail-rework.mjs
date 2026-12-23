@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 // 右侧本地返工清单记录抽屉与返工单拉取同步
 
+import { t, resolveServerMessage } from '../../i18n.mjs';
 import { ensureCleanShellState } from '../clean-shell-modules-ui.mjs';
 import {
   appActions,
@@ -70,13 +71,13 @@ export function dispatchReturnSampleToAgent(item, { repoId = null, onOpenAnchorS
   const isCodeStage = stage === 'build' || stage === 'verify';
   const toolProfile = isCodeStage ? 'code_and_test' : 'doc_edit';
   const stageGuidance = isCodeStage
-    ? '请排查对应实现缺陷或验证缺口，完成最小精准修复并运行对应验证；改完后供用户在事务确认卡审阅 Diff 并一键销账该返工单。'
-    : '请先核对并修订对应的需求或设计文档（保持制品图谱与上游追溯一致，不擅自越界改写无关源码），改完后供用户在事务确认卡审阅确认。';
-  const targetLabel = item.targetCat || (isCodeStage ? '开发与验证' : '需求与方案设计');
-  const desc = String(item.summary || item.colleagueNote || '待修订项').trim();
+    ? t('dialogue.implementation_defect_verify_complete_run_verify_user_txn_confirm_review_diff_rework_item')
+    : t('dialogue.check_revision_requirement_design_doc_keep_artifact_graph_upstream_trace_none_source_user');
+  const targetLabel = item.targetCat || (isCodeStage ? t('dialogue.develop_verify') : t('dialogue.requirement_proposal_design'));
+  const desc = String(item.summary || item.colleagueNote || t('dialogue.revision_item')).trim();
   const prompt = [
-    `请处理返工单 ${rawId}（目标环节：${targetLabel}${item.sampleId && item.sampleId !== targetLabel ? `，关联对象：${item.sampleId}` : ''}）。`,
-    `问题描述与修订要求：${desc}`,
+    (item.sampleId && item.sampleId !== targetLabel ? t('dialogue.rework_process_prompt_with_sample', { id: rawId, target: targetLabel, sample: item.sampleId }) : t('dialogue.rework_process_prompt', { id: rawId, target: targetLabel })),
+    t('dialogue.revision_require_desc', { desc: desc }),
     stageGuidance,
   ].join('\n');
   void openFn({
@@ -85,12 +86,12 @@ export function dispatchReturnSampleToAgent(item, { repoId = null, onOpenAnchorS
       kind: 'return_sample',
       uid: `return_sample:${cleanRetId}`,
       code: cleanRetId,
-      title: `返工单 ${cleanRetId}`,
+      title: t('dialogue.rework_item_cleanretid', { clean_ret_id: cleanRetId }),
     },
     dispatchTier: 'exec',
     toolProfile,
     role: 'revise',
-    title: `处理返工单：${cleanRetId}`,
+    title: t('dialogue.change_count_rework_item_cleanretid', { clean_ret_id: cleanRetId }),
     prompt,
     autoSend: true,
   });
@@ -107,7 +108,7 @@ export function openCrossRoleReworkDialog({ defaultStage = 'clarify', defaultTar
   const card = el('div', null, 'st-card st-wb-panel-card st-rework-return-modal st-rework-return-drawer');
   card.setAttribute('role', 'dialog');
   card.setAttribute('aria-modal', 'false');
-  card.setAttribute('aria-label', '记录本地返工单');
+  card.setAttribute('aria-label', t('dialogue.record_local_rework_item'));
 
   let onDrawerKeydown = null;
   const closeDrawer = () => {
@@ -121,12 +122,12 @@ export function openCrossRoleReworkDialog({ defaultStage = 'clarify', defaultTar
   const head = el('div', null, 'st-focus-card-head');
   const closeBtn = el('button', '×', 'st-btn st-btn-xs');
   closeBtn.type = 'button';
-  closeBtn.setAttribute('aria-label', '关闭弹窗');
+  closeBtn.setAttribute('aria-label', t('dialogue.close_modal'));
   closeBtn.addEventListener('click', closeDrawer);
-  head.append(el('strong', '记录本地返工单'), closeBtn);
+  head.append(el('strong', t('dialogue.record_local_rework_item')), closeBtn);
 
   const docContextLine = defaultTargetLabel
-    ? el('div', `当前关联文档：${defaultTargetLabel}`, 'st-rework-doc-line')
+    ? el('div', t('dialogue.current_doc_defaulttargetlabel', { default_target_label: defaultTargetLabel }), 'st-rework-doc-line')
     : null;
 
   const canSubmitReturnTicket = !appActions.isCleanReadOnlyConsumer();
@@ -138,22 +139,22 @@ export function openCrossRoleReworkDialog({ defaultStage = 'clarify', defaultTar
   const hint = el(
     'p',
     canDispatchReturnAgent
-      ? '支持仅记入工作台「本地返工清单」供后续查看与复制交接，或记账后立即派智能体按目标环节开展修订。左侧正文保持可读可滚动，方便摘录证据。'
-      : '保存后将记入工作台「本地返工清单」供人工复制交接，支持随时查看、复制或标为已处理（只读模式下不自动改稿）。',
+      ? t('dialogue.workbench_local_rework_list_copy_handoff_immediate_agent_revision_left_keep')
+      : t('dialogue.save_workbench_local_rework_list_human_copy_handoff_copy_change_count_readonly_auto'),
     'st-muted-xs',
   );
 
   const stageLabel = el('label', null, 'st-field');
-  const stageLblSpan = el('span', '目标修订环节', 'st-field-label');
+  const stageLblSpan = el('span', t('dialogue.revision'), 'st-field-label');
   stageLblSpan.append(el('span', '*', 'st-required-star'));
   stageLabel.append(stageLblSpan);
   const stageSel = el('select', null, 'st-select');
   stageSel.setAttribute('data-testid', 'rework-target-stage-select');
   for (const [val, txt] of [
-    ['clarify', '① 构想与对话（补齐需求）'],
-    ['design', '② 方案设计（修订文档）'],
-    ['build', '③ 开发与任务（修正实现）'],
-    ['verify', '④ 测试与验证（补齐用例）'],
+    ['clarify', t('dialogue.concept_dialogue_requirement')],
+    ['design', t('dialogue.proposal_design_revision_doc')],
+    ['build', t('dialogue.develop_task_implementation')],
+    ['verify', t('dialogue.test_verify_case')],
   ]) {
     const opt = el('option', txt);
     opt.value = val;
@@ -163,20 +164,20 @@ export function openCrossRoleReworkDialog({ defaultStage = 'clarify', defaultTar
   stageLabel.append(stageSel);
 
   const assigneeLabel = el('label', null, 'st-field');
-  assigneeLabel.append(el('span', '交接对象或负责人（选填）', 'st-field-label'));
+  assigneeLabel.append(el('span', t('dialogue.handoff_ui_0336'), 'st-field-label'));
   const assigneeInp = el('input', null, 'st-input');
   assigneeInp.type = 'text';
-  assigneeInp.placeholder = '例如：业务需求方 / 架构负责人';
+  assigneeInp.placeholder = t('dialogue.requirement');
   assigneeInp.setAttribute('data-testid', 'rework-assignee-input');
   assigneeLabel.append(assigneeInp);
 
   const reasonLabel = el('label', null, 'st-field');
-  const reasonLblSpan = el('span', '问题描述与修订要求', 'st-field-label');
+  const reasonLblSpan = el('span', t('dialogue.revision_require'), 'st-field-label');
   reasonLblSpan.append(el('span', '*', 'st-required-star'));
   reasonLabel.append(reasonLblSpan);
   const reasonTa = el('textarea', null, 'st-textarea');
   reasonTa.rows = 4;
-  reasonTa.placeholder = '请说明具体问题、证据出处与期望修订内容…';
+  reasonTa.placeholder = t('dialogue.description_change_count_revision');
   reasonTa.value = defaultReason || '';
   reasonTa.setAttribute('data-testid', 'rework-reason-textarea');
   reasonLabel.append(reasonTa);
@@ -185,14 +186,14 @@ export function openCrossRoleReworkDialog({ defaultStage = 'clarify', defaultTar
   errEl.hidden = true;
 
   const actRow = el('div', null, 'st-graph-controls st-rework-modal-actions');
-  const cancelBtn = el('button', '取消', 'st-btn st-btn-xs');
+  const cancelBtn = el('button', t('dialogue.cancel'), 'st-btn st-btn-xs');
   cancelBtn.type = 'button';
   cancelBtn.addEventListener('click', closeDrawer);
-  const submitBtn = el('button', '保存到本地返工清单', 'st-btn st-btn-xs st-btn-rework-submit');
+  const submitBtn = el('button', t('dialogue.save_local_rework_list'), 'st-btn st-btn-xs st-btn-rework-submit');
   submitBtn.type = 'button';
   submitBtn.setAttribute('data-testid', 'rework-confirm-submit-btn');
   const dispatchSubmitBtn = canDispatchReturnAgent
-    ? el('button', '记录并派智能体处理', 'st-btn st-btn-xs st-btn-emerald')
+    ? el('button', t('dialogue.record_agent_change_count'), 'st-btn st-btn-xs st-btn-emerald')
     : null;
   if (dispatchSubmitBtn) {
     dispatchSubmitBtn.type = 'button';
@@ -203,13 +204,13 @@ export function openCrossRoleReworkDialog({ defaultStage = 'clarify', defaultTar
     const isEmpty = !reasonTa.value.trim();
     submitBtn.disabled = !canSubmitReturnTicket || isEmpty;
     submitBtn.title = !canSubmitReturnTicket
-      ? '锁定消费视角下不可提交返工单'
-      : (isEmpty ? '请先填写问题描述后再保存' : '保存至当前项目的本地返工清单');
+      ? t('dialogue.lock_submit_rework_item')
+      : (isEmpty ? t('dialogue.save') : t('dialogue.save_current_project_local_rework_list'));
     if (dispatchSubmitBtn) {
       dispatchSubmitBtn.disabled = !canDispatchReturnAgent || isEmpty;
       dispatchSubmitBtn.title = isEmpty
-        ? '请先填写问题描述后再派发处理'
-        : '保存至返工清单并立即拉起协作会话按目标环节修订';
+        ? t('dialogue.change_count_ui_0345')
+        : t('dialogue.save_rework_list_immediate_collab_session_revision');
     }
   };
   syncSubmitDisabled();
@@ -221,7 +222,7 @@ export function openCrossRoleReworkDialog({ defaultStage = 'clarify', defaultTar
   const handleReworkSubmit = async (alsoDispatch) => {
     const reasonText = reasonTa.value.trim();
     if (!reasonText) {
-      errEl.textContent = '请填写具体的问题描述后再保存。';
+      errEl.textContent = t('dialogue.save_ui_0347');
       errEl.hidden = false;
       reasonTa.focus();
       return;
@@ -229,12 +230,12 @@ export function openCrossRoleReworkDialog({ defaultStage = 'clarify', defaultTar
     errEl.hidden = true;
     submitBtn.disabled = true;
     if (dispatchSubmitBtn) dispatchSubmitBtn.disabled = true;
-    submitBtn.textContent = alsoDispatch ? '提交中…' : '保存中…';
+    submitBtn.textContent = alsoDispatch ? t('dialogue.submit') : t('dialogue.save_ui_0349');
     try {
       const targetStageCode = stageSel.value || 'design';
       const targetStageText = stageSel.options[stageSel.selectedIndex]?.text || targetStageCode;
       const assigneeText = assigneeInp.value.trim();
-      const summaryWithAssignee = assigneeText ? `[交接：${assigneeText}] ${reasonText}` : reasonText;
+      const summaryWithAssignee = assigneeText ? t('dialogue.handoff_assigneetext_reasontext', { assignee_text: assigneeText, reason_text: reasonText }) : reasonText;
       const sampleLabel = defaultTargetLabel || targetStageText;
       const submitRepoId = state.repoId || 'default';
       const res = await apiJsonWithSilentCsrf('/api/studio/return-samples', {
@@ -287,16 +288,16 @@ export function openCrossRoleReworkDialog({ defaultStage = 'clarify', defaultTar
         appActions.renderActiveTab();
       }
       if (alsoDispatch && state.repoId === submitRepoId) {
-        showStudioToast('已记录返工单并拉起智能体修订会话', { tone: 'emerald' });
+        showStudioToast(t('dialogue.record_rework_item_agent_revision_session'), { tone: 'emerald' });
         dispatchReturnSampleToAgent(authoritativeItem, { repoId: submitRepoId });
       } else {
-        showStudioToast('已保存至本地返工清单（可随时查看、复制或派智能体处理）', { tone: 'emerald' });
+        showStudioToast(t('dialogue.saved_local_rework_list_copy_agent_change_count'), { tone: 'emerald' });
       }
       void Promise.resolve(appActions.silentRefreshRepoAndState?.({ refresh: true })).catch(() => null);
     } catch (err) {
-      errEl.textContent = err?.message || '保存本地返工单失败';
+      errEl.textContent = resolveServerMessage(err, 'dialogue.save_local_rework_item_failed');
       errEl.hidden = false;
-      submitBtn.textContent = '保存到本地返工清单';
+      submitBtn.textContent = t('dialogue.save_local_rework_list');
       syncSubmitDisabled();
     }
   };

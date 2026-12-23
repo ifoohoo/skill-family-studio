@@ -10,23 +10,26 @@
 // @scenario S-019
 // @scenario S-027
 // 顶栏环境胶囊格式化与本机智能体引擎/隐私保护/托管项目设置弹窗（mountEnvironmentPopover）。
+// @requirement REQ-STUDIO-031
+// @spec SPEC-STUDIO-P0P1-DOGFOOD-REMEDIATION-20261222
 
+import { t } from '../../i18n.mjs';
 import { createStatusBadgeNode } from '../tri-shell-state.mjs';
 import { createDom } from './shared.mjs';
 
 export function formatHostShortName(hostId) {
   const clean = String(hostId || '').trim().toLowerCase();
-  if (!clean || clean === 'auto') return '自动引擎';
+  if (!clean || clean === 'auto') return t('wizard_env.auto_engine');
   if (clean.includes('claude')) return 'Claude';
   if (clean.includes('codex')) return 'Codex';
-  if (clean.includes('deepseek') || clean === 'dsh') return 'DeepSeek 助手';
+  if (clean.includes('deepseek') || clean === 'dsh') return t('wizard_env.deepseek_assistant');
   if (clean.includes('kimi')) return 'Kimi';
   if (clean.includes('antigravity') || clean === 'agy') return 'AGY';
   return hostId;
 }
 
-export function formatEnvPillLabel(envState, fallbackRepoName = '未选项目', writable = true) {
-  const proj = envState?.activeProjectName || fallbackRepoName || '未选项目';
+export function formatEnvPillLabel(envState, fallbackRepoName = t('wizard_env.unselected_project'), writable = true) {
+  const proj = envState?.activeProjectName || fallbackRepoName || t('wizard_env.unselected_project');
   const hosts = Array.isArray(envState?.availableHosts) ? envState.availableHosts : [];
   const firstReady = hosts.find(h => h && (h.available || h.ready));
   const effectiveId = envState?.effectiveHostId
@@ -35,18 +38,17 @@ export function formatEnvPillLabel(envState, fallbackRepoName = '未选项目', 
     || firstReady?.id
     || 'auto';
   const hostName = formatHostShortName(effectiveId);
-  const rwLabel = (envState?.writable ?? writable) !== false ? '可写' : '只读';
+  const rwLabel = (envState?.writable ?? writable) !== false ? t('wizard_env.text') : t('wizard_env.readonly');
   return `${proj} | ${hostName} | ${rwLabel}`;
 }
 
 const KNOWN_HOST_CATALOG = Object.freeze([
-  { id: 'antigravity', label: 'Antigravity CLI (agy)', installHint: '安装 Antigravity CLI (agy) 并完成登录；如在企业内网请在下方配置前置环境脚本' },
-  { id: 'claude-code', label: 'Claude Code CLI', installHint: '安装 Claude Code CLI 并执行 claude login 完成登录' },
-  { id: 'codex', label: 'Codex CLI', installHint: '安装 Codex CLI 并执行 codex login 完成登录' },
-  { id: 'kimi-code', label: 'Kimi Code CLI', installHint: '安装 Kimi Code CLI 并完成终端授权登录' },
-  { id: 'deepseek-harness', label: 'DeepSeek 助手（DeepSeek Harness）', installHint: '安装 DeepSeek Harness 并配置本地运行凭据' },
+  { id: 'antigravity', label: 'Antigravity CLI (agy)', get installHint() { return t('wizard_env.install_antigravity_cli_agy_complete_intranet_config_pre_env_script'); } },
+  { id: 'claude-code', label: 'Claude Code CLI', get installHint() { return t('wizard_env.install_claude_code_cli_row_claude_login_complete'); } },
+  { id: 'codex', label: 'Codex CLI', get installHint() { return t('wizard_env.install_codex_cli_row_codex_login_complete'); } },
+  { id: 'kimi-code', label: 'Kimi Code CLI', get installHint() { return t('wizard_env.install_kimi_code_cli_complete_terminal'); } },
+  { id: 'deepseek-harness', get label() { return t('wizard_env.deepseek_assistant_deepseek_harness'); }, get installHint() { return t('wizard_env.install_deepseek_harness_config_local_run'); } },
 ]);
-
 function readPreferredReviewerHostId(envState) {
   if (envState?.preferredReviewerHostId) return String(envState.preferredReviewerHostId);
   try {
@@ -65,6 +67,28 @@ function writePreferredReviewerHostId(val) {
   } catch {}
 }
 
+export function captureEnvPopoverDraft(host) {
+  const out = { modelFoldOpen: false, modelDraft: null };
+  if (!host || typeof host.querySelector !== 'function') return out;
+  const fold = host.querySelector('[data-testid="env-popover-model-bindings-fold"]');
+  out.modelFoldOpen = Boolean(fold && fold.open);
+  const draft = {};
+  let hasDraft = false;
+  for (const tier of ['explore', 'exec', 'review']) {
+    const hSel = host.querySelector(`[data-testid="env-model-host-${tier}"]`);
+    const mInp = host.querySelector(`[data-testid="env-model-id-${tier}"]`);
+    if (hSel || mInp) {
+      hasDraft = true;
+      draft[tier] = {
+        hostId: hSel ? String(hSel.value ?? '') : null,
+        modelId: mInp ? String(mInp.value ?? '') : null,
+      };
+    }
+  }
+  if (hasDraft) out.modelDraft = draft;
+  return out;
+}
+
 export function mountEnvironmentPopover(host, opts = {}) {
   if (!host) return;
   const {
@@ -74,6 +98,8 @@ export function mountEnvironmentPopover(host, opts = {}) {
     writable = true,
     securityTier = 'public',
     modelBindings = {},
+    initialModelFoldOpen = null,
+    initialModelDraft = null,
     onLoadHostModels = null,
     onSaveModelBindings = null,
     onClose = null,
@@ -91,31 +117,31 @@ export function mountEnvironmentPopover(host, opts = {}) {
 
   const header = mk('div', null, 'st-env-pop-head');
   header.append(
-    mk('strong', '本机智能体引擎与隐私保护设置', 'st-env-pop-title'),
+    mk('strong', t('wizard_env.agent_engine_privacy_protect_settings'), 'st-env-pop-title'),
     (() => {
       const closeBtn = mk('button', '✕', 'st-btn st-btn-xs st-env-pop-close-btn');
       closeBtn.type = 'button';
-      closeBtn.setAttribute('aria-label', '关闭引擎与环境配置弹窗');
+      closeBtn.setAttribute('aria-label', t('wizard_env.close_engine_env_config_modal'));
       closeBtn.addEventListener('click', () => onClose?.());
       return closeBtn;
     })(),
   );
   host.append(header);
-  const scrollHint = mk('div', '↓ 下滑查看全部设置；切换后立即生效，无需保存。', 'st-muted-xs');
+  const scrollHint = mk('div', t('wizard_env.all_settings_switch_immediate_active_none_save'), 'st-muted-xs');
   scrollHint.setAttribute('data-testid', 'env-popover-scroll-hint');
   host.append(scrollHint);
 
   const canMutateEnv = !isReadOnlyConsumer && (envState?.writable ?? writable) !== false && !Boolean(envState?.readonlyLocked);
   // 区块一：数据隐私保护档位
   const tierSec = mk('div', null, 'st-env-section st-env-tier-section');
-  tierSec.append(mk('div', '数据隐私保护档位', 'st-env-sec-title'));
+  tierSec.append(mk('div', t('wizard_env.privacy_protect'), 'st-env-sec-title'));
   const tierList = mk('div', null, 'st-env-tier-grid');
   tierList.setAttribute('role', 'radiogroup');
-  tierList.setAttribute('aria-label', '数据隐私保护档位');
+  tierList.setAttribute('aria-label', t('wizard_env.privacy_protect'));
   const activeTier = securityTier === 'intranet' ? 'intranet' : 'public';
   for (const [tierKey, testId, tierLabel] of [
-    ['intranet', 'env-popover-tier-intranet', '公司内网模型直连（数据不出内网）'],
-    ['public', 'env-popover-tier-public', '外部公网模型自动脱敏（原件留本机；文档、表格、图谱与图片中的敏感内容按统一规则检查，无法确认安全的输入会阻止发送）'],
+    ['intranet', 'env-popover-tier-intranet', t('wizard_env.intranet_model_data_stays_intranet')],
+    ['public', 'env-popover-tier-public', t('wizard_env.public_model_auto_redact_original_doc_sheet_graph_sensitive_rule_check_none')],
   ]) {
     const selected = activeTier === tierKey;
     const tBtn = mk('button', null, `st-env-tier-btn${selected ? ' is-selected' : ''}`);
@@ -126,7 +152,7 @@ export function mountEnvironmentPopover(host, opts = {}) {
     tBtn.setAttribute('data-testid', testId);
     tBtn.append(
       mk('span', tierLabel),
-      ...(selected ? [badge('当前使用 ✓', 'emerald')] : []),
+      ...(selected ? [badge(t('wizard_env.current_ui_3793'), 'emerald')] : []),
     );
     tBtn.addEventListener('click', () => {
       if (!canMutateEnv) return;
@@ -141,8 +167,8 @@ export function mountEnvironmentPopover(host, opts = {}) {
   const engineSec = mk('div', null, 'st-env-section st-env-engine-section');
   engineSec.setAttribute('data-testid', 'env-popover-cli-pool-section');
   engineSec.append(
-    mk('div', '本机智能体引擎（选择策略与本次执行者）', 'st-env-sec-title'),
-    mk('div', '工作台统一通过本机已登录的受支持智能体（Antigravity、Claude Code、Codex、Kimi Code、DeepSeek 助手）编排对话澄清、修订与独立复核。', 'st-muted-xs'),
+    mk('div', t('wizard_env.agent_engine_select_row'), 'st-env-sec-title'),
+    mk('div', t('wizard_env.workbench_pass_agent_antigravity_claude_code_codex_kimi_code_deepseek_assistant_dialogue'), 'st-muted-xs'),
   );
 
   const detected = Array.isArray(envState?.preEntryReadiness?.cliHosts) && envState.preEntryReadiness.cliHosts.length > 0
@@ -160,8 +186,8 @@ export function mountEnvironmentPopover(host, opts = {}) {
   autoBtn.disabled = !canMutateEnv;
   autoBtn.dataset.hostOption = 'auto';
   autoBtn.append(
-    mk('span', effectiveShort ? `自动优选可用 CLI（本次：${effectiveShort}）` : '自动优选可用 CLI'),
-    autoSelected ? badge('当前策略 ✓', 'emerald') : badge('推荐', 'indigo'),
+    mk('span', effectiveShort ? t('wizard_env.auto_cli_effectiveshort', { effective_short: effectiveShort }) : t('wizard_env.auto_cli')),
+    autoSelected ? badge(t('wizard_env.current_ui_3798'), 'emerald') : badge(t('wizard_env.recommended'), 'indigo'),
   );
   autoBtn.addEventListener('click', () => {
     if (!canMutateEnv) return;
@@ -199,10 +225,10 @@ export function mountEnvironmentPopover(host, opts = {}) {
     const ver = h.version ? ` v${String(h.version).replace(/^v/i, '')}` : '';
     const badgesWrap = mk('span', null, 'st-env-host-badges');
     badgesWrap.append(
-      createStatusBadgeNode(doc, ready ? `本机已就绪${ver}` : '未安装', ready ? 'indigo' : 'zinc', { withDot: true }),
+      createStatusBadgeNode(doc, ready ? t('wizard_env.ready_ver', { ver: ver }) : t('wizard_env.install'), ready ? 'indigo' : 'zinc', { withDot: true }),
     );
-    if (active) badgesWrap.append(badge('当前主执行 ✓', 'emerald'));
-    if (autoSelected && (effectiveHostId === h.id || effectiveHostId === h.rawId)) badgesWrap.append(badge('本次将使用', 'emerald'));
+    if (active) badgesWrap.append(badge(t('wizard_env.current_row'), 'emerald'));
+    if (autoSelected && (effectiveHostId === h.id || effectiveHostId === h.rawId)) badgesWrap.append(badge(t('wizard_env.text_ui_3802'), 'emerald'));
     hb.append(
       mk('span', h.label || formatHostShortName(h.id)),
       badgesWrap,
@@ -214,16 +240,16 @@ export function mountEnvironmentPopover(host, opts = {}) {
     hostGrid.append(hb);
   }
   engineSec.append(hostGrid);
-  if (autoSelected) engineSec.append(mk('div', '自动模式每次按可用性选择；上方按钮显示当前策略，页面顶部引擎胶囊与本次标签显示本次实际执行者。', 'st-muted-xs'));
+  if (autoSelected) engineSec.append(mk('div', t('wizard_env.auto_select_button_current_page_engine_pill_label_row'), 'st-muted-xs'));
 
   // 默认独立审阅者选择
   const reviewerWrap = mk('div', null, 'st-env-reviewer-row');
   reviewerWrap.setAttribute('data-testid', 'env-popover-reviewer-section');
-  reviewerWrap.append(mk('div', '默认独立审阅者（异构复核优先）', 'st-env-sec-title'));
+  reviewerWrap.append(mk('div', t('wizard_env.default_independent_review_heterogeneous_review'), 'st-env-sec-title'));
   const reviewerSel = mk('select', null, 'st-select');
   reviewerSel.setAttribute('data-testid', 'env-popover-reviewer-select');
-  reviewerSel.setAttribute('aria-label', '选择默认独立审阅者 CLI');
-  const revAutoOpt = mk('option', '自动挑选异构可用 CLI（推荐）');
+  reviewerSel.setAttribute('aria-label', t('wizard_env.select_default_independent_review_cli'));
+  const revAutoOpt = mk('option', t('wizard_env.auto_heterogeneous_cli_recommended'));
   revAutoOpt.value = 'auto';
   if (preferredReviewer === 'auto') revAutoOpt.selected = true;
   reviewerSel.append(revAutoOpt);
@@ -246,7 +272,8 @@ export function mountEnvironmentPopover(host, opts = {}) {
   if (!isReadOnlyConsumer && typeof onSaveModelBindings === 'function') {
     const modelFold = mk('details', null, 'st-env-advanced-fold');
     modelFold.setAttribute('data-testid', 'env-popover-model-bindings-fold');
-    modelFold.append(mk('summary', '分层模型路由（探索 / 日常执行 / 独立审阅）'));
+    if (initialModelFoldOpen === true) modelFold.open = true;
+    modelFold.append(mk('summary', t('wizard_env.model_explore_row_independent_review')));
     const mbBody = mk('div', null, 'st-env-section');
     const curBindings = modelBindings && typeof modelBindings === 'object' ? modelBindings : {};
     const draft = {
@@ -254,29 +281,62 @@ export function mountEnvironmentPopover(host, opts = {}) {
       exec: { hostId: curBindings.exec?.hostId || preferred || 'auto', modelId: curBindings.exec?.modelId || '' },
       review: { hostId: curBindings.review?.hostId || preferredReviewer || 'auto', modelId: curBindings.review?.modelId || '' },
     };
+    if (initialModelDraft && typeof initialModelDraft === 'object') {
+      for (const tier of ['explore', 'exec', 'review']) {
+        const saved = initialModelDraft[tier];
+        if (!saved || typeof saved !== 'object') continue;
+        if (typeof saved.hostId === 'string' && saved.hostId.trim()) draft[tier].hostId = saved.hostId;
+        if (typeof saved.modelId === 'string') draft[tier].modelId = saved.modelId;
+      }
+    }
     const modelDatalistId = 'st-env-detected-models-list';
     const datalist = mk('datalist');
     datalist.id = modelDatalistId;
     mbBody.append(datalist);
-    const loadModelsHint = mk('div', '展开后自动按需探测当前宿主可用模型，亦可手动填写精确模型标识。', 'st-muted-xs');
+    const loadModelsHint = mk('div', t('wizard_env.expand_auto_current_host_model_manual_model'), 'st-muted-xs');
     const populateModels = async (targetHostId, forceRefresh = false) => {
       if (typeof onLoadHostModels !== 'function') return;
-      loadModelsHint.textContent = '正在探测可用模型列表…';
+      loadModelsHint.textContent = t('wizard_env.in_progress_model_column');
+      const primaryHost = targetHostId || 'antigravity';
+      const probeHost = async hostId => {
+        try {
+          const res = await onLoadHostModels(hostId, forceRefresh);
+          return Array.isArray(res?.models) ? res.models : [];
+        } catch {
+          return [];
+        }
+      };
       try {
-        const res = await onLoadHostModels(targetHostId || 'antigravity', forceRefresh);
-        const list = Array.isArray(res?.models) ? res.models : [];
+        const [primaryRes, agyRes] = await Promise.all([
+          onLoadHostModels(primaryHost, forceRefresh).catch(() => null),
+          primaryHost === 'antigravity'
+            ? Promise.resolve(null)
+            : probeHost('antigravity'),
+        ]);
+        const combined = [];
+        const seen = new Set();
+        const pushList = list => {
+          for (const m of (Array.isArray(list) ? list : [])) {
+            const id = String(m?.id || '').trim();
+            if (!id || seen.has(id)) continue;
+            seen.add(id);
+            combined.push(m);
+          }
+        };
+        pushList(primaryRes?.models);
+        pushList(agyRes);
         datalist.replaceChildren();
-        for (const m of list) {
+        for (const m of combined) {
           const opt = mk('option');
           opt.value = m.id || '';
           opt.label = m.label || m.id || '';
           datalist.append(opt);
         }
-        loadModelsHint.textContent = list.length > 0
-          ? `已探测到 ${list.length} 个可用模型（已填入候选项）`
-          : (res?.note || '当前宿主未返回模型清单，可留空使用默认或手动填写标识');
+        loadModelsHint.textContent = combined.length > 0
+          ? t('wizard_env.list_length_count_model_item', { length: combined.length })
+          : (primaryRes?.note || t('wizard_env.current_host_back_model_list_leave_blank_default_manual'));
       } catch {
-        loadModelsHint.textContent = '模型列表探测失败，已降级为手动填写模式';
+        loadModelsHint.textContent = t('wizard_env.model_column_fail_degraded_manual');
       }
     };
     let modelsLoadedOnce = false;
@@ -286,23 +346,27 @@ export function mountEnvironmentPopover(host, opts = {}) {
         void populateModels(preferred === 'auto' ? 'antigravity' : preferred, false);
       }
     });
+    if (modelFold.open) {
+      modelsLoadedOnce = true;
+      void populateModels(preferred === 'auto' ? 'antigravity' : preferred, false);
+    }
     const quotaWarn = mk('div', '', 'st-muted-xs');
     const syncQuotaHint = () => {
       quotaWarn.textContent = /opus|xhigh|carbon-high/i.test(draft.exec.modelId || '')
-        ? '提示：日常执行槽位选择了审阅级高阶模型，请注意额度和耗时消耗。'
+        ? t('wizard_env.row_select_review_model_elapsed')
         : '';
     };
     for (const [tierKey, tierLabel] of [
-      ['explore', '只读探索 / 讨论'],
-      ['exec', '日常文档与代码执行'],
-      ['review', '独立冷读审阅（建议异构高阶模型）'],
+      ['explore', t('wizard_env.readonly_explore')],
+      ['exec', t('wizard_env.doc_and_code_row')],
+      ['review', t('wizard_env.independent_cold_read_review_heterogeneous_model')],
     ]) {
       const row = mk('div', null, 'st-env-reviewer-row');
       row.append(mk('div', tierLabel, 'st-muted-xs'));
       const inputsRow = mk('div', null, 'st-env-input-row');
       const hSel = mk('select', null, 'st-select');
       hSel.setAttribute('data-testid', `env-model-host-${tierKey}`);
-      const hAuto = mk('option', '自动');
+      const hAuto = mk('option', t('wizard_env.auto'));
       hAuto.value = 'auto';
       if (draft[tierKey].hostId === 'auto') hAuto.selected = true;
       hSel.append(hAuto);
@@ -320,7 +384,7 @@ export function mountEnvironmentPopover(host, opts = {}) {
       mInp.type = 'text';
       mInp.setAttribute('list', modelDatalistId);
       mInp.setAttribute('data-testid', `env-model-id-${tierKey}`);
-      mInp.placeholder = '默认（留空）或选择/输入模型标识';
+      mInp.placeholder = t('wizard_env.default_leave_blank_select_input_model');
       mInp.value = draft[tierKey].modelId;
       mInp.disabled = !canMutateEnv;
       mInp.addEventListener('input', () => {
@@ -333,13 +397,13 @@ export function mountEnvironmentPopover(host, opts = {}) {
     }
     syncQuotaHint();
     const actRow = mk('div', null, 'st-env-rw-row');
-    const refreshModelsBtn = mk('button', '刷新模型列表', 'st-btn st-btn-xs');
+    const refreshModelsBtn = mk('button', t('wizard_env.refresh_model_column'), 'st-btn st-btn-xs');
     refreshModelsBtn.type = 'button';
     refreshModelsBtn.disabled = !canMutateEnv;
     refreshModelsBtn.addEventListener('click', () => {
       void populateModels(preferred === 'auto' ? 'antigravity' : preferred, true);
     });
-    const saveMbBtn = mk('button', '保存分层路由', 'st-btn st-btn-xs');
+    const saveMbBtn = mk('button', t('wizard_env.save'), 'st-btn st-btn-xs');
     saveMbBtn.type = 'button';
     saveMbBtn.setAttribute('data-testid', 'env-model-bindings-save-btn');
     saveMbBtn.disabled = !canMutateEnv;
@@ -360,23 +424,23 @@ export function mountEnvironmentPopover(host, opts = {}) {
   const initSec = mk('div', null, 'st-env-reviewer-row');
   initSec.setAttribute('data-testid', 'env-popover-cli-init-script-section');
   initSec.append(
-    mk('div', '启动前置环境脚本（可选，企业内网/代理）', 'st-env-sec-title'),
-    mk('div', '纯静态读取 export KEY=VALUE 代理与证书字面量（不执行脚本，不支持变量展开与命令替换，不输出脚本正文）。', 'st-muted-xs'),
+    mk('div', t('wizard_env.start_pre_env_script_intranet_proxy'), 'st-env-sec-title'),
+    mk('div', t('wizard_env.read_export_key_value_proxy_row_script_variable_expand_command_script'), 'st-muted-xs'),
   );
   const initRow = mk('div', null, 'st-env-input-row');
   const initInp = mk('input', null, 'st-input');
   initInp.type = 'text';
   initInp.setAttribute('data-testid', 'env-popover-cli-init-script-input');
-  initInp.setAttribute('aria-label', 'CLI 启动前置环境脚本路径');
-  initInp.placeholder = '例如 /etc/profile.d/proxy.sh 或用户主目录脚本路径';
+  initInp.setAttribute('aria-label', t('wizard_env.cli_start_pre_env_script_path'));
+  initInp.placeholder = t('wizard_env.etc_profile_d_proxy_sh_user_dir_script_path');
   initInp.value = String(envState?.cliEnvInitScript || '');
   const canEditInitScript = canMutateEnv;
   initInp.disabled = !canEditInitScript;
-  const initSaveBtn = mk('button', '保存并检测', 'st-btn st-btn-primary st-btn-xs');
+  const initSaveBtn = mk('button', t('wizard_env.save_ui_3824'), 'st-btn st-btn-primary st-btn-xs');
   initSaveBtn.type = 'button';
   initSaveBtn.setAttribute('data-testid', 'env-popover-cli-init-script-save');
   initSaveBtn.disabled = !canEditInitScript;
-  const initClearBtn = mk('button', '清空', 'st-btn st-btn-xs');
+  const initClearBtn = mk('button', t('wizard_env.clear'), 'st-btn st-btn-xs');
   initClearBtn.type = 'button';
   initClearBtn.setAttribute('data-testid', 'env-popover-cli-init-script-clear');
   initClearBtn.disabled = !canEditInitScript || !String(envState?.cliEnvInitScript || '').trim();
@@ -384,14 +448,14 @@ export function mountEnvironmentPopover(host, opts = {}) {
     if (!canEditInitScript || initSaveBtn.disabled) return;
     initSaveBtn.disabled = true;
     initSaveBtn.classList.add('is-loading');
-    initSaveBtn.textContent = '检测中…';
+    initSaveBtn.textContent = t('wizard_env.detecting');
     initClearBtn.disabled = true;
     try {
       await applyEnvPatch({ cliEnvInitScript: String(initInp.value || '').trim() });
     } finally {
       if (initSaveBtn.isConnected) {
         initSaveBtn.classList.remove('is-loading');
-        initSaveBtn.textContent = '保存并检测';
+        initSaveBtn.textContent = t('wizard_env.save_ui_3824');
         initSaveBtn.disabled = !canEditInitScript;
       }
       if (initClearBtn.isConnected) {
@@ -403,12 +467,12 @@ export function mountEnvironmentPopover(host, opts = {}) {
     if (!canEditInitScript || initClearBtn.disabled) return;
     initInp.value = '';
     initClearBtn.disabled = true;
-    initClearBtn.textContent = '清空中…';
+    initClearBtn.textContent = t('wizard_env.clear_ui_3825');
     try {
       await applyEnvPatch({ cliEnvInitScript: '' });
     } finally {
       if (initClearBtn.isConnected) {
-        initClearBtn.textContent = '清空';
+        initClearBtn.textContent = t('wizard_env.clear');
       }
     }
   });
@@ -423,28 +487,28 @@ export function mountEnvironmentPopover(host, opts = {}) {
       const proxyKeys = (initStatus.appliedKeys || []).filter(k => /proxy/i.test(k));
       initStatusWrap.append(createStatusBadgeNode(
         doc,
-        `脚本已生效 | 检测到代理变量${proxyKeys.length ? ` (${proxyKeys.slice(0, 3).join(', ')})` : ''}`,
+        (proxyKeys.length ? t('wizard_env.init_script_proxy_detected', { keys: proxyKeys.slice(0, 3).join(', ') }) : t('wizard_env.init_script_proxy_empty')),
         'emerald',
         { withDot: true },
       ));
     } else if (initStatus.ok) {
-      initStatusWrap.append(createStatusBadgeNode(doc, '已静态解析（未检测到代理环境变量）', 'indigo', { withDot: true }));
+      initStatusWrap.append(createStatusBadgeNode(doc, t('wizard_env.undetected_proxy_env_variable'), 'indigo', { withDot: true }));
     } else {
       const INIT_SCRIPT_ERR_LABELS = {
-        INIT_SCRIPT_NOT_FOUND: '脚本文件不存在',
-        INIT_SCRIPT_TIMEOUT: '脚本读取超时',
-        INIT_SCRIPT_UNSAFE_FILE: '拒绝符号链接或非常规文件',
-        INIT_SCRIPT_OWNER_MISMATCH: '文件属主与当前用户不一致',
-        INIT_SCRIPT_DYNAMIC_SYNTAX_REJECTED: '包含不支持的变量展开或命令替换语法',
-        INIT_SCRIPT_TOO_LARGE: '文件体积超出安全上限（256 KB）',
-        INVALID_INIT_SCRIPT_PATH: '路径格式不合法',
-        INIT_SCRIPT_READ_FAILED: '无法读取脚本文件',
+        INIT_SCRIPT_NOT_FOUND: t('wizard_env.script_file'),
+        INIT_SCRIPT_TIMEOUT: t('wizard_env.script_read_timeout'),
+        INIT_SCRIPT_UNSAFE_FILE: t('wizard_env.file'),
+        INIT_SCRIPT_OWNER_MISMATCH: t('wizard_env.file_current_user'),
+        INIT_SCRIPT_DYNAMIC_SYNTAX_REJECTED: t('wizard_env.variable_expand_command'),
+        INIT_SCRIPT_TOO_LARGE: t('wizard_env.file_size_security_256_kb'),
+        INVALID_INIT_SCRIPT_PATH: t('wizard_env.path'),
+        INIT_SCRIPT_READ_FAILED: t('wizard_env.none_read_script_file'),
       };
-      const errLabel = INIT_SCRIPT_ERR_LABELS[initStatus.error] || '静态解析失败';
-      initStatusWrap.append(createStatusBadgeNode(doc, `前置脚本异常：${errLabel}`, 'rose', { withDot: true }));
+      const errLabel = INIT_SCRIPT_ERR_LABELS[initStatus.error] || t('wizard_env.fail');
+      initStatusWrap.append(createStatusBadgeNode(doc, t('wizard_env.pre_script_error_errlabel', { err_label: errLabel }), 'rose', { withDot: true }));
     }
   } else {
-    initStatusWrap.append(mk('span', '未配置前置脚本（使用当前终端环境直连）', 'st-muted-xs'));
+    initStatusWrap.append(mk('span', t('wizard_env.config_pre_script_current_terminal_env'), 'st-muted-xs'));
   }
   initSec.append(initStatusWrap);
   engineSec.append(initSec);
@@ -453,15 +517,15 @@ export function mountEnvironmentPopover(host, opts = {}) {
     const zeroGuide = mk('div', null, 'st-notice-banner is-warn st-env-cli-guide');
     zeroGuide.setAttribute('data-testid', 'env-popover-zero-cli-guide');
     zeroGuide.append(
-      mk('strong', '当前未检测到可用本机 CLI 智能体'),
-      mk('div', '请先在本机安装并登录以下任意受支持 CLI，完成后刷新检测即可开始协作：', 'st-muted-xs'),
+      mk('strong', t('wizard_env.current_undetected_cli_agent')),
+      mk('div', t('wizard_env.install_cli_complete_refresh_start_collab'), 'st-muted-xs'),
       ...KNOWN_HOST_CATALOG.map(k => mk('div', `${k.label}：${k.installHint}`, 'st-muted-xs')),
     );
     engineSec.append(zeroGuide);
   } else if (readyHosts.length === 1) {
     const singleWarn = mk(
       'div',
-      `当前仅检测到 1 个可用 CLI（${readyHosts[0].label}）。单宿主同模型自审不计入独立审阅门禁，建议再安装并登录第二个受支持 CLI 以启用异构复核。`,
+      t('wizard_env.current_1_count_cli_readyhosts_0_label_host_model_independent_review_install', { ready_hosts: readyHosts[0].label }),
       'st-notice-banner is-warn',
     );
     singleWarn.setAttribute('data-testid', 'env-popover-single-cli-warn');
@@ -471,10 +535,10 @@ export function mountEnvironmentPopover(host, opts = {}) {
   host.append(engineSec);
 
   const advFold = mk('details', null, 'st-env-advanced-fold');
-  advFold.append(mk('summary', '更多：工作目录切换与读写权限设置'));
+  advFold.append(mk('summary', t('wizard_env.more_dir_switch_permission_settings')));
 
   const projSec = mk('div', null, 'st-env-section');
-  projSec.append(mk('div', '托管技能项目 (用户主目录 SkillStudio/Projects)', 'st-env-sec-title'));
+  projSec.append(mk('div', t('wizard_env.skill_project_user_dir_skillstudio_projects'), 'st-env-sec-title'));
   const managed = Array.isArray(envState?.managedProjects) ? envState.managedProjects : [];
   if (managed.length > 0) {
     const list = mk('div', null, 'st-env-proj-list');
@@ -487,7 +551,7 @@ export function mountEnvironmentPopover(host, opts = {}) {
       btn.dataset.managedProject = mp.slug || mp.name || mpPath;
       btn.append(
         mk('span', mp.title || mp.name || mp.slug),
-        badge(isCur ? '当前' : '切换', isCur ? 'emerald' : 'zinc'),
+        badge(isCur ? t('wizard_env.current_ui_3844') : t('wizard_env.switch'), isCur ? 'emerald' : 'zinc'),
       );
       btn.addEventListener('click', () => {
         if (!canMutateEnv) return;
@@ -497,7 +561,7 @@ export function mountEnvironmentPopover(host, opts = {}) {
     }
     projSec.append(list);
   } else {
-    projSec.append(mk('div', '暂未发现托管项目，可直接输入名称新建空白技能。', 'st-muted-xs'));
+    projSec.append(mk('div', t('wizard_env.project_input_name_create_skill'), 'st-muted-xs'));
   }
 
   const createRow = mk('div', null, 'st-env-input-row');
@@ -505,10 +569,10 @@ export function mountEnvironmentPopover(host, opts = {}) {
   newNameInp.id = 'st-env-new-skill-name';
   newNameInp.type = 'text';
   newNameInp.disabled = !canMutateEnv;
-  newNameInp.placeholder = '输入新技能名称，如：报销单核查助手';
+  newNameInp.placeholder = t('wizard_env.input_skill_name_assistant');
   const effWritable = canMutateEnv;
   const locked = Boolean(envState?.readonlyLocked) || Boolean(isReadOnlyConsumer);
-  const createBtn = mk('button', '＋ 新建空白技能', 'st-btn st-btn-primary st-btn-xs');
+  const createBtn = mk('button', t('wizard_env.create_skill'), 'st-btn st-btn-primary st-btn-xs');
   createBtn.type = 'button';
   createBtn.id = 'st-env-create-skill-btn';
   createBtn.disabled = !effWritable;
@@ -523,15 +587,15 @@ export function mountEnvironmentPopover(host, opts = {}) {
   advFold.append(projSec);
 
   const dirSec = mk('div', null, 'st-env-section');
-  dirSec.append(mk('div', '本地任意工程目录热切换', 'st-env-sec-title'));
+  dirSec.append(mk('div', t('wizard_env.local_engineering_dir_hot_switch'), 'st-env-sec-title'));
   const dirRow = mk('div', null, 'st-env-input-row');
   const dirInp = mk('input', null, 'st-input');
   dirInp.id = 'st-env-custom-root';
   dirInp.type = 'text';
   dirInp.value = envState?.activeRoot || '';
-  dirInp.placeholder = '输入本地工程目录路径…';
+  dirInp.placeholder = t('wizard_env.input_local_engineering_dir_path');
   dirInp.disabled = !canMutateEnv;
-  const dirBtn = mk('button', '热切换目录', 'st-btn st-btn-xs');
+  const dirBtn = mk('button', t('wizard_env.hot_switch_dir'), 'st-btn st-btn-xs');
   dirBtn.type = 'button';
   dirBtn.id = 'st-env-apply-root-btn';
   dirBtn.disabled = !canMutateEnv;
@@ -549,13 +613,13 @@ export function mountEnvironmentPopover(host, opts = {}) {
   const rwRow = mk('div', null, 'st-env-rw-row');
   const rwBtn = mk(
     'button',
-    effWritable ? '当前可写 | 点击切换为只读浏览' : '当前只读 | 点击切换为可写模式',
+    effWritable ? t('wizard_env.current_switch_readonly') : t('wizard_env.current_readonly_switch'),
     `st-btn st-btn-xs ${effWritable ? 'st-btn-emerald' : 'st-btn-amber'}`,
   );
   rwBtn.type = 'button';
   rwBtn.id = 'st-env-rw-toggle-btn';
   rwBtn.disabled = locked;
-  if (locked) rwBtn.title = isReadOnlyConsumer ? '同事只读运行视角禁止切换读写模式' : '当前服务由 CLI --readonly 锁定只读模式';
+  if (locked) rwBtn.title = isReadOnlyConsumer ? t('wizard_env.colleague_readonly_run_forbid_switch') : t('wizard_env.current_cli_readonly_lock_readonly');
   rwBtn.addEventListener('click', () => {
     if (locked) return;
     applyEnvPatch({ writable: !effWritable });
@@ -567,17 +631,17 @@ export function mountEnvironmentPopover(host, opts = {}) {
   const appCard = mk('div', null, 'st-env-app-box');
   if (appInfo?.installed) {
     appCard.append(
-      mk('div', `桌面快捷应用已安装 (${appInfo.windowBackend || appInfo.platform || 'native'})`, 'st-env-sec-title'),
+      mk('div', t('wizard_env.apply_install_appinfo_windowbackend_appinfo_platform_native', { window_backend: appInfo.windowBackend || appInfo.platform || 'native' }), 'st-env-sec-title'),
       mk('div', appInfo.appEntryPath || '', 'st-muted-xs'),
     );
   } else {
     appCard.append(
-      mk('div', '尚未安装本机桌面快捷应用', 'st-env-sec-title'),
-      mk('div', '对智能体说“帮我安装 Skill Family Studio 桌面应用”或运行下面命令：', 'st-muted-xs'),
+      mk('div', t('wizard_env.not_yet_install_apply'), 'st-env-sec-title'),
+      mk('div', t('wizard_env.agent_install_skill_family_studio_apply_run_command'), 'st-muted-xs'),
     );
     const cmdRow = mk('div', null, 'st-env-input-row');
     const cmdCode = mk('code', 'npx skill-family-studio install-app', 'st-inline-code');
-    const copyCmdBtn = mk('button', '复制', 'st-btn st-btn-xs');
+    const copyCmdBtn = mk('button', t('wizard_env.copy'), 'st-btn st-btn-xs');
     copyCmdBtn.type = 'button';
     copyCmdBtn.addEventListener('click', () => onCopyText?.('npx skill-family-studio install-app', copyCmdBtn));
     cmdRow.append(cmdCode, copyCmdBtn);
@@ -598,13 +662,13 @@ export function mountEnvironmentPopover(host, opts = {}) {
       const missTotal = (closure.plugins || []).filter(p => !p.ok).length + (closure.companionClis || []).filter(c => !c.available).length;
       const plugTone = closure.status === 'no_host' ? 'amber' : 'emerald';
       const plugLabel = closure.status === 'no_host'
-        ? '工作流扩展：待先安装智能体'
+        ? t('wizard_env.plugin_install_agent')
         : (isOptionalMiss
-            ? `工作流扩展：${missTotal || 1} 项推荐扩展可按需补装（不阻断使用）`
-            : '工作流扩展：已全部就绪');
+            ? t('wizard_env.plugin_misstotal_1_item_recommended_plugin_install_missing', { miss_total: missTotal || 1 })
+            : t('wizard_env.plugin_all_ready'));
       plugHead.append(createStatusBadgeNode(doc, plugLabel, plugTone, { withDot: true }));
       if (effWritable && (closure.status === 'no_host' || isOptionalMiss) && typeof onOpenSetupInstaller === 'function') {
-        const goInstBtn = mk('button', closure.status === 'no_host' ? '前往一键安装' : '查看可选扩展', 'st-btn st-btn-xs');
+        const goInstBtn = mk('button', closure.status === 'no_host' ? t('wizard_env.go_install') : t('wizard_env.plugin'), 'st-btn st-btn-xs');
         goInstBtn.type = 'button';
         goInstBtn.setAttribute('data-testid', 'env-popover-open-installer-btn');
         goInstBtn.addEventListener('click', () => onOpenSetupInstaller());
@@ -614,7 +678,7 @@ export function mountEnvironmentPopover(host, opts = {}) {
     }
     if (!isReadOnlyConsumer && typeof onReplayOnboarding === 'function') {
       const replayRow = mk('div', null, 'st-env-rw-row');
-      const replayBtn = mk('button', '重新看新手引导', 'st-btn st-btn-xs');
+      const replayBtn = mk('button', t('wizard_env.onboarding'), 'st-btn st-btn-xs');
       replayBtn.type = 'button';
       replayBtn.setAttribute('data-testid', 'onboarding-replay-btn');
       replayBtn.addEventListener('click', () => {

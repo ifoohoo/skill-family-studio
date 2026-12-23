@@ -2,210 +2,110 @@
 // @feature STU002
 // @feature STU008
 
+import { t } from '../i18n.mjs';
 import { formatEntityHoverTooltip, stripLeadingMachineIdPrefix } from '../human-semantic-summary.mjs';
 
-export const GLOSSARY = Object.freeze({
-  // 顶栏与项目角色
-  'role:portfolio': {
-    title: '高阶规划仓',
-    meaning: '负责总体业务需求拆解、跨仓分配清单（portfolio-allocations.json）与业务全景流程图的规划仓库。',
-    rule: '在「审阅与对齐」提供需求进展与双向对齐总览表，可一键跨仓跳入子技能项目详设。',
-  },
-  'role:subproject': {
-    title: '子技能项目',
-    meaning: '承接高阶需求并落地详细设计、源码与测试锁的具体技能族仓库（含 artifacts/upstream-bindings.json）。',
-    rule: '正文阅读顶部会渲染「上游高阶来源」胶囊，点一下即可跳回高阶规划条目。',
-  },
-  'role:standalone': {
-    title: '单项目仓',
-    meaning: '独立维护从需求与故事、详设到代码与测试锁全链路的仓库，无需额外全局配置。',
-    rule: '默认支持直接审阅与单仓代码锁覆盖率体检。',
-  },
-  versionLock: {
-    title: '版本对齐状态徽章',
-    meaning: '汇总本仓 artifacts/traceability-version-lock.json 中代码实现/测试锁与制品关系锁的唯一指纹一致性。',
-    rule: '全部文件哈希匹配时显示「版本已对齐」；源码或设计修改后尚未刷新锁时显示漂移告警。',
-  },
-  progressCapsule: {
-    title: '审阅进度与零侵入台账',
-    meaning: '统计当前仓库的已通过、审阅中、需修改与暂缓条目数，点击可复制或下载全部受管仓库的 Markdown 验收单。',
-    rule: '所有批注与结论仅写入启动根目录的 .skill-family-studio/reviews.json，绝不修改受审仓受 Git 跟踪的文件。',
-  },
-
-  // 制品图谱
-  graphVsArchify: {
-    title: '制品依赖图谱 vs Archify 业务逻辑图',
-    meaning: '「制品依赖图谱」展示需求、故事、场景与架构文件的 6 层工程引用关系；「Archify 业务逻辑图」展示面向业务人员的流程与状态交互图。',
-    rule: '点击图上任意节点，坐标均保持恒定不跳变，并立即定位右侧对应说明正文。',
-  },
-  'layer:requirements': { title: '第 1 层 | 需求与规格', meaning: '原始业务需求（REQ）与接口规格（SPEC），定义“要解决什么问题、成功标准是什么”。' },
-  'layer:product': { title: '第 2 层 | 产品与故事', meaning: '用户故事（US）、生命周期讲解（LC）与功能特性（PRD Feature），说明“谁在什么情境下要做什么”。' },
-  'layer:domain': { title: '第 3 层 | 领域与决策', meaning: '领域模型、术语表、业务专题与关键架构决策记录（ADR），明确概念口径与设计取舍。' },
-  'layer:architecture': { title: '第 4 层 | 架构与契约', meaning: '系统总体架构、模块职责边界以及接口/数据/状态机契约。' },
-  'layer:scenarios': { title: '第 5 层 | 场景剧本', meaning: '采用“前提条件、触发动作与预期结果”描述的可直接验收场景剧本。' },
-  'layer:verification': { title: '第 6 层 | 测试与验证', meaning: '测试规划、黄金用例以及追溯到源码和自动化测试文件的验证记录。' },
-  subgraphOnly: { title: '仅看上下游关联子图', meaning: '临时过滤掉与当前选中节点无直接/两跳依赖关系的节点，专注核对一条需求链路。' },
-  'edge:implements': { title: '代码实现边 (implements)', meaning: '表示源码或 SKILL.md 入口文件通过追溯注解认领并实现了某个设计特性或场景。' },
-  'edge:verifies': { title: '测试验证边 (verifies)', meaning: '表示自动化测试文件覆盖并验证了某个功能特性或验收场景。' },
-  'edge:covers': { title: '场景覆盖边 (covers)', meaning: '表示功能特性或测试规格覆盖了对应的行为场景剧本。' },
-  'edge:derives-from': { title: '派生边 (derives-from)', meaning: '表示详设条目或下游需求从上游高阶规划条目拆分或派生而来。' },
-
-  // 逐项审阅与对齐
-  'sat:verified_satisfied': {
-    title: '已验证满足 (verified_satisfied)',
-    meaning: '最高严格等级的机器派生状态：除静态双向摘要一致、implements/verifies 版本均已对齐外，还已核实真实测试执行通过收据（或上游引擎/只读冻结仓有效 verifiedReceiptPath 验收回执）。',
-    rule: '绝不把仅静态有锁当成实测通过；若缺少实测运行通过收据，系统最高只显示「追溯双锁齐备」。',
-  },
-  'sat:traceability_locked': {
-    title: '追溯双锁齐备 (traceability_locked)',
-    meaning: '下游目标文件存在、上下游双向摘要一致，且 traceability-version-lock.json 中 implements 代码锁与非空 verifies 验证锁均完整且版本已对齐；但当前尚未检测到全量通过的测试运行收据。',
-    rule: '诚实边界：表示静态代码/测试追溯链已齐备，不代表“运行态实测已全部通过”，跑通发布测试或 sft 收据后将自动晋升为「已验证满足」。',
-  },
-  'sat:partially_allocated': {
-    title: '部分覆盖 (partially_allocated)',
-    meaning: '高阶需求已经拆分出部分下游承接，但 remainingScope 字段明确列出还有尚未拆派完的剩余范围。',
-    rule: '下方会逐条列明待补拆的剩余子项。',
-  },
-  'sat:allocated_in_progress': {
-    title: '已派单推进中 (allocated_in_progress)',
-    meaning: '已经指定给下游技能族仓，但下游目标尚在完善、存在摘要未同步，或下游还没有同时补齐版本对齐的代码与测试锁。',
-  },
-  'sat:not_applicable': {
-    title: '按处置不计满足 (not_applicable)',
-    meaning: '该条目被处置为暂缓（deferred）、合并（merged）或废弃（abandoned），不会混入已满足比例虚增完成度。',
-  },
-  'sat:unallocated': {
-    title: '漏拆未派单 (unallocated)',
-    meaning: '有效高阶需求尚未在 allocations 中登记任何承接子仓，需尽快补全拆分去向或调整处置。',
-  },
-  'disp:allocated': { title: '业务处置：已拆派 (allocated)', meaning: '当前高阶需求处于活跃交付中，已拆派或待拆派给下游子技能族仓库承接。' },
-  'disp:deferred': { title: '业务处置：暂缓 (deferred)', meaning: '经决策推迟到后续波次再落地，当前不计入交付覆盖率。' },
-  'disp:merged': { title: '业务处置：已合并 (merged)', meaning: '能力诉求已合并入另一条高阶需求中，避免重复建设。' },
-  'disp:abandoned': { title: '业务处置：已废弃 (abandoned)', meaning: '需求经论证已取消或不再适用，归档留痕但不要求下游实现。' },
-  'err:UNALLOCATED_ACTIVE_DEMAND': { title: 'UNALLOCATED_ACTIVE_DEMAND', meaning: '高阶规划仓存在活跃需求，但 allocations 为空，没有任何子仓认领。' },
-  'err:UPSTREAM_DESIGN_CHANGED': { title: 'UPSTREAM_DESIGN_CHANGED', meaning: '上游高阶原文已修订，下游 upstream-bindings.json 摘要尚未同步更新。' },
-  'err:DOWNSTREAM_DESIGN_EVOLVED': { title: 'DOWNSTREAM_DESIGN_EVOLVED', meaning: '子仓详设已经演进修改，高阶 portfolio-allocations.json 中的 targetDigest 仍停在旧版。' },
-  'err:UNRECIPROCATED_ALLOCATION': { title: 'UNRECIPROCATED_ALLOCATION', meaning: '高阶仓单方面宣称拆给某子仓，但子仓缺少对应的 upstream-bindings.json 回指确认。' },
-  'err:TARGET_MISSING': { title: 'TARGET_MISSING', meaning: '高阶清单登记的下游仓库或目标详设文件路径已不存在，可能已被移动或删除。' },
-  'err:SOURCE_ARTIFACT_MISSING': { title: 'SOURCE_ARTIFACT_MISSING', meaning: '高阶清单引用的需求或故事源文件（sourcePath）在仓库磁盘上已不存在，请核对文件是否被重命名、移动或删除。' },
-  'err:UNCLAIMED_IMPLEMENTATION_ENTRY': { title: 'UNCLAIMED_IMPLEMENTATION_ENTRY', meaning: '单仓匹配 implementationSurface.entryGlobs 的核心源码或 SKILL.md 入口文件，尚未在版本锁中被任何 @feature/@scenario 认领。' },
-  'lockCard:implements': { title: '代码实现锁 (implements)', meaning: '统计源码/技能入口文件通过 @feature/@scenario 注解并与版本锁绑定的一致条数。' },
-  'lockCard:verifies': { title: '测试验证锁 (verifies)', meaning: '统计自动化测试文件通过追溯注解绑定需求/特性/场景的新鲜锁条数。' },
-  'lockCard:entries': { title: '声明式代码/技能入口', meaning: '匹配 artifact-graph.config.yaml 中 implementationSurface.entryGlobs 的核心文件总数。' },
-  'lockCard:unclaimed': { title: '未认领入口与锁漂移', meaning: '若 >0 表示有新代码/技能尚未绑定设计，或改完代码/文档后尚未运行 version-lock refresh。' },
-
-  // 逐篇阅读与状态
-  'catGroup:primary1': { title: '第 1 顺位：先看诉求（用户故事）', meaning: '建议优先阅读：理解业务痛点、角色诉求与差异承接背景，建立完整上下文。' },
-  'catGroup:primary2': { title: '第 2 顺位：核对边界（需求与场景）', meaning: '理解诉求后核对需求总纲的范围边界与可验证的场景剧本动作期望。' },
-  'catGroup:primary': { title: '首要阅读分组', meaning: '面向产品与需求审阅者的核心阅读顺序：先读用户故事（懂诉求），再读需求总纲与场景剧本（核边界）。' },
-  'catGroup:supporting': { title: '备查依据分组', meaning: '领域模型、架构设计、规格说明与测试追溯文档，可在理解诉求后按需对照查阅。' },
-  'catGroup:contracts': { title: '附：机器契约 (.json/.yaml)', meaning: '供脚本、状态机检查与自动化门禁读取的数据文件，已与人读 Markdown 分离，「跳至下一项待审条目 →」会自动跳过它们。' },
-  'docFmt:markdown': { title: 'Markdown 阅读稿', meaning: '面向人类读者的自然中文说明文档，支持章节锚点批注与内嵌流程图。' },
-  'docFmt:json': { title: 'JSON / YAML 数据契约', meaning: '面向程序校验的结构化数据契约，默认展开结构化可读表格，顶部可切回源码或同名 Markdown 文档。' },
-  'status:pending': { title: '待审阅 (pending)', meaning: '未下终态结论且没有任何未解决批注；清空或解决全部批注后也会自动回退至此状态。' },
-  'status:reviewing': { title: '审阅中 (reviewing)', meaning: '阅读书签/正在梳理意见（只要添加第 1 条未解决批注也会自动点亮；全部解决且未给终态结论时自动退回待审）。' },
-  'status:changes_requested': { title: '需修改 (changes_requested)', meaning: '明确退回要求作者根据批注整改，在验收单中会被汇总进待处理项。' },
-  'status:approved': { title: '已通过 (approved)', meaning: '审阅确认符合要求并签收；引导队列在跳到下一项时会自动跳过已通过条目。' },
-  'status:deferred': { title: '暂缓 (deferred)', meaning: '本轮不做阻断或推迟到后续波次处理。' },
-
-  // 运行监控
-  'rt:scope': { title: '监控范围切换', meaning: '「聚焦当前项目」只展示顶栏当前所选仓库及沙箱来源；「全工作区监控源聚合」汇总所有已发现仓库中的活跃任务与锁告警。' },
-  'rt:view:tasks': { title: '任务推进树', meaning: '默认首屏：把波次、阶段与父任务、子步骤及 blockedBy 前置依赖收成可折叠树，顶部直接亮出当前执行焦点。' },
-  'rt:view:fleet': { title: '智能体会话编队', meaning: '汇总本机真实多智能体日志或沙箱演练编队，左侧展示父子会话树，右上画跨会话委派/回报泳道，下方检查每次委派简报。' },
-  'rt:view:stb': { title: '会话轨迹防伪核验', meaning: '呈现执行驱动封存的多会话轨迹包、40% 上下文膨胀水位，以及由独立审计驱动的疑似伪造完成硬闸红牌。' },
-  'rt:view:trial': { title: '最小样例试跑', meaning: '在禁网临时沙箱目录对预设样例或本地技能运行最小输入，实时查看文件写集差分、工具退出码并自动封存轨迹对账。' },
-  'rt:view:diag': { title: '异常排障', meaning: '按需排障页：标签亮出「无卡死」时平时无需打开；仅在出现「告警」、任务停滞或怀疑排他锁超时时点击排查。' },
-  'rt:taskStatus': { title: '任务节点状态', meaning: '已完成 | 进行中 | 异常阻断（含前置依赖 blockedBy） | 待推进；父节点自动按子节点汇总百分比。' },
-  'rt:sessionRole': { title: '会话编队角色', meaning: '「主控」负责拆解协调、「子会话」并行落地具体任务、「审阅」负责只读独立复核。' },
-  'rt:tokenLock': { title: 'token-lock 排他文件锁', meaning: 'Foundation 写集保护锁，防止多个并行智能体同时覆写同一批文件；超过阈值（默认 30 秒）自动琥珀色预警，沙箱演练锁可在运行监控右上角一键释放。' },
-  'rt:stateStore': { title: 'state-store 事件哈希链 & Fencing', meaning: '每一步状态变迁均以唯一摘要链接到前序摘要并递增 Fencing 纪元，保证长任务断点续跑防脑裂；VALID 表示校验完整无篡改。' },
-  'rt:processStatus': { title: '受管子进程状态 (EXITED / TIMED_OUT)', meaning: 'supervise-process 对子进程的看门狗记录：RUNNING 运行中、EXITED 正常退出、TIMED_OUT 触发超时强杀保护（SIGTERM/SIGKILL）。' },
-
-  // Wave 14：表头统一字典与审阅签收总规则
-  'col:alignItem': { title: '高阶需求与原文入口', meaning: '显示高阶需求或规划条目的中文标题、一句话摘要与源码入口，点击条目即可直接跳读正文。' },
-  'col:alignDisposition': {
-    title: '业务处置与承接去向规则',
-    meaning: '定义高阶条目在本轮的去向：已拆派 (allocated) 表示已指派给下游技能族仓；暂缓 (deferred)、已合并 (merged)、已废弃 (abandoned) 表示不计入当前交付欠账。',
-    rule: '每条拆派胶囊旁的徽章区分三态：「实测收据与版本已对齐」「追溯版本已对齐（缺实测收据）」「待补代码/测试锁」。',
-  },
-  'col:alignSatisfaction': {
-    title: '实际满足度（机器派生口径）',
-    meaning: '严格由下游目标文件存在性、上下游摘要互锁、版本对齐与实测运行收据分层派生，绝不把静态有锁误当实测已过：',
-    rule: '已验证满足：双锁齐备且含实测通过收据；追溯双锁齐备：目标存在 + 双向一致 + 版本已对齐（尚无实测收据）；部分覆盖：仍有 remainingScope 未拆；推进中：未补齐双锁；不计满足：已按处置结案；漏拆：未派单。',
-  },
-  'foundation:alignment': {
-    title: '仓库分层 (repoTier) 与底座版本对齐',
-    meaning: '区分底层支撑仓 (support) 与业务仓 (business)，实时核对 package.json 锁定的 artifact-graph 与 Foundation（contracts / harness-node / engineering-kit）版本是否跟上工作区最新基线。',
-    rule: '支撑仓底座待同批拉齐：支撑仓存在跨代落后，需在本批协同拉齐；可选底座新版本：业务仓存在可选新版底座，不强制跨仓同批冻结升级。',
-  },
-  'col:alignHealth': {
-    title: '双向对齐结论与漂移诊断',
-    meaning: '核对高阶规划仓与子技能项目之间的摘要互指是否一致。出现漂移或缺失告警时，下方会列出具体缺失或漂移告警代码。',
-  },
-  'col:upstreamLocal': { title: '本仓详细设计条目', meaning: '显示本子技能项目 artifacts/upstream-bindings.json 登记的本地详设标题、摘要与文件路径，点击即可跳读本仓文档。' },
-  'col:upstreamSource': { title: '上游高阶规划来源', meaning: '对应高阶规划仓中的来源需求标题与摘要，点击胶囊直接跨仓跳回高阶需求原文。' },
-  'col:upstreamHealth': {
-    title: '上下游双向同步状态',
-    meaning: '双向一致表示本仓详设与高阶来源均未发生未同步修改；若高阶或详设任一方改动未回写，会直接高亮告警提醒。',
-  },
-  'col:chainVer': { title: '哈希链单条校验结果', meaning: '实时核验每条事件的 recordDigest 与 prevDigest 是否连续无缝，防止状态日志中途损坏或被越界改写。' },
-  'col:procGuard': { title: '看门狗退出与超时强杀标记', meaning: '标明子进程是受控正常退出（exitCode=0），还是因超过 maxSeconds 触发 SIGTERM/SIGKILL 超时强杀保护。' },
-  'col:runtimeTargets': { title: '监控目标与运行计划进度规则', meaning: '汇总活跃监控源、自定义添加日志来源及近期历史计划的完成步数、活跃写锁、状态哈希链与子进程监督记录。' },
-  'review:statusRules': {
-    title: '审阅签收 5 种状态流转规则',
-    meaning: '待审阅：未给终态且无未解决批注；审阅中：添加第 1 条未解决批注即自动转入，清空或全部解决批注且无终态时自动退回待审；需修改：需至少写 1 条批注或备注后才可退回；已通过：签收并在队列中跳过；暂缓：留待后续波次。',
-  },
-  'repo:provenance': {
-    title: '项目名称与说明的真实来源',
-    meaning: '工作台按“自定义覆写（.studio-workspace.json 或 workspace-projects.json）、.studio-workspace.json 标题、package.json#description，再到 README.md 首段”的优先顺序自动聚合项目身份，可随时点击查看来源或覆写更名。',
-  },
-
-  // Studio v1.0.0 三态壳层与工作台引导词条
-  'v1:triShell': {
-    title: '三态固定主视图（日常运行、规则向导与全局总览）',
-    meaning: '无论项目处于探索试做还是批量上线阶段，顶栏中区永远固定在三个槽位，不会在操作途中突然跳变。',
-    rule: '总览视图点击卡片仅改变总览浏览焦点，不会打断规则向导里正在修改的模块与草稿。',
-  },
-  'v1:sheetGuard': {
-    title: '先选表防泄密守卫',
-    meaning: '导入多工作表表格时先只读目录列表，未勾选的附表保持 0 字节读取，绝不打开单元格内容。',
-    rule: '当连接外部公网模型且已选表含薪资、卡号或底价等敏感列时，系统自动生成保留数学计算关系的仿真替身数字供试做。',
-  },
-  'v1:lockedEdit': {
-    title: '已人工锁定措辞',
-    meaning: '在第 2～3 步亲手改写的红线规则会自动挂锁保护，后续后台润色或根据补充说明重算时绝不会擅自覆盖或篡改数字。',
-    rule: '若新建议与锁定原句冲突，系统会弹出对比窗口由您亲自决定保留原句还是采纳新建议。',
-  },
-  'v1:blindEval': {
-    title: '人工点选标准答案盲测',
-    meaning: '实跑验证前先由人手对每道边界测试题点选“应放行”或“应拦下”，避免自动生成题库自己判自己全对。',
-    rule: '存在未定标题目时启动按钮保持锁定，全部定标后才允许无小抄实跑。',
-  },
-  'v1:pinnedRelease': {
-    title: '跑批期间不可变版本锁',
-    meaning: '开始一批日常单据联审时，系统会锁定开跑时的已验证版本直到整批收尾。',
-    rule: '即使中途切去向导启用了更新版本，本批剩余单据仍严守原口径，结束后可一键用新版重检。',
-  },
-  'v1:dualTokenWebapp': {
-    title: '跨端口双口令持久小网页',
-    meaning: '登记用小网页在独立安全预览窗运行，严格区分“填表口令（仅本人可查改）”与“管理员口令（全表管理与汇总导出）”。',
-    rule: '填表口令尝试导出全表会触发无权操作拦截（仅管理员可导出全表）。',
-  },
-  'v8:dualTrack': {
-    title: '同一资产双轨演进（线上正式版与迭代工作台）',
-    meaning: '对已发布给同事使用的技能或工具开启下一版本修订时，系统会在隔离草稿中编辑与回归验证，确保线上正式版运行不受影响。',
-    rule: '先跑通回归验证绿灯，才解锁发布确认按钮。',
-  },
-  'v8:uiPacks': {
-    title: '按需预构建增强组件（商用许可证守卫）',
-    meaning: '代码对比、关系图谱公式和超宽表虚拟分页均作为仓外可选包按需挂载，自动拦截传染性或高风险依赖并支持随时停用或卸载。',
-  },
-  'v8:trueWindowRatio': {
-    title: '真实对话窗口占用比例与拆半重派',
-    meaning: '严格按真实已用容量除以模型窗口上限计算；单会话超过 35% 红线且可分片时支持按写集拆半派发。',
-  },
+const GLOSSARY_KEYS = Object.freeze({
+  "role:portfolio": ["tooltips.portfolio_repo", "tooltips.requirement_cross_repo_list_portfolio_allocations_json_flow_repo", "tooltips.review_and_align_requirement_alignment_overview_cross_repo_subproject_repo"],
+  "role:subproject": ["tooltips.subproject_repo", "tooltips.requirement_design_source_test_lock_skill_family_repo_artifacts_upstream_bindings", "tooltips.read_upstream_source_pill_item"],
+  "role:standalone": ["tooltips.standalone_repo", "tooltips.separate_requirement_story_code_test_lock_repo_none_global_config", "tooltips.default_review_single_repo_code_lock_coverage"],
+  "versionLock": ["tooltips.version_alignment_status_badge", "tooltips.summary_this_repo_artifacts_traceability_version_lock_json_implements_test_lock", "tooltips.all_file_hash_version_alignment_source_design_change_not_yet_refresh"],
+  "progressCapsule": ["tooltips.review_progress_non_intrusive_ledger", "tooltips.current_repo_approved_reviewing_changes_requested_deferred_item_copy_download_all_managed", "tooltips.all_annotation_conclusion_write_start_dir_skill_family_studio_reviews"],
+  "graphVsArchify": ["tooltips.artifact_graph_vs_archify", "tooltips.artifact_graph_requirement_story_scenario_file_6_archify_flow_status", "tooltips.node_keep_immediate_description"],
+  "layer:requirements": ["tooltips.x_1_requirement_spec", "tooltips.original_requirement_req_api_spec_define_success_standard"],
+  "layer:product": ["tooltips.x_2_story", "tooltips.user_story_us_lc_feature_prd_feature_description"],
+  "layer:domain": ["tooltips.x_3", "tooltips.model_record_adr_baseline_design"],
+  "layer:architecture": ["tooltips.x_4_contract", "tooltips.module_api_status_contract"],
+  "layer:scenarios": ["tooltips.x_5_scenario", "tooltips.item_count_acceptance_scenario"],
+  "layer:verification": ["tooltips.x_6_test_verify", "tooltips.test_trace_source_automated_test_file_verify_record"],
+  "subgraphOnly": ["tooltips.downstream", "tooltips.filter_current_node_none_node_check_item_count_requirement"],
+  "edge:implements": ["tooltips.implements", "tooltips.source_skill_md_file_pass_trace_implementation_count_design_feature"],
+  "edge:verifies": ["tooltips.verifies", "tooltips.automated_test_file_coverage_verify_count_feature_acceptance_scenario"],
+  "edge:covers": ["tooltips.scenario_coverage_covers", "tooltips.feature_test_spec_coverage_row_scenario"],
+  "edge:derives-from": ["tooltips.derives_from", "tooltips.item_downstream_requirement_upstream_item"],
+  "sat:verified_satisfied": ["tooltips.verified_satisfied_verified_satisfied", "tooltips.status_summary_implements_verifies_version_alignment_measured_row_pass_receipt", "tooltips.lock_measured_pass_measured_run_pass_receipt_trace_lock"],
+  "sat:traceability_locked": ["tooltips.trace_lock_traceability_locked", "tooltips.downstream_file_downstream_summary_traceability_version_lock_json_implements_code", "tooltips.code_test_trace_run_measured_all_pass_release_test_sft"],
+  "sat:partially_allocated": ["tooltips.coverage_partially_allocated", "tooltips.requirement_downstream_remainingscope_field_column_not_yet_remaining_scope", "tooltips.item_count_column_pending_split_remaining_item"],
+  "sat:allocated_in_progress": ["tooltips.in_progress_allocated_in_progress", "tooltips.downstream_skill_family_repo_downstream_summary_sync_downstream_no_version_alignment_code"],
+  "sat:not_applicable": ["tooltips.change_count_not_applicable", "tooltips.item_change_count_deferred_merged_abandoned_complete"],
+  "sat:unallocated": ["tooltips.unallocated", "tooltips.requirement_not_yet_allocations_register_repo_change_count"],
+  "disp:allocated": ["tooltips.change_count_allocated", "tooltips.current_requirement_change_count_active_delivery_allocated_downstream_skill_family_repo"],
+  "disp:deferred": ["tooltips.change_count_deferred", "tooltips.current_delivery_coverage"],
+  "disp:merged": ["tooltips.change_count_merged", "tooltips.merged_item_count_requirement"],
+  "disp:abandoned": ["tooltips.change_count_abandoned", "tooltips.requirement_cancel_archive_require_downstream_implementation"],
+  "err:UNALLOCATED_ACTIVE_DEMAND": ["UNALLOCATED_ACTIVE_DEMAND", "tooltips.portfolio_repo_requirement_allocations_no_repo"],
+  "err:UPSTREAM_DESIGN_CHANGED": ["UPSTREAM_DESIGN_CHANGED", "tooltips.upstream_revision_downstream_upstream_bindings_json_summary_not_yet_sync_update"],
+  "err:DOWNSTREAM_DESIGN_EVOLVED": ["DOWNSTREAM_DESIGN_EVOLVED", "tooltips.repo_change_portfolio_allocations_json_targetdigest"],
+  "err:UNRECIPROCATED_ALLOCATION": ["UNRECIPROCATED_ALLOCATION", "tooltips.repo_upstream_bindings_json_confirm"],
+  "err:TARGET_MISSING": ["TARGET_MISSING", "tooltips.list_register_downstream_repo_file_path_delete"],
+  "err:SOURCE_ARTIFACT_MISSING": ["SOURCE_ARTIFACT_MISSING", "tooltips.list_requirement_story_file_sourcepath_repo_disk_check_file_delete"],
+  "err:UNCLAIMED_IMPLEMENTATION_ENTRY": ["UNCLAIMED_IMPLEMENTATION_ENTRY", "tooltips.single_repo_implementationsurface_entryglobs_source_skill_md_file_not_yet_version_lock_feature"],
+  "lockCard:implements": ["tooltips.implements_lock_implements", "tooltips.source_skill_file_pass_feature_scenario_version_lock_item_count"],
+  "lockCard:verifies": ["tooltips.verifies_lock_verifies", "tooltips.automated_test_file_pass_trace_requirement_feature_scenario_lock_item_count"],
+  "lockCard:entries": ["tooltips.code_skill", "tooltips.artifact_graph_config_yaml_implementationsurface_entryglobs_file"],
+  "lockCard:unclaimed": ["tooltips.lock", "tooltips.x_0_code_skill_not_yet_design_code_doc_not_yet_run_version"],
+  "catGroup:primary1": ["tooltips.x_1_user_story", "tooltips.read"],
+  "catGroup:primary2": ["tooltips.x_2_check_requirement_scenario", "tooltips.check_requirement_scope_verify_scenario"],
+  "catGroup:primary": ["tooltips.read_tooltips", "tooltips.requirement_review_read_user_story_requirement_scenario"],
+  "catGroup:supporting": ["tooltips.text", "tooltips.model_design_spec_description_test_trace_doc"],
+  "catGroup:contracts": ["tooltips.contract_json_yaml", "tooltips.status_check_automated_read_file_markdown_skip_to_item_pending_review_item"],
+  "docFmt:markdown": ["tooltips.markdown_reading_copy", "tooltips.description_doc_annotation_flow"],
+  "docFmt:json": ["tooltips.json_yaml_contract", "tooltips.structured_contract_default_expand_structured_table_source_markdown_doc"],
+  "status:pending": ["tooltips.pending_review_pending", "tooltips.conclusion_no_annotation_all_annotation_auto_status"],
+  "status:reviewing": ["tooltips.reviewing", "tooltips.read_in_progress_add_1_item_count_annotation_auto_all_conclusion_auto"],
+  "status:changes_requested": ["tooltips.changes_requested_changes_requested", "tooltips.require_author_annotation_acceptance_sheet_summary_pending_item"],
+  "status:approved": ["tooltips.approved", "tooltips.review_confirm_require_guide_column_item_auto_skipped_approved_item"],
+  "status:deferred": ["tooltips.deferred", "tooltips.round_change_count"],
+  "rt:scope": ["tooltips.monitor_scope_switch", "tooltips.current_project_topbar_current_repo_source_monitor_summary_all_repo"],
+  "rt:view:tasks": ["tooltips.task", "tooltips.default_stage_task_blockedby_current_row"],
+  "rt:view:fleet": ["tooltips.agent_session_fleet", "tooltips.summary_agent_fleet_subsession_session_check"],
+  "rt:view:stb": ["tooltips.session_trace_anticounterfeit_verify", "tooltips.row_session_trace_40_separate_audit_complete"],
+  "rt:view:trial": ["tooltips.minimal_sample_trial", "tooltips.dir_sample_local_skill_run_input_file_tool_exit_auto"],
+  "rt:view:diag": ["tooltips.abnormal_debug", "tooltips.debug_label_none_open_alert_task_lock_timeout"],
+  "rt:taskStatus": ["tooltips.task_node_status", "tooltips.completed_in_progress_blocked_blockedby_pending_node_auto_node_summary"],
+  "rt:sessionRole": ["tooltips.session_fleet", "tooltips.master_subsession_row_task_review_readonly_separate_review"],
+  "rt:tokenLock": ["tooltips.token_lock_file_lock", "tooltips.foundation_protect_lock_count_row_agent_batch_file_default_30"],
+  "rt:stateStore": ["tooltips.state_store_hash_fencing", "tooltips.status_summary_fencing_task_valid_none"],
+  "rt:processStatus": ["tooltips.managed_subprocess_status_exited_timed_out", "tooltips.supervise_process_subprocess_watchdog_record_running_exited_exit_timed_out"],
+  "col:alignItem": ["tooltips.requirement", "tooltips.requirement_item_title_summary_source_item"],
+  "col:alignDisposition": ["tooltips.change_count", "tooltips.define_item_round_allocated_downstream_skill_family_repo_deferred_merged_abandoned", "tooltips.item_count_pill_badge_measured_receipt_version_alignment_trace_version_alignment"],
+  "col:alignSatisfaction": ["tooltips.baseline", "tooltips.downstream_file_downstream_summary_lock_version_alignment_measured_run_receipt_lock", "tooltips.verified_satisfied_lock_measured_pass_receipt_trace_lock_version_alignment_none"],
+  "foundation:alignment": ["tooltips.repo_repotier_version_alignment", "tooltips.low_level_repo_support_business_repo_business_check_package_json_lock_artifact", "tooltips.repo_batch_repo_batch_collab_version_business_repo_force_cross_repo_batch"],
+  "col:alignHealth": ["tooltips.alignment_conclusion_diagnostic", "tooltips.check_portfolio_repo_subproject_repo_summary_alert_column_alert_code"],
+  "col:upstreamLocal": ["tooltips.this_repo_design_item", "tooltips.subproject_repo_artifacts_upstream_bindings_json_register_local_title_summary_file"],
+  "col:upstreamSource": ["tooltips.upstream_source", "tooltips.portfolio_repo_source_requirement_title_summary_pill_cross_repo_requirement"],
+  "col:upstreamHealth": ["tooltips.downstream_sync_status", "tooltips.this_repo_source_sync_change_alert"],
+  "col:chainVer": ["tooltips.hash_item_count", "tooltips.verify_item_count_recorddigest_prevdigest_none_status"],
+  "col:procGuard": ["tooltips.watchdog_exit_timeout_kill", "tooltips.subprocess_controlled_exit_exitcode_0_maxseconds_sigterm_sigkill_timeout_kill_protect"],
+  "col:runtimeTargets": ["tooltips.monitor_run_progress", "tooltips.summary_monitor_custom_add_log_source_history_complete_lock_status_hash"],
+  "review:statusRules": ["tooltips.review_5_status", "tooltips.pending_review_none_annotation_reviewing_add_1_item_count_annotation_auto_all"],
+  "repo:provenance": ["tooltips.project_name_description_source", "tooltips.workbench_custom_studio_workspace_json_workspace_projects_json_studio_workspace"],
+  "v1:triShell": ["tooltips.view_run_wizard_global_overview", "tooltips.none_project_change_count_batch_stage_topbar_count_action", "tooltips.overview_view_card_overview_interrupt_wizard_in_progress_change_module_draft"],
+  "v1:sheetGuard": ["tooltips.text_tooltips", "tooltips.import_table_readonly_dir_column_keep_0_read_open", "tooltips.connect_public_model_column_auto_generate_retained"],
+  "v1:lockedEdit": ["tooltips.manually_locked", "tooltips.x_2_3_auto_lock_protect_description_coverage", "tooltips.create_lock_retained_create"],
+  "v1:blindEval": ["tooltips.human_standard_blind_test", "tooltips.verify_test_row_auto_generate", "tooltips.title_start_button_keep_lock_all_none"],
+  "v1:pinnedRelease": ["tooltips.batch_version_lock", "tooltips.start_batch_lock_verify_version_batch", "tooltips.wizard_update_version_batch_remaining_baseline"],
+  "v1:dualTokenWebapp": ["tooltips.text_tooltips_2", "tooltips.register_separate_security_run_summary_export", "tooltips.export_none_action_export"],
+  "v8:dualTrack": ["tooltips.online_stable_iteration_workbench", "tooltips.published_colleague_skill_tool_version_revision_isolate_draft_regression_verify_online", "tooltips.regression_verify_unlock_release_confirm_button"],
+  "v8:uiPacks": ["tooltips.component", "tooltips.code_graph_repo_auto"],
+  "v8:trueWindowRatio": ["tooltips.dialogue", "tooltips.used_model_session_35"],
 });
 
+function buildGlossaryEntry(keys) {
+  const [titleKey, meaningKey, ruleKey] = keys;
+  const entry = {
+    get title() { return t(titleKey); },
+    get meaning() { return t(meaningKey); },
+  };
+  if (ruleKey) {
+    Object.defineProperty(entry, 'rule', { enumerable: true, get() { return t(ruleKey); } });
+  }
+  return Object.freeze(entry);
+}
+
+export const GLOSSARY = Object.freeze(Object.fromEntries(
+  Object.entries(GLOSSARY_KEYS).map(([key, keys]) => [key, buildGlossaryEntry(keys)]),
+));
 const INSTANT_TOOLTIP_SELECTOR = [
   '.st-primary-title',
   '.clean-tree-file-btn',
@@ -443,7 +343,7 @@ function showTooltipFor(trigger, pin = false, doc = document) {
     closeBtn.type = 'button';
     closeBtn.className = 'st-tooltip-close';
     closeBtn.textContent = '×';
-    closeBtn.setAttribute?.('aria-label', '关闭说明');
+    closeBtn.setAttribute?.('aria-label', t('tooltips.close_description'));
     closeBtn.addEventListener?.('click', ev => {
       ev?.stopPropagation?.();
       closeGlobalTooltip(doc);
@@ -647,7 +547,7 @@ export function infoTrigger(key, doc = document) {
   btn.className = 'st-info-btn';
   btn.dataset.infoKey = key;
   btn.textContent = 'ⓘ';
-  btn.setAttribute('aria-label', entry ? `查看「${entry.title}」解释` : '查看概念说明');
+  btn.setAttribute('aria-label', entry ? t('tooltips.entry_title', { title: entry.title }) : t('tooltips.description'));
   return btn;
 }
 
@@ -717,7 +617,7 @@ export function renderEntityBrief(doc, entity = {}, options = {}) {
   const wrap = doc.createElement('div');
   wrap.className = `st-entity-brief${compact ? ' is-compact' : ''}`;
 
-  const rawTitleInput = String(entity.displayTitle || entity.title || entity.name || entity.code || entity.uid || '未命名条目').replace(/\*{2,}/g, '').trim();
+  const rawTitleInput = String(entity.displayTitle || entity.title || entity.name || entity.code || entity.uid || t('tooltips.unnamed_item')).replace(/\*{2,}/g, '').trim();
   const rawCode = String(entity.code || entity.rawCode || '').trim();
   const cleanedTitle = stripLeadingMachineIdPrefix(rawTitleInput) || rawTitleInput;
   const typeLabel = String(entity.typeLabel || '').trim();

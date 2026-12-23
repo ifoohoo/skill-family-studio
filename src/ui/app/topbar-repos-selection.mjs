@@ -65,7 +65,7 @@ export function syncRepoLifecycleOwnership(repoId = state.repoId, explicitOwns =
 let selectRepoSeq = 0;
 let selectRepoAbort = null;
 
-export async function selectRepo(repoId, { skipRender = false, refresh = false } = {}) {
+export async function selectRepo(repoId, { skipRender = false, refresh = false, preserveSnap = false } = {}) {
   if (!repoId) return;
   const mySeq = ++selectRepoSeq;
   if (selectRepoAbort) selectRepoAbort.abort();
@@ -75,7 +75,7 @@ export async function selectRepo(repoId, { skipRender = false, refresh = false }
   const prevRepoId = state.repoId;
   const isSameRepoSilentRefresh = Boolean(
     prevRepoId === repoId
-    && refresh
+    && (refresh || preserveSnap)
     && state.snap
     && state.snap.repoId === repoId,
   );
@@ -116,6 +116,7 @@ export async function selectRepo(repoId, { skipRender = false, refresh = false }
   syncRepoLifecycleOwnership(repoId);
   updateTopbarSummary();
   renderTopContextBars();
+  if (prevRepoId !== repoId) appActions.renderV8Sidebar?.();
   if (!skipRender && !isSameRepoSilentRefresh) appActions.renderActiveTab();
   const u = new URL(location.href);
   u.searchParams.set('repo', repoId);
@@ -175,6 +176,7 @@ export async function selectRepo(repoId, { skipRender = false, refresh = false }
   }
   updateTopbarSummary();
   renderTopContextBars();
+  if (prevRepoId !== repoId) appActions.renderV8Sidebar?.();
   if (!skipRender) appActions.renderActiveTab();
 }
 
@@ -183,7 +185,8 @@ export async function applyEcosystemUpdate(nextEco, preferRepoId = null) {
   const keepId = preferRepoId && state.repos.some(r => r.id === preferRepoId)
     ? preferRepoId
     : (state.repos.some(r => r.id === state.repoId) ? state.repoId : (nextEco?.primaryRepoId || state.repos[0]?.id || null));
-  if (keepId) await selectRepo(keepId, { skipRender: true });
+  appActions.renderV8Sidebar?.();
+  if (keepId) await selectRepo(keepId, { skipRender: true, preserveSnap: keepId === state.repoId });
   else {
     state.repoId = null;
     state.snap = null;

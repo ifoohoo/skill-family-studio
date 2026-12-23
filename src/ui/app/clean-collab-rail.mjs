@@ -5,6 +5,7 @@
 // @design design-studio-ui-architecture
 // 阶段②至⑤桌面端右侧常驻协作对话栏、窄屏底置追问条与 76% 上拉抽屉（零 innerHTML、双键强隔离）
 
+import { t, resolveServerMessage } from '../../i18n.mjs';
 import { ensureCleanShellState } from '../clean-shell-modules-ui.mjs';
 import { hasValidSelectedRepo } from '../clean-shell/shared-dom.mjs';
 import {
@@ -29,18 +30,18 @@ import { appActions, el, state } from './state-and-dom.mjs';
 
 const COLLAB_STAGE_TABS = new Set(['requirements', 'graph', 'orchestration', 'tests', 'release']);
 const STAGE_ANCHOR_LABELS = Object.freeze({
-  requirements: '方案设计',
-  graph: '制品图谱',
-  orchestration: '开发与任务',
-  tests: '测试与验证',
-  release: '试用与发布',
+  get requirements() { return t('dialogue.proposal_design'); },
+  get graph() { return t('dialogue.artifact_graph'); },
+  get orchestration() { return t('dialogue.develop_task'); },
+  get tests() { return t('dialogue.test_verify'); },
+  get release() { return t('dialogue.trial_release'); },
 });
 const STAGE_QUICK_PROMPTS = Object.freeze({
-  requirements: ['帮我梳理当前需求条目还有哪些边界未覆盖？', '当前待审文档的核心变更点是什么？'],
-  graph: ['请解读当前制品图谱的关键依赖路径与缺口', '哪些节点存在版本锁漂移需要优先核对？'],
-  orchestration: ['当前阶段有哪些开发任务适合下一步推进？', '帮我排查未归属会话与规格任务的对应关系'],
-  tests: ['帮我总结当前测试与门禁尚未通过的原因', '如果要补齐行为验证，优先覆盖哪几条场景？'],
-  release: ['当前距离正式交付或分享包导出还差哪些核验项？', '帮我起草本轮变更的平实中文交付摘要'],
+  requirements: [t('dialogue.current_requirement_item_coverage'), t('dialogue.current_pending_review_doc_change')],
+  graph: [t('dialogue.current_artifact_graph_path'), t('dialogue.node_version_lock_check')],
+  orchestration: [t('dialogue.current_stage_develop_task_next'), t('dialogue.session_spec_task')],
+  tests: [t('dialogue.current_test_not_yet_pass_reason'), t('dialogue.row_verify_coverage_item_count_scenario')],
+  release: [t('dialogue.current_delivery_export_verify_item'), t('dialogue.round_change_delivery_summary')],
 });
 
 const railRenderers = new Map();
@@ -87,6 +88,28 @@ function readCollapsedPref() {
   if (typeof state.collabRailCollapsed === 'boolean') return state.collabRailCollapsed;
   try { state.collabRailCollapsed = typeof localStorage !== 'undefined' && localStorage.getItem('studio.collabRail.collapsed') === '1'; } catch {}
   return Boolean(state.collabRailCollapsed);
+}
+
+function isCollabRailAutoCollapseViewport() {
+  const vw = typeof window !== 'undefined' && Number(window.innerWidth) > 0 ? Number(window.innerWidth) : 0;
+  return vw >= 1024 && vw <= 1360;
+}
+
+function isLeftSidebarExpandedForRail() {
+  if (typeof document === 'undefined') return true;
+  if (document.body?.classList?.contains?.('is-sidebar-collapsed')) return false;
+  const sidebar = document.getElementById?.('agentSidebar');
+  if (sidebar?.classList?.contains?.('is-collapsed')) return false;
+  return true;
+}
+
+function bindCollabRailResizeRerender() {
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+  if (window.__studioCollabRailResizeBound) return;
+  window.__studioCollabRailResizeBound = true;
+  window.addEventListener('resize', () => {
+    if (state.cleanTab === 'graph') renderCleanCollabRail();
+  }, { passive: true });
 }
 
 function readCollabWidthPref() {
@@ -155,7 +178,7 @@ async function sendCollabMessage(dlg, curRepoId, rawPrompt, sendExtra = {}, { fr
   const activeMeta = dlg.activeSessionMetaByRepo?.[curRepoId] || startBucket.meta || {};
   const cleanFirst = prompt.replace(/\s+/g, ' ').trim();
   const resolvedTitle = sendExtra.title || activeMeta.title || (cleanFirst.length > 14 ? `${cleanFirst.slice(0, 14)}…` : cleanFirst);
-  const stageAnchor = sendExtra.anchor || activeMeta.anchor || { uid: `stage:${state.cleanTab || 'requirements'}`, title: STAGE_ANCHOR_LABELS[state.cleanTab] || '阶段协作' };
+  const stageAnchor = sendExtra.anchor || activeMeta.anchor || { uid: `stage:${state.cleanTab || 'requirements'}`, title: STAGE_ANCHOR_LABELS[state.cleanTab] || t('dialogue.stage_collab') };
   const envData = state.env || state.envState || null;
   const tierSlot = (sendExtra.role || activeMeta.role) === 'review' ? 'review' : ((sendExtra.dispatchTier || 'think') === 'exec' ? 'exec' : 'explore');
   const boundSlot = resolveBoundModelForTier(state, tierSlot, envData?.preferredHostId || 'auto');
@@ -165,7 +188,7 @@ async function sendCollabMessage(dlg, curRepoId, rawPrompt, sendExtra = {}, { fr
   const userTurn = { id: `u-${nowMs}`, role: 'user', text: prompt };
   const assistantToolProfile = sendExtra.toolProfile
     || ((sendExtra.dispatchTier || 'think') === 'exec' ? 'code_and_test' : 'readonly');
-  const assistantTurn = { id: `a-${nowMs}`, role: 'assistant', thought: '正在结合当前阶段上下文分析…', thoughtIsPlaceholder: true, startedAt: nowMs, thoughtSeconds: '0.3', text: '', userPrompt: prompt, dispatchTier: sendExtra.dispatchTier || 'think', toolProfile: assistantToolProfile, runId: sendExtra.runId || null, isStreaming: true, hostId: resolvedHost };
+  const assistantTurn = { id: `a-${nowMs}`, role: 'assistant', thought: t('dialogue.in_progress_current_stage_context'), thoughtIsPlaceholder: true, startedAt: nowMs, thoughtSeconds: '0.3', text: '', userPrompt: prompt, dispatchTier: sendExtra.dispatchTier || 'think', toolProfile: assistantToolProfile, runId: sendExtra.runId || null, isStreaming: true, hostId: resolvedHost };
   startBucket.turns.push(userTurn, assistantTurn);
   if (!fromOverride) { setSessionDraftText(dlg, curRepoId, sidAtStart, ''); syncDraftAcrossInputs(''); }
   if (startBucket.eventSource) { try { startBucket.eventSource.close(); } catch {} startBucket.eventSource = null; }
@@ -256,7 +279,7 @@ async function sendCollabMessage(dlg, curRepoId, rawPrompt, sendExtra = {}, { fr
                 }
               } catch {}
               if (!assistantTurn.artifactDraft && assistantTurn.text) assistantTurn.artifactDraft = extractInlineArtifactDraftFromText(assistantTurn.text);
-              if (!String(assistantTurn.text || '').trim() && !assistantTurn.aborted) assistantTurn.text = '本轮对话已完成，请查看输出或继续追问。';
+              if (!String(assistantTurn.text || '').trim() && !assistantTurn.aborted) assistantTurn.text = t('dialogue.round_dialogue_completed_continue');
               if (b.eventSource === es) b.eventSource = null;
               b.streamingActive = false;
               b.activeRunId = null;
@@ -274,7 +297,7 @@ async function sendCollabMessage(dlg, curRepoId, rawPrompt, sendExtra = {}, { fr
             b.streamingActive = false;
             b.activeRunId = null;
             assistantTurn.isStreaming = false;
-            if (!assistantTurn.text) assistantTurn.text = '流式连接多次重连未恢复，已保留已接收内容。';
+            if (!assistantTurn.text) assistantTurn.text = t('dialogue.connect_reconnect_restore_retained');
             if (isActiveSession) renderCleanCollabRail();
           });
         },
@@ -285,7 +308,7 @@ async function sendCollabMessage(dlg, curRepoId, rawPrompt, sendExtra = {}, { fr
     liveBucket.streamingActive = false;
     dlg.streamingActive = false;
     assistantTurn.isStreaming = false;
-    assistantTurn.text = started?.reply || started?.message || '已收到追问。';
+    assistantTurn.text = started?.reply || started?.message || t('dialogue.text');
     void appActions.loadStudioSessionsForRepo?.(curRepoId, { force: true });
     renderCleanCollabRail();
   } catch (err) {
@@ -298,21 +321,22 @@ async function sendCollabMessage(dlg, curRepoId, rawPrompt, sendExtra = {}, { fr
       const aIdx = startBucket.turns.indexOf(assistantTurn); if (aIdx >= 0) startBucket.turns.splice(aIdx, 1);
     } else {
       assistantTurn.failed = true;
-      assistantTurn.text = `发送失败（已保留草稿）：${err?.message || '请检查执行引擎状态'}`;
+      assistantTurn.text = t('dialogue.collab_rail_send_failed_keep_draft', { message: resolveServerMessage(err, 'dialogue.collab_rail_engine_status_fallback') });
     }
     if (!fromOverride) setSessionDraftText(dlg, curRepoId, sidAtStart, prompt);
-    showStudioToast(err?.message || '发送协作消息失败', { tone: 'warn' });
+    showStudioToast(resolveServerMessage(err, 'dialogue.send_collab_message_failed'), { tone: 'warn' });
     renderCleanCollabRail();
   }
 }
 
 function buildWaterfallStream(turns, rendererMap, scrollKey, activeClean, onPickQuickPrompt) {
   const stream = el('div', null, 'st-collab-rail-stream');
+  stream.tabIndex = 0;
   stream.setAttribute('data-testid', scrollKey);
   stream.setAttribute('data-preserve-scroll', scrollKey);
   if (turns.length === 0) {
     const empty = el('div', null, 'st-collab-empty');
-    empty.append(el('span', `当前位于「${STAGE_ANCHOR_LABELS[activeClean] || '协作阶段'}」，可随时就地追问或从左栏切换会话，不会跳离本页。`));
+    empty.append(el('span', t('dialogue.collab_rail_current_stage_hint', { stage: STAGE_ANCHOR_LABELS[activeClean] || t('dialogue.collab_rail_stage_fallback') })));
     const chips = el('div', null, 'st-collab-quick-chips');
     for (const q of (STAGE_QUICK_PROMPTS[activeClean] || STAGE_QUICK_PROMPTS.requirements)) {
       const chip = el('button', q, 'st-btn st-btn-xs');
@@ -327,9 +351,9 @@ function buildWaterfallStream(turns, rendererMap, scrollKey, activeClean, onPick
   for (const turn of turns) {
     const card = el('div', null, `st-collab-turn is-${turn.role || 'assistant'}`);
     const head = el('div', null, 'st-collab-turn-head');
-    head.append(el('strong', turn.role === 'user' ? '我' : `助手 (${formatStudioHostLabel(turn.hostId || 'auto')})`));
+    head.append(el('strong', turn.role === 'user' ? t('dialogue.role_self_label') : t('dialogue.assistant_formatstudiohostlabel_turn_hostid_auto', { format_studio_host_label: formatStudioHostLabel(turn.hostId || 'auto') })));
     if (turn.role !== 'user') {
-      head.append(createStatusBadgeNode(document, turn.isStreaming ? '输出中…' : (turn.aborted ? '已停止' : '已完成'), turn.isStreaming ? 'indigo' : 'zinc'));
+      head.append(createStatusBadgeNode(document, turn.isStreaming ? t('dialogue.text_ui_0158') : (turn.aborted ? t('dialogue.stop') : t('dialogue.completed')), turn.isStreaming ? 'indigo' : 'zinc'));
     }
     const body = el('div', null, 'st-md-prose');
     if (turn.role === 'user') {
@@ -355,24 +379,24 @@ function buildComposerFooter(dlg, curRepoId, activeSid, activeBucket, { inputTes
   if (redPending && redPending.boundRepoId === curRepoId && normalizeSessionSlotId(redPending.boundSessionId) === activeBucket.sessionId) {
     const redBar = el('div', null, 'st-collab-empty');
     redBar.setAttribute('data-testid', 'collab-rail-redaction-confirm');
-    const okBtn = el('button', '发送脱敏版', 'st-btn st-btn-xs');
+    const okBtn = el('button', t('dialogue.send_redact'), 'st-btn st-btn-xs');
     okBtn.type = 'button';
     okBtn.addEventListener('click', () => {
       const snap = dlg._collabRedactionPending; dlg._collabRedactionPending = null;
       if (snap) void sendCollabMessage(dlg, curRepoId, snap.maskedText, { ...(snap.boundSendExtra || {}), _confirmedMasked: true }, { fromOverride: snap.fromOverride });
     });
-    const cancelBtn = el('button', '取消', 'st-btn st-btn-xs');
+    const cancelBtn = el('button', t('dialogue.cancel'), 'st-btn st-btn-xs');
     cancelBtn.type = 'button';
     cancelBtn.addEventListener('click', () => { dlg._collabRedactionPending = null; renderCleanCollabRail(); });
     const redBtns = el('div', null, 'st-collab-quick-chips');
     redBtns.append(okBtn, cancelBtn);
-    redBar.append(el('span', '检测到敏感字段，确认以自动脱敏版本发送：'), redBtns);
+    redBar.append(el('span', t('dialogue.sensitive_field_confirm_auto_redact_version_send')), redBtns);
     footer.append(redBar);
   }
 
   const ta = el('textarea', null, 'st-collab-rail-input');
   ta.rows = 2;
-  ta.placeholder = activePrefill ? '核对下方修订指令后，点击「执行修订」按钮启动…' : '围绕当前页继续追问，Shift+Enter 换行…';
+  ta.placeholder = activePrefill ? t('dialogue.check_revision_row_revision_button_start') : t('dialogue.current_continue_shift_enter_row');
   ta.setAttribute('data-testid', inputTestId);
   ta.setAttribute('data-preserve-focus', inputTestId);
   ta.value = getSessionDraftText(dlg, curRepoId, activeSid);
@@ -388,10 +412,10 @@ function buildComposerFooter(dlg, curRepoId, activeSid, activeBucket, { inputTes
   });
 
   const actions = el('div', null, 'st-collab-rail-actions');
-  actions.append(el('span', activePrefill ? '写入需点击显式按钮启动' : 'Enter 发送 / Shift+Enter 换行', 'st-muted-xs'));
+  actions.append(el('span', activePrefill ? t('dialogue.write_button_start') : t('dialogue.enter_send_shift_enter_row'), 'st-muted-xs'));
   const btnGroup = el('div', null, 'st-collab-rail-btn-group');
   if (activeBucket.streamingActive) {
-    const abortBtn = el('button', '停止', 'st-btn st-btn-xs st-btn-amber');
+    const abortBtn = el('button', t('dialogue.stop_ui_0168'), 'st-btn st-btn-xs st-btn-amber');
     abortBtn.type = 'button';
     abortBtn.setAttribute('data-testid', 'collab-rail-abort-btn');
     abortBtn.addEventListener('click', async () => {
@@ -399,14 +423,14 @@ function buildComposerFooter(dlg, curRepoId, activeSid, activeBucket, { inputTes
       if (activeBucket.eventSource) { try { activeBucket.eventSource.close(); } catch {} activeBucket.eventSource = null; }
       const runToAbort = activeBucket.activeRunId;
       activeBucket.streamingActive = false; activeBucket.activeRunId = null; dlg.streamingActive = false;
-      for (const t of activeBucket.turns) { if (t?.isStreaming) { t.isStreaming = false; t.aborted = true; } }
+      for (const turn of activeBucket.turns) { if (turn?.isStreaming) { turn.isStreaming = false; turn.aborted = true; } }
       renderCleanCollabRail();
       if (runToAbort) await apiJsonWithSilentCsrf('/api/studio/sessions/abort', { sessionId: activeSid, runId: runToAbort }).catch(() => null);
     });
     btnGroup.append(abortBtn);
   } else {
     if (activePrefill) {
-      const execBtn = el('button', '执行修订', 'st-btn st-btn-sm');
+      const execBtn = el('button', t('dialogue.row_revision'), 'st-btn st-btn-sm');
       execBtn.type = 'button';
       execBtn.setAttribute('data-testid', 'collab-rail-exec-btn');
       execBtn.setAttribute('data-dispatch', 'exec');
@@ -416,7 +440,7 @@ function buildComposerFooter(dlg, curRepoId, activeSid, activeBucket, { inputTes
       });
       btnGroup.append(execBtn);
     }
-    const sendBtn = el('button', '发送', 'st-btn st-btn-sm');
+    const sendBtn = el('button', t('dialogue.send'), 'st-btn st-btn-sm');
     sendBtn.type = 'button';
     sendBtn.setAttribute('data-testid', sendBtnTestId);
     sendBtn.setAttribute('data-dispatch', 'think');
@@ -479,10 +503,18 @@ export function renderCleanCollabRail() {
   const activeSid = dlg.activeSessionByRepo?.[curRepoId] ?? dlg.activeSessionId ?? null;
   const activeBucket = ensureSessionBucket(dlg, curRepoId, activeSid);
   const activeMeta = dlg.activeSessionMetaByRepo?.[curRepoId] || activeBucket.meta || {};
-  const sessionTitle = String(activeMeta.title || '当前项目协作对话').trim();
-  const anchorTitle = String(activeMeta.anchor?.title || STAGE_ANCHOR_LABELS[activeClean] || '阶段协作').trim();
-  const isCollapsed = readCollapsedPref();
+  const sessionTitle = String(activeMeta.title || t('dialogue.current_project_collaboration_dialogue')).trim();
+  const anchorTitle = String(activeMeta.anchor?.title || STAGE_ANCHOR_LABELS[activeClean] || t('dialogue.stage_collab')).trim();
+  const persistedCollapsed = readCollapsedPref();
+  if (state.cleanTab !== 'graph') state.collabRailGraphManualExpanded = false;
+  const autoCollapsedGraph = state.cleanTab === 'graph'
+    && !persistedCollapsed
+    && !state.collabRailGraphManualExpanded
+    && isCollabRailAutoCollapseViewport()
+    && isLeftSidebarExpandedForRail();
+  const isCollapsed = persistedCollapsed || autoCollapsedGraph;
   const customW = readCollabWidthPref();
+  bindCollabRailResizeRerender();
 
   if (dlg.pendingAnchorDispatch && dlg.pendingAnchorDispatch.repoId === curRepoId) {
     const p = dlg.pendingAnchorDispatch; dlg.pendingAnchorDispatch = null;
@@ -493,6 +525,10 @@ export function renderCleanCollabRail() {
 
   rail.hidden = false;
   rail.classList.toggle('is-collapsed', isCollapsed);
+  if (rail.dataset) {
+    rail.dataset.autoCollapsed = autoCollapsedGraph ? '1' : '0';
+    rail.dataset.collapsed = isCollapsed ? '1' : '0';
+  }
   if (!isCollapsed && customW) rail.style.setProperty('--st-collab-rail-w', `${customW}px`);
   else rail.style.removeProperty('--st-collab-rail-w');
 
@@ -502,7 +538,7 @@ export function renderCleanCollabRail() {
     resizer.setAttribute('data-testid', 'collab-rail-resizer');
     resizer.setAttribute('role', 'separator');
     resizer.setAttribute('aria-orientation', 'vertical');
-    resizer.setAttribute('aria-label', '拖拽调节协作对话栏宽度');
+    resizer.setAttribute('aria-label', t('dialogue.collaboration_dialogue_rail'));
     resizer.setAttribute('aria-valuemin', '260');
     resizer.setAttribute('aria-valuemax', '520');
     const applyRailWidth = nextWidth => {
@@ -533,14 +569,22 @@ export function renderCleanCollabRail() {
     });
 
     const head = el('div', null, 'st-collab-rail-head');
-    const collapseBtn = el('button', isCollapsed ? '◂' : '收起 ▸', 'st-btn st-btn-xs');
+    const collapseBtn = el('button', isCollapsed ? '◂' : t('dialogue.collapse'), 'st-btn st-btn-xs');
     collapseBtn.type = 'button';
     collapseBtn.setAttribute('data-testid', 'collab-rail-collapse-btn');
     collapseBtn.setAttribute('aria-expanded', String(!isCollapsed));
-    collapseBtn.setAttribute('aria-label', isCollapsed ? '展开右侧协作对话栏' : '收起右侧协作对话栏');
-    collapseBtn.addEventListener('click', () => toggleCollabRailCollapsed());
+    collapseBtn.setAttribute('aria-label', isCollapsed ? t('dialogue.expand_collaboration_dialogue_rail') : t('dialogue.collapse_collaboration_dialogue_rail'));
+    collapseBtn.addEventListener('click', () => {
+      if (isCollapsed) {
+        state.collabRailGraphManualExpanded = true;
+        toggleCollabRailCollapsed(false);
+      } else {
+        state.collabRailGraphManualExpanded = false;
+        toggleCollabRailCollapsed(true);
+      }
+    });
     if (isCollapsed) {
-      head.append(collapseBtn, el('span', '协作对话', 'st-collab-rail-collapsed-label'));
+      head.append(collapseBtn, el('span', t('dialogue.collaboration_dialogue'), 'st-collab-rail-collapsed-label'));
       rail.append(head);
       return;
     }
@@ -560,7 +604,7 @@ export function renderCleanCollabRail() {
   dock.hidden = false;
   preserveScrollAndFocus(dock, () => {
     dock.replaceChildren();
-    const expandBtn = el('button', activeBucket.turns.length > 0 ? `对话 (${activeBucket.turns.length}) ▴` : '对话 ▴', 'st-btn st-btn-sm');
+    const expandBtn = el('button', activeBucket.turns.length > 0 ? t('dialogue.dialogue_activebucket_turns_length', { length: activeBucket.turns.length }) : t('dialogue.dialogue'), 'st-btn st-btn-sm');
     expandBtn.type = 'button';
     expandBtn.setAttribute('data-testid', 'mobile-chat-expand-btn');
     expandBtn.setAttribute('aria-expanded', String(Boolean(state.mobileChatDrawerOpen)));
@@ -569,7 +613,7 @@ export function renderCleanCollabRail() {
 
     const dockInput = el('input', null, 'st-input st-mobile-chat-dock-input');
     dockInput.type = 'text';
-    dockInput.placeholder = '向助手追问当前页…';
+    dockInput.placeholder = t('dialogue.assistant_current');
     dockInput.setAttribute('data-testid', 'mobile-chat-dock-input');
     dockInput.setAttribute('data-preserve-focus', 'mobile-chat-dock-input');
     dockInput.value = getSessionDraftText(dlg, curRepoId, activeSid);
@@ -581,7 +625,7 @@ export function renderCleanCollabRail() {
         if (String(dockInput.value || '').trim()) void sendCollabMessage(dlg, curRepoId, dockInput.value);
       }
     });
-    const dockSend = el('button', '发送', 'st-btn st-btn-sm');
+    const dockSend = el('button', t('dialogue.send'), 'st-btn st-btn-sm');
     dockSend.type = 'button';
     dockSend.setAttribute('data-testid', 'mobile-chat-dock-send-btn');
     dockSend.setAttribute('data-dispatch', 'think');
@@ -608,7 +652,7 @@ export function renderCleanCollabRail() {
     const dHead = el('div', null, 'st-mobile-chat-drawer-head');
     const dTitleWrap = el('div', null, 'st-collab-rail-title-row');
     dTitleWrap.append(el('span', sessionTitle, 'st-collab-rail-title'), createStatusBadgeNode(document, anchorTitle, 'zinc'));
-    const closeBtn = el('button', '收起', 'st-btn st-btn-sm');
+    const closeBtn = el('button', t('dialogue.collapse_ui_0180'), 'st-btn st-btn-sm');
     closeBtn.type = 'button';
     closeBtn.setAttribute('data-testid', 'mobile-chat-drawer-close-btn');
     closeBtn.addEventListener('click', () => closeMobileChatDrawer());

@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 // ACP 流式对话发送、断线续连事件处理与本地高频流式降级演示。
 
+import { t } from '../../i18n.mjs';
 import {
   callV1ApiWithFallback,
   createResilientEventSource,
@@ -41,7 +42,7 @@ export async function sendAcpChatMessage(customPrompt = null) {
   const assistantTurn = {
     id: `a-${Date.now()}`,
     role: 'assistant',
-    thought: '正在检索项目上下文与规则边界…',
+    thought: t('dialogue.in_progress_project_context_rule_boundary'),
     thoughtSeconds: '0.4',
     tools: [{ name: 'analyze_context', target: scKey, status: 'running', duration: '0.1s' }],
     text: '',
@@ -119,7 +120,7 @@ export async function sendAcpChatMessage(customPrompt = null) {
       dChip.type = 'button';
       dChip.setAttribute('data-testid', `acp-diff-chip-${df.fileId}`);
       dChip.append(
-        el('span', `建议补丁: ${df.file}`),
+        el('span', t('dialogue.df_file', { file: df.file })),
         el('span', `+${df.added}`, 'diff-chip-add'),
         el('span', `-${df.removed}`, 'diff-chip-del'),
       );
@@ -191,11 +192,11 @@ export async function sendAcpChatMessage(customPrompt = null) {
       },
       onReconnecting({ attempt, maxRetries }) {
         if (v8.acpStreamSeq !== myStreamSeq) return;
-        showStudioToast(`探索流连接暂时中断，正在携断点自动续连（第 ${attempt}/${maxRetries} 次）…`, { tone: 'zinc', durationMs: 2200 });
+        showStudioToast(t('dialogue.explore_connect_interrupt_in_progress_auto_attempt_maxretries', { attempt: attempt, max_retries: maxRetries }), { tone: 'zinc', durationMs: 2200 });
       },
       onReconnected() {
         if (v8.acpStreamSeq !== myStreamSeq) return;
-        showStudioToast('探索流已自动续连，继续接收内容', { tone: 'emerald', durationMs: 2000 });
+        showStudioToast(t('dialogue.explore_auto_continue'), { tone: 'emerald', durationMs: 2000 });
       },
       onExhausted() {
         assistantTurn.isStreaming = false;
@@ -204,7 +205,7 @@ export async function sendAcpChatMessage(customPrompt = null) {
           if (v8.acpEventSource === es) v8.acpEventSource = null;
           v8.acpStreamingActive = false;
           syncAbortButtonIdle();
-          showStudioToast('探索流断线重连已达上限，已保留已接收输出', { tone: 'warn' });
+          showStudioToast(t('dialogue.explore_reconnect_retained'), { tone: 'warn' });
         }
       },
     });
@@ -214,10 +215,10 @@ export async function sendAcpChatMessage(customPrompt = null) {
 
   // Fallback high-frequency local streaming (chunked incrementally with StreamingBlockRenderer)
   const fallbackChunks = [
-    '已完成本轮指令分析，补充如下修订建议：\n\n',
+    t('dialogue.completed_round_supplement_revision') + '\n\n',
     '```js\nfunction checkEntry(input) {\n',
     '  if (!input) return { ok: false, reason: "MISSING_INPUT" };\n',
-    '  return { ok: true };\n}\n```\n\n已同步挂出差异补丁供右栏核验。',
+    t('dialogue.stream_fallback_patch_chunk'),
   ];
   for (let i = 0; i < fallbackChunks.length; i += 1) {
     if (!v8.acpStreamingActive) break;
@@ -239,5 +240,5 @@ export async function sendAcpChatMessage(customPrompt = null) {
 }
 
 export async function runStreamingDemo() {
-  await sendAcpChatMessage('演示 15-30 chunk/s 高频流式块冻结与 XSS 安全净化');
+  await sendAcpChatMessage(t('dialogue.demo_15_30_chunk_s_xss_security'));
 }

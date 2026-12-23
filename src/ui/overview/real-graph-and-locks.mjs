@@ -9,6 +9,7 @@
 // @scenario S-026
 // 真实项目工作台子页签：制品依赖图（含未配置目录资产盘点）与代码双锁对齐视图
 
+import { t } from '../../i18n.mjs';
 import { describeDocumentIdentity } from '../../human-semantic-summary.mjs';
 import { createDom } from './shared.mjs';
 
@@ -29,10 +30,10 @@ export function renderRealGraphSubTab(doc, state, snap, opts, onStateChange) {
     const head = mk('div', null, 'st-focus-card-head');
     const hLeft = mk('div');
     hLeft.append(
-      mk('h2', '本地业务目录真实文件资产盘点', 'st-focus-h3'),
-      mk('div', `当前目录为普通业务工作目录（共扫描 ${totalFiles} 份只读资产，绝不改动原文件夹内容）。`, 'st-muted-xs'),
+      mk('h2', t('orchestration.local_business_dir_file'), 'st-focus-h3'),
+      mk('div', t('orchestration.current_dir_total_scan_totalfiles_copies_readonly_original_folder', { total_files: totalFiles }), 'st-muted-xs'),
     );
-    const enterBtn = testBtn('进入工作台试做 ->', 'real-repo-enter-workbench-btn', 'pill-btn primary', () => {
+    const enterBtn = testBtn(t('orchestration.enter_workbench'), 'real-repo-enter-workbench-btn', 'pill-btn primary', () => {
       if (typeof opts.onEnterWorkbenchFromUnconfigured === 'function') {
         opts.onEnterWorkbenchFromUnconfigured(opts.repo, snap);
       } else if (opts.navState) {
@@ -50,7 +51,7 @@ export function renderRealGraphSubTab(doc, state, snap, opts, onStateChange) {
     const renderAssetBucket = (title, items, emptyLabel, tone) => {
       const box = mk('div', null, 'real-repo-asset-box');
       const bHead = mk('div', null, 'st-focus-card-head');
-      bHead.append(mk('strong', title), badge(`${items.length} 项`, items.length > 0 ? tone : 'zinc'));
+      bHead.append(mk('strong', title), badge(t('orchestration.overview.real_assets_count', { count: items.length }), items.length > 0 ? tone : 'zinc'));
       box.append(bHead);
       if (items.length === 0) {
         box.append(mk('div', emptyLabel, 'st-muted-xs'));
@@ -74,7 +75,7 @@ export function renderRealGraphSubTab(doc, state, snap, opts, onStateChange) {
           list.append(row);
         }
         if (items.length > 12) {
-          list.append(mk('div', `其余 ${items.length - 12} 份文件已索引…`, 'st-muted-xs'));
+          list.append(mk('div', t('orchestration.items_length_12_copies_file', { length: items.length - 12 }), 'st-muted-xs'));
         }
         box.append(list);
       }
@@ -82,10 +83,10 @@ export function renderRealGraphSubTab(doc, state, snap, opts, onStateChange) {
     };
 
     grid.append(
-      renderAssetBucket('自动化脚本 (.py / .mjs)', scripts, '暂无脚本文件', 'indigo'),
-      renderAssetBucket('数据表格 (.xlsx / .csv)', spreadsheets, '暂无数据表文件', 'emerald'),
-      renderAssetBucket('交互看板与报告 (.html)', htmlReports, '暂无 HTML 看板', 'blue'),
-      renderAssetBucket('说明与需求文档 (.md / 文档)', docs, '暂无说明文档', 'amber'),
+      renderAssetBucket(t('orchestration.automated_script_py_mjs'), scripts, t('orchestration.none_script_file'), 'indigo'),
+      renderAssetBucket(t('orchestration.data_table_xlsx_csv'), spreadsheets, t('orchestration.none_file'), 'emerald'),
+      renderAssetBucket(t('orchestration.board_report_html'), htmlReports, t('orchestration.none_html_board'), 'blue'),
+      renderAssetBucket(t('orchestration.note_requirement_doc_md_doc'), docs, t('orchestration.none_note_doc'), 'amber'),
     );
     card.append(grid);
     return card;
@@ -98,7 +99,7 @@ export function renderRealGraphSubTab(doc, state, snap, opts, onStateChange) {
 
   const layerCounts = new Map();
   for (const n of nodes) {
-    const lbl = n.layerLabel || n.layer || n.type || '其他';
+    const lbl = n.layerLabel || n.layer || n.type || t('orchestration.text_ui_4661');
     layerCounts.set(lbl, (layerCounts.get(lbl) || 0) + 1);
   }
 
@@ -107,13 +108,13 @@ export function renderRealGraphSubTab(doc, state, snap, opts, onStateChange) {
   const head = mk('div', null, 'st-focus-card-head');
   const left = mk('div');
   left.append(
-    mk('strong', `制品依赖拓扑 (${snap?.counts?.nodes ?? nodes.length} 节点 | ${snap?.counts?.edges ?? edges.length} 追溯边)`),
-    mk('div', '下方已自动展开完整交互式多泳道依赖图谱与 Archify 业务逻辑图，点击任意节点可直接阅读原文。', 'st-muted-xs'),
+    mk('strong', t('orchestration.artifact_dependency_topology_snap_counts_nodes_length_node_snap_counts_edges_length_traceability', { nodes: snap?.counts?.nodes ?? nodes.length, edges: snap?.counts?.edges ?? edges.length })),
+    mk('div', t('orchestration.auto_expand_full_lane_dependency_graph_archify_node_read'), 'st-muted-xs'),
   );
   const right = mk('div', null, 'st-focus-title-row');
   right.append(
     testBtn(
-      `拓扑依赖图 (${snap?.counts?.nodes ?? nodes.length})`,
+      t('orchestration.topology_dependency_snap_counts_nodes_length', { nodes: snap?.counts?.nodes ?? nodes.length }),
       'real-repo-graph-mode-dag',
       `pill-btn${graphMode === 'dag' ? ' active' : ''}`,
       () => {
@@ -125,7 +126,7 @@ export function renderRealGraphSubTab(doc, state, snap, opts, onStateChange) {
       },
     ),
     testBtn(
-      `Archify 架构图 (${archifyCount})`,
+      t('orchestration.archify_architecture_diagram_archifycount', { archify_count: archifyCount }),
       'real-repo-graph-mode-archify',
       `pill-btn${graphMode === 'archify' ? ' active' : ''}`,
       () => {
@@ -160,15 +161,15 @@ export function renderRealLocksSubTab(doc, snap, alignment, opts) {
   const head = mk('div', null, 'st-focus-card-head');
   const left = mk('div');
   left.append(
-    mk('strong', '版本锁状态与仓内代码双锁对齐'),
-    mk('div', '下方已自动展开「审阅与对齐」台账，支持核对跨仓绑定、代码实现锁与逐篇人工签收。', 'st-muted-xs'),
+    mk('strong', t('orchestration.version_lock_status_repo_code_lock_alignment')),
+    mk('div', t('orchestration.auto_expand_review_and_align_ledger_check_cross_repo_binding_implements_lock_item_by_item_human_signoff'), 'st-muted-xs'),
   );
   const right = mk('div', null, 'st-focus-title-row');
   right.append(
-    testBtn('查看需求与代码对齐台账', 'real-repo-locks-open-align-btn', 'pill-btn outlined', () => {
+    testBtn(t('orchestration.view_requirement_code_alignment_ledger'), 'real-repo-locks-open-align-btn', 'pill-btn outlined', () => {
       opts.onOpenLocksReview?.('alignment');
     }),
-    testBtn('按顺序逐篇审阅制品', 'real-repo-locks-open-reader-btn', 'pill-btn primary', () => {
+    testBtn(t('orchestration.item_by_item_review_artifact'), 'real-repo-locks-open-reader-btn', 'pill-btn primary', () => {
       opts.onOpenLocksReview?.('reader');
     }),
   );
@@ -182,14 +183,14 @@ export function renderRealLocksSubTab(doc, snap, alignment, opts) {
   const vlBox = mk('div', null, 'real-repo-asset-box');
   const vlTop = mk('div', null, 'st-focus-card-head');
   vlTop.append(
-    mk('strong', '版本锁健康状态'),
-    badge(vl.badgeLabel || (vl.present ? '已建版本锁' : '未建版本锁'), vl.badgeTone || (vl.present ? 'emerald' : 'zinc')),
+    mk('strong', t('orchestration.version_lock_health_status')),
+    badge(vl.badgeLabel || (vl.present ? t('orchestration.version_lock') : t('orchestration.version_lock_ui_4672')), vl.badgeTone || (vl.present ? 'emerald' : 'zinc')),
   );
   const vlMetrics = mk('div', null, 'real-repo-chip-row');
   vlMetrics.append(
-    badge(`互锁节点 ${vl.codeLocksCount ?? 0} 条`, 'indigo'),
-    badge(`锁告警 ${vl.issueCount ?? 0} 项`, (vl.issueCount ?? 0) > 0 ? 'rose' : 'emerald'),
-    badge(`可审阅制品 ${snap?.reviewItems?.length ?? snap?.counts?.reviewItems ?? 0} 项`, 'blue'),
+    badge(t('orchestration.lock_node_vl_codelockscount_0_items', { code_locks_count: vl.codeLocksCount ?? 0 }), 'indigo'),
+    badge(t('orchestration.lock_alert_vl_issuecount_0_items', { issue_count: vl.issueCount ?? 0 }), (vl.issueCount ?? 0) > 0 ? 'rose' : 'emerald'),
+    badge(t('orchestration.review_artifact_snap_reviewitems_length_snap_counts_reviewitems_0_items', { length: snap?.reviewItems?.length ?? snap?.counts?.reviewItems ?? 0 }), 'blue'),
   );
   vlBox.append(vlTop, vlMetrics);
 
@@ -199,18 +200,18 @@ export function renderRealLocksSubTab(doc, snap, alignment, opts) {
   const icTop = mk('div', null, 'st-focus-card-head');
   const driftCount = (ic.drifts?.length ?? 0) + (ic.unclaimedEntries?.length ?? 0);
   icTop.append(
-    mk('strong', '仓内「设计与代码测试」双锁'),
+    mk('strong', t('orchestration.repo_design_code_tests_lock')),
     badge(
-      ic.healthy ? '双锁对齐' : (alignment ? `待处理 ${driftCount} 项` : '暂无对齐体检'),
+      ic.healthy ? t('orchestration.lock_alignment') : (alignment ? t('orchestration.pending_driftcount_items', { drift_count: driftCount }) : t('orchestration.none_alignment')),
       ic.healthy ? 'emerald' : (driftCount > 0 ? 'amber' : 'zinc'),
     ),
   );
   const icMetrics = mk('div', null, 'real-repo-chip-row');
   icMetrics.append(
-    badge(`实现锁 ${ic.implementsCount ?? 0} 条`, (ic.implementsCount ?? 0) > 0 ? 'emerald' : 'zinc'),
-    badge(`验证锁 ${ic.verifiesCount ?? 0} 条`, (ic.verifiesCount ?? 0) > 0 ? 'emerald' : 'zinc'),
-    badge(`漂移 ${ic.drifts?.length ?? 0} 项`, (ic.drifts?.length ?? 0) > 0 ? 'rose' : 'zinc'),
-    badge(`未认领入口 ${ic.unclaimedEntries?.length ?? 0} 个`, (ic.unclaimedEntries?.length ?? 0) > 0 ? 'amber' : 'zinc'),
+    badge(t('orchestration.implementation_lock_ic_implementscount_0_items', { implements_count: ic.implementsCount ?? 0 }), (ic.implementsCount ?? 0) > 0 ? 'emerald' : 'zinc'),
+    badge(t('orchestration.verify_lock_ic_verifiescount_0_items', { verifies_count: ic.verifiesCount ?? 0 }), (ic.verifiesCount ?? 0) > 0 ? 'emerald' : 'zinc'),
+    badge(t('orchestration.drift_ic_drifts_length_0_items', { length: ic.drifts?.length ?? 0 }), (ic.drifts?.length ?? 0) > 0 ? 'rose' : 'zinc'),
+    badge(t('orchestration.entry_ic_unclaimedentries_length_0_items', { length: ic.unclaimedEntries?.length ?? 0 }), (ic.unclaimedEntries?.length ?? 0) > 0 ? 'amber' : 'zinc'),
   );
   icBox.append(icTop, icMetrics);
 

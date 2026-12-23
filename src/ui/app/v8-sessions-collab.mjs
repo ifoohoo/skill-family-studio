@@ -17,16 +17,19 @@
 // @feature STU020
 // @feature STU021
 // @feature STU022
+// @requirement REQ-STUDIO-031
+// @spec SPEC-STUDIO-P0P1-DOGFOOD-REMEDIATION-20261222
 // @design design-studio-ui-architecture
 // Studio 协作会话加载、锚点会话拉起与会话徽章格式化
 
+import { t } from '../../i18n.mjs';
 import {
   ensureCleanShellState,
   hydrateSessionTurnsFromPayload,
 } from '../clean-shell-modules-ui.mjs';
 import {
   activateSessionBucket,
-  setSessionDraftText,
+  ensureSessionBucket,
 } from '../clean-shell/dialogue-mod-composer-keys.mjs';
 import {
   appActions,
@@ -80,21 +83,21 @@ function notifySidebarRefresh() {
 
 export function formatSidebarSessionHostBadge(hostId) {
   const clean = String(hostId || '').trim().toLowerCase();
-  if (!clean || clean === 'auto') return '自动引擎';
+  if (!clean || clean === 'auto') return t('dialogue.auto_engine');
   if (clean.includes('claude')) return 'Claude Code';
   if (clean.includes('codex')) return 'Codex';
   if (clean.includes('kimi')) return 'Kimi Code';
-  if (clean.includes('deepseek') || clean === 'dsh') return 'DeepSeek 助手';
+  if (clean.includes('deepseek') || clean === 'dsh') return t('dialogue.deepseek_assistant');
   return String(hostId);
 }
 
 export function formatSidebarSessionRoleBadge(role) {
   const clean = String(role || '').trim().toLowerCase();
-  if (clean === 'review' || clean === 'reviewer') return { label: '独立复核', tone: 'purple' };
+  if (clean === 'review' || clean === 'reviewer') return { label: t('dialogue.independent_review_ui_1357'), tone: 'purple' };
   if (clean === 'revise' || clean === 'edit' || clean === 'exec' || clean === 'build' || clean === 'primary') {
-    return { label: '主修订', tone: 'indigo' };
+    return { label: t('dialogue.revision_ui_1358'), tone: 'indigo' };
   }
-  return { label: '构想', tone: 'zinc' };
+  return { label: t('dialogue.concept'), tone: 'zinc' };
 }
 
 export function isSidebarSessionPinned(sess) {
@@ -103,7 +106,12 @@ export function isSidebarSessionPinned(sess) {
   if (st === 'running' || st === 'queued' || st === 'pending_confirm' || st === 'waiting_confirm') return true;
   if (Number(sess.pendingConfirmCount || 0) > 0 || Boolean(sess.hasPendingConfirm)) return true;
   const lastTurn = Array.isArray(sess.turns) && sess.turns.length > 0 ? sess.turns[sess.turns.length - 1] : null;
-  if (lastTurn && (lastTurn.stopReason === 'permission_denied' || lastTurn.status === 'running')) return true;
+  if (lastTurn && (lastTurn.stopReason === 'permission_denied' || lastTurn.stopReason === 'running' || lastTurn.status === 'running')) return true;
+  try {
+    const dlg = ensureCleanShellState(state).dialogue;
+    const sid = String(sess.sessionId || sess.id || '').trim();
+    if (sid && dlg?.streamingBySessionId?.[sid]) return true;
+  } catch {}
   return false;
 }
 
@@ -154,6 +162,9 @@ export async function openStudioSessionById(sessionObjOrId) {
   if (!sid) return;
   const dlg = ensureCleanShellState(state).dialogue;
   dlg.activeToolDrawer = null;
+  dlg.hydrateReqSeq = (Number(dlg.hydrateReqSeq) || 0) + 1;
+  if (dlg.userClearedDraftByRepo) delete dlg.userClearedDraftByRepo[repoId];
+  try { dlg._hydrateAbortByRepo?.[repoId]?.abort?.(); } catch {}
   if (state.execDrawerOpen) {
     state.execDrawerOpen = false;
     appActions.renderExecDrawer?.();
@@ -177,29 +188,87 @@ export async function openStudioSessionById(sessionObjOrId) {
   }
 }
 
+export function isCompletedHistoricalSession(sess) {
+  if (!sess || typeof sess !== 'object') return false;
+  const st = String(sess.status || sess.runStatus || '').toLowerCase();
+  if (['running', 'queued', 'pending', 'pending_confirm', 'waiting_confirm', 'failed', 'error'].includes(st)) return false;
+  const turns = Array.isArray(sess.turns) ? sess.turns : [];
+  if (turns.some(t => t && (t.isStreaming || t.status === 'running' || t.stopReason === 'running'))) return false;
+  if (st === 'completed' || st === 'done' || st === 'succeeded') return true;
+  if (turns.length > 0 && turns.some(t => t && t.role === 'assistant' && !t.isStreaming)) return true;
+  const messages = Array.isArray(sess.messages) ? sess.messages : [];
+  return messages.some(m => m && m.role === 'assistant' && !m.isStreaming);
+}
+
+export function findCompletedAnchorSessions(sessions, anchorUid) {
+  const uid = String(anchorUid || '').trim();
+  if (!uid || !Array.isArray(sessions)) return [];
+  return sessions.filter(s => s && String(s.anchor?.uid || '').trim() === uid && isCompletedHistoricalSession(s));
+}
+
+function writeSessionBucketDraftOnly(dlg, repoId, sessionId, text) {
+  const bucket = ensureSessionBucket(dlg, repoId, sessionId);
+  bucket.draftText = String(text ?? '');
+  return bucket;
+}
+
 export async function openAnchorCollaborationSession(spec = {}) {
   const repoId = spec.repoId || state.repoId;
   if (!repoId) return;
   const nav = state.navState;
   if (nav?.entryRole === 'colleague' || nav?.previewRole === 'colleague' || nav?.consumerLockMode === 'locked_consumer') {
-    showStudioToast('同事只读视图不支持拉起制作者智能体协作会话', { tone: 'warn' });
+    showStudioToast(t('dialogue.colleague_readonly_view_author_agent_collab_session'), { tone: 'warn' });
     return;
   }
   const dlg = ensureCleanShellState(state).dialogue;
   dlg.activeToolDrawer = null;
+  dlg.hydrateReqSeq = (Number(dlg.hydrateReqSeq) || 0) + 1;
+  try { dlg._hydrateAbortByRepo?.[repoId]?.abort?.(); } catch {}
   if (state.execDrawerOpen) {
     state.execDrawerOpen = false;
     appActions.renderExecDrawer?.();
   }
   const anchor = spec.anchor || null;
   const anchorUid = anchor?.uid || spec.anchorUid || null;
-
+  const existingList = (anchorUid && !spec.forceNew)
+    ? await loadStudioSessionsForRepo(repoId, { force: false })
+    : [];
+  if (anchorUid && !spec.forceNew && !spec.skipAnchorChoice) {
+    const completedHistory = findCompletedAnchorSessions(existingList, anchorUid);
+    if (completedHistory.length > 0) {
+      dlg.anchorWaveChoice = {
+        repoId,
+        anchorUid,
+        anchor,
+        sessions: completedHistory,
+        selectedSessionId: completedHistory[0]?.sessionId || null,
+        spec: {
+          ...spec,
+          anchor,
+          anchorUid,
+          repoId,
+          toolProfile: spec.toolProfile || 'code_and_test',
+          dispatchTier: spec.dispatchTier || 'exec',
+          autoSend: false,
+        },
+      };
+      if (appActions.isCleanShellActive?.()) {
+        if (typeof appActions.renderCleanShell === 'function') appActions.renderCleanShell();
+        else appActions.renderActiveTab?.();
+      }
+      return { pendingChoice: true, anchorUid, sessions: completedHistory };
+    }
+  }
   // 若已存在同锚点会话且未强制新建，则优先复用该会话以便续聊
   let matchedSession = null;
   if (anchorUid && !spec.forceNew) {
-    const existingList = await loadStudioSessionsForRepo(repoId, { force: false });
-    matchedSession = existingList.find(s => s?.anchor?.uid === anchorUid) || null;
+    if (spec.resumeSessionId) {
+      matchedSession = existingList.find(s => s?.sessionId === spec.resumeSessionId) || null;
+    }
+    if (!matchedSession) matchedSession = existingList.find(s => s?.anchor?.uid === anchorUid && isCompletedHistoricalSession(s)) || null;
+    if (!matchedSession) matchedSession = existingList.find(s => s?.anchor?.uid === anchorUid) || null;
   }
+  dlg.anchorWaveChoice = null;
 
   const explicitToolProfile = spec.toolProfile === 'code_and_test' || spec.toolProfile === 'doc_edit'
     ? spec.toolProfile
@@ -207,7 +276,9 @@ export async function openAnchorCollaborationSession(spec = {}) {
 
   dlg.activeSessionMetaByRepo = dlg.activeSessionMetaByRepo || {};
   const targetSid = matchedSession?.sessionId || null;
+  dlg.userClearedDraftByRepo = dlg.userClearedDraftByRepo || {};
   if (targetSid) {
+    delete dlg.userClearedDraftByRepo[repoId];
     const nextMeta = {
       ...matchedSession,
       ...(explicitToolProfile ? { toolProfile: explicitToolProfile } : {}),
@@ -217,9 +288,10 @@ export async function openAnchorCollaborationSession(spec = {}) {
       meta: nextMeta,
     });
   } else {
+    dlg.userClearedDraftByRepo[repoId] = true;
     const nextMeta = {
       sessionId: null,
-      title: spec.title || anchor?.title || '新建协作会话',
+      title: spec.title || anchor?.title || t('dialogue.create_collab_session'),
       anchor,
       role: spec.role || (spec.dispatchTier === 'exec' ? 'revise' : 'clarify'),
       hostId: spec.hostId || state.env?.preferredHostId || 'auto',
@@ -245,7 +317,7 @@ export async function openAnchorCollaborationSession(spec = {}) {
     autoSend: Boolean(spec.autoSend && spec.prompt),
   };
   if (spec.prompt && !spec.autoSend) {
-    setSessionDraftText(dlg, repoId, targetSid, String(spec.prompt));
+    writeSessionBucketDraftOnly(dlg, repoId, targetSid, String(spec.prompt));
     if ((spec.dispatchTier || 'think') === 'exec') {
       dlg.pendingExecPrefill = {
         repoId,

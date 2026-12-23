@@ -24,6 +24,7 @@ import {
   TXN_SCHEMA_VERSION,
   defaultWriteLeaseManager,
   makeTxnError,
+  normalizeTouchedRelPath,
   sanitizeIdSegment,
   sha256Hex,
   toPosixRelPath,
@@ -99,6 +100,11 @@ export async function executeWriteTransaction(
   const absRoot = await realpath(resolve(String(rootReal)));
   const absExecRoot = worktreeRoot ? await realpath(resolve(String(worktreeRoot))) : absRoot;
   const absDraftOverlay = draftOverlayDir ? resolve(String(draftOverlayDir)) : null;
+  const normalizeTouchedForTxn = (rawPath) => {
+    const fromExec = normalizeTouchedRelPath(rawPath, absExecRoot);
+    if (fromExec) return fromExec;
+    return absExecRoot !== absRoot ? normalizeTouchedRelPath(rawPath, absRoot) : '';
+  };
   const { layout, txnRootDir } = await resolveTxnDirs(absRoot, { runtimeBaseDir, homeDir });
 
   return await leaseManager.withWriteLease(
@@ -176,7 +182,7 @@ export async function executeWriteTransaction(
           lease: leaseInfo,
           setDetectedAuthorModel,
           markTouched: (p) => {
-            const norm = toPosixRelPath(p);
+            const norm = normalizeTouchedForTxn(p);
             if (norm) agentTouchedPaths.add(norm);
           },
         });
@@ -191,7 +197,7 @@ export async function executeWriteTransaction(
         }
         if (Array.isArray(execResult?.agentTouchedPaths)) {
           for (const p of execResult.agentTouchedPaths) {
-            const norm = toPosixRelPath(p);
+            const norm = normalizeTouchedForTxn(p);
             if (norm) agentTouchedPaths.add(norm);
           }
         }
@@ -208,7 +214,7 @@ export async function executeWriteTransaction(
         }
         if (Array.isArray(err?.agentTouchedPaths)) {
           for (const p of err.agentTouchedPaths) {
-            const norm = toPosixRelPath(p);
+            const norm = normalizeTouchedForTxn(p);
             if (norm) agentTouchedPaths.add(norm);
           }
         }

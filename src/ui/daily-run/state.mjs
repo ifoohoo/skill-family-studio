@@ -17,105 +17,101 @@
 // @scenario S-027
 // 日常运行台共享常量、状态初始化、DOM 构造器与子视图路由
 
+import { t } from '../../i18n.mjs';
 export const DEFAULT_AUDIT_DOC_PAGES = Object.freeze([
   {
     key: 'pdf-p1',
-    label: '发票 PDF / 第 1 页',
-    title: '电子发票（普通发票） | 代码 031002600111',
-    meta: '开票日期：2026-11-18 | 购买方：华东智造有限公司',
+    get label() { return t('release.invoice_pdf_page_1'); },
+    get title() { return t('release.invoice_code_031002600111'); },
+    get meta() { return t('release.invoice_date_2026_11_18_buyer'); },
     lines: [
-      { id: null, text: '项目名称：*住宿服务* 商务大床房（3 晚）' },
-      { id: 'anchor-f1', text: '价税合计：¥1,620.00（折合 ¥540.00/晚）', anchorId: 'anchor-f1' },
+      { id: null, get text() { return t('release.item_name_hotel_3'); } },
+      { id: 'anchor-f1', get text() { return t('release.total_with_tax_1_620_00_540_00'); }, anchorId: 'anchor-f1' },
     ],
   },
   {
     key: 'pdf-p2',
-    label: '发票 PDF / 第 2 页',
-    title: '出租车手撕定额发票附件页',
-    meta: '附件核验：未检索到网约车电子行程单',
+    get label() { return t('release.invoice_pdf_page_2'); },
+    get title() { return t('release.taxi_invoice_attachment_page'); },
+    get meta() { return t('release.attachment_verify_e_invoice_itinerary'); },
     lines: [
-      { id: 'anchor-f2', text: '连号票据：No.8841201 ~ No.8841202 | 合计 ¥380.00', anchorId: 'anchor-f2' },
-      { id: null, text: '备注：缺少出发地与到达地电子行程单据' },
+      { id: 'anchor-f2', get text() { return t('release.sequential_no_8841201_no_8841202_total_380_00'); }, anchorId: 'anchor-f2' },
+      { id: null, get text() { return t('release.note_e_invoice_itinerary'); } },
     ],
   },
   {
     key: 'xlsx-main',
-    label: '报销主表 / 单元格定位',
-    title: '2026年11月差旅报销汇总主表',
-    meta: '主表金额明细核对',
+    get label() { return t('release.expense_main_sheet_cell_locate'); },
+    get title() { return t('release.x_2026_11_travel_expense_summary_main_sheet'); },
+    get meta() { return t('release.main_sheet_amount_details_check'); },
     tableRows: [
-      { cell: 'D12', subject: '住宿费（上海）', amount: '¥1,620.00', anchorId: null },
-      { cell: 'D13', subject: '市内交通（连号手撕票）', amount: '¥380.00', anchorId: null },
-      { cell: 'D14', subject: '机票改签费', amount: '¥1,240.00', anchorId: 'anchor-f3' },
+      { cell: 'D12', get subject() { return t('release.hotel_fee'); }, amount: '¥1,620.00', anchorId: null },
+      { cell: 'D13', get subject() { return t('release.local_transport_sequential_tear_off_ticket'); }, amount: '¥380.00', anchorId: null },
+      { cell: 'D14', get subject() { return t('release.flight_change_fee'); }, amount: '¥1,240.00', anchorId: 'anchor-f3' },
     ],
   },
 ]);
-
 export const DEFAULT_AUDIT_FINDINGS = Object.freeze([
   {
     id: 'f-1',
-    title: '上海住宿 ¥540/晚超过标准上限 ¥500/晚',
+    get title() { return t('release.hotel_540_standard_500'); },
     severity: 'amber',
-    label: '待复核特批',
+    get label() { return t('release.pending_special_approval'); },
     page: 'pdf-p1',
     anchorId: 'anchor-f1',
   },
   {
     id: 'f-2',
-    title: '出租车连号手撕票 2 张共 ¥380 缺少电子行程单',
+    get title() { return t('release.taxi_sequential_tear_off_ticket_2_charts_total_380_e_invoice_itinerary'); },
     severity: 'rose',
-    label: '缺少凭证',
+    get label() { return t('release.missing_proof'); },
     page: 'pdf-p2',
     anchorId: 'anchor-f2',
   },
   {
     id: 'f-3',
-    title: '机票改签费 ¥1,240 附客户改期确认函，符合豁免条件',
+    get title() { return t('release.flight_change_fee_1_240_confirm_exempt_ok_condition'); },
     severity: 'emerald',
-    label: '合规豁免',
+    get label() { return t('release.compliant_exempt'); },
     page: 'xlsx-main',
     anchorId: 'anchor-f3',
   },
 ]);
-
 export const DEFAULT_REDACTION_ZONES = Object.freeze([
-  { id: 'rz-price', label: '协议进货底价', secretSample: '¥820.00 / 晚', placeholder: '已涂黑协议底价' },
-  { id: 'rz-discount', label: '大客户返点折扣', secretSample: '内部协议 6.8 折（返点 12%）', placeholder: '已涂黑折扣比例' },
+  { id: 'rz-price', get label() { return t('release.protocol_price'); }, get secretSample() { return t('release.daily_secret_price_sample'); }, get placeholder() { return t('release.redact_protocol_price'); } },
+  { id: 'rz-discount', get label() { return t('release.text_ui_3600'); }, get secretSample() { return t('release.internal_protocol_6_8_12'); }, get placeholder() { return t('release.redact'); } },
 ]);
-
 export const DEFAULT_WEBAPP_RECORDS = Object.freeze([
-  { code: 'REC-0921', user: '王敏（本人）', item: '3F 东区会议室 + 无线投屏器', status: '使用中', mine: true },
-  { code: 'REC-0920', user: '张强（财务部）', item: '4K 录像机套装', status: '已归还', mine: false },
-  { code: 'REC-0919', user: '李娜（研发部）', item: '5F 培训大厅', status: '已完成', mine: false },
+  { code: 'REC-0921', get user() { return t('release.text_ui_3603'); }, get item() { return t('release.x_3f_meeting_none_screen_cast'); }, get status() { return t('release.in_use'); }, mine: true },
+  { code: 'REC-0920', get user() { return t('release.charts'); }, get item() { return t('release.x_4k_suite'); }, get status() { return t('release.returned'); }, mine: false },
+  { code: 'REC-0919', get user() { return t('release.text_ui_3609'); }, get item() { return t('release.x_5f'); }, get status() { return t('release.completed'); }, mine: false },
 ]);
-
 export const DEFAULT_PROCESS_GAPS = Object.freeze([
   {
     id: 'gap-1',
-    codeLabel: '待确认项 01',
-    title: '“紧急采购金额超过 5 万元”由分管副总还是 CEO 最终批复？',
-    source: '原采购管理办法第 4.2 条仅写明“报高层审批”，缺明确职务署名。',
+    get codeLabel() { return t('release.to_confirm_01'); },
+    get title() { return t('release.amount_5_ceo_batch'); },
+    get source() { return t('release.x_4_2_item_approval_explicit'); },
     resolved: false,
   },
   {
     id: 'gap-2',
-    codeLabel: '待确认项 02',
-    title: '“财务复核后加盖电子合同章”是否允许授权区域总监代签？',
-    source: '原付款流程附表未标注异地分支机构兜底规则。',
+    get codeLabel() { return t('release.to_confirm_02'); },
+    get title() { return t('release.review'); },
+    get source() { return t('release.process_branch_fallback_rule'); },
     resolved: false,
   },
 ]);
-
 export const SANDBOX_WEBAPP_HTML = `<!DOCTYPE html><html lang="zh-CN"><head><style>:root{--fs-12:12px;--r-sm:6px;}</style></head><body style="font-family:sans-serif;padding:16px;background:#FBFBFA;color:#1F2326;">
-  <h3 style="margin-top:0;">内部事务登记（独立安全预览窗）</h3>
-  <p style="font-size:var(--fs-12);color:#787774;">运行于独立安全预览窗，填表口令仅可查看与修改本人回执。</p>
+  <h3 style="margin-top:0;">${t('release.daily_sandbox_webapp_heading')}</h3>
+  <p style="font-size:var(--fs-12);color:#787774;">${t('release.daily_sandbox_webapp_desc')}</p>
   <div style="display:grid;gap:8px;max-width:340px;">
-    <input placeholder="登记人姓名（填表口令自动关联本人回执）" style="padding:7px;border:1px solid #D6D5CF;border-radius:var(--r-sm);" />
-    <input placeholder="会议室 / 设备名称" style="padding:7px;border:1px solid #D6D5CF;border-radius:var(--r-sm);" />
-    <button type="button" id="subPreviewSubmitBtn" style="padding:8px;background:#111;color:#fff;border:none;border-radius:var(--r-sm);cursor:pointer;">提交登记</button>
+    <input placeholder="${t('release.daily_sandbox_webapp_name_placeholder')}" style="padding:7px;border:1px solid #D6D5CF;border-radius:var(--r-sm);" />
+    <input placeholder="${t('release.daily_sandbox_webapp_room_placeholder')}" style="padding:7px;border:1px solid #D6D5CF;border-radius:var(--r-sm);" />
+    <button type="button" id="subPreviewSubmitBtn" style="padding:8px;background:#111;color:#fff;border:none;border-radius:var(--r-sm);cursor:pointer;">${t('release.daily_sandbox_webapp_submit')}</button>
     <div id="subPreviewMsg" style="font-size:var(--fs-12);color:#346538;"></div>
   </div>
-  <script>document.getElementById('subPreviewSubmitBtn')?.addEventListener('click',function(){var el=document.getElementById('subPreviewMsg');if(el)el.textContent='登记成功！回执码已生成（仅本人可查改）';});</script>
+  <script>document.getElementById('subPreviewSubmitBtn')?.addEventListener('click',function(){var el=document.getElementById('subPreviewMsg');if(el)el.textContent=${JSON.stringify(t('release.daily_sandbox_webapp_success'))};});</script>
 </body></html>`;
 
 export function createDom(doc) {
@@ -140,64 +136,62 @@ export function createDom(doc) {
 export const CLEAN_PROJECT_AUDIT_DOC_PAGES = Object.freeze([
   {
     key: 'pdf-p1',
-    label: '附件原文 / 第 1 页',
-    title: '当前批次输入文件预览（第 1 页）',
-    meta: '本机隔离读取 | 支持锚点高亮定位',
+    get label() { return t('release.attachment_source_page_1'); },
+    get title() { return t('release.current_batch_input_file_preview_page_1'); },
+    get meta() { return t('release.local_isolated_read_support_anchor_highlight_locate'); },
     lines: [
-      { id: null, text: '输入材料已完成结构化分段解析。' },
-      { id: 'anchor-f1', text: '命中规则核验锚点 #1：关键数值或约束条件待人工确认', anchorId: 'anchor-f1' },
+      { id: null, get text() { return t('release.input_material_completed_structured_segment_parse'); } },
+      { id: 'anchor-f1', get text() { return t('release.hit_rule_verify_anchor_1_constraint_condition_manual_confirm'); }, anchorId: 'anchor-f1' },
     ],
   },
   {
     key: 'pdf-p2',
-    label: '附件原文 / 第 2 页',
-    title: '补充凭证核验页',
-    meta: '配套附件完整性核查',
+    get label() { return t('release.attachment_source_page_2'); },
+    get title() { return t('release.supplementary_proof_verify_page'); },
+    get meta() { return t('release.attachment_integrity_check'); },
     lines: [
-      { id: 'anchor-f2', text: '命中规则核验锚点 #2：缺失配套附件或签章说明', anchorId: 'anchor-f2' },
-      { id: null, text: '支持人工补齐备注后放行或驳回。' },
+      { id: 'anchor-f2', get text() { return t('release.hit_rule_verify_anchor_2_missing_suite_attachment_note'); }, anchorId: 'anchor-f2' },
+      { id: null, get text() { return t('release.support_manual_supplement_note_release_reject'); } },
     ],
   },
   {
     key: 'xlsx-main',
-    label: '汇总主表 / 单元格定位',
-    title: '当前批次结构化汇总表',
-    meta: '字段明细与规则命中对账',
+    get label() { return t('release.summary_main_sheet_cell_locate'); },
+    get title() { return t('release.current_batch_structured_summary_sheet'); },
+    get meta() { return t('release.field_details_rule_hit_reconcile'); },
     tableRows: [
-      { cell: 'B02', subject: '主业务记录 A', amount: '待复核', anchorId: null },
-      { cell: 'B03', subject: '主业务记录 B', amount: '缺少附件', anchorId: null },
-      { cell: 'B04', subject: '主业务记录 C（附豁免依据）', amount: '符合豁免', anchorId: 'anchor-f3' },
+      { cell: 'B02', get subject() { return t('release.main_business_record_a'); }, get amount() { return t('release.pending_review_ui_3330'); }, anchorId: null },
+      { cell: 'B03', get subject() { return t('release.main_business_record_b'); }, get amount() { return t('release.missing_attachment'); }, anchorId: null },
+      { cell: 'B04', get subject() { return t('release.main_business_record_c_waiver_basis'); }, get amount() { return t('release.exempt_ok'); }, anchorId: 'anchor-f3' },
     ],
   },
 ]);
-
 export const CLEAN_PROJECT_AUDIT_FINDINGS = Object.freeze([
   {
     id: 'f-1',
-    title: '规则校验项 #1：关键指标超出常规阈值，需人工复核确认',
+    get title() { return t('release.rule_check_item_1_key_metric_exceed_normal_threshold_manual_review_confirm'); },
     severity: 'amber',
-    label: '待复核确认',
+    get label() { return t('release.pending_review_confirm'); },
     page: 'pdf-p1',
     anchorId: 'anchor-f1',
   },
   {
     id: 'f-2',
-    title: '规则校验项 #2：关联佐证材料未齐全，需补件或退回',
+    get title() { return t('release.rule_check_item_2_related_evidence_complete_supplement_return'); },
     severity: 'rose',
-    label: '缺少佐证',
+    get label() { return t('release.missing_evidence'); },
     page: 'pdf-p2',
     anchorId: 'anchor-f2',
   },
   {
     id: 'f-3',
-    title: '规则校验项 #3：已附有效豁免说明，符合放行标准',
+    get title() { return t('release.rule_check_item_3_valid_exemption_note_release_standard'); },
     severity: 'emerald',
-    label: '合规放行',
+    get label() { return t('release.compliant_release'); },
     page: 'xlsx-main',
     anchorId: 'anchor-f3',
   },
 ]);
-
 export function createInitialDailyRunExtraState({ cleanShellMode = false } = {}) {
   const docPagesSrc = cleanShellMode ? CLEAN_PROJECT_AUDIT_DOC_PAGES : DEFAULT_AUDIT_DOC_PAGES;
   const findingsSrc = cleanShellMode ? CLEAN_PROJECT_AUDIT_FINDINGS : DEFAULT_AUDIT_FINDINGS;
@@ -235,15 +229,15 @@ export function createInitialDailyRunExtraState({ cleanShellMode = false } = {})
     colleagueBatch: cleanShellMode
       ? {
           totalRows: 3,
-          flaggedTicketId: '样本 #1',
-          targetCategory: '人工复核豁免放行',
+          flaggedTicketId: t('release.sample_1'),
+          targetCategory: t('release.manual_review_waiver_release'),
           manualOverrideDone: false,
           returnModalOpen: false,
         }
       : {
           totalRows: 18420,
           flaggedTicketId: '#08503',
-          targetCategory: '网络与 VPN 异常',
+          targetCategory: t('release.network_vpn_error'),
           manualOverrideDone: false,
           returnModalOpen: false,
         },

@@ -3,6 +3,7 @@
 // @scenario S-030
 // @design design-studio-ui-architecture
 
+import { t, formatList } from '../../i18n.mjs';
 function formatPlainReviewer(reviewer) {
   const raw = String(reviewer || '').trim();
   if (!raw) return '';
@@ -12,7 +13,7 @@ function formatPlainReviewer(reviewer) {
     || /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i.test(raw)
     || /^(research|subagent|reviewer)@/i.test(raw)
   ) {
-    return '独立只读审阅器';
+    return t('requirements.independent_readonly_review');
   }
   return raw;
 }
@@ -20,29 +21,47 @@ function formatPlainReviewer(reviewer) {
 function formatPlainDecision(decision) {
   const code = String(decision || '').trim().toUpperCase();
   if (!code) return '';
-  if (code === 'PASS_WITH_RESIDUAL_MINOR' || code === 'CONDITIONAL_PASS') return '有条件通过（含轻微待完善项）';
-  if (code === 'PASS' || code === 'APPROVED' || code === 'ACCEPTED') return '审阅通过';
-  if (code === 'FAIL' || code === 'FAILED' || code === 'REJECT' || code === 'REJECTED' || code === 'BLOCK' || code === 'BLOCKED') return '未通过';
+  if (code === 'PASS_WITH_RESIDUAL_MINOR' || code === 'CONDITIONAL_PASS') return t('requirements.items_pass_items');
+  if (code === 'PASS' || code === 'APPROVED' || code === 'ACCEPTED') return t('requirements.review_pass');
+  if (code === 'FAIL' || code === 'FAILED' || code === 'REJECT' || code === 'REJECTED' || code === 'BLOCK' || code === 'BLOCKED') return t('requirements.failed');
   return String(decision).trim();
+}
+
+function isStrictlyIndependentReceipt(rec) {
+  if (!rec || typeof rec !== 'object') return false;
+  if (String(rec.independenceStatus || '').trim().toLowerCase() === 'same_family_self_review') return false;
+  return rec.independent === true;
 }
 
 function resolveIndReviewMeta(indRev) {
   if (!indRev) return null;
-  if (!indRev.isPassing) {
-    return { shortLabel: 'AI未通过', fullLabel: 'AI 独立审阅未通过', tone: 'rose' };
-  }
   const indStatus = String(indRev.independenceStatus || '').trim().toLowerCase();
-  if (indStatus === 'same_family_self_review' || indRev.independent === false) {
-    return { shortLabel: '非独立自审', fullLabel: '同族自审收据（不计入独立门禁）', tone: 'amber' };
-  }
+  const explicitlyNonIndependent = indStatus === 'same_family_self_review' || indRev.independent === false;
   const decisionCode = String(indRev.decision || indRev.verdict || '').trim().toUpperCase();
+  const verdictPassing = decisionCode === 'PASS' || decisionCode === 'APPROVED' || decisionCode === 'ACCEPTED'
+    || (indRev.verdictPassing === true && decisionCode === '');
+  if (explicitlyNonIndependent) {
+    const receiptPassed = verdictPassing || indRev.isPassing === true
+      || decisionCode === 'CONDITIONAL_PASS' || decisionCode === 'PASS_WITH_RESIDUAL_MINOR';
+    if (!receiptPassed) {
+      return { shortLabel: t('requirements.ai_failed'), fullLabel: t('requirements.ai_independent_review_failed'), tone: 'rose' };
+    }
+    const nonIndependentLabel = t('requirements.receipt_independent');
+    if (verdictPassing) {
+      return { shortLabel: nonIndependentLabel, fullLabel: nonIndependentLabel, tone: 'amber' };
+    }
+    return { shortLabel: t('requirements.independent'), fullLabel: nonIndependentLabel, tone: 'amber' };
+  }
+  if (!indRev.isPassing) {
+    return { shortLabel: t('requirements.ai_failed'), fullLabel: t('requirements.ai_independent_review_failed'), tone: 'rose' };
+  }
   if (decisionCode === 'CONDITIONAL_PASS' || decisionCode === 'PASS_WITH_RESIDUAL_MINOR') {
-    return { shortLabel: '有条件通过', fullLabel: '有条件通过（严格门禁需 PASS）', tone: 'amber' };
+    return { shortLabel: t('requirements.items_pass'), fullLabel: t('requirements.items_pass_cells_pass'), tone: 'amber' };
   }
   if (indRev.hashStatus === 'matched') {
-    return { shortLabel: 'AI已核', fullLabel: 'AI 独立审阅已核（哈希对齐）', tone: 'emerald' };
+    return { shortLabel: t('requirements.ai'), fullLabel: t('requirements.ai_independent_review_hash_alignment'), tone: 'emerald' };
   }
-  return { shortLabel: 'AI漂移', fullLabel: 'AI 收据哈希已漂移', tone: 'amber' };
+  return { shortLabel: t('requirements.ai_drift'), fullLabel: t('requirements.ai_receipt_hash_drift'), tone: 'amber' };
 }
 
 export function createIndependentReviewPill(doc, indRev, { createBadge }) {
@@ -55,11 +74,15 @@ export function createIndependentReviewPill(doc, indRev, { createBadge }) {
   pill.dataset.hashStatus = indRev.hashStatus || '';
   const plainReviewer = formatPlainReviewer(indRev.reviewer);
   const parts = [
-    `AI 独立审阅收据：${indRev.fileName || indRev.reviewFile || 'review.json'}`,
-    `审阅结论：${formatPlainDecision(indRev.decision) || '-'}`,
-    `文件内容摘要：${indRev.hashStatus === 'matched' ? '一致' : (indRev.hashStatus === 'drifted' ? '已变动待复核' : '未通过')}`,
-    plainReviewer ? `审阅主体：${plainReviewer}` : '',
-    '说明：AI 独立审阅不能替代人工签收',
+    (isStrictlyIndependentReceipt(indRev)
+      ? t('requirements.ai_independent_review_receipt_indrev_filename_indrev_reviewfile_review_json', { file_name: indRev.fileName || indRev.reviewFile || 'review.json' })
+      : t('requirements.ai_assisted_self_review_record_file', { file_name: indRev.fileName || indRev.reviewFile || 'review.json' })),
+    t('requirements.review_conclusion_formatplaindecision_indrev_decision', { format_plain_decision: formatPlainDecision(indRev.decision) || '-' }),
+    (indRev.hashStatus === 'matched'
+      ? t('requirements.receipt_hash_matched')
+      : (indRev.hashStatus === 'drifted' ? t('requirements.receipt_hash_drifted') : t('requirements.receipt_hash_unpassed'))),
+    plainReviewer ? t('requirements.review_plainreviewer', { plain_reviewer: plainReviewer }) : '',
+    t('requirements.note_ai_independent_review_cannot_human_signoff'),
   ].filter(Boolean);
   pill.title = parts.join(' | ');
   return pill;
@@ -75,7 +98,9 @@ export function renderDocumentIndependentReviewStrip(doc, indRev, { createBadge 
   const left = doc.createElement('div');
   left.className = 'st-graph-controls';
   const lbl = doc.createElement('strong');
-  lbl.textContent = 'AI 独立审阅收据：';
+  lbl.textContent = isStrictlyIndependentReceipt(indRev)
+    ? t('requirements.ai_independent_review_receipt')
+    : t('requirements.ai_assisted_self_review_record');
   lbl.className = 'st-muted-xs';
   const badgeNode = createBadge(doc, meta.fullLabel, meta.tone, { withDot: true });
   const plainVerdict = formatPlainDecision(indRev.decision);
@@ -83,13 +108,13 @@ export function renderDocumentIndependentReviewStrip(doc, indRev, { createBadge 
   detail.className = 'st-muted-xs st-tabular';
   detail.textContent = [
     indRev.fileName || indRev.reviewFile || 'review.json',
-    plainVerdict ? `结论：${plainVerdict}` : '',
+    plainVerdict ? t('requirements.conclusion_plainverdict', { plain_verdict: plainVerdict }) : '',
   ].filter(Boolean).join(' | ');
   left.append(lbl, badgeNode, detail);
 
   const right = doc.createElement('span');
   right.className = 'st-muted-xs';
-  right.textContent = '仅作独立核验参考，仍需人类确认通过后才算定稿';
+  right.textContent = t('requirements.independent_verify_reference_confirm_pass');
 
   strip.append(left, right);
   const warningsList = Array.isArray(indRev.warnings) ? indRev.warnings : [];
@@ -98,16 +123,16 @@ export function renderDocumentIndependentReviewStrip(doc, indRev, { createBadge 
     det.className = 'st-ind-review-details';
     const sum = doc.createElement('summary');
     sum.textContent = warningsList.length > 0
-      ? `展开审阅意见与轻微提醒 (${warningsList.length} 项)`
-      : '展开收据详情（原始裁决与审阅记录）';
+      ? t('requirements.expand_review_warning_warningslist_length_items', { length: warningsList.length })
+      : t('requirements.expand_receipt_details_original_review_record');
     const body = doc.createElement('div');
     body.className = 'st-ind-review-details-body st-muted-xs';
     const plainReviewer = formatPlainReviewer(indRev.reviewer);
     body.textContent = [
-      indRev.summary ? `摘要：${indRev.summary}` : '',
-      warningsList.length > 0 ? `轻微提醒：${warningsList.join('；')}` : '',
-      indRev.decision ? `原始裁决码：${indRev.decision}` : '',
-      plainReviewer ? `审阅主体：${plainReviewer}` : '',
+      indRev.summary ? t('requirements.summary_indrev_summary', { summary: indRev.summary }) : '',
+      warningsList.length > 0 ? t('requirements.warning_warningslist_join', { join: warningsList.join('；') }) : '',
+      indRev.decision ? t('requirements.original_indrev_decision', { decision: indRev.decision }) : '',
+      plainReviewer ? t('requirements.review_plainreviewer', { plain_reviewer: plainReviewer }) : '',
     ].filter(Boolean).join(' | ');
     det.append(sum, body);
     strip.append(det);
@@ -130,19 +155,56 @@ export function renderIndependentReviewSummaryBanner(
   const receipts = Array.isArray(summary.receipts) ? summary.receipts : [];
   const latestRec = receipts[receipts.length - 1] || null;
   const decided = Number(humanProgress?.decided || 0);
+  const humanDecided = Number(humanProgress?.humanDecided ?? decided);
+  const humanPending = Number(humanProgress?.humanPending || 0);
+  const missingIndependent = Number(humanProgress?.missingIndependentReceiptCount || 0);
   const totalHuman = Number(humanProgress?.total || 0);
+  const isNonIndependentReceipt = rec => Boolean(rec && (
+    rec.nonIndependent === true
+    || rec.independenceStatus === 'same_family_self_review'
+    || (rec.verdictPassing === true && rec.isPassing === false)
+  ));
+  const nonIndependentReceiptCount = receipts.filter(isNonIndependentReceipt).length;
+  const latestIsNonIndependentPass = isNonIndependentReceipt(latestRec);
+  const hasStrictlyIndependentReceipt = receipts.some(isStrictlyIndependentReceipt);
 
   let aiTone = 'zinc';
-  let aiBadgeText = 'AI 独立审阅已核';
-  if (failedTargets > 0 || (latestRec && !latestRec.isPassing)) {
+  let aiBadgeText = t('requirements.ai_independent_review');
+  if (failedTargets > 0 || (latestRec && !latestRec.isPassing && !latestIsNonIndependentPass)) {
     aiTone = 'rose';
-    aiBadgeText = failedTargets > 0 ? `AI 审阅未通过 (${failedTargets} 项)` : `AI 审阅未通过 (${totalReceipts} 份)`;
+    aiBadgeText = failedTargets > 0 ? t('requirements.ai_review_failed_failedtargets_items', { failed_targets: failedTargets }) : t('requirements.ai_review_failed_totalreceipts_copies', { total_receipts: totalReceipts });
   } else if (drifted > 0) {
     aiTone = 'amber';
-    aiBadgeText = `AI 收据存在漂移 (${drifted} 项)`;
+    aiBadgeText = t('requirements.ai_receipt_drift_drifted_items', { drifted: drifted });
   } else if (passing > 0) {
     aiTone = 'emerald';
-    aiBadgeText = compact ? `AI 独立审阅已核 (${matched} 项对齐)` : `AI 独立审阅已通过 (${passing} 份收据 | ${matched} 项哈希对齐)`;
+    aiBadgeText = compact ? t('requirements.ai_independent_review_matched_items_alignment', { matched: matched }) : t('requirements.ai_independent_review_approved_passing_copies_receipt_matched_items_hash_alignment', { passing: passing, matched: matched });
+  } else if (nonIndependentReceiptCount > 0) {
+    aiTone = 'amber';
+    aiBadgeText = t('requirements.ai_self_review_receipts_count', { count: nonIndependentReceiptCount });
+  }
+
+  let humanBadgeText = totalHuman > 0
+    ? (decided >= totalHuman ? t('requirements.human_confirm_decided_totalhuman_round', { decided: decided, total_human: totalHuman }) : t('requirements.human_confirm_decided_totalhuman_round', { decided: decided, total_human: totalHuman }))
+    : t('requirements.human_confirm_round');
+  let humanTone = totalHuman > 0 && decided >= totalHuman ? 'emerald' : 'indigo';
+  if (totalHuman > 0 && missingIndependent > 0) {
+    if (humanPending > 0) {
+      humanBadgeText = t('requirements.human_confirmed_pending_missing_independent', {
+        decided: humanDecided,
+        total: totalHuman,
+        pending: humanPending,
+        missing_indep: missingIndependent,
+      });
+      humanTone = 'amber';
+    } else if (humanDecided >= totalHuman) {
+      humanBadgeText = t('requirements.human_confirmed_missing_independent', {
+        decided: humanDecided,
+        total: totalHuman,
+        missing_indep: missingIndependent,
+      });
+      humanTone = 'amber';
+    }
   }
 
   const box = doc.createElement('div');
@@ -152,34 +214,42 @@ export function renderIndependentReviewSummaryBanner(
   const top = doc.createElement('div');
   top.className = 'st-graph-controls';
   const titleEl = doc.createElement('strong');
-  titleEl.textContent = compact ? '独立审阅收据与人工确认区分' : '独立 AI 审阅收据与人工逐篇签收核验';
+  titleEl.textContent = hasStrictlyIndependentReceipt
+    ? (compact ? t('requirements.independent_review_receipt_human_confirm') : t('requirements.independent_ai_review_receipt_human_item_by_item_signoff_verify'))
+    : t('requirements.ai_assisted_self_review_record');
   const aiBadge = createBadge(doc, aiBadgeText, aiTone, { withDot: true });
-  const humanBadge = createBadge(
-    doc,
-    totalHuman > 0
-      ? (decided >= totalHuman ? `已人工确认 (${decided}/${totalHuman})（本轮）` : `已人工确认 (${decided}/${totalHuman})（本轮）`)
-      : '待人工确认（本轮）',
-    totalHuman > 0 && decided >= totalHuman ? 'emerald' : 'indigo',
-    { withDot: true },
-  );
+  const humanBadge = createBadge(doc, humanBadgeText, humanTone, { withDot: true });
   top.append(titleEl, aiBadge, humanBadge);
 
   const metaLine = doc.createElement('div');
   metaLine.className = 'st-muted-xs st-tabular';
-  const receiptNames = receipts.map(r => r.fileName || r.reviewFile).filter(Boolean).join('、');
+  const receiptNames = formatList(receipts.map(r => r.fileName || r.reviewFile).filter(Boolean));
   const plainLatestVerdict = latestRec?.decision ? formatPlainDecision(latestRec.decision) : '';
-  const decisionNote = plainLatestVerdict ? ` | 结论：${plainLatestVerdict}` : '';
+  const decisionNote = plainLatestVerdict ? t('requirements.receipt_meta_decision', { verdict: plainLatestVerdict }) : '';
   const coveredCount = matched + drifted + failedTargets;
   const unmatchedCount = totalHuman > 0 && coveredCount > 0 ? Math.max(0, totalHuman - coveredCount) : 0;
-  const alignNote = ` | 哈希对齐 ${matched} 项${drifted > 0 ? `，漂移 ${drifted} 项` : ''}${unmatchedCount > 0 ? `，另有 ${unmatchedCount} 篇尚无对应收据` : ''}`;
-  metaLine.textContent = `收据文件：${receiptNames || 'artifacts/reviews/*.review.json'}${decisionNote}${alignNote}。注：AI 审阅收据不替代人工确认。`;
+  const alignNote = drifted > 0
+    ? (unmatchedCount > 0
+      ? t('requirements.receipt_meta_align_drifted_unmatched', { matched: matched, drifted: drifted, unmatched: unmatchedCount })
+      : t('requirements.receipt_meta_align_drifted', { matched: matched, drifted: drifted }))
+    : (unmatchedCount > 0
+      ? t('requirements.receipt_meta_align_unmatched', { matched: matched, unmatched: unmatchedCount })
+      : t('requirements.receipt_meta_align', { matched: matched }));
+  const metaParts = [
+    t('requirements.receipt_meta_base', { names: receiptNames || 'artifacts/reviews/*.review.json' }),
+    ...(decisionNote ? [decisionNote] : []),
+    alignNote,
+  ];
+  metaLine.textContent = metaParts.join(' | ') + '。' + t('requirements.receipt_meta_footnote');
 
   if (compact) {
     const fold = doc.createElement('details');
     fold.className = 'st-ind-review-details';
     fold.setAttribute('data-testid', 'sidebar-review-receipts-fold');
     const foldSum = doc.createElement('summary');
-    foldSum.textContent = `查看 ${totalReceipts} 份独立审阅收据明细（哈希对齐 ${matched}${drifted > 0 ? ` / 漂移 ${drifted}` : ''}）`;
+    foldSum.textContent = drifted > 0
+      ? t('requirements.receipt_fold_summary_drifted', { total: totalReceipts, matched: matched, drifted: drifted })
+      : t('requirements.receipt_fold_summary', { total: totalReceipts, matched: matched });
     const foldBody = doc.createElement('div');
     foldBody.className = 'st-ind-review-details-body';
     foldBody.append(metaLine);
@@ -188,9 +258,9 @@ export function renderIndependentReviewSummaryBanner(
       const rawLine = doc.createElement('div');
       rawLine.className = 'st-muted-xs';
       rawLine.textContent = [
-        `原始裁决：${latestRec.decision}`,
-        plainLatestReviewer ? `审阅主体：${plainLatestReviewer}` : '',
-        latestRec.fileName ? `最新收据：${latestRec.fileName}` : '',
+        t('requirements.original_latestrec_decision', { decision: latestRec.decision }),
+        plainLatestReviewer ? t('requirements.review_plainlatestreviewer', { plain_latest_reviewer: plainLatestReviewer }) : '',
+        latestRec.fileName ? t('requirements.latest_receipt_latestrec_filename', { file_name: latestRec.fileName }) : '',
       ].filter(Boolean).join(' | ');
       foldBody.append(rawLine);
     }
@@ -204,13 +274,13 @@ export function renderIndependentReviewSummaryBanner(
     const det = doc.createElement('details');
     det.className = 'st-ind-review-details';
     const sum = doc.createElement('summary');
-    sum.textContent = '查看原始审阅结论码';
+    sum.textContent = t('requirements.original_review_conclusion');
     const body = doc.createElement('div');
     body.className = 'st-ind-review-details-body st-muted-xs';
     const plainLatestReviewer = formatPlainReviewer(latestRec.reviewer);
     body.textContent = [
-      `原始裁决：${latestRec.decision}`,
-      plainLatestReviewer ? `审阅主体：${plainLatestReviewer}` : '',
+      t('requirements.original_latestrec_decision', { decision: latestRec.decision }),
+      plainLatestReviewer ? t('requirements.review_plainlatestreviewer', { plain_latest_reviewer: plainLatestReviewer }) : '',
     ].filter(Boolean).join(' | ');
     det.append(sum, body);
     box.append(det);

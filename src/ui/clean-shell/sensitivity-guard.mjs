@@ -9,6 +9,7 @@
 // @scenario S-027
 // @design design-studio-ui-architecture
 
+import { t } from '../../i18n.mjs';
 const CLIENT_SENSITIVE_HEADER_RE = /(?:薪资|工资|奖金|绩效|年薪|身份证|护照|银行卡|卡号|账号|底价|成本价|采购价|返点|毛利|佣金|手机号|电话|salary|payroll|id_card|idcard|bank_card|cost_price|rebate|floor_price)/i;
 const CLIENT_ID_CARD_RE = /\b[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx]\b|\b[1-9]\d{7}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}\b/g;
 const CLIENT_BANK_CARD_RE = /\b(?:62|4\d|5[1-5])\d{14,17}\b/g;
@@ -26,17 +27,16 @@ const CLIENT_HEX_DIGEST_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64}|[0-9a-f]{128})$/i;
 const CLIENT_PRICE_KW_RE = /(?:底价|协议价|成本价|内部折扣|高管薪资|毛利)/g;
 
 const CLIENT_REASON_LABELS = Object.freeze({
-  pem_private_key: '私钥证书文本块',
-  connection_string: '含认证凭据的服务连接串',
-  secret_token: '密钥或访问令牌前缀特征',
-  high_entropy_credential: '高熵疑似凭据或口令赋值',
-  pii_id_card: '个人证件号码',
-  pii_bank_card: '银行卡号',
-  pii_mobile: '个人手机号码',
-  public_sensitive_table: '含高敏表头的多行数据表格',
-  proprietary_price_window: '商密价格口径及 4 位以上数值',
+  get pem_private_key() { return t('common.private_key_text'); },
+  get connection_string() { return t('common.credential_connect'); },
+  get secret_token() { return t('common.key_token'); },
+  get high_entropy_credential() { return t('common.credential_token'); },
+  get pii_id_card() { return t('common.count_unit'); },
+  get pii_bank_card() { return t('common.row'); },
+  get pii_mobile() { return t('common.count_unit_ui_2942'); },
+  get public_sensitive_table() { return t('common.sensitive_row_data_table'); },
+  get proprietary_price_window() { return t('common.cells_baseline_4'); },
 });
-
 export const CLIENT_IDENTIFIER_EXEMPTION_POLICY = Object.freeze({
   exactSensitiveWords: Object.freeze(['pat', 'sig', 'dsn', 'ak', 'sk', 'pk', 'iv', 'pin', 'otp', 'key', 'pass', 'auth', 'cred', 'salt', 'seed', 'cert']),
   substrSensitiveRoots: Object.freeze(['token', 'secret', 'passwd', 'password', 'pwd', 'jwt', 'totp', 'csrf', 'credential', 'cookie', 'bearer', 'private', 'webhook', 'access', 'client', 'session', 'nonce', 'oauth', 'refresh', 'encrypt', 'signing', 'signature', 'hmac', 'digest', 'cipher', 'mnemonic', 'passphrase']),
@@ -272,19 +272,19 @@ function applyClientSecretMask(text, { preserveDataUri = false } = {}) {
 
   out = out.replace(CLIENT_PEM_KEY_RE, () => {
     reasons.add('pem_private_key');
-    return '[已脱敏凭据]';
+    return t('common.redact_credential');
   });
   out = out.replace(CLIENT_CONN_STR_RE, () => {
     reasons.add('connection_string');
-    return '[已脱敏凭据]';
+    return t('common.redact_credential');
   });
   out = out.replace(CLIENT_KNOWN_SECRET_RE, () => {
     reasons.add('secret_token');
-    return '[已脱敏凭据]';
+    return t('common.redact_credential');
   });
   out = out.replace(CLIENT_SK_SECRET_RE, () => {
     reasons.add('secret_token');
-    return '[已脱敏凭据]';
+    return t('common.redact_credential');
   });
   out = out.replace(CLIENT_ASSIGN_TOKEN_RE, (full, prefix, keyName, sep, authScheme, quote, candidate, offset, wholeStr) => {
     if (isClientExcludedCredential(candidate, keyName, preserveDataUri)) return full;
@@ -313,7 +313,7 @@ function applyClientSecretMask(text, { preserveDataUri = false } = {}) {
     }
     if (candidate.length >= 24 && computeClientShannonEntropy(candidate) >= 4.0) {
       reasons.add('high_entropy_credential');
-      return `${prefix}${keyName}${sep} ${authScheme || ''}${quote}[已脱敏凭据]${quote}`.replace(/\s{2,}/g, ' ');
+      return t('common.sensitive_credential_masked_line', { prefix: prefix, key_name: keyName, sep: sep, auth_scheme: authScheme || '', quote: quote }).replace(/\s{2,}/g, ' ');
     }
     return full;
   });
@@ -321,7 +321,7 @@ function applyClientSecretMask(text, { preserveDataUri = false } = {}) {
     if (isClientExcludedCredential(candidate, keyName, preserveDataUri)) return full;
     if (candidate.length >= 24 && computeClientShannonEntropy(candidate) >= 4.0) {
       reasons.add('high_entropy_credential');
-      return `${prefix}${keyName} ${quote}[已脱敏凭据]${quote}`;
+      return t('common.prefix_keyname_quote_redact_credential_quote', { prefix: prefix, key_name: keyName, quote: quote, quote_2: quote });
     }
     return full;
   });
@@ -329,7 +329,7 @@ function applyClientSecretMask(text, { preserveDataUri = false } = {}) {
     if (isClientExcludedCredential(token, '', preserveDataUri)) return full;
     if (token.length >= 16) {
       reasons.add('secret_token');
-      return `${scheme} [已脱敏凭据]`;
+      return t('common.scheme_redact_credential', { scheme: scheme });
     }
     return full;
   });
@@ -338,7 +338,7 @@ function applyClientSecretMask(text, { preserveDataUri = false } = {}) {
     if (/sha(?:256|512):$/i.test(before)) return full;
     if (!isClientNonStandardToken(full, tail)) return full;
     reasons.add('secret_token');
-    return '[已脱敏凭据]';
+    return t('common.redact_credential');
   });
   out = out.replace(CLIENT_ID_CARD_RE, m => {
     reasons.add('pii_id_card');
@@ -404,19 +404,19 @@ function detectClientProprietaryPriceWindow(text) {
       }
     }
     for (let i = merged.length - 1; i >= 0; i -= 1) {
-      masked = `${masked.slice(0, merged[i].start)}[已脱敏数值]${masked.slice(merged[i].end)}`;
+      masked = t('common.masked_slice_0_merged_i_start_redact_masked_slice_merged_i_end', { slice: masked.slice(0, merged[i].start), slice_2: masked.slice(merged[i].end) });
     }
   }
   return { hit, maskedText: masked };
 }
 
 function parseClientTableRowCells(line, delim) {
-  const t = String(line ?? '').trim();
+  const trimmed = String(line ?? '').trim();
   if (delim === '|') {
-    if (!t.includes('|')) return null;
-    const rawCells = t.split('|');
-    if (t.startsWith('|')) rawCells.shift();
-    if (t.endsWith('|')) rawCells.pop();
+    if (!trimmed.includes('|')) return null;
+    const rawCells = trimmed.split('|');
+    if (trimmed.startsWith('|')) rawCells.shift();
+    if (trimmed.endsWith('|')) rawCells.pop();
     return rawCells.length >= 2 ? rawCells.map(c => c.trim()) : null;
   }
   return line.includes(delim) ? line.split(delim).map(c => c.trim()) : null;
@@ -443,7 +443,7 @@ function inspectClientStructuredTables(text, extraMaskedColKeys = null) {
         const key = `${delim}:${colIndex}:${colName}`;
         const sensByHeader = Boolean(colName && CLIENT_SENSITIVE_HEADER_RE.test(colName));
         const activeMask = selectedSet ? selectedSet.has(key) : sensByHeader;
-        return { key, colIndex, colName: colName || `列${colIndex + 1}`, sensByHeader, activeMask };
+        return { key, colIndex, colName: colName || t('common.column_default_label', { index: colIndex + 1 }), sensByHeader, activeMask };
       });
       const hasDefaultSens = colsForHeader.some(c => c.sensByHeader);
       const hasActiveMask = colsForHeader.some(c => c.activeMask);
@@ -478,7 +478,7 @@ function inspectClientStructuredTables(text, extraMaskedColKeys = null) {
             const nextCells = [...pr.rowCells];
             for (const colMeta of colsForHeader) {
               if (colMeta.activeMask && colMeta.colIndex < nextCells.length && nextCells[colMeta.colIndex]) {
-                nextCells[colMeta.colIndex] = '[已脱敏字段]';
+                nextCells[colMeta.colIndex] = t('common.redact_field');
               }
             }
             maskedLines[pr.lineIdx] = delim === '|' ? `| ${nextCells.join(' | ')} |` : nextCells.join(delim);
@@ -513,7 +513,7 @@ export function inspectClientChatSensitivity(text, extraMaskedColKeys = null) {
   return {
     intercepted: uniqueReasons.length > 0,
     reasons: uniqueReasons,
-    reasonLabels: uniqueReasons.map(r => CLIENT_REASON_LABELS[r] || '疑似受保护敏感信息'),
+    reasonLabels: uniqueReasons.map(r => CLIENT_REASON_LABELS[r] || t('common.protect_sensitive')),
     maskedText: priceWindow.maskedText,
     tableColumns: tableScan.allTableColumns,
     sensitiveColumns: tableScan.sensitiveColumns,
@@ -533,17 +533,17 @@ export function sanitizeHtmlSrcdocForPreview(htmlText) {
   return detectClientProprietaryPriceWindow(maskedText).maskedText;
 }
 
-function formatFriendlyCredentialError(rawMsg, { status = 0, code = '', probeStatus = '', fallback = '外部访问口令校验失败' } = {}) {
+function formatFriendlyCredentialError(rawMsg, { status = 0, code = '', probeStatus = '', fallback = t('common.token_verify_failed') } = {}) {
   const msg = String(rawMsg ?? '').trim();
   if (/api\s*key\s*mismatch|invalid_api_key|incorrect\s+api\s+key/i.test(msg)) {
-    return '模型访问口令校验未通过（401 未授权），请核对登录状态或切换智能体';
+    return t('common.model_token_check_failed_401_check_login_status_switch_agent');
   }
   if (!msg) {
     if (status === 401 || code === 'PROXY_UNAUTHORIZED' || probeStatus === 'auth_expired') {
-      return '模型访问口令校验未通过（401 未授权），请核对登录状态或切换智能体';
+      return t('common.model_token_check_failed_401_check_login_status_switch_agent');
     }
     if (status === 429 || code === 'QUOTA_EXHAUSTED' || probeStatus === 'quota_exhausted') {
-      return '外部模型额度已耗尽（429），请切换智能体或稍后重试';
+      return t('common.model_429_switch_agent_retry');
     }
     return fallback;
   }

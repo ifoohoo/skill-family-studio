@@ -15,6 +15,7 @@ import {
 } from '../human-semantic-summary.mjs';
 import { sanitizePublicText } from '../markdown-render.mjs';
 import { collectGraphTrackedMarkdown, scanReviewReceipts } from '../rollout-matrix-inspector.mjs';
+import { projectA2Value } from '../i18n/a2-projection.mjs';
 import {
   WORKBENCH_SLICE_COLUMNS,
   WORKBENCH_SLICE_STATES,
@@ -43,7 +44,7 @@ const SLICE_NODE_TYPE_LABELS = {
 /**
  * 2D「子需求切片 × 全周期工序」看板 + 语义变更分流（triageRepositoryChanges）。
  */
-export async function buildSlicesBoardPayload({ repoReal, repoRecord = null } = {}) {
+async function buildSlicesBoardPayloadCore({ repoReal, repoRecord = null } = {}) {
   if (!repoReal) {
     return {
       ok: true,
@@ -361,4 +362,8 @@ export async function buildSlicesBoardPayload({ repoReal, repoRecord = null } = 
     canOneClickRefresh,
     triage: triageReport,
   };
+}
+
+export async function buildSlicesBoardPayload(options = {}) {
+  return projectA2Value(await buildSlicesBoardPayloadCore(options), options?.locale ?? null);
 }

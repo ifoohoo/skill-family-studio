@@ -103,7 +103,7 @@ export function createDraftAndClarifyHelpers(ctx) {
     if (drafts.length > 1) {
       if (!allowAmbiguous) {
         throw Object.assign(
-          new Error(`当前项目存在多个并发活跃草稿切片（${drafts.map(d => d.sliceId).join('、')}），请显式指定 sliceId 后再执行。`),
+          Object.assign(new Error(`当前项目存在多个并发活跃草稿切片（${drafts.map(d => d.sliceId).join('、')}），请显式指定 sliceId 后再执行。`), { i18nKey: 'server.error.context_helpers_drafts_1', i18nParams: { p1: drafts.map(d => d.sliceId).join('、') } }),
           {
             statusCode: 409,
             code: 'AMBIGUOUS_ACTIVE_DRAFT_SLICE',

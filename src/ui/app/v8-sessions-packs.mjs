@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 // 按需功能扩展组件（UI Packs）状态拉取、安装/停用/卸载与抽屉渲染
 
+import { t, resolveServerMessage } from '../../i18n.mjs';
 import { ensureCleanShellState } from '../clean-shell-modules-ui.mjs';
 import {
   callV1ApiWithFallback,
@@ -86,7 +87,7 @@ export async function handleInstallOrEnablePack(packId) {
     r.setUiPacks(v8.uiPacks);
     await r.rehydratePack(packId);
   }
-  showStudioToast(`已就地启用扩展组件「${v8.uiPacks[packId]?.displayName || packId}」`, { tone: 'emerald' });
+  showStudioToast(t('dialogue.enable_extension_component_v8_uipacks_packid_displayname_packid', { ui_packs: v8.uiPacks[packId]?.displayName || packId }), { tone: 'emerald' });
   if (appActions.isCleanShellActive() && state.cleanTab === 'dialogue' && cleanDlgRenderers?.size > 0) {
     renderUiPacksDrawer();
     appActions.renderCleanRightProgressRail();
@@ -121,7 +122,7 @@ async function handleRemoveOrDisablePack(packId, mode = 'disable') {
     r.setUiPacks(v8.uiPacks);
     r.downgradePack(packId);
   }
-  showStudioToast(mode === 'uninstall' ? `已卸载扩展组件「${packId}」` : `已停用扩展组件「${packId}」（保留本地校验目录）`, { tone: 'zinc' });
+  showStudioToast(mode === 'uninstall' ? t('dialogue.uninstall_extension_component_packid', { pack_id: packId }) : t('dialogue.deprecated_extension_component_packid_retained_local_verify_dir', { pack_id: packId }), { tone: 'zinc' });
   if (appActions.isCleanShellActive() && state.cleanTab === 'dialogue' && cleanDlgRenderers?.size > 0) {
     renderUiPacksDrawer();
     appActions.renderCleanRightProgressRail();
@@ -144,9 +145,9 @@ export function renderUiPacksDrawer() {
   const sheet = el('aside', null, 'drawer-sheet');
   const head = el('div', null, 'st-focus-card-head');
   head.append(
-    el('strong', '按需功能扩展组件（商用许可证守卫）'),
+    el('strong', t('dialogue.extension_component_license')),
     (() => {
-      const cls = el('button', '关闭', 'pill-btn');
+      const cls = el('button', t('dialogue.close_ui_0093'), 'pill-btn');
       cls.type = 'button';
       cls.addEventListener('click', () => {
         v8.uiPacksDrawerOpen = false;
@@ -163,7 +164,7 @@ export function renderUiPacksDrawer() {
   sheet.append(head);
   sheet.append(el(
     'div',
-    '全部官方扩展包均为本地自包含预构建轻量增强实现（无外部重型二进制或 CDN 下载，安装后展示真实磁盘字节数与校验指纹）。',
+    t('dialogue.all_plugin_local_implementation_none_cdn_download_install_disk_byte_verify_fingerprint'),
     'st-muted-xs',
   ));
 
@@ -173,7 +174,7 @@ export function renderUiPacksDrawer() {
     sheet.append(errBar);
   }
 
-  const testGplBtn = el('button', isPlainLanguageMode(nav) ? '模拟不合规扩展组件拦截检查' : '导入违规 GPL / mermaid@12.x 测试包', 'pill-btn badge-red');
+  const testGplBtn = el('button', isPlainLanguageMode(nav) ? t('dialogue.extension_component_intercept_check') : t('dialogue.import_gpl_mermaid_12_x_test'), 'pill-btn badge-red');
   testGplBtn.type = 'button';
   testGplBtn.setAttribute('data-testid', 'ui-pack-test-gpl-btn');
   testGplBtn.addEventListener('click', async () => {
@@ -192,7 +193,7 @@ export function renderUiPacksDrawer() {
           }),
         },
         () => {
-          const e = new Error('UI_PACK_LICENSE_FORBIDDEN: 检测到传染性许可证 GPL-3.0 / EPL-2.0 (mermaid@12.x)');
+          const e = new Error(t('dialogue.ui_pack_license_forbidden_license_gpl_3_0_epl_2_0_mermaid'));
           e.statusCode = 422;
           e.code = 'UI_PACK_LICENSE_FORBIDDEN';
           throw e;
@@ -213,18 +214,18 @@ export function renderUiPacksDrawer() {
     const rTop = el('div', null, 'st-focus-card-head');
     rTop.append(
       el('strong', p.displayName),
-      el('span', p.installed && p.enabled ? '已安装且启用' : (p.installed ? '已安装 (已停用)' : '未安装'), `badge ${p.installed && p.enabled ? 'badge-green' : 'badge-neutral'}`),
+      el('span', p.installed && p.enabled ? t('dialogue.install_enable') : (p.installed ? t('dialogue.install_deprecated') : t('dialogue.install_ui_1371')), `badge ${p.installed && p.enabled ? 'badge-green' : 'badge-neutral'}`),
     );
     const packMeta = el('details', null, 'st-muted-xs');
     packMeta.append(
-      el('summary', '查看包名、版本与许可信息'),
-      el('div', `包名: ${p.packId} | 版本: ${p.version || '未标注'} | 协议: ${(p.spdxLicenses || []).join(' / ')} | 组件: ${p.sbomSummary || ''}`),
+      el('summary', t('dialogue.version_license')),
+      el('div', t('dialogue.pack_meta_line', { pack_id: p.packId, version: p.version || t('dialogue.pack_version_unlabeled'), licenses: (p.spdxLicenses || []).join(' / '), components: p.sbomSummary || '' })),
     );
-    ci.append(rTop, el('div', p.description || '本地自包含扩展组件', 'st-muted-xs'), packMeta);
+    ci.append(rTop, el('div', p.description || t('dialogue.local_extension_component'), 'st-muted-xs'), packMeta);
 
     const acts = el('div', null, 'st-focus-title-row');
     acts.style.marginTop = '8px';
-    const actBtn = el('button', p.installed && p.enabled ? '停用' : '安装并启用', 'pill-btn');
+    const actBtn = el('button', p.installed && p.enabled ? t('dialogue.text_ui_1375') : t('dialogue.install_enable_ui_1376'), 'pill-btn');
     actBtn.type = 'button';
     actBtn.setAttribute('data-testid', `ui-pack-action-btn-${p.packId}`);
     actBtn.addEventListener('click', () => {
@@ -234,7 +235,7 @@ export function renderUiPacksDrawer() {
     acts.append(actBtn);
 
     if (p.installed) {
-      const verifyBtn = el('button', '校验签名', 'pill-btn');
+      const verifyBtn = el('button', t('dialogue.verify_signature'), 'pill-btn');
       verifyBtn.type = 'button';
       verifyBtn.setAttribute('data-testid', `ui-pack-verify-btn-${p.packId}`);
       verifyBtn.addEventListener('click', async () => {
@@ -258,25 +259,25 @@ export function renderUiPacksDrawer() {
           v8.uiPackVerifyResults[p.packId] = vData;
           v8.uiPackDetailsOpen[p.packId] = true;
           showStudioToast(
-            vData?.valid ? `扩展包「${p.displayName}」完整性校验通过` : `扩展包「${p.displayName}」签名校验异常`,
+            vData?.valid ? t('dialogue.plugin_p_displayname_verify_pass', { display_name: p.displayName }) : t('dialogue.plugin_p_displayname_signature_verify_error', { display_name: p.displayName }),
             { tone: vData?.valid ? 'emerald' : 'warn' },
           );
           renderUiPacksDrawer();
         } catch (err) {
-          showStudioToast(`校验扩展包失败：${err?.message || ''}`, { tone: 'warn' });
+          showStudioToast(t('dialogue.verify_plugin_fail_err_message', { message: resolveServerMessage(err, 'dialogue.pack_verify_no_message') }), { tone: 'warn' });
         } finally {
           verifyBtn.disabled = false;
         }
       });
       acts.append(verifyBtn);
 
-      const uninstBtn = el('button', '卸载', 'pill-btn');
+      const uninstBtn = el('button', t('dialogue.uninstall'), 'pill-btn');
       uninstBtn.type = 'button';
       uninstBtn.addEventListener('click', () => { void handleRemoveOrDisablePack(p.packId, 'uninstall'); });
       acts.append(uninstBtn);
     }
 
-    const detBtn = el('button', '校验与清单详情', 'pill-btn');
+    const detBtn = el('button', t('dialogue.verify_list_details'), 'pill-btn');
     detBtn.type = 'button';
     detBtn.setAttribute('data-testid', `ui-pack-details-toggle-${p.packId}`);
     detBtn.addEventListener('click', () => {
@@ -290,11 +291,11 @@ export function renderUiPacksDrawer() {
       const vr = v8.uiPackVerifyResults[p.packId];
       const sizeStr = Number(p.diskBytes) > 0
         ? `${Number(p.diskBytes)} B (${(Number(p.diskBytes) / 1024).toFixed(1)} KB)`
-        : '未落盘（安装后按真实包体计算）';
+        : t('dialogue.install_ui_1383');
       const verifyLine = vr
-        ? ` | 验签：${vr.valid ? '完整一致' : (vr.reason || '不匹配')}`
+        ? ` | ${vr.valid ? t('dialogue.pack_verify_line_valid') : t('dialogue.pack_verify_line_invalid', { reason: vr.reason || t('dialogue.pack_verify_status_mismatch') })}`
         : '';
-      ci.append(el('div', `校验指纹: ${p.packDigestSha256 || '安装后生成'} | 真实体积: ${sizeStr}${verifyLine}`, 'st-muted-xs'));
+      ci.append(el('div', t('dialogue.pack_fingerprint_meta', { fingerprint: p.packDigestSha256 || t('dialogue.pack_fingerprint_generated_after_install'), size: sizeStr, verify: verifyLine }), 'st-muted-xs'));
     }
     co.append(ci);
     sheet.append(co);

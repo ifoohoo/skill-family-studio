@@ -166,7 +166,7 @@ export async function runStudioDoctor({ root = '.', scanRoots, homeDir = undefin
   checks.push({
     id: 'node-runtime',
     ok: nodeOk,
-    detail: `Node.js v${nodeVer}（要求 >=22.22.2 <23）`,
+    i18nKey: 'server.error.server_diagnostics_1', i18nParams: { p1: nodeVer }, detail: `Node.js v${nodeVer}（要求 >=22.22.2 <23）`,
   });
 
   const cssRaw = await readFile(join(UI_DIR, 'studio.css'), 'utf8');
@@ -175,6 +175,9 @@ export async function runStudioDoctor({ root = '.', scanRoots, homeDir = undefin
   checks.push({
     id: 'offline-widescreen-ui',
     ok: offlineOk,
+    ...(offlineOk
+      ? { i18nKey: 'server.error.doctor_ui_offline_ok', i18nParams: {} }
+      : { i18nKey: 'server.error.doctor_ui_offline_failed', i18nParams: {} }),
     detail: offlineOk ? '离线样式校验通过（零外网请求、零 1440px 锁宽限制）' : '样式存在外网引用或残余锁宽限制',
   });
 
@@ -194,7 +197,7 @@ export async function runStudioDoctor({ root = '.', scanRoots, homeDir = undefin
   checks.push({
     id: 'ecosystem-discovery',
     ok: true,
-    detail: `已发现 ${catalog.count} 座带制品图配置的仓库`,
+    i18nKey: 'server.error.server_diagnostics_2', i18nParams: { p1: catalog.count }, detail: `已发现 ${catalog.count} 座带制品图配置的仓库`,
   });
   if (Array.isArray(persistentTransports) && persistentTransports.length > 0) {
     const summaryText = persistentTransports
@@ -203,7 +206,7 @@ export async function runStudioDoctor({ root = '.', scanRoots, homeDir = undefin
     checks.push({
       id: 'persistent-cli-transports',
       ok: true,
-      detail: `多 CLI 双向持久会话探查（只读 --help）：${summaryText}`,
+      i18nKey: 'server.error.server_diagnostics_3', i18nParams: { p1: summaryText }, detail: `多 CLI 双向持久会话探查（只读 --help）：${summaryText}`,
     });
   }
 
@@ -229,11 +232,28 @@ export async function runStudioDoctor({ root = '.', scanRoots, homeDir = undefin
   } else {
     guardDetail = `${guardInfo?.detail || `治理门禁守卫状态异常（${guardStatus}）`}；${guardInstallHint}`;
   }
+  let guardI18nProps;
+  if (guardOk) {
+    guardI18nProps = guardInfo?.detail
+      ? { i18nKey: 'server.error.dynamic_detail', i18nParams: { detail: guardDetail } }
+      : { i18nKey: 'server.error.doctor_guard_active', i18nParams: { status: guardStatus } };
+  } else if (guardStatus === 'legacy_python_guard') {
+    guardI18nProps = { i18nKey: 'server.error.doctor_guard_legacy_python', i18nParams: { status: guardStatus, hint: guardInstallHint } };
+  } else if (guardStatus === 'drifted_node_guard') {
+    guardI18nProps = { i18nKey: 'server.error.doctor_guard_drifted_node', i18nParams: { status: guardStatus, hint: guardInstallHint } };
+  } else if (guardStatus === 'not_installed') {
+    guardI18nProps = { i18nKey: 'server.error.doctor_guard_not_installed', i18nParams: { status: guardStatus, hint: guardInstallHint } };
+  } else if (guardInfo?.detail) {
+    guardI18nProps = { i18nKey: 'server.error.dynamic_detail', i18nParams: { detail: guardDetail } };
+  } else {
+    guardI18nProps = { i18nKey: 'server.error.doctor_guard_abnormal', i18nParams: { status: guardStatus } };
+  }
   checks.push({
     id: 'governance-guard',
     ok: guardOk,
     status: guardStatus,
     severity: guardSeverity,
+    ...guardI18nProps,
     detail: guardDetail,
   });
 

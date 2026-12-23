@@ -11,6 +11,7 @@
 // @scenario S-027
 // 向导第 3 步：边界确认卡、手改措辞锁定保护、盲区点选与冲突裁决弹窗。
 
+import { t } from '../../i18n.mjs';
 import {
   buildLockedEditEntry,
   checkLiteralFidelity,
@@ -22,25 +23,25 @@ import { renderProgressTheater } from './theater-and-stepper.mjs';
 function getEffectiveDecisionCard(view, slice) {
   if (view.focusDecisionCard) return view.focusDecisionCard;
   const fallback = {
-    title: slice?.displayName || view.focusSkillTitle || '规则确认卡',
-    purpose: '自动核对提交材料并按既定业务口径出具通过或拦截建议。',
+    title: slice?.displayName || view.focusSkillTitle || t('wizard_env.rule_confirm'),
+    purpose: t('wizard_env.auto_check_submit_baseline_pass_intercept'),
     redlines: [
-      '一线城市住宿标准不得超过 500 元/晚（附总裁书面特批可放行）',
-      '单次出差手撕出租车票连续两张及以上必须附电子行程单',
+      t('wizard_env.standard_500_batch_row'),
+      t('wizard_env.row_ui_3907'),
     ],
     scenarios: [
-      { given: '报销单包含合规审批附件', when: '提交审单检查', then: '准予放行并生成确认记录' },
+      { given: t('wizard_env.batch'), when: t('wizard_env.submit_check'), then: t('wizard_env.row_generate_confirm_record') },
     ],
     questions: [
       {
         id: 'q-tax-basis',
-        prompt: '盲区 1：住宿发票为含税价，500 元上限按含税还是不含税核对？',
-        options: ['按发票含税总金额 <= 500 元', '按不含税净价 <= 500 元'],
+        prompt: t('wizard_env.blind_spot_1_500_check'),
+        options: [t('wizard_env.amount_500'), t('wizard_env.x_500')],
         answer: null,
         requireExplicitChoice: true,
       },
     ],
-    reviewSummary: '已完成常识与独立冷读把关，待您确认下方盲区问题后开始验证。',
+    reviewSummary: t('wizard_env.completed_independent_cold_read_confirm_blind_spot_start_verify'),
   };
   view.focusDecisionCard = fallback;
   return fallback;
@@ -83,15 +84,15 @@ export function renderDecisionStep(doc, view, slice, opts) {
   const layout = mk('div', null, 'st-focus-decision-grid');
   const left = mk('section', null, 'st-card st-focus-card');
   left.append(
-    mk('h2', '③ 边界确认卡：确认规则红线与手改锁定保护', 'st-focus-h2'),
-    mk('p', '直接改写任何一条红线后会自动挂上「已人工锁定措辞」，后续润色与重算绝不擅自改动您的数字与否定词。', 'st-focus-lead'),
+    mk('h2', t('wizard_env.boundary_confirm_rule_lock_protect'), 'st-focus-h2'),
+    mk('p', t('wizard_env.item_count_auto_manually_locked'), 'st-focus-lead'),
   );
   if (isLockedConsumer) {
-    left.append(badge('只读锁定包：确认红线与盲区结论均已锁定，禁止改写', 'amber'));
+    left.append(badge(t('wizard_env.readonly_lock_confirm_blind_spot_conclusion_locked_forbid'), 'amber'));
   }
 
   const pBox = mk('div', null, 'st-focus-subpanel');
-  const pLbl = mk('label', '这项能力替谁解决什么事', 'st-focus-field-lbl');
+  const pLbl = mk('label', t('wizard_env.item_capability'), 'st-focus-field-lbl');
   pLbl.setAttribute('for', 'st-focus-purpose-input');
   const pTa = mk('textarea', null, 'st-textarea');
   pTa.id = 'st-focus-purpose-input';
@@ -104,13 +105,13 @@ export function renderDecisionStep(doc, view, slice, opts) {
 
   const rBox = mk('div', null, 'st-focus-subpanel');
   const rHead = mk('div', null, 'st-focus-card-head');
-  rHead.append(mk('span', '绝不越界的红线规则（改后自动锁定措辞）', 'st-focus-field-lbl'));
-  const addRedBtn = mk('button', '＋ 加一条红线', 'st-btn st-btn-xs');
+  rHead.append(mk('span', t('wizard_env.rule_auto_lock'), 'st-focus-field-lbl'));
+  const addRedBtn = mk('button', t('wizard_env.item_count'), 'st-btn st-btn-xs');
   addRedBtn.type = 'button';
   addRedBtn.disabled = Boolean(isLockedConsumer || !writable);
   addRedBtn.addEventListener('click', () => {
     if (isLockedConsumer) return;
-    dc.redlines.push('不得跳过关键校验直接给出确定结论');
+    dc.redlines.push(t('wizard_env.skipped_verify_conclusion'));
     onStateChange();
   });
   rHead.append(addRedBtn);
@@ -142,7 +143,7 @@ export function renderDecisionStep(doc, view, slice, opts) {
         dc.lockedUserEdits[fieldKey] = entry;
       }
       await onFlushSave?.();
-      onToast?.('已自动挂锁保护：已人工锁定措辞', { tone: 'emerald' });
+      onToast?.(t('wizard_env.auto_lock_protect_manually_locked'), { tone: 'emerald' });
       onStateChange();
     };
     inp.addEventListener('change', commitRedlineLock);
@@ -151,7 +152,7 @@ export function renderDecisionStep(doc, view, slice, opts) {
     if (!isLockedConsumer && writable) {
       const rmBtn = mk('button', '✕', 'st-btn st-btn-xs');
       rmBtn.type = 'button';
-      rmBtn.title = '移除这条红线';
+      rmBtn.title = t('wizard_env.remove_item_count');
       rmBtn.addEventListener('click', () => {
         dc.redlines.splice(idx, 1);
         if (slice?.lockedUserEdits) delete slice.lockedUserEdits[fieldKey];
@@ -162,17 +163,17 @@ export function renderDecisionStep(doc, view, slice, opts) {
 
     const metaRow = mk('div', null, 'st-focus-title-row');
     if (isRowLocked) {
-      const lockBadge = badge('已人工锁定措辞', 'indigo');
+      const lockBadge = badge(t('wizard_env.manually_locked'), 'indigo');
       lockBadge.setAttribute('data-testid', `decision-redline-lock-badge-${idx}`);
       metaRow.append(lockBadge);
       if (!isLockedConsumer && writable) {
-        const unlockBtn = mk('button', '解锁', 'st-btn st-btn-xs');
+        const unlockBtn = mk('button', t('wizard_env.unlock'), 'st-btn st-btn-xs');
         unlockBtn.type = 'button';
         unlockBtn.addEventListener('click', () => {
           if (slice?.lockedUserEdits) delete slice.lockedUserEdits[fieldKey];
           onStateChange();
         });
-        const conflictDemoBtn = mk('button', '模拟 AI 冲突建议', 'st-btn st-btn-xs');
+        const conflictDemoBtn = mk('button', t('wizard_env.ai'), 'st-btn st-btn-xs');
         conflictDemoBtn.type = 'button';
         conflictDemoBtn.addEventListener('click', () => {
           if (slice) {
@@ -180,8 +181,8 @@ export function renderDecisionStep(doc, view, slice, opts) {
               {
                 fieldKey,
                 lockedText: lockEntry.lockedText,
-                proposedText: `${lockEntry.lockedText}（建议补充：须于 7 个工作日内补交凭据）`,
-                reason: '结合第 2 步补充说明，存在流程时限关联建议。',
+                proposedText: t('wizard_env.lockentry_lockedtext_supplement_7_count', { locked_text: lockEntry.lockedText }),
+                reason: t('wizard_env.x_2_supplement_note_flow_anchor'),
               },
             ];
           }
@@ -190,7 +191,7 @@ export function renderDecisionStep(doc, view, slice, opts) {
         metaRow.append(unlockBtn, conflictDemoBtn);
       }
     } else {
-      metaRow.append(mk('span', '直接修改后将自动锁定措辞与关键数字', 'st-muted-xs'));
+      metaRow.append(mk('span', t('wizard_env.change_auto_lock'), 'st-muted-xs'));
     }
 
     rowWrap.append(row, metaRow);
@@ -199,7 +200,7 @@ export function renderDecisionStep(doc, view, slice, opts) {
   left.append(rBox);
 
   const sBox = mk('div', null, 'st-focus-subpanel');
-  sBox.append(mk('span', '假如输入 X → 保证输出 Y 的验收剧本', 'st-focus-field-lbl'));
+  sBox.append(mk('span', t('wizard_env.input_x_y_acceptance_scenario'), 'st-focus-field-lbl'));
   dc.scenarios.forEach((sc, idx) => {
     const scCard = mk('div', null, 'st-focus-scenario-item');
     scCard.dataset.scenarioIndex = String(idx);
@@ -213,7 +214,7 @@ export function renderDecisionStep(doc, view, slice, opts) {
       row.append(inp);
       return row;
     };
-    scCard.append(mkScInp('假如背景', 'given'), mkScInp('当输入/操作', 'when'), mkScInp('保证结果', 'then'));
+    scCard.append(mkScInp(t('wizard_env.text_ui_3931'), 'given'), mkScInp(t('wizard_env.input_action'), 'when'), mkScInp(t('wizard_env.result'), 'then'));
     sBox.append(scCard);
   });
   left.append(sBox);
@@ -222,13 +223,13 @@ export function renderDecisionStep(doc, view, slice, opts) {
   const right = mk('aside', null, 'st-card st-focus-card st-focus-decision-side');
   const endorsement = mk('div', null, 'st-focus-endorse-box');
   endorsement.append(
-    createStatusBadgeNode(doc, unansweredCount > 0 ? `还剩 ${unansweredCount} 道盲区待确认` : '双检通过背书', unansweredCount > 0 ? 'amber' : 'emerald', { withDot: true }),
-    mk('div', dc.reviewSummary || '已完成格式核查与独立只读交叉复核，业务边界清晰完整。', 'st-muted-xs'),
+    createStatusBadgeNode(doc, unansweredCount > 0 ? t('wizard_env.unansweredcount_blind_spot_pending_confirm', { unanswered_count: unansweredCount }) : t('wizard_env.double_check_pass'), unansweredCount > 0 ? 'amber' : 'emerald', { withDot: true }),
+    mk('div', dc.reviewSummary || t('wizard_env.completed_independent_readonly_review_boundary'), 'st-muted-xs'),
   );
   right.append(endorsement);
 
   if (dc.questions.length > 0) {
-    right.append(mk('h3', '请确认业务边界', 'st-focus-h3'));
+    right.append(mk('h3', t('wizard_env.confirm_boundary'), 'st-focus-h3'));
     for (const q of dc.questions) {
       const qCard = mk('div', null, 'st-focus-q-card');
       qCard.dataset.questionId = q.id;
@@ -256,7 +257,7 @@ export function renderDecisionStep(doc, view, slice, opts) {
           onStateChange();
         });
         lbl.append(radio, mk('span', optText, 'st-focus-radio-text'));
-        if (isRec) lbl.append(badge('推荐', 'emerald'));
+        if (isRec) lbl.append(badge(t('wizard_env.recommended'), 'emerald'));
         optList.append(lbl);
       });
       qCard.append(optList);
@@ -270,9 +271,9 @@ export function renderDecisionStep(doc, view, slice, opts) {
   revInp.type = 'text';
   revInp.value = view.focusRevisionNote || '';
   revInp.disabled = Boolean(isLockedConsumer);
-  revInp.placeholder = isLockedConsumer ? '只读锁定包不可提交微调意见' : '有地方想改？直接用大白话告诉 AI…';
+  revInp.placeholder = isLockedConsumer ? t('wizard_env.readonly_lock_submit') : t('wizard_env.ai_ui_3939');
   revInp.addEventListener('input', () => { view.focusRevisionNote = revInp.value; });
-  const revBtn = mk('button', '↻ 让 AI 按这段话微调（保留锁定措辞）', 'st-btn st-btn-xs');
+  const revBtn = mk('button', t('wizard_env.ai_retained_lock'), 'st-btn st-btn-xs');
   revBtn.type = 'button';
   revBtn.disabled = Boolean(isLockedConsumer || !writable || view.focusRunningStage);
   revBtn.addEventListener('click', async () => {
@@ -303,10 +304,10 @@ export function renderDecisionStep(doc, view, slice, opts) {
   right.append(revBox);
 
   const buildLabel = isLockedConsumer
-    ? '只读锁定包不可改动'
+    ? t('wizard_env.readonly_lock')
     : (unansweredCount > 0
-      ? `请先完成上方 ${unansweredCount} 题确认`
-      : (view.focusRunningStage === 'build_test_and_verify' ? '润色与验真中…' : '✓ 确认边界，润色并进入人工盲测'));
+      ? t('wizard_env.complete_unansweredcount_confirm', { unanswered_count: unansweredCount })
+      : (view.focusRunningStage === 'build_test_and_verify' ? t('wizard_env.text_ui_3943') : t('wizard_env.confirm_boundary_enter_human_blind_eval')));
   const buildBtn = mk('button', buildLabel, 'st-btn st-btn-primary st-focus-primary-cta');
   buildBtn.type = 'button';
   buildBtn.id = 'st-focus-build-btn';
@@ -320,7 +321,7 @@ export function renderDecisionStep(doc, view, slice, opts) {
       if (idxMatch) {
         const curText = dc.redlines[Number(idxMatch[1])];
         if (curText !== undefined && !checkLiteralFidelity(ent.lockedText, curText).ok) {
-          onToast?.('检测到已锁定红线的关键数字或否定词被改动，请先核对！', { tone: 'error' });
+          onToast?.(t('wizard_env.locked_check'), { tone: 'error' });
           return;
         }
       }
@@ -341,7 +342,7 @@ export function renderDecisionStep(doc, view, slice, opts) {
       });
     } else if (slice) {
       slice.focusStep = 'verify';
-      onToast?.('边界已确认（已锁定措辞一字未改），请为盲测题逐题点选标准答案', { tone: 'emerald' });
+      onToast?.(t('wizard_env.boundary_confirmed_locked_blind_eval_standard'), { tone: 'emerald' });
       onStateChange();
     }
   });
@@ -363,22 +364,22 @@ export function renderDecisionStep(doc, view, slice, opts) {
     });
     const modal = mk('div', null, 'st-card st-v1-modal-card');
     modal.append(
-      mk('h3', '发现您锁定的措辞与 AI 新建议存在差异', 'st-focus-h3'),
-      mk('p', conflict.reason || '系统绝不擅自覆盖您锁定的红线，请亲自决定保留哪一版：', 'st-muted-xs'),
+      mk('h3', t('wizard_env.lock_ai_create_diff'), 'st-focus-h3'),
+      mk('p', conflict.reason || t('wizard_env.coverage_lock_retained'), 'st-muted-xs'),
       (() => {
         const b1 = mk('div', null, 'st-focus-subpanel');
-        b1.append(mk('strong', '您锁定的原句：'), mk('div', conflict.lockedText));
+        b1.append(mk('strong', t('wizard_env.lock')), mk('div', conflict.lockedText));
         return b1;
       })(),
       (() => {
         const b2 = mk('div', null, 'st-focus-subpanel');
-        b2.append(mk('strong', 'AI 新建议：'), mk('div', conflict.proposedText));
+        b2.append(mk('strong', t('wizard_env.ai_create')), mk('div', conflict.proposedText));
         return b2;
       })(),
     );
     const actions = mk('div', null, 'st-modal-actions');
     actions.append(
-      testBtn('改用新建议', 'locked-edit-accept-new-btn', 'st-btn', async () => {
+      testBtn(t('wizard_env.create'), 'locked-edit-accept-new-btn', 'st-btn', async () => {
         const m = /^redlines\[(\d+)\]$/.exec(conflict.fieldKey || '');
         if (m) dc.redlines[Number(m[1])] = conflict.proposedText;
         slice.lockedUserEdits[conflict.fieldKey] = buildLockedEditEntry(conflict.fieldKey, conflict.proposedText);
@@ -386,7 +387,7 @@ export function renderDecisionStep(doc, view, slice, opts) {
         await onFlushSave?.();
         onStateChange();
       }),
-      testBtn('保留我锁定的原句', 'locked-edit-keep-btn', 'st-btn st-btn-primary', async () => {
+      testBtn(t('wizard_env.retained_lock'), 'locked-edit-keep-btn', 'st-btn st-btn-primary', async () => {
         slice.pendingConflictPrompts.shift();
         await onFlushSave?.();
         onStateChange();

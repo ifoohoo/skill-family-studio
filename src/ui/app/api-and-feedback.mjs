@@ -19,12 +19,50 @@
 // @feature STU022
 // @design design-studio-ui-architecture
 
+import { getLocale, resolveServerMessage, t } from '../../i18n.mjs';
 import {
   el,
   state,
 } from './state-and-dom.mjs';
 
+export const STUDIO_COMMON_I18N_KEYS = Object.freeze({
+  confirm: 'common.action.confirm',
+  cancel: 'common.action.cancel',
+  close: 'common.action.close',
+  save: 'common.action.save',
+  delete: 'common.action.delete',
+  retry: 'common.action.retry',
+  loading: 'common.status.loading',
+  empty: 'common.status.empty',
+  failed: 'common.status.failed',
+  greeting: 'common.greeting',
+  countItems: 'common.count_items',
+  nestedValue: 'common.nested_value',
+  pair: 'common.pair',
+  rawPattern: 'common.raw_pattern',
+  ampersandHint: 'common.ampersand_hint',
+});
+
+export function withStudioLocaleQuery(rawUrl) {
+  const url = String(rawUrl || '');
+  if (!url || /[?&]locale=/.test(url)) return url;
+  const sep = url.includes('?') ? '&' : '?';
+  return `${url}${sep}locale=${encodeURIComponent(getLocale())}`;
+}
+
 let csrfMutexChain = Promise.resolve();
+
+function withLocaleRequestOptions(rawOptions = {}) {
+  const opts = { ...(rawOptions || {}) };
+  const headers = new Headers(opts.headers || {});
+  headers.set('X-Studio-Locale', getLocale());
+  opts.headers = headers;
+  return opts;
+}
+
+function studioFetch(url, options = {}) {
+  return fetch(url, withLocaleRequestOptions(options));
+}
 
 function runWithCsrfMutex(taskFn) {
   const next = csrfMutexChain.then(taskFn, taskFn);
@@ -34,7 +72,7 @@ function runWithCsrfMutex(taskFn) {
 
 async function fetchFreshCsrfTokenLocked() {
   try {
-    const res = await fetch('/api/studio/driver/csrf', {
+    const res = await studioFetch('/api/studio/driver/csrf', {
       cache: 'no-store',
       headers: { 'X-Studio-Request': '1' },
     });
@@ -47,7 +85,7 @@ async function fetchFreshCsrfTokenLocked() {
     }
   } catch {}
   try {
-    const envRes = await fetch('/api/studio/env', { cache: 'no-store' }).then(r => r.json()).catch(() => null);
+    const envRes = await studioFetch('/api/studio/env', { cache: 'no-store' }).then(r => r.json()).catch(() => null);
     if (envRes) {
       state.env = envRes;
       state.envState = envRes;
@@ -65,6 +103,7 @@ function injectCsrfIntoRequestOptions(rawOptions, token) {
   const opts = { ...(rawOptions || {}) };
   const headers = new Headers(opts.headers || {});
   headers.set('X-Studio-Request', '1');
+  headers.set('X-Studio-Locale', getLocale());
   if (token) headers.set('X-Studio-Csrf-Token', token);
   if (typeof opts.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
@@ -87,7 +126,7 @@ function injectCsrfIntoRequestOptions(rawOptions, token) {
 async function lockedMutationFetch(url, options = {}) {
   return runWithCsrfMutex(async () => {
     const token = state.csrfToken || await fetchFreshCsrfTokenLocked();
-    let res = await fetch(url, injectCsrfIntoRequestOptions(options, token));
+    let res = await studioFetch(url, injectCsrfIntoRequestOptions(options, token));
     let payload = null;
     try {
       payload = await res.clone().json();
@@ -102,7 +141,7 @@ async function lockedMutationFetch(url, options = {}) {
     );
     if (isInvalidCsrf) {
       const freshToken = await fetchFreshCsrfTokenLocked();
-      res = await fetch(url, injectCsrfIntoRequestOptions(options, freshToken));
+      res = await studioFetch(url, injectCsrfIntoRequestOptions(options, freshToken));
       try {
         const retryPayload = await res.clone().json();
         if (retryPayload?.nextCsrfToken || retryPayload?.csrfToken) {
@@ -119,10 +158,17 @@ export async function apiJson(url, options = {}) {
   const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method);
   const res = isMutation
     ? await lockedMutationFetch(url, options)
-    : await fetch(url, options);
+    : await studioFetch(url, options);
   const data = await res.json();
   if (!res.ok || data.ok === false) {
-    const err = new Error(data?.error || data?.message || `请求失败 (${res.status})`);
+    const fallbackPayload = {
+      ...(data && typeof data === 'object' ? data : {}),
+      params: {
+        ...((data && typeof data === 'object' && (data.i18nParams || data.params)) || {}),
+        status: res.status,
+      },
+    };
+    const err = new Error(resolveServerMessage(fallbackPayload, 'common.request_failed_res_status'));
     err.status = res.status;
     if (data?.code) err.code = data.code;
     err.payload = data;
@@ -171,7 +217,7 @@ export function showStudioToast(message, { tone = 'emerald', actionLabel = null,
   if (dismissible !== false) {
     const closeBtn = el('button', '×', 'st-btn st-btn-xs st-toast-action-btn st-toast-close-btn');
     closeBtn.type = 'button';
-    closeBtn.setAttribute('aria-label', '关闭通知');
+    closeBtn.setAttribute('aria-label', t('common.close_toast'));
     closeBtn.setAttribute('data-testid', 'studio-toast-close-btn');
     closeBtn.addEventListener('click', () => clearStudioToast());
     bar.append(closeBtn);
@@ -187,12 +233,12 @@ export async function copyTextToClipboard(text, btnNode = null) {
   try {
     await navigator.clipboard?.writeText(String(text || ''));
     if (btnNode) {
-      btnNode.textContent = '✓ 已复制';
+      btnNode.textContent = t('common.copied');
       setTimeout(() => { btnNode.textContent = orig; }, 1500);
     }
-    showStudioToast('已复制到剪贴板', { tone: 'emerald' });
+    showStudioToast(t('common.copied_clipboard'), { tone: 'emerald' });
   } catch {
-    showStudioToast('浏览器剪贴板受限，请手动复制文本', { tone: 'warn' });
+    showStudioToast(t('common.browser_clipboard_restricted_manual_copy_text'), { tone: 'warn' });
   }
 }
 
@@ -209,7 +255,7 @@ export async function fetchV1WithCsrf(url, options = {}) {
   if (isMutation) {
     return lockedMutationFetch(url, options);
   }
-  return fetch(url, options);
+  return studioFetch(url, options);
 }
 
 export async function apiJsonWithSilentCsrf(url, bodyObj) {

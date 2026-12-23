@@ -10,6 +10,7 @@
 // @design design-studio-ui-architecture
 // 四维澄清体检条与公网防泄密发送前脱敏弹窗组件
 
+import { t, formatList, resolveServerMessage } from '../../i18n.mjs';
 import { createDom } from './shared-dom.mjs';
 import { inspectClientChatSensitivity } from './sensitivity-guard.mjs';
 import {
@@ -71,11 +72,11 @@ export function renderClarifyHealthBar(doc, {
   const head = mk('div', null, 'st-focus-card-head');
   const hLeft = mk('div', null, 'st-graph-controls');
   hLeft.append(
-    mk('strong', '四维澄清体检'),
+    mk('strong', t('dialogue.text_ui_1663')),
     badge(
       inferredBaselineConfirmed
-        ? (writable ? '已有存量基线（四维口径已齐备，可按需增量修订）' : '已有存量基线（四维口径已齐备，当前只读浏览）')
-        : `已确认 ${confirmedDims}/4`,
+        ? (writable ? t('dialogue.baseline_revision') : t('dialogue.baseline_current_readonly'))
+        : t('dialogue.confirmed_confirmeddims_4', { confirmed_dims: confirmedDims }),
       allConfirmed || inferredBaselineConfirmed ? 'emerald' : 'indigo',
       { withDot: true },
     ),
@@ -95,7 +96,7 @@ export function renderClarifyHealthBar(doc, {
   if (hasClarifyActivity) {
     hRight.append(
       testBtn(
-        '放弃本次澄清',
+        t('dialogue.discard'),
         'clean-dialogue-abandon-clarify-btn',
         'st-btn st-btn-xs',
         async () => {
@@ -112,9 +113,9 @@ export function renderClarifyHealthBar(doc, {
             dlg.clarifyTreeDraft = null;
             if (dlg.clarifyStateByRepo) dlg.clarifyStateByRepo[curRepoId] = null;
             await opts.onRefreshEnvAndRail?.();
-            onToast?.('已放弃本次澄清草稿（保留历史对话记录）', { tone: 'emerald' });
+            onToast?.(t('dialogue.discard_draft_retained_history_dialogue_record'), { tone: 'emerald' });
           } catch (err) {
-            dlg.clarifyErrorByRepo[curRepoId] = err?.message || '放弃澄清草稿失败';
+            dlg.clarifyErrorByRepo[curRepoId] = resolveServerMessage(err, 'dialogue.discard_draft_failed');
             onToast?.(dlg.clarifyErrorByRepo[curRepoId], { tone: 'warn' });
           } finally {
             dlg.clarifyBusyByRepo[curRepoId] = false;
@@ -139,7 +140,7 @@ export function renderClarifyHealthBar(doc, {
       : String(srvDim.status || lpNode?.status || (srvDim.confirmed || lpNode?.confirmed ? 'completed' : 'pending')).toLowerCase();
     const st = ['completed', 'proposed', 'rework', 'pending'].includes(rawSt) ? rawSt : 'pending';
     const stTone = (st === 'completed' || inferredBaselineConfirmed) ? 'emerald' : (st === 'proposed' ? 'indigo' : (st === 'rework' ? 'amber' : 'zinc'));
-    const stLabel = st === 'completed' ? '已确认' : (st === 'proposed' ? '待确认' : (st === 'rework' ? '需复核' : (inferredBaselineConfirmed ? '已有基线' : '待澄清')));
+    const stLabel = st === 'completed' ? t('dialogue.confirmed') : (st === 'proposed' ? t('dialogue.pending_confirm') : (st === 'rework' ? t('dialogue.review') : (inferredBaselineConfirmed ? t('dialogue.baseline') : t('dialogue.text_ui_1671'))));
     const summaryText = String(srvDim.conclusion || srvDim.summary || lpNode?.conclusion || '').trim();
 
     const pill = mk('div', null, `st-clarify-pill is-${st}${dlg.focusedClarifyDimId === meta.id ? ' is-focused' : ''}`);
@@ -162,7 +163,7 @@ export function renderClarifyHealthBar(doc, {
 
     if (st === 'proposed' || st === 'rework') {
       const confirmBtn = testBtn(
-        busy ? '确认中…' : '用户确认该维度',
+        busy ? t('dialogue.confirm') : t('dialogue.user_confirm'),
         `clean-clarify-confirm-dim-${meta.id}`,
         'st-btn st-btn-emerald st-btn-xs',
         async () => {
@@ -196,9 +197,15 @@ export function renderClarifyHealthBar(doc, {
               state: res?.state || clarifyStateObj?.state,
             };
             await opts.onRefreshEnvAndRail?.();
-            onToast?.(`已确认「${meta.title}」维度口径`, { tone: 'emerald' });
+            onToast?.(t('dialogue.confirmed_meta_title_baseline', { title: meta.title }), { tone: 'emerald' });
           } catch (err) {
-            dlg.clarifyErrorByRepo[curRepoId] = err?.message || `确认「${meta.title}」维度失败`;
+            const clarifyErrPayload = {
+              ...(err?.payload || {}),
+              error: err?.payload?.error || err?.message,
+              message: err?.payload?.message || err?.message,
+              params: { ...(err?.payload?.params || {}), title: meta.title },
+            };
+            dlg.clarifyErrorByRepo[curRepoId] = resolveServerMessage(clarifyErrPayload, 'dialogue.confirm_meta_title_failed');
             onToast?.(dlg.clarifyErrorByRepo[curRepoId], { tone: 'warn' });
           } finally {
             dlg.clarifyBusyByRepo[curRepoId] = false;
@@ -222,7 +229,7 @@ export function renderClarifyHealthBar(doc, {
     const qBox = mk('div', null, 'st-wb-subcard st-clarify-grill-box');
     qBox.setAttribute('data-testid', 'clean-clarify-grill-card');
     if (nextQuestion) {
-      qBox.append(mk('div', `当前追问：${nextQuestion}`, 'st-primary-title'));
+      qBox.append(mk('div', t('dialogue.current_nextquestion', { next_question: nextQuestion }), 'st-primary-title'));
     }
     if (quickOptions.length > 0) {
       const optRow = mk('div', null, 'st-graph-controls');
@@ -253,27 +260,27 @@ export function renderClarifyHealthBar(doc, {
     decCard.setAttribute('data-testid', 'clean-clarify-decision-card');
     const decHead = mk('div', null, 'st-focus-card-head');
     decHead.append(
-      mk('strong', '业务价值把关确认卡（红线数值防篡改保护已开启）'),
-      badge(allConfirmed ? '四维已齐备，可生成初版' : '待补齐其余维度', allConfirmed ? 'emerald' : 'indigo'),
+      mk('strong', t('dialogue.confirm_protect')),
+      badge(allConfirmed ? t('dialogue.generate') : t('dialogue.pending_fill'), allConfirmed ? 'emerald' : 'indigo'),
     );
     decCard.append(decHead);
 
     const redRow = mk('div', null, 'st-graph-controls');
-    const redLabel = mk('span', '已锁定红线数值：', 'st-muted-xs');
-    const redValText = redlineText || '已依据「执行方法与红线」口径锁定';
+    const redLabel = mk('span', t('dialogue.locked'), 'st-muted-xs');
+    const redValText = redlineText || t('dialogue.row_baseline_lock');
     const redBadge = badge(redValText, 'amber');
     redBadge.setAttribute('data-testid', 'clean-clarify-locked-redline-badge');
     redRow.append(redLabel, redBadge);
     const hasLockedRedline = Boolean(lockedEdits['redlines[0]'] || Object.keys(lockedEdits).length > 0);
     if (writable && typeof apiPost === 'function') {
       const lockBtn = testBtn(
-        hasLockedRedline ? '重新核对并更新红线' : '锁定当前红线数值',
+        hasLockedRedline ? t('dialogue.recheck_update') : t('dialogue.lock_current'),
         'clean-clarify-lock-redline-btn',
         'st-btn st-btn-xs',
         async () => {
           const lockedText = redlineText || String(c4Dim.conclusion || '').trim();
           if (!lockedText) {
-            onToast?.('请先通过对话明确「执行方法与红线」规则后再锁定数值', { tone: 'warn' });
+            onToast?.(t('dialogue.pass_dialogue_row_lock'), { tone: 'warn' });
             return;
           }
           const nextLocks = {
@@ -300,10 +307,10 @@ export function renderClarifyHealthBar(doc, {
               clarify: res?.clarify || draft,
               state: res?.state || { ...(clarifyStateObj?.state || {}), lockedUserEdits: nextLocks },
             };
-            onToast?.('已锁定业务红线数值保护', { tone: 'emerald' });
+            onToast?.(t('dialogue.locked_protect'), { tone: 'emerald' });
             onRerender();
           } catch (err) {
-            onToast?.(err?.message || '写入红线防篡改锁失败', { tone: 'warn' });
+            onToast?.(resolveServerMessage(err, 'dialogue.write_lock_failed'), { tone: 'warn' });
           }
         },
         busy || !writable,
@@ -314,7 +321,7 @@ export function renderClarifyHealthBar(doc, {
 
     const buildRow = mk('div', null, 'st-graph-controls');
     const buildBtn = testBtn(
-      '确认生成初版制品 / 样例试跑',
+      t('dialogue.confirm_generate_artifact_sample_trial'),
       'clean-clarify-confirm-build-btn',
       'st-btn st-btn-emerald st-btn-xs',
       () => { void onTriggerBuild?.(); },
@@ -345,18 +352,18 @@ export function renderChatRedactionModal(doc, { dlg, onConfirmSend, onCancel }) 
 
   const head = mk('div', null, 'st-focus-card-head');
   head.append(
-    mk('strong', '发送前敏感信息脱敏预检'),
-    badge('公网防泄密拦截', 'amber', { withDot: true }),
+    mk('strong', t('dialogue.send_sensitive_redact')),
+    badge(t('dialogue.public_intercept'), 'amber', { withDot: true }),
   );
   box.append(head);
 
   if (Array.isArray(modalState.reasonLabels) && modalState.reasonLabels.length > 0) {
-    box.append(mk('div', `检出风险项：${modalState.reasonLabels.join('、')}`, 'st-notice-banner is-warn'));
+    box.append(mk('div', t('dialogue.item_modalstate_reasonlabels_join', { join: formatList(modalState.reasonLabels) }), 'st-notice-banner is-warn'));
   }
 
   if (Array.isArray(modalState.tableColumns) && modalState.tableColumns.length > 0) {
     const colBox = mk('div', null, 'st-focus-title-row');
-    colBox.append(mk('span', '表格列脱敏勾选：', 'st-muted-xs'));
+    colBox.append(mk('span', t('dialogue.sheet_column_redact'), 'st-muted-xs'));
     const selectedSet = new Set(modalState.selectedColKeys || []);
     for (const colMeta of modalState.tableColumns) {
       const cLbl = mk('label', null, 'st-wb-check-label');
@@ -377,17 +384,17 @@ export function renderChatRedactionModal(doc, { dlg, onConfirmSend, onCancel }) 
     box.append(colBox);
   }
 
-  box.append(mk('div', '以下为即将实际送入模型与对话流的脱敏后内容预览：', 'st-muted-xs'));
+  box.append(mk('div', t('dialogue.model_dialogue_redact'), 'st-muted-xs'));
   const previewPre = mk('pre', modalState.maskedText || '', 'st-code-block');
   previewPre.setAttribute('data-testid', 'clean-chat-redaction-preview');
   box.append(previewPre);
 
   const actions = mk('div', null, 'st-graph-controls');
   actions.append(
-    testBtn('按脱敏文本继续发送', 'clean-chat-redaction-confirm-btn', 'st-btn st-btn-emerald st-btn-xs', () => {
+    testBtn(t('dialogue.redact_continue_send'), 'clean-chat-redaction-confirm-btn', 'st-btn st-btn-emerald st-btn-xs', () => {
       onConfirmSend(modalState.maskedText);
     }),
-    testBtn('返回修改原文', 'clean-chat-redaction-cancel-btn', 'st-btn st-btn-xs', () => {
+    testBtn(t('dialogue.back_change'), 'clean-chat-redaction-cancel-btn', 'st-btn st-btn-xs', () => {
       onCancel();
     }),
   );

@@ -11,7 +11,7 @@ function cleanString(value, maxLen = 400) {
 const ARTIFACT_DRAFT_FENCE_RE = /```studio-artifact-draft[ \t]*\r?\n([\s\S]*?)```/gi;
 const MAX_DRAFT_CONTENT_CHARS = 120000;
 const VALID_DRAFT_ACTIONS = new Set(['create', 'update', 'deprecate']);
-const VALID_PATCH_MODES = new Set(['replace_body', 'merge_fields']);
+const VALID_PATCH_MODES = new Set(['append_section', 'replace_body', 'merge_fields']);
 const VALID_DRAFT_TYPES = new Set([
   'requirement',
   'user_story',
@@ -112,9 +112,10 @@ export function parseArtifactDraftBlock(text) {
       200,
     );
     const expectedTargetSha256 = cleanString(item.expectedTargetSha256, 128);
-    const changeSummary = cleanString(item.changeSummary, 1000);
-    const rawPatchMode = cleanString(item.patchMode, 40).toLowerCase();
-    const patchMode = VALID_PATCH_MODES.has(rawPatchMode) ? rawPatchMode : '';
+    let changeSummary = cleanString(item.changeSummary, 1000);
+    const rawPatchMode = cleanString(item.patchMode, 40);
+    const lowerPatchMode = rawPatchMode.toLowerCase();
+    const patchMode = VALID_PATCH_MODES.has(lowerPatchMode) ? lowerPatchMode : rawPatchMode;
 
     const rawType = cleanString(item.type, 40).toLowerCase();
     const title = cleanString(item.title, 300);
@@ -130,7 +131,9 @@ export function parseArtifactDraftBlock(text) {
     const customId = cleanString(item.customId ?? item.id, 120);
     const alias = cleanString(item.alias || item.refKey || `$${i}`, 60);
     const rawStatus = cleanString(item.status, 40);
-    const status = action === 'create' ? (rawStatus || 'active') : rawStatus;
+    const status = action === 'create' ? (rawStatus || 'active') : (action === 'update' ? '' : rawStatus);
+    const effectiveTitle = action === 'update' ? '' : title;
+    if (action === 'update' && !changeSummary && title) changeSummary = cleanString(title, 1000);
     const summary = cleanString(item.summary, 1000);
     const content = rawContent.trim();
     const acceptanceCriteria = Array.isArray(item.acceptanceCriteria)
@@ -145,7 +148,7 @@ export function parseArtifactDraftBlock(text) {
       ...(changeSummary ? { changeSummary } : {}),
       ...(patchMode ? { patchMode } : {}),
       ...(customId ? { customId } : {}),
-      ...(title ? { title } : {}),
+      ...(effectiveTitle ? { title: effectiveTitle } : {}),
       ...(status ? { status } : {}),
       ...(summary ? { summary } : {}),
       ...(content ? { content } : {}),

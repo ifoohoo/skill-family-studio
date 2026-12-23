@@ -17,9 +17,12 @@
 // @feature STU020
 // @feature STU021
 // @feature STU022
+// @requirement REQ-STUDIO-031
+// @spec SPEC-STUDIO-P0P1-DOGFOOD-REMEDIATION-20261222
 // @design design-studio-ui-architecture
 // 逐篇文档审阅面板（目录树筛选、状态过滤与文档阅读器联动）
 
+import { t } from '../../i18n.mjs';
 import {
   computeDisambiguatedLabels,
   extractPathDisambiguator,
@@ -27,6 +30,8 @@ import {
   humanizeDocumentBaseTitle,
 } from '../../human-semantic-summary.mjs';
 import { ensureCleanShellState } from '../clean-shell-modules-ui.mjs';
+import { computeActiveReviewGateState } from '../clean-shell/shared-dom.mjs';
+import { renderColdReviewLauncherPanel } from '../clean-shell/dialogue-review-and-compact.mjs';
 import {
   createIndependentReviewPill,
   renderIndependentReviewSummaryBanner,
@@ -44,13 +49,40 @@ import {
   getEffectiveStatus,
   state,
 } from './state-and-dom.mjs';
-import { showStudioToast } from './api-and-feedback.mjs';
+import { apiJsonWithSilentCsrf, showStudioToast } from './api-and-feedback.mjs';
 import {
   findNextPendingHumanItem,
+  focusColdReviewPanel,
   hasSavedDraft,
 } from './review-reader-core.mjs';
 import { mountDocumentReader } from './review-reader-doc.mjs';
 import { renderAlignmentOverview } from './review-reader-alignment.mjs';
+
+export function renderStage2InlineColdReviewLauncher(host, stateArg = state, docRef = document) {
+  if (!host) return null;
+  const cleanDlg = ensureCleanShellState(stateArg).dialogue;
+  const treeEntries = [...(stateArg.snap?.reviewItems || []), ...(stateArg.snap?.nodes || [])]
+    .map(it => ({ relPath: String(it?.relPath || it?.path || '').trim().replace(/\\/g, '/') }))
+    .filter(it => it.relPath);
+  const inlineColdPanel = renderColdReviewLauncherPanel(docRef, {
+    state: stateArg,
+    dlg: cleanDlg,
+    opts: {},
+    curRepoId: stateArg.repoId || 'default',
+    writable: Boolean(stateArg.writable && !stateArg.readonly && !stateArg.isReadOnlyConsumer && stateArg.repoAccessRole !== 'colleague'),
+    treeEntries,
+    apiPost: (url, bodyObj) => apiJsonWithSilentCsrf(url, bodyObj),
+    onToast: showStudioToast,
+    rerenderDialogue: () => {},
+  });
+  if (!inlineColdPanel) return null;
+  const inlineColdHost = docRef.createElement('div');
+  inlineColdHost.className = 'st-card';
+  inlineColdHost.setAttribute('data-testid', 'stage2-cold-review-inline-host');
+  inlineColdHost.append(inlineColdPanel);
+  host.append(inlineColdHost);
+  return inlineColdHost;
+}
 
 export function renderReviewPanel() {
   const host = document.getElementById('st-panel-review');
@@ -60,11 +92,11 @@ export function renderReviewPanel() {
   if (state.repos.length === 0) {
     const empty = el('div', null, 'st-card st-guide-section');
     empty.append(
-      el('h3', '当前工作区未发现受管仓库', ''),
-      el('p', '请从包含 artifact-graph.config.yaml 的技能族目录启动控制台，或直接点击下方按钮接入本地项目。', 'st-muted-xs'),
+      el('h3', t('requirements.current_workspace_managed_repo'), ''),
+      el('p', t('requirements.artifact_graph_config_yaml_skill_family_dir_start_button_mount_local_project'), 'st-muted-xs'),
     );
     empty.firstChild.style.marginTop = '0';
-    const addBtn = el('button', '＋ 添加本地项目', 'st-btn st-btn-primary');
+    const addBtn = el('button', t('requirements.add_local_project'), 'st-btn st-btn-primary');
     addBtn.type = 'button';
     addBtn.disabled = !state.writable;
     addBtn.addEventListener('click', () => appActions.openAddRepoModal({ allowUnconfigured: true }));
@@ -72,7 +104,7 @@ export function renderReviewPanel() {
     host.append(empty);
     return;
   }
-  if (!state.snap) { host.append(el('p', '正在加载审阅清单…', 'st-muted-xs')); return; }
+  if (!state.snap) { host.append(el('p', t('requirements.in_progress_load_review_list'), 'st-muted-xs')); return; }
 
   const totalAlerts = state.alignment?.totalAlerts ?? 0;
   const curRepo = state.repos.find(r => r.id === state.repoId) || null;
@@ -84,8 +116,8 @@ export function renderReviewPanel() {
   const step1Btn = el(
     'button',
     inCleanShell
-      ? `需求与代码对齐${totalAlerts > 0 ? ` (${totalAlerts} 告警)` : ''}`
-      : `① 核对需求与代码对齐${totalAlerts > 0 ? ` (${totalAlerts} 告警)` : ''}`,
+      ? totalAlerts > 0 ? t('requirements.alignment_step_title_with_alerts', { alerts: totalAlerts }) : t('requirements.alignment_step_title')
+      : totalAlerts > 0 ? t('requirements.alignment_step_title_numbered_with_alerts', { alerts: totalAlerts }) : t('requirements.alignment_step_title_numbered'),
     `${inCleanShell ? 'st-seg-btn' : 'st-step-btn'}${state.reviewMode === 'alignment' ? ' is-active' : ''}`,
   );
   step1Btn.type = 'button';
@@ -93,8 +125,8 @@ export function renderReviewPanel() {
   const step2Btn = el(
     'button',
     inCleanShell
-      ? `逐篇正文阅读 (已审 ${prog.decided}/${prog.total})`
-      : `② 按顺序逐篇审阅 (已审 ${prog.decided}/${prog.total})`,
+      ? t('requirements.item_by_item_body_read_reviewed_prog_decided_prog_total', { decided: prog.decided, total: prog.total })
+      : t('requirements.item_by_item_review_reviewed_prog_decided_prog_total', { decided: prog.decided, total: prog.total }),
     `${inCleanShell ? 'st-seg-btn' : 'st-step-btn'}${state.reviewMode === 'reader' ? ' is-active' : ''}`,
   );
   step2Btn.type = 'button';
@@ -110,8 +142,8 @@ export function renderReviewPanel() {
   const step3Btn = el(
     'button',
     inCleanShell
-      ? (repoAnnsOpen.length > 0 ? `派发修订给智能体 (${repoAnnsOpen.length})` : '前往 ③ 开发与任务 →')
-      : '③ 导出验收结论',
+      ? (repoAnnsOpen.length > 0 ? t('requirements.revision_agent_repoannsopen_length', { length: repoAnnsOpen.length }) : t('requirements.go_develop_task'))
+      : t('shell.export_stage_report'),
     inCleanShell ? 'st-btn st-btn-xs' : 'st-step-btn',
   );
   step3Btn.type = 'button';
@@ -125,22 +157,22 @@ export function renderReviewPanel() {
       const summaryLines = repoAnnsOpen.slice(0, 8).map((a, idx) => (
         `${idx + 1}. [${a.target || ''}${a.anchor ? `#${a.anchor}` : ''}] ${String(a.body || '').trim()}`
       ));
-      const draftPrompt = `请根据以下 ${repoAnnsOpen.length} 条未解决审阅批注直接修订对应制品并验证：\n${summaryLines.join('\n')}`;
+      const draftPrompt = t('requirements.repoannsopen_length_items_review_annotation_revision_artifact_verify_n_summarylines_join_n', { length: repoAnnsOpen.length, join: summaryLines.join('\n') });
       const cs = ensureCleanShellState(state);
       cs.dialogue.composerText = draftPrompt;
       appActions.switchCleanTab('dialogue');
-      showStudioToast(`已汇总 ${repoAnnsOpen.length} 条批注至「① 构想与对话」，直接点击发送即可由本机智能体原地修订`, { tone: 'indigo' });
+      showStudioToast(t('requirements.summary_repoannsopen_length_items_annotation_concept_dialogue_send_local_agent_revision', { length: repoAnnsOpen.length }), { tone: 'indigo' });
       return;
     }
     if (prog.hasUnreviewedBlocking) {
-      showStudioToast(`本轮尚有 ${prog.blockingCount || prog.unresolvedAnnotations} 项内容未完成审阅签收，完成审阅后方可进入下一步`, { tone: 'warn' });
+      showStudioToast(t('requirements.round_prog_blockingcount_prog_unresolvedannotations_items_done_review_signoff_done_review_enter', { blocking_count: prog.blockingCount || prog.unresolvedAnnotations }), { tone: 'warn' });
       return;
     }
     appActions.switchCleanTab('orchestration');
   });
   if (inCleanShell && repoAnnsOpen.length === 0 && prog.hasUnreviewedBlocking) {
     step3Btn.disabled = true;
-    step3Btn.title = `存在 ${prog.blockingCount || prog.unresolvedAnnotations} 项未审阅内容，完成后方可前往 ③ 开发与任务`;
+    step3Btn.title = t('requirements.prog_blockingcount_prog_unresolvedannotations_items_unreviewed_only_after_complete_go_develop_task', { blocking_count: prog.blockingCount || prog.unresolvedAnnotations });
   }
   if (inCleanShell) {
     stepFlow.append(step1Btn, step2Btn);
@@ -151,7 +183,7 @@ export function renderReviewPanel() {
     leftControls.append(stepFlow);
   }
 
-  const nextBtn = el('button', '跳至下一项待审条目 →', inCleanShell ? 'st-btn' : 'st-btn st-btn-primary');
+  const nextBtn = el('button', t('requirements.skip_to_items_pending_review_item'), inCleanShell ? 'st-btn' : 'st-btn st-btn-primary');
   nextBtn.type = 'button';
   nextBtn.hidden = state.reviewMode === 'alignment';
   nextBtn.addEventListener('click', () => {
@@ -164,15 +196,25 @@ export function renderReviewPanel() {
       renderReviewPanel();
     } else if (allCompleted) {
       if (inCleanShell) {
-        showStudioToast('当前仓库人读审阅项已全部签收完成，可直接前往「③ 开发与任务」推进实现', {
-          tone: 'emerald',
-          actionLabel: '前往 ③ 开发与任务 →',
-          onAction: () => appActions.switchCleanTab('orchestration'),
-        });
+        const gate = computeActiveReviewGateState(state, state.snap, state.repoId);
+        const missingIndep = Number(gate.missingIndependentReceiptCount || 0);
+        if (missingIndep > 0) {
+          showStudioToast(t('requirements.all_signed_missing_independent_cold_review_hint', { missing_indep: missingIndep }), {
+            tone: 'amber',
+            actionLabel: t('requirements.expand_cold_review_launcher'),
+            onAction: () => { focusColdReviewPanel({}); },
+          });
+        } else {
+          showStudioToast(t('requirements.all_signed_double_ready_next_stage_hint'), {
+            tone: 'emerald',
+            actionLabel: t('requirements.go_develop_task'),
+            onAction: () => appActions.switchCleanTab('orchestration'),
+          });
+        }
       } else {
-        showStudioToast('当前仓库人读审阅项已全部签收完成，请点击「③ 导出验收结论」生成验收单', {
+        showStudioToast(t('requirements.current_repo_review_items_all_signoff_done_export_stage_report_tip'), {
           tone: 'emerald',
-          actionLabel: '打开 ③ 导出验收结论',
+          actionLabel: t('shell.export_stage_report'),
           onAction: appActions.openExportDrawer,
         });
       }
@@ -185,10 +227,10 @@ export function renderReviewPanel() {
     // P0-3: cleanShell 下彻底删除第 4 层同义导航条，直接进入逐篇正文审阅（仅当外部显式切到 alignment 时允许回到 reader）
     if (state.reviewMode === 'alignment') {
       const backReaderBar = el('div', null, 'st-guided-banner');
-      const backBtn = el('button', `← 返回逐篇文档审阅 (已审 ${prog.decided}/${prog.total})`, 'st-btn st-btn-xs');
+      const backBtn = el('button', t('requirements.back_item_by_item_doc_review_reviewed_prog_decided_prog_total', { decided: prog.decided, total: prog.total }), 'st-btn st-btn-xs');
       backBtn.type = 'button';
       backBtn.addEventListener('click', () => { state.reviewMode = 'reader'; renderReviewPanel(); });
-      backReaderBar.append(el('span', '需求与代码双向对齐总览', 'st-muted-xs'), backBtn);
+      backReaderBar.append(el('span', t('requirements.requirement_code_alignment_overview'), 'st-muted-xs'), backBtn);
       host.append(backReaderBar);
     }
   }
@@ -198,6 +240,10 @@ export function renderReviewPanel() {
     return;
   }
 
+  if (inCleanShell) {
+    renderStage2InlineColdReviewLauncher(host, state, document);
+  }
+
   const split = el('div', null, 'st-review-split');
   const sidebar = el('aside', null, 'st-card st-review-sidebar');
   const readerCard = el('div', null, 'st-card');
@@ -205,7 +251,7 @@ export function renderReviewPanel() {
   const searchInp = el('input', null, 'st-input');
   searchInp.id = 'st-review-search';
   searchInp.type = 'search';
-  searchInp.placeholder = '搜索编号、标题或摘要…';
+  searchInp.placeholder = t('requirements.search_id_title_summary');
   searchInp.value = state.reviewQuery;
   sidebar.append(searchInp);
 
@@ -222,12 +268,12 @@ export function renderReviewPanel() {
   ) || 0);
   if (hasScopedBaseline) {
     const scopeSel = el('select', null, 'st-select');
-    scopeSel.setAttribute('aria-label', '审阅范围过滤');
+    scopeSel.setAttribute('aria-label', t('requirements.review_scope_filter'));
     scopeSel.setAttribute('data-testid', 'review-scope-filter-select');
     const allCountNow = (state.snap.reviewItems || []).length;
     for (const [sv, sl] of [
-      ['active', `本轮待审 (${prog.activeTotal} 篇)`],
-      ['all', `全部存量 (${allCountNow} 篇)`],
+      ['active', t('requirements.round_pending_review_prog_activetotal_docs', { active_total: prog.activeTotal })],
+      ['all', t('requirements.all_allcountnow_docs', { all_count_now: allCountNow })],
     ]) {
       const o = el('option', sl);
       o.value = sv;
@@ -240,20 +286,22 @@ export function renderReviewPanel() {
       renderReviewPanel();
     });
     sidebar.append(scopeSel);
-    const scopeHintTxt = `本轮待审 ${prog.activeTotal} 篇（已豁免历史基线 ${prog.baselineTotal} 篇${prog.referenceTotal > 0 ? `，参考规格 ${prog.referenceTotal} 篇` : ''}）`;
+    const scopeHintTxt = prog.referenceTotal > 0
+      ? t('requirements.review_scope_hint_with_reference', { active: prog.activeTotal, baseline: prog.baselineTotal, reference: prog.referenceTotal })
+      : t('requirements.review_scope_hint', { active: prog.activeTotal, baseline: prog.baselineTotal });
     const scopeHintEl = el('div', scopeHintTxt, 'st-muted-xs st-tabular');
     scopeHintEl.setAttribute('data-testid', 'review-incremental-scope-hint');
     sidebar.append(scopeHintEl);
     if (activeScopeFilter === 'active' && changedTestSpecCount > 0) {
       const changedSpecsBtn = el(
         'button',
-        `另有 ${changedTestSpecCount} 条已变更测试规格`,
+        t('requirements.changedtestspeccount_items_change_test_spec', { changed_test_spec_count: changedTestSpecCount }),
         'st-btn st-btn-xs st-btn-ghost',
       );
       changedSpecsBtn.type = 'button';
       changedSpecsBtn.setAttribute('data-testid', 'review-changed-test-specs-btn');
       changedSpecsBtn.style.borderStyle = 'none';
-      changedSpecsBtn.title = '切到全部存量视图并定位首条本轮已变更的测试规格';
+      changedSpecsBtn.title = t('requirements.all_view_items_round_change_test_spec');
       changedSpecsBtn.addEventListener('click', () => {
         state.reviewScopeFilterByRepo[scopeRepoKey] = 'all';
         state.reviewStatusFilter = 'all';
@@ -273,14 +321,14 @@ export function renderReviewPanel() {
   }
 
   const statusSel = el('select', null, 'st-select');
-  statusSel.setAttribute('aria-label', '审阅状态过滤');
+  statusSel.setAttribute('aria-label', t('requirements.review_status_filter'));
   for (const [val, txt] of [
-    ['all', '状态过滤：全部'],
-    ['pending', '待审阅'],
-    ['reviewing', '审阅中（含未解决批注）'],
-    ['changes_requested', '需修改'],
-    ['approved', '已通过'],
-    ['deferred', '暂缓'],
+    ['all', t('requirements.status_filter_all')],
+    ['pending', t('requirements.pending_review_ui_0732')],
+    ['reviewing', t('requirements.reviewing_annotation')],
+    ['changes_requested', t('requirements.changes_requested')],
+    ['approved', t('requirements.approved_ui_0734')],
+    ['deferred', t('requirements.deferred')],
   ]) {
     const o = el('option', txt);
     o.value = val;
@@ -302,12 +350,12 @@ export function renderReviewPanel() {
   sidebar.append(listWrap);
 
   const FOLDER_DEFS = [
-    { id: 'f1_stories', label: '① 用户故事', cats: new Set(['stories', 'us_stories', 'gap_resolutions']), defaultOpen: true },
-    { id: 'f2_lifecycle', label: '② 生命周期讲解', cats: new Set(['lc_explanations']) },
-    { id: 'f3_reqs', label: '③ 需求总纲', cats: new Set(['requirements']) },
-    { id: 'f4_scenarios', label: '④ 场景剧本', cats: new Set(['scenarios']) },
-    { id: 'f5_arch', label: '⑤ 领域模型与架构设计', cats: new Set(['domain', 'business_articles', 'architecture', 'verification']) },
-    { id: 'f6_contracts', label: '附：结构化配置与契约（自动核验，免逐篇审读）', cats: new Set(['contracts']), isContracts: true },
+    { id: 'f1_stories', label: t('requirements.user_story'), cats: new Set(['stories', 'us_stories', 'gap_resolutions']), defaultOpen: true },
+    { id: 'f2_lifecycle', label: t('requirements.text_ui_0736'), cats: new Set(['lc_explanations']) },
+    { id: 'f3_reqs', label: t('requirements.requirement_ui_0737'), cats: new Set(['requirements']) },
+    { id: 'f4_scenarios', label: t('requirements.scenario'), cats: new Set(['scenarios']) },
+    { id: 'f5_arch', label: t('requirements.model_design'), cats: new Set(['domain', 'business_articles', 'architecture', 'verification']) },
+    { id: 'f6_contracts', label: t('requirements.structured_config_contract_auto_verify_item_by_item'), cats: new Set(['contracts']), isContracts: true },
   ];
 
   const resetReviewFilters = () => {
@@ -353,8 +401,8 @@ export function renderReviewPanel() {
       readerCard.dataset.readerEmpty = '1';
       readerCard.replaceChildren();
       const emptyWrap = el('div', null, 'st-prose-container');
-      emptyWrap.append(el('p', '当前筛选或搜索条件下暂无匹配的可审阅条目。', 'st-muted-xs'));
-      const clrRightBtn = el('button', '清空筛选条件', 'st-btn');
+      emptyWrap.append(el('p', t('requirements.current_search_items_none_review_item'), 'st-muted-xs'));
+      const clrRightBtn = el('button', t('requirements.clear_items'), 'st-btn');
       clrRightBtn.type = 'button';
       clrRightBtn.addEventListener('click', resetReviewFilters);
       emptyWrap.append(clrRightBtn);
@@ -372,8 +420,8 @@ export function renderReviewPanel() {
     const allItems = state.snap.reviewItems || [];
     const matchedItems = Array.isArray(matchedInput) ? matchedInput : getFilteredReviewItems();
     if (!matchedItems.length) {
-      listWrap.append(el('p', '当前筛选条件下暂无匹配项。', 'st-muted-xs'));
-      const clrBtn = el('button', '清空筛选条件', 'st-btn');
+      listWrap.append(el('p', t('requirements.current_items_none_items'), 'st-muted-xs'));
+      const clrBtn = el('button', t('requirements.clear_items'), 'st-btn');
       clrBtn.type = 'button';
       clrBtn.addEventListener('click', resetReviewFilters);
       listWrap.append(clrBtn);
@@ -423,8 +471,8 @@ export function renderReviewPanel() {
         paintList();
       });
       const cntLbl = hasFilter
-        ? `命中 ${visible.length}/${totalAll.length}`
-        : `本组已审 ${decidedCnt}/${totalAll.length}`;
+        ? t('requirements.visible_length_totalall_length', { length: visible.length, length_2: totalAll.length })
+        : t('requirements.reviewed_decidedcnt_totalall_length', { decided_cnt: decidedCnt, length: totalAll.length });
       if (def.isContracts) hdrBtn.title = GLOSSARY['catGroup:contracts']?.short || '';
       const hdrRight = el('span', null, 'st-acc-folder-hdr-right');
       const cntBadge = el('span', cntLbl, 'st-badge st-badge-zinc');
@@ -440,13 +488,13 @@ export function renderReviewPanel() {
       if (isOpen) {
         const bodyEl = el('div', null, 'st-acc-folder-body');
         const folderDisambig = computeDisambiguatedLabels(visible, {
-          getTitle: it => humanizeDocumentBaseTitle(it.path || '', it.title || '') || it.title || '待审文档',
+          getTitle: it => humanizeDocumentBaseTitle(it.path || '', it.title || '') || it.title || t('requirements.pending_review_doc'),
           getId: it => it.code || it.uid || '',
           getContextHint: it => extractPathDisambiguator(it.path || '', it.code || ''),
         });
         visible.forEach((item, vIdx) => {
           const dRev = folderDisambig[vIdx];
-          const revHumanTitle = dRev?.title || humanizeDocumentBaseTitle(item.path || '', item.title || '') || item.title || '待审文档';
+          const revHumanTitle = dRev?.title || humanizeDocumentBaseTitle(item.path || '', item.title || '') || item.title || t('requirements.pending_review_doc');
           const eff = getEffectiveStatus(item.target || item.uid);
           const sm = STATUS_META[eff] || STATUS_META.pending;
           const activeDocId = state.activeDocumentId || state.selectedUid;
@@ -462,13 +510,13 @@ export function renderReviewPanel() {
           });
           const r1 = el('div', null, 'st-repo-opt-head st-review-item-meta');
           const r1Right = el('div', null, 'st-graph-controls');
-          if (hasSavedDraft(item.uid)) r1Right.append(el('span', '草稿', 'st-draft-tag'));
+          if (hasSavedDraft(item.uid)) r1Right.append(el('span', t('requirements.draft'), 'st-draft-tag'));
           if (item.reviewScope === 'baseline') {
-            r1Right.append(createStatusBadgeNode(document, '历史基线', 'zinc'));
+            r1Right.append(createStatusBadgeNode(document, t('requirements.history_baseline'), 'zinc'));
           } else if (item.reviewScope === 'active' && item.activeReviewReason) {
-            const shortReason = item.activeReviewReason.includes('新增或已改动')
-              ? '本轮变更'
-              : (item.activeReviewReason.includes('未定稿') ? '未定稿' : '本轮待审');
+            const shortReason = item.activeReviewReason.includes(t('requirements.add'))
+              ? t('requirements.round_change')
+              : (item.activeReviewReason.includes(t('requirements.text_ui_0749')) ? t('requirements.text_ui_0749') : t('requirements.round_pending_review'));
             r1Right.append(createStatusBadgeNode(document, shortReason, 'indigo'));
           }
           const indPill = createIndependentReviewPill(document, item.independentReview, {
@@ -478,7 +526,7 @@ export function renderReviewPanel() {
           const stPill = createStatusBadgeNode(document, sm.label, sm.tone, { withDot: true });
           if (eff === 'pending') stPill.classList.add('st-badge-subtle');
           r1Right.append(stPill);
-          const compactMeta = item.typeLabel || (item.isMachineContract ? '数据契约' : '文档');
+          const compactMeta = item.typeLabel || (item.isMachineContract ? t('requirements.contract') : t('requirements.doc_ui_0752'));
           r1.append(el('span', compactMeta, 'st-review-type-tag'), r1Right);
           b.append(
             r1,

@@ -10,6 +10,7 @@
 // @design design-studio-ui-architecture
 // 模块 4 挂载入口：测试与盲测（统一测试台账 + 一键冒烟/全量/单脚本实时流式试跑 + 会话轨迹防伪核验）
 
+import { t, resolveServerMessage } from '../../i18n.mjs';
 import { preserveScrollAndFocus } from '../dom-preserve.mjs';
 import {
   areModuleExitAssertionsAllPassed,
@@ -194,7 +195,7 @@ export function mountCleanTestsModule(host, opts = {}) {
         pageId: 'tests',
         statusTone: 'rose',
         exitAssertionsPassed: false,
-        conclusionText: '项目画像配置校验未通过，请先修复 artifact-graph.config.yaml 中的 profilePacks 配置后再核收。',
+        conclusionText: t('tests.project_profile_config_validate_failed_artifact_graph_config_yaml_profilepacks_config'),
         metaBadges: [],
         secondaryActions: [],
       }));
@@ -221,18 +222,22 @@ export function mountCleanTestsModule(host, opts = {}) {
     }
 
     const effectiveGateMeta = isInitialStatusSyncing
-      ? { label: '正在同步本机测试状态…', tone: 'zinc' }
+      ? { label: t('tests.in_progress_sync_local_tests_status'), tone: 'zinc' }
       : (isProfileMode && exitGatePolicy === 'unconfigured'
-        ? { label: '待初始化项目配置', tone: 'zinc' }
+        ? { label: t('tests.initialize_project_config'), tone: 'zinc' }
         : (isProfileMode && profileExitGates
           ? (profileExitGates.allBlockingPassed
-            ? { label: profileExitGates.hasIndirectEvidence ? '画像门禁已达标（含远端间接证据）' : '画像阻断门禁已达标', tone: 'emerald' }
-            : { label: '画像门禁待补齐', tone: 'amber' })
+            ? { label: profileExitGates.hasIndirectEvidence ? t('tests.profile_gate_passed_remote_evidence') : t('tests.profile_blocked_gate_passed'), tone: 'emerald' }
+            : { label: t('tests.profile_gate_pending_fill'), tone: 'amber' })
           : gateMeta));
     const effectiveConclusionText = isInitialStatusSyncing
-      ? `${effectiveGateMeta.label} | ${testFiles.length > 0 ? `已发现 ${testFiles.length} 个验证脚本，正在核对运行收据` : '正在拉取本机测试台账与运行收据'}。`
+      ? (testFiles.length > 0
+        ? t('tests.mount.syncing_scripts', { label: effectiveGateMeta.label, count: testFiles.length })
+        : t('tests.mount.syncing_idle', { label: effectiveGateMeta.label }))
       : (isProfileMode && exitGatePolicy === 'unconfigured'
-        ? `${effectiveGateMeta.label} | ${testFiles.length > 0 ? `已扫描到 ${testFiles.length} 个测试脚本；初始化项目配置后即可按领域画像开展门禁核收。` : '请先前往 ① 构想与对话完成项目画像初始化。'}`
+        ? (testFiles.length > 0
+          ? t('tests.mount.unconfigured_scripts', { label: effectiveGateMeta.label, count: testFiles.length })
+          : t('tests.mount.unconfigured_no_scripts', { label: effectiveGateMeta.label }))
         : `${effectiveGateMeta.label} | ${testsMetricsSentence}`);
 
     const isColleagueViewer = Boolean(
@@ -249,12 +254,12 @@ export function mountCleanTestsModule(host, opts = {}) {
     );
     const testsSecondaryActions = (canDispatchAuthor && typeof opts.onOpenReworkDialog === 'function')
       ? [{
-          label: '效果不理想？退回改需求/设计',
+          label: t('tests.return_requirement_design'),
           testId: 'tests-return-to-design-btn',
           onClick: () => {
             const reasonHint = effectiveGateMeta.tone === 'emerald'
-              ? '当前测试已通过但实际效果未达预期，请回溯调整需求范围或设计方案。'
-              : '当前验证阶段存在未通过门禁或失败项，需回溯核对并修订需求或设计方案。';
+              ? t('tests.current_tests_passed_full_requirement_scope_design_proposal')
+              : t('tests.current_verify_phase_failed_gate_failed_items_check_revision_requirement_design_proposal');
             opts.onOpenReworkDialog({
               defaultStage: 'design',
               defaultReason: reasonHint,
@@ -348,7 +353,7 @@ export function mountCleanTestsModule(host, opts = {}) {
       && typeof opts.apiPost === 'function'
       && (
         statusPayload?.receiptDigestDrift
-        || effectiveRunItems.some(r => String(r?.reason || r?.status || '').includes('mismatch') || String(r?.reason || '').includes('漂移'))
+        || effectiveRunItems.some(r => String(r?.reason || r?.status || '').includes('mismatch') || String(r?.reason || '').includes(t('tests.drift')))
         || (statusPayload?.sftRunsPresent && statusPayload?.dirtySinceLastPass)
       ),
     );
@@ -358,12 +363,12 @@ export function mountCleanTestsModule(host, opts = {}) {
       syncBar.append(
         mk(
           'span',
-          tsState.receiptSyncFeedback?.text || '检测到磁盘测试或版面巡检收据与受管测试运行台账摘要存在漂移；可受控核验通过态与源码指纹后自动同步摘要。',
+          tsState.receiptSyncFeedback?.text || t('tests.disk_tests_receipt_managed_tests_run_ledger_summary_drift_controlled_verify_passed_source_fingerprint'),
         ),
       );
       if (hasReceiptDriftNotice) {
         const syncBtn = testBtn(
-          tsState.receiptSyncBusy ? '正在核验同步…' : '核验并同步收据摘要',
+          tsState.receiptSyncBusy ? t('tests.in_progress_verify_sync') : t('tests.verify_sync_receipt_summary'),
           'tests-sync-receipt-digest-btn',
           'st-btn st-btn-xs st-btn-amber',
           async () => {
@@ -376,15 +381,17 @@ export function mountCleanTestsModule(host, opts = {}) {
               tsState.receiptSyncFeedback = {
                 tone: 'emerald',
                 text: out?.updatedCount > 0
-                  ? `已核验通过并同步 ${out.updatedCount} 处收据摘要${out.lockRefreshed ? '（已自动刷新追溯锁）' : ''}。`
-                  : '磁盘收据摘要已与受管测试运行台账保持一致，无需更新。',
+                  ? (out.lockRefreshed
+                    ? t('tests.mount.receipt_synced_with_lock', { count: out.updatedCount })
+                    : t('tests.mount.receipt_synced', { count: out.updatedCount }))
+                  : t('tests.mount.receipt_already_synced'),
               };
               onToast?.(tsState.receiptSyncFeedback.text, { tone: 'emerald' });
               await opts.onRefreshRepo?.();
             } catch (err) {
               tsState.receiptSyncFeedback = {
                 tone: 'warn',
-                text: err?.message || '收据核验未通过，禁止同步摘要（请先重跑测试或视觉签收）。',
+                text: resolveServerMessage(err, 'tests.receipt_verify_failed_forbid_sync_summary_rerun_tests_signoff'),
               };
               onToast?.(tsState.receiptSyncFeedback.text, { tone: 'warn' });
             } finally {
@@ -394,10 +401,20 @@ export function mountCleanTestsModule(host, opts = {}) {
           },
           tsState.receiptSyncBusy || reviewGateBlocked,
         );
-        if (reviewGateBlocked) syncBtn.title = `存在 ${reviewGateCount} 项未审阅内容，请先前往阶段②审阅并完成签收后再同步测试收据摘要`;
+        if (reviewGateBlocked) syncBtn.title = t('tests.reviewgatecount_items_unreviewed_go_phase_review_done_signoff_sync_tests_receipt_summary', { review_gate_count: reviewGateCount });
         syncBar.append(syncBtn);
       }
       root.append(syncBar);
+    }
+
+    if (reviewGateBlocked) {
+      const tGateBanner = renderReviewGateBlockerBanner(doc, testsReviewGate, {
+        onGoReview: () => {
+          cleanState.requirements.subView = 'review';
+          opts.onOpenTab?.('requirements');
+        },
+      });
+      if (tGateBanner) root.append(tGateBanner);
     }
 
     if (showBlindEvalFacet && tsState.sampleTrialOpen) {
@@ -415,15 +432,6 @@ export function mountCleanTestsModule(host, opts = {}) {
     }
 
     const primaryCanvas = mk('div', null, 'st-wb-section-stack st-page-primary-canvas');
-    if (reviewGateBlocked) {
-      const tGateBanner = renderReviewGateBlockerBanner(doc, testsReviewGate, {
-        onGoReview: () => {
-          cleanState.requirements.subView = 'review';
-          opts.onOpenTab?.('requirements');
-        },
-      });
-      if (tGateBanner) primaryCanvas.append(tGateBanner);
-    }
 
     if (isProfileMode && exitGatePolicy === 'profile-exit-gates') {
       primaryCanvas.append(renderProfileExitGatesCard({
@@ -565,6 +573,8 @@ export function mountCleanTestsModule(host, opts = {}) {
         effectiveRunItems,
         specLinksRow,
         writable: effectiveTestWritable,
+        apiPost,
+        onToast,
         startTestRun,
         onOpenExecutionDrawer,
         onLoadStb,

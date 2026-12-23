@@ -11,6 +11,7 @@
  * 受管流水线作业调度控制：启动、暂停、检查点恢复、SSE 订阅与状态快照。
  */
 
+import { projectA2Value } from '../i18n/a2-projection.mjs';
 import { randomBytes } from 'node:crypto';
 import { readFile, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -432,7 +433,7 @@ export function subscribePipelineJob(jobId, res, { lastEventId = null } = {}) {
 /**
  * 读取流水线作业当前状态快照（供轮询或断线恢复）。
  */
-export function getPipelineJobSnapshot(jobId) {
+function getPipelineJobSnapshotCore(jobId) {
   const job = pipelineJobs.get(jobId);
   if (!job) return null;
   return {
@@ -449,4 +450,8 @@ export function getPipelineJobSnapshot(jobId) {
     error: job.error,
     errorCode: job.errorCode,
   };
+}
+
+export function getPipelineJobSnapshot(jobId, locale = null) {
+  return projectA2Value(getPipelineJobSnapshotCore(jobId), locale);
 }

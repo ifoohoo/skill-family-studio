@@ -9,6 +9,7 @@
 // @scenario S-026
 // 全局总览共享 DOM 构造器、术语净化、状态徽标映射与子页签游标工具
 
+import { t } from '../../i18n.mjs';
 import {
   applyVocabularyGuard,
   createStatusBadgeNode,
@@ -66,25 +67,25 @@ export function sanitizeRealInspectorCopy(text, navState = null) {
   let out = applyVocabularyGuard(String(text ?? ''), navState);
   out = out
     .replace(MIDDOT_RE, ' | ')
-    .replace(SURROGATE_TOKEN_RE, '仿真替身数据')
-    .replace(UNFINALIZED_TOKEN_RE, '未定稿状态')
-    .replace(APPDATA_TOKEN_RE, '持久数据目录/')
-    .replace(FEEDBACK_TOKEN_RE, '反馈记录文件')
-    .replace(EVALVAULT_TOKEN_RE, '评测样本库/')
-    .replace(BPMN_TOKEN_RE, '流程定义图')
-    .replace(/Trigger\s+Cascade\s+Reverify/gi, '级联复核')
-    .replace(/Human\s+Oracle\s+Gate/gi, '人工定标门禁')
-    .replace(/Cleanroom\s+Package/gi, '净室离线包')
-    .replace(/\brootDigest\b/gi, '工作区标识')
-    .replace(/\bverifiedReleaseId\b/gi, '已验证正式版号')
-    .replace(/(?<![./\w-])YAML(?![\w-])/gi, '配置')
-    .replace(/(?<![./\w-])JSONL(?![\w-])/gi, '流式记录')
-    .replace(/(?<![./\w-])JSON(?![\w-])/gi, '结构化数据')
-    .replace(/\bSchema\b/gi, '结构规范')
-    .replace(/\bAST\b/gi, '语法结构')
-    .replace(/\bstdin\b/gi, '标准输入')
-    .replace(/\bEPERM\b/gi, '权限受限')
-    .replace(/\b403\b/g, '越权拦截');
+    .replace(SURROGATE_TOKEN_RE, t('orchestration.simulate_surrogate'))
+    .replace(UNFINALIZED_TOKEN_RE, t('orchestration.status_ui_4772'))
+    .replace(APPDATA_TOKEN_RE, t('orchestration.dir'))
+    .replace(FEEDBACK_TOKEN_RE, t('orchestration.record_file'))
+    .replace(EVALVAULT_TOKEN_RE, t('orchestration.sample'))
+    .replace(BPMN_TOKEN_RE, t('orchestration.flow_define'))
+    .replace(/Trigger\s+Cascade\s+Reverify/gi, t('orchestration.review'))
+    .replace(/Human\s+Oracle\s+Gate/gi, t('orchestration.human_label_gate'))
+    .replace(/Cleanroom\s+Package/gi, t('orchestration.text_ui_4779'))
+    .replace(/\brootDigest\b/gi, t('orchestration.workspace'))
+    .replace(/\bverifiedReleaseId\b/gi, t('orchestration.verify_stable'))
+    .replace(/(?<![./\w-])YAML(?![\w-])/gi, t('orchestration.config'))
+    .replace(/(?<![./\w-])JSONL(?![\w-])/gi, t('orchestration.record'))
+    .replace(/(?<![./\w-])JSON(?![\w-])/gi, t('orchestration.structured'))
+    .replace(/\bSchema\b/gi, t('orchestration.spec'))
+    .replace(/\bAST\b/gi, t('orchestration.text_ui_4784'))
+    .replace(/\bstdin\b/gi, t('orchestration.standard_input'))
+    .replace(/\bEPERM\b/gi, t('orchestration.permission_restricted'))
+    .replace(/\b403\b/g, t('orchestration.intercept_ui_4787'));
   return out;
 }
 
@@ -92,18 +93,18 @@ export function classifyRunItemOutcome(r) {
   const disp = String(r?.disposition || '').toLowerCase();
   const verd = String(r?.verdict || '').toLowerCase();
   if (disp.includes('skip') || verd.includes('skip')) {
-    return { kind: 'skipped', tone: 'amber', label: '已跳过' };
+    return { kind: 'skipped', tone: 'amber', label: t('orchestration.skipped') };
   }
   if (disp === 'not_applicable' || verd === 'not_applicable' || verd === 'not-applicable') {
-    return { kind: 'na', tone: 'zinc', label: '不适用' };
+    return { kind: 'na', tone: 'zinc', label: t('orchestration.text_ui_4450') };
   }
   if (disp === 'reused' || verd === 'reused') {
-    return { kind: 'passed', tone: 'emerald', label: '有效复用' };
+    return { kind: 'passed', tone: 'emerald', label: t('orchestration.text_ui_4788') };
   }
   if (r?.passed === true || verd === 'passed' || verd === 'pass') {
-    return { kind: 'passed', tone: 'emerald', label: '实测通过' };
+    return { kind: 'passed', tone: 'emerald', label: t('orchestration.measured_passed') };
   }
-  return { kind: 'failed', tone: 'rose', label: '实测失败' };
+  return { kind: 'failed', tone: 'rose', label: t('orchestration.measured_failed') };
 }
 
 export function formatTokenShort(n) {
@@ -137,27 +138,27 @@ export function getRealOrchSelection(state) {
 
 export function getTaskStatusMeta(status) {
   const s = String(status || 'todo').toLowerCase();
-  if (s === 'done' || s === 'completed' || s === 'passed') return { label: '已完成', tone: 'emerald' };
-  if (s === 'in_progress' || s === 'running' || s === 'active') return { label: '进行中', tone: 'indigo' };
-  if (s === 'waiting_gate' || s === 'waiting') return { label: '门禁待放行', tone: 'amber' };
-  if (s === 'blocked' || s === 'failed' || s === 'error') return { label: '受阻/告警', tone: 'rose' };
-  return { label: '待办', tone: 'zinc' };
+  if (s === 'done' || s === 'completed' || s === 'passed') return { label: t('orchestration.completed'), tone: 'emerald' };
+  if (s === 'in_progress' || s === 'running' || s === 'active') return { label: t('orchestration.in_progress'), tone: 'indigo' };
+  if (s === 'waiting_gate' || s === 'waiting') return { label: t('orchestration.gate_release_gate'), tone: 'amber' };
+  if (s === 'blocked' || s === 'failed' || s === 'error') return { label: t('orchestration.blocked_alert'), tone: 'rose' };
+  return { label: t('orchestration.todo'), tone: 'zinc' };
 }
 
 export function getSessionStatusMeta(status, hasHttpErr) {
   const s = String(status || 'completed').toLowerCase();
-  if (hasHttpErr || s === 'error' || s === 'failed') return { label: '异常中断', tone: 'rose' };
-  if (s === 'running' || s === 'in_progress' || s === 'active') return { label: '运行中', tone: 'indigo' };
-  if (s === 'handed_off') return { label: '已分派子任务', tone: 'blue' };
-  if (s === 'paused' || s === 'idle') return { label: '已暂停', tone: 'amber' };
-  if (s === 'pending') return { label: '待调度', tone: 'zinc' };
-  return { label: '已完成', tone: 'emerald' };
+  if (hasHttpErr || s === 'error' || s === 'failed') return { label: t('orchestration.error_interrupt'), tone: 'rose' };
+  if (s === 'running' || s === 'in_progress' || s === 'active') return { label: t('orchestration.running'), tone: 'indigo' };
+  if (s === 'handed_off') return { label: t('orchestration.task_ui_4794'), tone: 'blue' };
+  if (s === 'paused' || s === 'idle') return { label: t('orchestration.paused'), tone: 'amber' };
+  if (s === 'pending') return { label: t('orchestration.text_ui_4795'), tone: 'zinc' };
+  return { label: t('orchestration.completed'), tone: 'emerald' };
 }
 
 export function formatSignalBadgeLabel(sig) {
-  if (sig === 'write_set') return '写集命中';
-  if (sig === 'task_id') return '任务号命中';
-  if (sig === 'time_window') return '时间窗命中';
-  if (sig === 'manual_pinned') return '人工固定';
+  if (sig === 'write_set') return t('orchestration.text_ui_4796');
+  if (sig === 'task_id') return t('orchestration.task_ui_4797');
+  if (sig === 'time_window') return t('orchestration.text_ui_4798');
+  if (sig === 'manual_pinned') return t('orchestration.human');
   return String(sig || '');
 }

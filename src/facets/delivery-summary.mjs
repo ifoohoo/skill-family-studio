@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { listReturnSamples } from '../runtime-store.mjs';
+import { listReturnSamples, readPendingConfirmStore } from '../runtime-store.mjs';
 
 const execFileAsync = promisify(execFile);
 const MAX_CHANGED_FILES = 50;
@@ -45,12 +45,21 @@ export async function inspectRepoDeliverySummary({
   runtimeBaseDir = null,
 } = {}) {
   const absRepo = await realpath(resolve(String(repoReal || '.'))).catch(() => resolve(String(repoReal || '.')));
-  const returnRes = await listReturnSamples({
-    workspaceRoot: storageRoot || absRepo,
-    homeDir,
-    runtimeBaseDir,
-    includeResolved: false,
-  }).catch(() => ({ openCount: 0, openItems: [] }));
+  const storageWorkspaceRoot = storageRoot || absRepo;
+  const [returnRes, pendingConfirmRes] = await Promise.all([
+    listReturnSamples({
+      workspaceRoot: storageWorkspaceRoot,
+      homeDir,
+      runtimeBaseDir,
+      includeResolved: false,
+    }).catch(() => ({ openCount: 0, openItems: [] })),
+    readPendingConfirmStore({
+      workspaceRoot: storageWorkspaceRoot,
+      homeDir,
+      runtimeBaseDir,
+    }).catch(() => ({ pendingConfirmCount: 0 })),
+  ]);
+  const pendingConfirmCount = Number(pendingConfirmRes?.pendingConfirmCount || 0);
 
   const emptyGit = {
     ok: true,
@@ -66,6 +75,7 @@ export async function inspectRepoDeliverySummary({
     changedFilesTruncated: false,
     recentCommits: [],
     openReturnCount: Number(returnRes?.openCount || 0),
+    pendingConfirmCount,
   };
 
   let topLevelReal;
@@ -152,5 +162,6 @@ export async function inspectRepoDeliverySummary({
     changedFilesTruncated: rawLines.length > MAX_CHANGED_FILES,
     recentCommits,
     openReturnCount: Number(returnRes?.openCount || 0),
+    pendingConfirmCount,
   };
 }

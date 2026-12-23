@@ -7,9 +7,12 @@
 // @feature STU021
 // @feature STU022
 // @scenario S-027
+// @requirement REQ-STUDIO-031
+// @spec SPEC-STUDIO-P0P1-DOGFOOD-REMEDIATION-20261222
 // @design design-studio-ui-architecture
 // 模块 1 构想与对话工作区主装配与状态编排
 
+import { t } from '../../i18n.mjs';
 import { preserveScrollAndFocus } from '../dom-preserve.mjs';
 import {
   areModuleExitAssertionsAllPassed,
@@ -54,7 +57,8 @@ import {
   renderColdReviewLauncherPanel,
   renderCrossRepoInboxFold,
 } from './dialogue-review-and-compact.mjs';
-import { renderDialogueComposerAndClarify } from './dialogue-mod-composer.mjs';
+import { renderDialogueComposerAndClarify, resolveClarifyDisplayState } from './dialogue-mod-composer.mjs';
+import { createDialogueSseWatchdog } from '../tri-shell-state.mjs';
 
 export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) {
   const {
@@ -76,7 +80,7 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
   const cleanState = ensureCleanShellState(state);
   const dlg = cleanState.dialogue;
   const curRepoId = repoId || state.repoId || 'default';
-  const curRepoName = repo?.displayName || repo?.name || snap?.repoName || '当前项目';
+  const curRepoName = repo?.displayName || repo?.name || snap?.repoName || t('dialogue.current_project_ui_1080');
   const liveRef = { updaters: null };
 
   const hasValidRepo = hasValidSelectedRepo(state, { repoId, repo, snap });
@@ -160,9 +164,9 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
     opts.onBeforeReplace?.();
     host.replaceChildren();
     const isUnconfigured = snap?.configStatus === 'unconfigured';
-    const clarifyDraft = dlg.clarifyStateByRepo?.[curRepoId]?.clarify
-      ?? dlg.clarifyDraftByRepo[curRepoId]
-      ?? dlg.clarifyTreeDraft
+    const activeClarify = resolveClarifyDisplayState(dlg, curRepoId);
+    const clarifyDraft = activeClarify.clarifyState?.clarify
+      ?? activeClarify.clarifyDraft
       ?? null;
     const clarifyDims = clarifyDraft?.dimensions || {};
     const lpDlgNodes = opts.lifecycleProgress?.subpathTreesByModule?.dialogue?.nodes
@@ -228,17 +232,19 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
       doc?.getElementById?.('workspaceCopyBanner')
       && !doc.getElementById('workspaceCopyBanner').hidden,
     );
+    let unconfPreferCodeBackfill = false;
     if (isUnconfigured) {
       const stackSig = snap?.profileContext?.stackSignals || null;
       const hasCodeForBackfill = Boolean(stackSig?.hasPython || stackSig?.hasJsTs || stackSig?.hasJavaOrGlaf4 || stackSig?.hasWebUi);
       const hasSopDocs = treeEntries.some(e => e?.category === 'docs' && !/^readme\.md$|^agents\.md$|^claude\.md$/i.test(String(e.name || '')));
       const preferCodeBackfill = hasCodeForBackfill && !hasSopDocs;
+      unconfPreferCodeBackfill = preferCodeBackfill;
       const initActionObj = {
-        label: preferCodeBackfill ? '从存量代码反推补全' : '从文档提取需求',
+        label: preferCodeBackfill ? t('dialogue.code') : t('dialogue.doc_requirement'),
         testId: 'page-primary-init-trace-btn',
         accentClass: writable ? 'st-btn-install-cta' : '',
         disabled: !writable,
-        ...(!writable ? { title: '当前处于只读浏览模式（--readonly），无法写入项目草稿' } : {}),
+        ...(!writable ? { title: t('dialogue.current_change_count_readonly_none_write_project_draft') } : {}),
         onClick: () => {
           if (!writable) return;
           opts.onUserBusinessAction?.();
@@ -255,12 +261,14 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
           statusTone: 'amber',
           exitAssertionsPassed: false,
           conclusionText: !writable
-            ? '当前处于只读浏览模式，可查看当前本地目录文件与结构，暂不可发起对话或写入草稿。'
+            ? t('dialogue.current_change_count_readonly_current_local_dir_file_dialogue_write_draft')
             : (preferCodeBackfill
-              ? '已识别为存量业务代码目录（原目录保持只读）：可先点「从存量代码反推补全」查看模块覆盖，或初始化项目画像建链。'
+              ? (copyBannerVisible
+                ? t('dialogue.code_dir_code_module_coverage_initialize_project_profile')
+                : t('dialogue.code_dir_keep_readonly_code_module_coverage_initialize_project_profile'))
               : (copyBannerVisible
-                ? '原始文件夹保持只读零改动；可直接描述业务目标，或使用「从文档提取需求」试跑只读预演。'
-                : '当前为本地业务目录（原文件保持只读零改动），可直接描述业务目标，或使用「从文档提取需求」试跑只读预演。')),
+                ? t('dialogue.doc_requirement_trial_readonly')
+                : t('dialogue.current_local_business_dir_original_file_keep_readonly_no_change_doc_requirement_trial_readonly'))),
           metaBadges: [],
           ...(hasOneClickInstallPrimary ? { secondaryActions: [initActionObj], primaryAction: null } : { primaryAction: initActionObj }),
         }));
@@ -279,11 +287,11 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
       const dlgExitPassed = !isUnconfigured
         && allFourConfirmed
         && areModuleExitAssertionsAllPassed(state, snap, opts, 'dialogue', true);
-      const citeHint = initialTreeCollapsed ? '点击「项目文件」选择文档 @引用' : '点击左侧文件 @引用';
+      const citeHint = initialTreeCollapsed ? t('dialogue.project_file_select_doc') : t('dialogue.left_file');
       const nextStagePrimary = allFourConfirmed
         ? (pendingReviewDocs > 0
           ? {
-              label: `开始逐篇审阅 (${decidedReviewDocs}/${totalHumanReviewDocs}) ›`,
+              label: t('dialogue.start_doc_count_review_decidedreviewdocs_totalhumanreviewdocs', { decided_review_docs: decidedReviewDocs, total_human_review_docs: totalHumanReviewDocs }),
               testId: 'page-primary-go-requirements-btn',
               onClick: () => {
                 ensureCleanShellState(state).requirements.subView = 'review';
@@ -291,7 +299,7 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
               },
             }
           : {
-              label: '前往 ② 方案设计 ›',
+              label: t('dialogue.go_proposal_design'),
               testId: 'page-primary-go-requirements-btn',
               onClick: () => {
                 ensureCleanShellState(state).requirements.subView = 'ledger';
@@ -299,7 +307,7 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
               },
             })
         : {
-            label: '定位四维体检条',
+            label: t('dialogue.item_count_ui_1871'),
             testId: 'page-primary-focus-clarify-btn',
             onClick: () => {
               dlg.focusedClarifyDimId = CLARIFY_DIM_META.find(m => {
@@ -325,14 +333,14 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
       const matureConclusionText = allFourConfirmed
         ? (pendingReviewDocs > 0
           ? (writable
-            ? `前期基线已齐备（已确认 4/4 个维度），尚有 ${pendingReviewDocs} 篇方案文档待逐篇审阅，可直接前往审阅或继续补充说明。`
-            : `前期基线已齐备（共 ${totalHumanReviewDocs} 篇核心方案文档），当前为只读浏览模式，可逐篇查阅并记录本地返工清单。`)
+            ? t('dialogue.baseline_confirmed_4_count_pendingreviewdocs_doc_count_proposal_doc_doc_count_review_go_review', { pending_review_docs: pendingReviewDocs })
+            : t('dialogue.baseline_total_totalhumanreviewdocs_doc_count_proposal_doc_current_readonly_doc_count_record_local_rework', { total_human_review_docs: totalHumanReviewDocs }))
           : (writable
-            ? `前期基线已齐备（已确认 4/4 个维度），可继续补充业务要求或推进后续阶段。`
-            : `前期基线已齐备（已确认 4/4 个维度），当前为只读浏览模式，可查阅各阶段方案与检查项。`))
+            ? t('dialogue.baseline_confirmed_4_count_continue_require_stage')
+            : t('dialogue.baseline_confirmed_4_count_current_readonly_stage_proposal_check_item')))
         : (writable
-          ? `正在梳理「${curRepoName}」的目标与验收边界（已确认 ${confirmedDims}/4 个维度），可在下方直接输入诉求或${citeHint}。`
-          : `当前为只读浏览模式（已确认 ${confirmedDims}/4 个维度），可查阅项目文件与方案文档并记录本地返工清单。`);
+          ? t('dialogue.in_progress_curreponame_acceptance_confirmed_confirmeddims_4_count_input_citehint', { cur_repo_name: curRepoName, confirmed_dims: confirmedDims, cite_hint: citeHint })
+          : t('dialogue.current_readonly_confirmed_confirmeddims_4_count_project_file_proposal_doc_record_local', { confirmed_dims: confirmedDims }));
       if (!isToolExclusive) {
         pageRoot.append(renderCanonicalPageSummaryStrip(doc, {
           hostEl: host,
@@ -410,7 +418,7 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
       );
       guideBar.setAttribute('data-testid', 'dialogue-unconfigured-guide-card');
       guideBar.append(
-        mk('strong', '快捷工具：', 'st-slim-unconf-label'),
+        mk('strong', t('dialogue.tool_ui_1878'), 'st-slim-unconf-label'),
         toolPills,
       );
       centerPane.append(guideBar);
@@ -515,7 +523,7 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
       || curRepoName;
     const turns = Array.isArray(dlg.turnsByRepo[curRepoId]) ? dlg.turnsByRepo[curRepoId] : [];
 
-    const { chatHead, historyPanel } = renderDialogueSessionTopbar(doc, {
+    const { chatHead, historyPanel, forkConfirmPanel } = renderDialogueSessionTopbar(doc, {
       state,
       dlg,
       opts,
@@ -540,6 +548,7 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
       rerenderDialogue,
     });
     centerPane.append(chatHead);
+    if (forkConfirmPanel) centerPane.append(forkConfirmPanel);
     if (historyPanel) centerPane.append(historyPanel);
 
     const { clearStreamTicker, startStreamTicker } = createStreamTickerController(host, dlg);
@@ -560,6 +569,8 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
       turns,
       treeEntries,
       isUnconfigured,
+      preferCodeBackfill: unconfPreferCodeBackfill,
+      copyBannerVisible,
       isReadinessBannerExpandedNow,
       pendingTxnItems,
       clearStreamTicker,
@@ -603,7 +614,7 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
     const toolsFold = mk('details', null, 'st-card st-page-diagnostics-fold');
     toolsFold.setAttribute('data-testid', 'dialogue-tools-fold');
     toolsFold.setAttribute('data-preserve-key', 'dialogue-tools-fold');
-    toolsFold.append(mk('summary', hasSpreadsheetFiles ? '辅助导入、表格脱敏与存量体检工具' : '辅助导入与存量体检工具'));
+    toolsFold.append(mk('summary', hasSpreadsheetFiles ? t('dialogue.import_sheet_redact_tool') : t('dialogue.import_tool')));
     const foldBody = mk('div', null, 'st-page-diagnostics-body');
     if (!showToolsInline) {
       foldBody.append(toolPills);
@@ -630,7 +641,7 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
     if (inboxFold) foldBody.append(inboxFold);
     foldBody.append(mk(
       'div',
-      `当前目录扫描文件 ${treeEntries.length} 份 | 会话草稿按工作区独立目录隔离保存`,
+      t('dialogue.current_dir_scan_file_treeentries_length_session_draft_independent_dir_isolate_save', { length: treeEntries.length }),
       'st-muted-xs st-tabular',
     ));
     toolsFold.append(foldBody);
@@ -640,6 +651,29 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
     if (dlg._forceScrollBottomOnce || dlg.streamingActive) {
       dlg._forceScrollBottomOnce = false;
       scrollDialogueStreamToBottom(host, streamEl, dlg, true);
+    }
+
+    const prevWatchdog = dlg._sseWatchdog;
+    if (dlg.streamingActive && typeof apiJson === 'function') {
+      if (!prevWatchdog || prevWatchdog.repoId !== curRepoId) {
+        try { prevWatchdog?.stop?.(); } catch {}
+        const nextWatchdog = createDialogueSseWatchdog({
+          dlg,
+          repoId: curRepoId,
+          sessionId: String(dlg.activeSessionId || dlg.activeSessionByRepo?.[curRepoId] || '').trim(),
+          apiJson,
+          rerenderDialogue,
+          onSessionsChanged: opts.onSessionsChanged,
+        });
+        if (!Number(dlg.lastStreamActivityAt)) nextWatchdog.markActivity();
+        nextWatchdog.start();
+        dlg._sseWatchdog = nextWatchdog;
+      } else {
+        prevWatchdog.start?.();
+      }
+    } else if (prevWatchdog) {
+      try { prevWatchdog.stop?.(); } catch {}
+      dlg._sseWatchdog = null;
     }
 
     if (dlg.pendingBackfillDispatch && !dlg.streamingActive) {
@@ -652,7 +686,7 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
             toolProfile: 'readonly',
             backfillModuleIds: bfPending.moduleIds || [],
             suppressFallbackDraft: true,
-            title: bfPending.title || '存量代码只读反推补全',
+            title: bfPending.title || t('dialogue.code_readonly'),
           });
         });
       }

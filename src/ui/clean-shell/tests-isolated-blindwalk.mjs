@@ -2,6 +2,7 @@
 // @spec SPEC-STUDIO-ZERO-EXTERNAL-AGY-20261214
 // Stage 4 物理隔离盲测（mkdtemp 零先验体验/文档可用性走查）启动与 sft-runs.json 结构化归档折叠卡片。
 
+import { t, resolveServerMessage } from '../../i18n.mjs';
 import { createDom } from './shared-dom.mjs';
 
 export function renderIsolatedBlindwalkCard(doc, {
@@ -18,17 +19,19 @@ export function renderIsolatedBlindwalkCard(doc, {
 }) {
   if (!writable || typeof apiPost !== 'function') return null;
   const { mk, badge, testBtn } = createDom(doc);
-  const gateTip = `本轮尚有 ${reviewGateCount || '待审'} 项方案未审阅签收，请先完成 ② 方案审阅后再启动或归档隔离盲测`;
+  const gateTip = t('tests.isolated_blindwalk.review_gate_blocked', {
+    count: reviewGateCount || t('tests.isolated_blindwalk.review_pending'),
+  });
 
   const fold = mk('details', null, 'st-card st-page-diagnostics-fold');
   fold.setAttribute('data-testid', 'tests-isolated-blindwalk-fold');
   fold.setAttribute('data-preserve-key', 'tests-isolated-blindwalk-fold');
-  fold.append(mk('summary', '物理隔离体验盲测与文档可用性走查（零先验 mkdtemp 沙箱）'));
+  fold.append(mk('summary', t('tests.isolated_blindwalk_doc_walkthrough_mkdtemp')));
 
   const body = mk('div', null, 'st-page-diagnostics-body st-focus-stack');
   body.append(mk(
     'div',
-    '在仓外独立临时目录（仅暴露公开说明或目标入口，物理隔离源码与设计稿）启动只读审阅会话，完成后将走查结论归档至测试实测台账。',
+    t('tests.repo_independent_dir_note_entry_isolated_source_design_start_readonly_review_session_done_walkthrough'),
     'st-muted-xs',
   ));
 
@@ -36,8 +39,8 @@ export function renderIsolatedBlindwalkCard(doc, {
   const modeSel = mk('select', null, 'st-select');
   modeSel.setAttribute('data-testid', 'isolated-blindwalk-mode-select');
   for (const [val, txt] of [
-    ['blindwalk', '零先验应用体验盲测 (blindwalk)'],
-    ['doc-usability', '公开文档可用性盲测 (doc-usability)'],
+    ['blindwalk', t('tests.apply_blindwalk')],
+    ['doc-usability', t('tests.doc_blindwalk_doc_usability')],
   ]) {
     const o = mk('option', txt);
     o.value = val;
@@ -51,13 +54,13 @@ export function renderIsolatedBlindwalkCard(doc, {
   const targetInp = mk('input', null, 'st-input');
   targetInp.type = 'text';
   targetInp.setAttribute('data-testid', 'isolated-blindwalk-target-input');
-  targetInp.placeholder = '可选：目标本地 URL（如 http://127.0.0.1:4173）';
+  targetInp.placeholder = t('tests.optional_local_url_http_127_0_1_4173');
   targetInp.value = tsState.isolatedTargetUrl || '';
   targetInp.addEventListener('input', () => {
     tsState.isolatedTargetUrl = targetInp.value;
   });
 
-  const launchBtn = testBtn('启动隔离走查会话', 'tests-start-isolated-blindwalk-btn', 'st-btn st-btn-xs', async () => {
+  const launchBtn = testBtn(t('tests.start_isolated_walkthrough_session'), 'tests-start-isolated-blindwalk-btn', 'st-btn st-btn-xs', async () => {
     try {
       const res = await apiPost('/api/studio/blindwalk/start-isolated', {
         repo: curRepoId,
@@ -65,7 +68,7 @@ export function renderIsolatedBlindwalkCard(doc, {
         targetUrl: String(targetInp.value || '').trim() || null,
       });
       if (!res?.ok) {
-        onToast?.(res?.error || '创建隔离走查沙箱失败', { tone: 'warn' });
+        onToast?.(resolveServerMessage(res, 'tests.isolated_walkthrough_failed'), { tone: 'warn' });
         return;
       }
       tsState.lastIsolatedRun = res;
@@ -80,16 +83,20 @@ export function renderIsolatedBlindwalkCard(doc, {
               role: 'review',
               addDirs: res.addDirs || [],
               prompt: res.prompt,
-              title: `隔离盲测：${res.mode === 'doc-usability' ? '文档可用性' : '零先验体验'}`,
+              title: t('tests.isolated_blindwalk.title_with_mode', {
+                mode: res.mode === 'doc-usability'
+                  ? t('tests.isolated_blindwalk.mode_doc_usability')
+                  : t('tests.isolated_blindwalk.mode_zero_prior'),
+              }),
               autoSend: false,
             },
           }));
         }
       }
-      onToast?.('已创建物理隔离临时沙箱并预填盲测提示，请在对话区确认发送', { tone: 'emerald' });
+      onToast?.(t('tests.isolated_blindwalk_hint_dialogue_confirm_send'), { tone: 'emerald' });
       remountTestsIfActive?.();
     } catch (err) {
-      onToast?.(err?.message || '启动隔离盲测失败', { tone: 'warn' });
+      onToast?.(resolveServerMessage(err, 'tests.start_isolated_blindwalk_failed'), { tone: 'warn' });
     }
   }, reviewGateBlocked);
   launchBtn.setAttribute('data-dispatch', 'think');
@@ -100,11 +107,11 @@ export function renderIsolatedBlindwalkCard(doc, {
 
   // 归档本次盲测结论到 artifacts/tests/sft-runs.json
   const recWrap = mk('div', null, 'st-wb-subcard st-focus-stack');
-  recWrap.append(mk('strong', '归档走查结论至实测台账 (sft-runs.json)'));
+  recWrap.append(mk('strong', t('tests.archive_walkthrough_conclusion_measured_ledger_sft_runs_json')));
   const recRow = mk('div', null, 'st-graph-controls');
   const verdictSel = mk('select', null, 'st-select');
   verdictSel.setAttribute('data-testid', 'isolated-blindwalk-verdict-select');
-  for (const [v, l] of [['PASS', '通过 (PASS)'], ['FAIL', '发现阻断项 (FAIL)']]) {
+  for (const [v, l] of [['PASS', t('tests.passed_pass')], ['FAIL', t('tests.blocked_items_fail')]]) {
     const o = mk('option', l);
     o.value = v;
     verdictSel.append(o);
@@ -114,36 +121,36 @@ export function renderIsolatedBlindwalkCard(doc, {
   openCountInp.min = '0';
   openCountInp.value = '0';
   openCountInp.setAttribute('data-testid', 'isolated-blindwalk-open-count');
-  openCountInp.placeholder = '未解决阻塞数';
+  openCountInp.placeholder = t('tests.blocked');
 
   const summaryInp = mk('input', null, 'st-input');
   summaryInp.type = 'text';
   summaryInp.setAttribute('data-testid', 'isolated-blindwalk-summary-input');
-  summaryInp.placeholder = '简要记录本次隔离走查结论与关键观察…';
+  summaryInp.placeholder = t('tests.record_isolated_walkthrough_conclusion');
 
-  const recordBtn = testBtn('写入实测台账', 'tests-record-isolated-blindwalk-btn', 'st-btn st-btn-emerald st-btn-xs', async () => {
+  const recordBtn = testBtn(t('tests.write_measured_ledger'), 'tests-record-isolated-blindwalk-btn', 'st-btn st-btn-emerald st-btn-xs', async () => {
     try {
       const res = await apiPost('/api/studio/blindwalk/record-run', {
         repo: curRepoId,
         mode: modeSel.value || 'blindwalk',
         verdict: verdictSel.value,
         openFindingsCount: Number.parseInt(openCountInp.value || '0', 10) || 0,
-        summary: String(summaryInp.value || '').trim() || '已完成物理隔离盲测走查',
+        summary: String(summaryInp.value || '').trim() || t('tests.completed_isolated_blindwalk_walkthrough'),
         hitlConfirmed: true,
       });
       tsState.lastIsolatedArchive = res;
       await onRefreshRepo?.();
-      onToast?.(`已将隔离盲测结论（${res.entry?.verdict || verdictSel.value}）归档至 sft-runs.json`, { tone: 'emerald' });
+      onToast?.(t('tests.isolated_blindwalk_conclusion_res_entry_verdict_verdictsel_value_archive_sft_runs_json', { verdict: res.entry?.verdict || verdictSel.value }), { tone: 'emerald' });
       remountTestsIfActive?.();
     } catch (err) {
-      onToast?.(err?.message || '归档隔离盲测结论失败', { tone: 'warn' });
+      onToast?.(resolveServerMessage(err, 'tests.archive_isolated_blindwalk_conclusion_failed'), { tone: 'warn' });
     }
   }, reviewGateBlocked);
   if (reviewGateBlocked) recordBtn.title = gateTip;
   recRow.append(verdictSel, openCountInp, recordBtn);
   recWrap.append(summaryInp, recRow);
   if (tsState.lastIsolatedArchive?.entry) {
-    recWrap.append(badge(`最新归档：${tsState.lastIsolatedArchive.entry.verdict} (${tsState.lastIsolatedArchive.entry.mode})`, tsState.lastIsolatedArchive.entry.verdict === 'PASS' ? 'emerald' : 'amber'));
+    recWrap.append(badge(t('tests.latest_archive_tsstate_lastisolatedarchive_entry_verdict_tsstate_lastisolatedarchive_entry_mode', { verdict: tsState.lastIsolatedArchive.entry.verdict, mode: tsState.lastIsolatedArchive.entry.mode }), tsState.lastIsolatedArchive.entry.verdict === 'PASS' ? 'emerald' : 'amber'));
   }
   body.append(recWrap);
   fold.append(body);

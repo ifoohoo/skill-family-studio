@@ -17,6 +17,7 @@
 // @scenario S-027
 // 日常运行台各类安全确认弹窗（涂黑脱敏、版本回退、分享包导入导出、会议终审导入与样本退回）
 
+import { t, formatList } from '../../i18n.mjs';
 import {
   callV1ApiWithFallback,
   evaluateRollbackSafety,
@@ -52,26 +53,26 @@ export function renderDailyModals(doc, state, navState, extra, opts) {
     const modal = mk('div', null, 'st-card st-v1-modal-card');
     modal.setAttribute('role', 'dialog');
     modal.append(
-      mk('h3', extra.redactionMode === 'feedback' ? '导出错题复核本前请涂黑敏感底价' : '存入部门私有校验题库前请涂黑敏感底价与个人隐私', 'st-focus-h3'),
-      mk('p', '系统已自动掩码身份证与银行卡号；请点击下方红色框选区域手动涂黑至少 1 处进货底价或折扣后再保存：', 'st-muted-xs'),
+      mk('h3', extra.redactionMode === 'feedback' ? t('release.export_wrong_case_review_book_redact_sensitive_price') : t('release.department_question_bank_redact_sensitive_price_items_privacy'), 'st-focus-h3'),
+      mk('p', t('release.auto_file_row_manual_redact_1_places_price_save'), 'st-muted-xs'),
     );
     if (dirtyWizardSlice?.draftDirty) {
       modal.append(
-        mk('div', `友好提示：您在「规则向导 | ${dirtyWizardSlice.displayName}」尚有未保存的草稿；本次涂黑回流只保存错单记录，绝不会覆盖向导草稿。`, 'st-notice-banner is-warn'),
+        mk('div', t('release.hint_rule_wizard_dirtywizardslice_displayname_unsaved_draft_this_redact_save_single_record_never_cover_wizard', { display_name: dirtyWizardSlice.displayName }), 'st-notice-banner is-warn'),
       );
     }
 
     const canvas = mk('div', null, 'st-focus-subpanel st-redaction-canvas');
     canvas.setAttribute('data-testid', 'redaction-canvas');
     canvas.append(
-      mk('div', '单据号：INV-2026-1189 | 报销人：张**（已自动脱敏）'),
-      mk('div', '身份证号：3101**********1234 | 银行卡：622200******0098'),
+      mk('div', t('release.bundle_inv_2026_1189_expense_charts_auto_redact')),
+      mk('div', t('release.file_3101_1234_row_622200_0098')),
     );
     for (const z of DEFAULT_REDACTION_ZONES) {
       const isBlacked = extra.redactedZoneIds.includes(z.id);
       const zRow = mk('div', null, 'st-focus-title-row');
       zRow.append(mk('span', `${z.label}：`));
-      const zBtn = mk('button', isBlacked ? `████ ${z.placeholder}（点击恢复）` : `${z.secretSample}（点击涂黑）`, `st-redaction-zone${isBlacked ? ' is-blacked' : ''}`);
+      const zBtn = mk('button', isBlacked ? t('release.z_placeholder_restore', { placeholder: z.placeholder }) : t('release.z_secretsample_redact', { secret_sample: z.secretSample }), `st-redaction-zone${isBlacked ? ' is-blacked' : ''}`);
       zBtn.type = 'button';
       zBtn.dataset.redactionZone = z.id;
       zBtn.addEventListener('click', () => {
@@ -87,18 +88,18 @@ export function renderDailyModals(doc, state, navState, extra, opts) {
 
     const statusTxt = extra.redactionError
       || (extra.redactedZoneIds.length > 0
-        ? `已添加 ${extra.redactedZoneIds.length} 处手动涂黑遮罩，可确认提交。`
-        : '当前已添加 0 处手动涂黑遮罩（至少需涂黑 1 处才可保存）。');
+        ? t('release.add_extra_redactedzoneids_length_places_manual_redact_confirm_commit', { length: extra.redactedZoneIds.length })
+        : t('release.current_add_0_places_manual_redact_1_places_save'));
     modal.append(mk('div', statusTxt, `st-notice-banner ${extra.redactionError ? 'is-danger' : 'is-info'}`));
 
     const actions = mk('div', null, 'st-modal-actions');
-    const cancelBtn = mk('button', '取消', 'st-btn');
+    const cancelBtn = mk('button', t('common.action.cancel'), 'st-btn');
     cancelBtn.type = 'button';
     cancelBtn.addEventListener('click', () => { extra.activeModal = 'none'; opts.onStateChange?.(); });
 
-    const saveBtn = testBtn('确认已涂黑并保存', 'redaction-confirm-save-btn', 'st-btn st-btn-primary', async () => {
+    const saveBtn = testBtn(t('release.confirm_redact_save'), 'redaction-confirm-save-btn', 'st-btn st-btn-primary', async () => {
       if (extra.redactedZoneIds.length < 1) {
-        extra.redactionError = '拦截提醒：请先手动涂黑至少 1 处进货底价或内部折扣，再提交保存！';
+        extra.redactionError = t('release.intercept_reminder_manual_redact_1_places_price_internal_commit_save');
         opts.onStateChange?.();
         return;
       }
@@ -121,8 +122,8 @@ export function renderDailyModals(doc, state, navState, extra, opts) {
       extra.activeModal = 'none';
       opts.onToast?.(
         extra.redactionMode === 'feedback'
-          ? `已完成 ${extra.redactedZoneIds.length} 处涂黑并导出错题复核本`
-          : `已完成 ${extra.redactedZoneIds.length} 处底价涂黑，错单已存入本机部门私有校验题库`,
+          ? t('release.completed_extra_redactedzoneids_length_places_redact_export_wrong_case_review_book', { length: extra.redactedZoneIds.length })
+          : t('release.completed_extra_redactedzoneids_length_places_price_redact_single_local_department_question_bank', { length: extra.redactedZoneIds.length }),
         { tone: 'emerald' },
       );
       opts.onStateChange?.();
@@ -145,17 +146,18 @@ export function renderDailyModals(doc, state, navState, extra, opts) {
     const modal = mk('div', null, 'st-card st-v1-modal-card');
     modal.setAttribute('role', 'dialog');
     modal.append(
-      badge('防数据丢失与下游依赖保护', safety.blockedByDownstream ? 'rose' : 'amber'),
-      mk('h3', '回退上一版 v1.0 前置核查', 'st-focus-h3'),
+      badge(t('release.data_downstream_dependency_protect'), safety.blockedByDownstream ? 'rose' : 'amber'),
+      mk('h3', t('release.v1_0_pre_check'), 'st-focus-h3'),
     );
 
     if (safety.blockedByDownstream) {
-      const names = safety.incompatibleDownstreams.map(d => navState.wizardBySlice?.[d.sliceId]?.displayName || d.sliceId).join('、');
+      const names = formatList(safety.incompatibleDownstreams.map(d => navState.wizardBySlice?.[d.sliceId]?.displayName || d.sliceId));
       modal.append(
-        mk('div', `下游依赖拦截：「${names}」明确依赖当前新版字段口径（要求更高契约版本），不可直接盲退至 v1.0！请先在下方兼容解除下游强依赖。`, 'st-notice-banner is-danger'),
+        mk('div', t('release.downstream_dependency_intercept_names_explicit_dependency_current_new_version_field_baseline_requirement_contract_version_v1', { names: names }), 'st-notice-banner is-danger'),
       );
-      const fixCompatBtn = mk('button', '解除/兼容下游字段依赖（同步适配 v1.0）', 'st-btn st-btn-xs');
+      const fixCompatBtn = mk('button', t('release.downstream_field_dependency_sync_v1_0'), 'st-btn st-btn-xs');
       fixCompatBtn.type = 'button';
+      fixCompatBtn.setAttribute('data-testid', 'rollback-fix-compat-btn');
       fixCompatBtn.addEventListener('click', () => {
         for (const item of safety.incompatibleDownstreams) {
           const s = navState.wizardBySlice?.[item.sliceId];
@@ -163,33 +165,33 @@ export function renderDailyModals(doc, state, navState, extra, opts) {
             s.requiredUpstreamContracts[runSliceId] = 1;
           }
         }
-        opts.onToast?.('已同步解除下游模块对新版字段的强依赖', { tone: 'emerald' });
+        opts.onToast?.(t('release.synced_downstream_module_new_version_field_dependency'), { tone: 'emerald' });
         opts.onStateChange?.();
       });
       modal.append(fixCompatBtn);
     } else {
-      modal.append(mk('div', '下游关联模块依赖兼容性检查通过。', 'st-notice-banner is-info'));
+      modal.append(mk('div', t('release.downstream_related_module_dependency_check_passed'), 'st-notice-banner is-info'));
     }
 
     modal.append(
       mk(
         'p',
         w.incrementalCount > 0 && !w.incrementalExported
-          ? `检测到新版启用后新增了 ${w.incrementalCount} 条登记记录（含新版字段）。直接退回可能导致旧版界面无法显示新字段，请先导出增量台账备份后再安全退回。`
-          : '全部增量记录均已导出备份，可直接安全退回 v1.0。',
+          ? t('release.new_version_enable_add_w_incrementalcount_item_registration_record_new_version_field_return_legacy_ui_none', { incremental_count: w.incrementalCount })
+          : t('release.all_record_exported_file_safe_return_v1_0'),
         'st-muted-xs',
       ),
     );
 
     const actions = mk('div', null, 'st-modal-actions');
-    const cancelBtn = mk('button', '取消退回', 'st-btn');
+    const cancelBtn = mk('button', t('release.cancel_return'), 'st-btn');
     cancelBtn.type = 'button';
     cancelBtn.addEventListener('click', () => { extra.activeModal = 'none'; opts.onStateChange?.(); });
 
     const rollbackActionBtn = testBtn(
       safety.blockedByDownstream
-        ? '请先解除下游强依赖'
-        : (w.incrementalCount > 0 && !w.incrementalExported ? '先导出这些新增记录并安全退回 v1.0' : '确认安全退回 v1.0'),
+        ? t('release.downstream_dependency')
+        : (w.incrementalCount > 0 && !w.incrementalExported ? t('release.export_add_record_safe_return_v1_0') : t('release.confirm_safe_return_v1_0')),
       'rollback-export-incremental-btn',
       'st-btn st-btn-primary',
       async () => {
@@ -220,7 +222,7 @@ export function renderDailyModals(doc, state, navState, extra, opts) {
         navState.dailyRunCursor.pinnedBatchReleaseId = 'v1.0';
         extra.activeModal = 'none';
         await opts.onFlushSave?.();
-        opts.onToast?.(`已导出 ${w.incrementalCount} 条新增记录备份，运行版本已安全退回 v1.0`, { tone: 'emerald' });
+        opts.onToast?.(t('release.exported_w_incrementalcount_item_add_record_file_run_version_safe_return_v1_0', { incremental_count: w.incrementalCount }), { tone: 'emerald' });
         opts.onStateChange?.();
       },
       safety.blockedByDownstream,
@@ -233,8 +235,8 @@ export function renderDailyModals(doc, state, navState, extra, opts) {
     const backdrop = makeModalBackdrop('export-skillpack-modal');
     const modal = mk('div', null, 'st-card st-v1-modal-card');
     modal.setAttribute('role', 'dialog');
-    modal.append(mk('h3', '导出干净分享包 (.skillpack)', 'st-focus-h3'));
-    const cleanBadge = badge('净室自检通过：已自动剔除私人测试单据、本地题库与账号数据', 'emerald');
+    modal.append(mk('h3', t('release.export_clean_skillpack_skillpack'), 'st-focus-h3'));
+    const cleanBadge = badge(t('release.passed_auto_exclude_tests_bundle_local_question_bank_account_data'), 'emerald');
     cleanBadge.setAttribute('data-testid', 'skillpack-private-excluded-badge');
     modal.append(cleanBadge);
 
@@ -245,7 +247,7 @@ export function renderDailyModals(doc, state, navState, extra, opts) {
     lockCb.checked = Boolean(extra.skillpackOptions.lockRules);
     lockCb.setAttribute('data-testid', 'skillpack-lock-rules-checkbox');
     lockCb.addEventListener('change', () => { extra.skillpackOptions.lockRules = Boolean(lockCb.checked); });
-    lockRow.append(lockCb, mk('span', '锁定规则，禁止接收方改动（下发为部门只读锁定消费包）'));
+    lockRow.append(lockCb, mk('span', t('release.lock_rule_forbid_change_department_readonly_lock')));
 
     const netRow = mk('label', null, 'st-sheet-row');
     const netCb = mk('input');
@@ -253,15 +255,15 @@ export function renderDailyModals(doc, state, navState, extra, opts) {
     netCb.checked = Boolean(extra.skillpackOptions.includeIntranet);
     netCb.setAttribute('data-testid', 'skillpack-include-intranet-checkbox');
     netCb.addEventListener('change', () => { extra.skillpackOptions.includeIntranet = Boolean(netCb.checked); });
-    netRow.append(netCb, mk('span', '附带部门内网模型连接配置（不含任何明文密钥）'));
+    netRow.append(netCb, mk('span', t('release.department_intranet_model_connection_config_plaintext_key')));
     optList.append(lockRow, netRow);
     modal.append(optList);
 
     const actions = mk('div', null, 'st-modal-actions');
-    const cancelBtn = mk('button', '取消', 'st-btn');
+    const cancelBtn = mk('button', t('common.action.cancel'), 'st-btn');
     cancelBtn.type = 'button';
     cancelBtn.addEventListener('click', () => { extra.activeModal = 'none'; opts.onStateChange?.(); });
-    const confirmBtn = mk('button', '确认生成分享包', 'st-btn st-btn-primary');
+    const confirmBtn = mk('button', t('release.confirm_generate_skillpack'), 'st-btn st-btn-primary');
     confirmBtn.type = 'button';
     confirmBtn.addEventListener('click', async () => {
       await callV1ApiWithFallback(
@@ -280,7 +282,7 @@ export function renderDailyModals(doc, state, navState, extra, opts) {
         () => ({ ok: true }),
       );
       extra.activeModal = 'none';
-      opts.onToast?.('已生成跨平台通用的干净分享包 (.skillpack)', { tone: 'emerald' });
+      opts.onToast?.(t('release.generated_skillpack'), { tone: 'emerald' });
       opts.onStateChange?.();
     });
     actions.append(cancelBtn, confirmBtn);
@@ -292,17 +294,17 @@ export function renderDailyModals(doc, state, navState, extra, opts) {
     const modal = mk('div', null, 'st-card st-v1-modal-card');
     modal.setAttribute('role', 'dialog');
     modal.append(
-      mk('h3', '检测到同名工作包升级（v1.0.0 → v1.1.0）', 'st-focus-h3'),
-      mk('p', '已校验全部包内文件校验码一致且无越界路径。原有独立业务数据包（历史填报台账）将无损保留并平滑衔接。', 'st-muted-xs'),
+      mk('h3', t('release.same_name_workpack_upgrade_v1_0_v1_1_0'), 'st-focus-h3'),
+      mk('p', t('release.verified_all_file_verify_none_path_independent_business_data_pack_history_ledger_lossless_keep_smooth_link'), 'st-muted-xs'),
       mk('div', opts.cleanShellMode
-        ? '升级差异摘要：规则与字段契约校验通过；历史登记台账保留已有全部记录并平滑衔接。'
-        : '升级差异摘要：新增海外差旅汇率复核红线；登记台账保留已有全部字段并自动留空扩展新列。', 'st-focus-subpanel'),
+        ? t('release.upgrade_diff_summary_rule_field_contract_verify_passed_history_ledger_keep_all_record_smooth_link')
+        : t('release.upgrade_diff_summary_add_overseas_travel_exchange_rate_review_redline_registration_ledger_keep_all_field_auto_blank_extend'), 'st-focus-subpanel'),
     );
     const actions = mk('div', null, 'st-modal-actions');
-    const cancelBtn = mk('button', '取消', 'st-btn');
+    const cancelBtn = mk('button', t('common.action.cancel'), 'st-btn');
     cancelBtn.type = 'button';
     cancelBtn.addEventListener('click', () => { extra.activeModal = 'none'; opts.onStateChange?.(); });
-    const okBtn = mk('button', '确认平滑升级', 'st-btn st-btn-primary');
+    const okBtn = mk('button', t('release.confirm_graceful_upgrade'), 'st-btn st-btn-primary');
     okBtn.type = 'button';
     okBtn.addEventListener('click', async () => {
       await callV1ApiWithFallback(
@@ -316,7 +318,7 @@ export function renderDailyModals(doc, state, navState, extra, opts) {
         () => ({ ok: true, version: 'v1.1.0' }),
       );
       extra.activeModal = 'none';
-      opts.onToast?.('已无损升级至 v1.1.0，历史填报台账完整保留', { tone: 'emerald' });
+      opts.onToast?.(t('release.lossless_upgrade_v1_1_0_history_ledger_full_keep'), { tone: 'emerald' });
       opts.onStateChange?.();
     });
     actions.append(cancelBtn, okBtn);
@@ -328,18 +330,18 @@ export function renderDailyModals(doc, state, navState, extra, opts) {
     const modal = mk('div', null, 'st-card st-v1-modal-card');
     modal.setAttribute('role', 'dialog');
     modal.append(
-      mk('h3', '导入离线评审会议包', 'st-focus-h3'),
-      mk('p', '只有会议页已锁定确认的「会议终审定稿版」才能无损更新四件套；未定稿版将被写前拒收且原制度文件保持一字未改。', 'st-muted-xs'),
+      mk('h3', t('release.import_offline_review_meeting_package'), 'st-focus-h3'),
+      mk('p', t('release.meeting_page_locked_confirm_meeting_final_draft_lossless_update_four_piece_suite_unfinalized_draft_policy_file_keep_unchanged'), 'st-muted-xs'),
     );
     const btnList = mk('div', null, 'st-modal-kind-list');
-    const tryUnfinalized = mk('button', '测试拖入：会议讨论未定稿版（验证写前拒收保护）', 'st-btn st-btn-rose');
+    const tryUnfinalized = mk('button', t('release.tests_drop_meeting_draft_unfinalized_verify_protect'), 'st-btn st-btn-rose');
     tryUnfinalized.type = 'button';
     tryUnfinalized.addEventListener('click', () => {
       extra.activeModal = 'none';
-      opts.onToast?.('已拒收（会议讨论未定稿版）：原流程第 1 轮初稿与制度文件均保持原样未改动。', { tone: 'error' });
+      opts.onToast?.(t('release.rejected_meeting_draft_unfinalized_process_round_1_draft_policy_file_keep_change'), { tone: 'error' });
       opts.onStateChange?.();
     });
-    const tryFinal = mk('button', '导入：会议终审定稿版（无损推进至第 2 轮修订稿）', 'st-btn st-btn-primary');
+    const tryFinal = mk('button', t('release.import_meeting_final_draft_lossless_advance_round_2_revision_draft'), 'st-btn st-btn-primary');
     tryFinal.type = 'button';
     tryFinal.addEventListener('click', async () => {
       await callV1ApiWithFallback(
@@ -354,12 +356,12 @@ export function renderDailyModals(doc, state, navState, extra, opts) {
       );
       for (const g of extra.processGaps) g.resolved = true;
       extra.activeModal = 'none';
-      opts.onToast?.('已核验会议终审定稿版：全部待确认项已确认，四件套已更新至第 2 轮修订稿', { tone: 'emerald' });
+      opts.onToast?.(t('release.verified_meeting_final_draft_all_to_confirm_confirmed_four_piece_suite_update_round_2_revision_draft'), { tone: 'emerald' });
       opts.onStateChange?.();
     });
     btnList.append(tryUnfinalized, tryFinal);
     const actions = mk('div', null, 'st-modal-actions');
-    const closeBtn = mk('button', '关闭', 'st-btn');
+    const closeBtn = mk('button', t('common.action.close'), 'st-btn');
     closeBtn.type = 'button';
     closeBtn.addEventListener('click', () => { extra.activeModal = 'none'; opts.onStateChange?.(); });
     actions.append(closeBtn);
@@ -367,26 +369,26 @@ export function renderDailyModals(doc, state, navState, extra, opts) {
     backdrop.append(modal);
     nodes.push(backdrop);
   } else if (extra.activeModal === 'return_sample') {
-    const cb = extra.colleagueBatch || { flaggedTicketId: '#08503', targetCategory: '网络与 VPN 异常' };
+    const cb = extra.colleagueBatch || { flaggedTicketId: '#08503', targetCategory: t('release.network_vpn_error') };
     const backdrop = makeModalBackdrop('return-sample-confirm-modal');
     const modal = mk('div', null, 'st-card st-v1-modal-card');
     modal.setAttribute('role', 'dialog');
     modal.append(
-      mk('h3', `附样本 ${cb.flaggedTicketId} 退回制作者修订`, 'st-focus-h3'),
-      mk('p', '提交后您将停留在当前核对页继续处理其余无异议明细，制作者会在隔离工作台收到本样本回归用例（不打断您手头工作）。', 'st-muted-xs'),
+      mk('h3', t('release.sample_cb_flaggedticketid_return_author_revise', { flagged_ticket_id: cb.flaggedTicketId }), 'st-focus-h3'),
+      mk('p', t('release.commit_current_check_page_continue_handle_none_dissent_details_author_isolated_workbench_sample_regression_case'), 'st-muted-xs'),
     );
     const catInp = mk('input', null, 'st-input');
     catInp.type = 'text';
     catInp.setAttribute('data-testid', 'return-sample-target-category-input');
-    catInp.value = cb.targetCategory || '网络与 VPN 异常';
+    catInp.value = cb.targetCategory || t('release.network_vpn_error');
     catInp.addEventListener('input', () => { cb.targetCategory = catInp.value; });
-    modal.append(mk('label', '期望归类或建议修改方向', 'st-focus-field-lbl'), catInp);
+    modal.append(mk('label', t('release.expected_advice_direction'), 'st-focus-field-lbl'), catInp);
 
     const actions = mk('div', null, 'st-modal-actions');
-    const cancelBtn = mk('button', '取消', 'st-btn');
+    const cancelBtn = mk('button', t('common.action.cancel'), 'st-btn');
     cancelBtn.type = 'button';
     cancelBtn.addEventListener('click', () => { extra.activeModal = 'none'; opts.onStateChange?.(); });
-    const confirmBtn = testBtn('提交退回单并留在当前核对页', 'return-sample-confirm-btn', 'st-btn st-btn-primary', async () => {
+    const confirmBtn = testBtn(t('release.commit_return_order_current_check_page'), 'return-sample-confirm-btn', 'st-btn st-btn-primary', async () => {
       const sliceId = navState.dailyRunCursor?.activeRunSliceId || navState.activeWizardSliceId || 'primary-slice';
       const res = await callV1ApiWithFallback(
         fetchFn,
@@ -400,7 +402,7 @@ export function renderDailyModals(doc, state, navState, extra, opts) {
             sampleId: cb.flaggedTicketId,
             targetCat: cb.targetCategory,
             targetCategory: cb.targetCategory,
-            summary: cb.targetCategory ? `建议归类为 ${cb.targetCategory}` : '同事标记为错判退回待重审',
+            summary: cb.targetCategory ? t('release.advice_cb_targetcategory', { target_category: cb.targetCategory }) : t('release.colleague_mark_misjudge_return_re_review'),
             sliceId,
             repo: opts.repoId || null,
             csrfToken: opts.csrfToken || null,
@@ -416,7 +418,7 @@ export function renderDailyModals(doc, state, navState, extra, opts) {
             ticketId: cb.flaggedTicketId,
             targetCat: cb.targetCategory,
             targetCategory: cb.targetCategory,
-            authorProgressText: '作者修订进度：待发布 v1.5',
+            authorProgressText: t('release.author_revision_progress_pending_release_v1_5'),
             createdAt: new Date().toISOString(),
           },
         }),
@@ -431,12 +433,12 @@ export function renderDailyModals(doc, state, navState, extra, opts) {
         ticketId: rawTodo.ticketId || rawTodo.sampleId || cb.flaggedTicketId,
         targetCat: rawTodo.targetCat || cb.targetCategory,
         targetCategory: rawTodo.targetCategory || rawTodo.targetCat || cb.targetCategory,
-        authorProgressText: rawTodo.authorProgressText || '作者修订进度：待发布 v1.5',
+        authorProgressText: rawTodo.authorProgressText || t('release.author_revision_progress_pending_release_v1_5'),
         createdAt: rawTodo.createdAt || new Date().toISOString(),
       };
       extra.activeModal = 'none';
       await opts.onFlushSave?.();
-      opts.onToast?.(`已提交退回单 ${receiptId}，已将无异议结果扣减至 18,419 条`, { tone: 'emerald' });
+      opts.onToast?.(t('release.submitted_return_order_receiptid_none_dissent_result_18_419_item', { receipt_id: receiptId }), { tone: 'emerald' });
       opts.onStateChange?.();
     });
     actions.append(cancelBtn, confirmBtn);

@@ -3,6 +3,7 @@
 // @scenario S-023
 // 流式 Markdown 状态机分块与按需扩展包识别。
 
+import { t } from '../../i18n.mjs';
 /**
  * 流式 Markdown 状态机分块器：
  * 追踪代码围栏（``` / ~~~）开闭与缩进长度、$$ 公式块、GFM 表格连续行、引用块与列表连续行。
@@ -223,8 +224,8 @@ export function detectBlockPackRequirement(block) {
   if (block.kind === 'math' || lang === 'math' || lang === 'diagram' || lang === 'cytoscape' || lang === 'flowchart' || lang === 'graph') {
     return {
       packId: 'studio-pack-diagram-and-math',
-      title: '关系图谱与公式增强包',
-      desc: '交互拓扑图与 KaTeX 数学公式原生渲染（不含 GPL/EPL 依赖）',
+      title: t('requirements.graph'),
+      desc: t('requirements.katex_gpl_epl'),
       license: 'MIT',
       sizeHint: '280 KB',
     };
@@ -234,8 +235,8 @@ export function detectBlockPackRequirement(block) {
     if (lang === 'diff' || lineCount >= 3 || raw.includes('@@ ') || raw.includes('diff --git')) {
       return {
         packId: 'studio-pack-code-and-diff',
-        title: '代码高亮与 Diff 对比包',
-        desc: 'Shiki 词法着色与并排差异对比视图',
+        title: t('requirements.code_diff'),
+        desc: t('requirements.shiki_diff_view'),
         license: 'MIT / BSD-3',
         sizeHint: '420 KB',
       };
@@ -247,8 +248,8 @@ export function detectBlockPackRequirement(block) {
     if (firstCols >= 6 || rows.length >= 12) {
       return {
         packId: 'studio-pack-data-workbench',
-        title: '大数据虚拟表格包',
-        desc: '列冻结与千万级单元格虚拟滚动表格',
+        title: t('requirements.sheet'),
+        desc: t('requirements.column_cell_sheet'),
         license: 'MIT',
         sizeHint: '360 KB',
       };

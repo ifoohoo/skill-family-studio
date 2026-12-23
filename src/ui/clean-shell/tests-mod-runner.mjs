@@ -13,6 +13,7 @@
 // @design design-studio-ui-architecture
 // 测试流式执行控制器、实测工具栏与人类可读结构化测试结果面板（含可折叠原始日志）
 
+import { t, resolveServerMessage } from '../../i18n.mjs';
 import { describeDocumentIdentity, formatEntityHoverTooltip } from '../../human-semantic-summary.mjs';
 import { createResilientEventSource } from '../tri-shell-state.mjs';
 import { formatHumanDurationMs } from './state-and-tree.mjs';
@@ -23,35 +24,29 @@ import { parseTestRunOutput } from './tests-tap-parser.mjs';
 
 function buildStructuredConclusionText({ parsed, tsState, elapsedSecNow }) {
   const sum = parsed.summary;
-  const exitText = `退出码 ${tsState.exitCode ?? (tsState.runStatus === 'passed' ? 0 : 1)}`;
-  const durMs = Number.isFinite(Number(tsState.durationMs)) && Number(tsState.durationMs) > 0
-    ? Number(tsState.durationMs)
-    : sum.durationMs;
+  const exitText = t('tests.runner.exit_code', { exit_code: tsState.exitCode ?? (tsState.runStatus === 'passed' ? 0 : 1) });
+  const durMs = Number.isFinite(Number(tsState.durationMs)) && Number(tsState.durationMs) > 0 ? Number(tsState.durationMs) : sum.durationMs;
   const durStr = durMs !== null && durMs !== undefined ? formatHumanDurationMs(durMs) : '';
-
   if (tsState.runStatus === 'running') {
-    const prog = sum.total > 0
-      ? `已完成 ${sum.total} 项（通过 ${sum.passed}${sum.failed > 0 ? `，失败 ${sum.failed}` : ''}${sum.skipped > 0 ? `，跳过 ${sum.skipped}` : ''}）`
-      : '正在等待测试输出首条结果';
-    const curHint = parsed.currentSubtest ? ` | 当前执行：${parsed.currentSubtest}` : '';
-    return `正在执行测试（已用时 ${elapsedSecNow} 秒）：${prog}${curHint}`;
+    const { total, passed, failed, skipped } = sum;
+    const prog = total <= 0 ? t('tests.runner.waiting_first') : failed > 0 && skipped > 0 ? t('tests.runner.progress_failed_skipped', { total: total, passed: passed, failed: failed, skipped: skipped }) : failed > 0 ? t('tests.runner.progress_failed', { total: total, passed: passed, failed: failed }) : skipped > 0 ? t('tests.runner.progress_skipped', { total: total, passed: passed, skipped: skipped }) : t('tests.runner.progress_plain', { total: total, passed: passed });
+    const curHint = parsed.currentSubtest ? ` | ${t('tests.runner.current_subtest', { subtest: parsed.currentSubtest })}` : '';
+    return t('tests.runner.running_line', { seconds: elapsedSecNow, progress: prog, hint: curHint });
   }
-  if (tsState.runStatus === 'aborted') {
-    return `测试运行已手动中止（已收集 ${sum.total} 项结果${durStr ? `，耗时 ${durStr}` : ''}）。`;
-  }
+  if (tsState.runStatus === 'aborted') return durStr ? t('tests.runner.aborted_duration', { count: sum.total, duration: durStr }) : t('tests.runner.aborted_plain', { count: sum.total });
   if (tsState.runStatus === 'failed') {
     if (sum.total > 0) {
-      return `结论：共 ${sum.total} 项测试，其中 ${Math.max(sum.failed, 1)} 项未通过、${sum.passed} 项通过${sum.skipped > 0 ? `、${sum.skipped} 项跳过` : ''}（${exitText}${durStr ? ` | 耗时 ${durStr}` : ''}）。`;
+      const p = { total: sum.total, failed: Math.max(sum.failed, 1), passed: sum.passed, skipped: sum.skipped, exit_text: exitText };
+      if (sum.skipped > 0) return durStr ? t('tests.runner.failed_summary_skipped_duration', { total: p.total, failed: p.failed, passed: p.passed, skipped: p.skipped, exit_text: p.exit_text, duration: durStr }) : t('tests.runner.failed_summary_skipped', { total: p.total, failed: p.failed, passed: p.passed, skipped: p.skipped, exit_text: p.exit_text });
+      return durStr ? t('tests.runner.failed_summary_duration', { total: p.total, failed: p.failed, passed: p.passed, exit_text: p.exit_text, duration: durStr }) : t('tests.runner.failed_summary', { total: p.total, failed: p.failed, passed: p.passed, exit_text: p.exit_text });
     }
-    return `结论：测试脚本执行失败（${exitText}${durStr ? ` | 耗时 ${durStr}` : ''}），请查看下方异常诊断或原始日志。`;
+    return durStr ? t('tests.runner.failed_duration', { exit_text: exitText, duration: durStr }) : t('tests.runner.failed_plain', { exit_text: exitText });
   }
   if (sum.total > 0) {
-    if (sum.skipped > 0) {
-      return `结论：共运行 ${sum.total} 项测试，通过 ${sum.passed} 项，按条件跳过 ${sum.skipped} 项（${exitText}${durStr ? ` | 耗时 ${durStr}` : ''}）。`;
-    }
-    return `结论：全部 ${sum.total} 项测试均已通过（${exitText}${durStr ? ` | 耗时 ${durStr}` : ''}）。`;
+    if (sum.skipped > 0) return durStr ? t('tests.runner.skipped_summary_duration', { total: sum.total, passed: sum.passed, skipped: sum.skipped, exit_text: exitText, duration: durStr }) : t('tests.runner.skipped_summary', { total: sum.total, passed: sum.passed, skipped: sum.skipped, exit_text: exitText });
+    return durStr ? t('tests.runner.all_passed_duration', { total: sum.total, exit_text: exitText, duration: durStr }) : t('tests.runner.all_passed', { total: sum.total, exit_text: exitText });
   }
-  return `结论：测试运行已完成（${exitText}${durStr ? ` | 耗时 ${durStr}` : ''}）。`;
+  return durStr ? t('tests.runner.completed_duration', { exit_text: exitText, duration: durStr }) : t('tests.runner.completed', { exit_text: exitText });
 }
 
 export function renderParsedTestResultsContent({
@@ -88,20 +83,20 @@ export function renderParsedTestResultsContent({
   const pills = mk('div', null, 'st-graph-controls st-tests-summary-pills');
   const sum = parsed.summary;
   if (sum.total > 0 || tsState.runStatus !== 'running') {
-    pills.append(badge(`总计 ${sum.total} 项`, 'zinc'));
-    pills.append(badge(`通过 ${sum.passed}`, sum.passed > 0 ? 'emerald' : 'zinc', { withDot: sum.passed > 0 }));
+    pills.append(badge(t('tests.sum_total_items', { total: sum.total }), 'zinc'));
+    pills.append(badge(t('tests.passed_sum_passed', { passed: sum.passed }), sum.passed > 0 ? 'emerald' : 'zinc', { withDot: sum.passed > 0 }));
     if (sum.failed > 0 || tsState.runStatus === 'failed') {
-      pills.append(badge(`失败 ${sum.failed}`, 'rose', { withDot: true }));
+      pills.append(badge(t('tests.failed_sum_failed', { failed: sum.failed }), 'rose', { withDot: true }));
     }
     if (sum.skipped > 0) {
-      pills.append(badge(`跳过 ${sum.skipped}`, 'amber', { withDot: true }));
+      pills.append(badge(t('tests.skipped_sum_skipped', { skipped: sum.skipped }), 'amber', { withDot: true }));
     }
   }
   const durMs = Number.isFinite(Number(tsState.durationMs)) && Number(tsState.durationMs) > 0
     ? Number(tsState.durationMs)
     : sum.durationMs;
   if (durMs !== null && durMs !== undefined) {
-    pills.append(badge(`耗时 ${formatHumanDurationMs(durMs)}`, 'indigo'));
+    pills.append(badge(t('tests.duration_formathumandurationms_durms', { format_human_duration_ms: formatHumanDurationMs(durMs) }), 'indigo'));
   }
   summaryBox.append(pills);
   frag.push(summaryBox);
@@ -131,8 +126,8 @@ export function renderParsedTestResultsContent({
       const left = mk('div', null, 'st-tests-item-main');
       const titleLine = mk('div', null, 'st-tests-case-title-line');
       const statusLabel = item.status === 'passed'
-        ? '通过'
-        : (item.status === 'failed' ? '失败' : (item.status === 'todo' ? '待办' : '跳过'));
+        ? t('tests.passed_ui_3218')
+        : (item.status === 'failed' ? t('tests.failed_ui_3219') : (item.status === 'todo' ? t('tests.todo') : t('tests.skipped_ui_3220')));
       const statusTone = item.status === 'passed'
         ? 'emerald'
         : (item.status === 'failed' ? 'rose' : 'amber');
@@ -142,10 +137,10 @@ export function renderParsedTestResultsContent({
       );
       left.append(titleLine);
       if (showSuiteContext && item.suiteName) {
-        left.append(mk('div', `所属分组：${item.suiteName}`, 'st-muted-xs'));
+        left.append(mk('div', t('tests.item_suitename', { suite_name: item.suiteName }), 'st-muted-xs'));
       }
       if (item.status === 'skipped' && item.skipReason) {
-        left.append(mk('div', `跳过说明：${item.skipReason}`, 'st-muted-xs'));
+        left.append(mk('div', t('tests.skipped_note_item_skipreason', { skip_reason: item.skipReason }), 'st-muted-xs'));
       }
       if (item.status === 'failed' && item.errorSummary) {
         left.append(mk('div', item.errorSummary.split('\n')[0], 'st-muted-xs st-tests-error-detail'));
@@ -159,19 +154,19 @@ export function renderParsedTestResultsContent({
     }
   } else if (tsState.runStatus === 'running') {
     const waitMsg = parsed.latestLine
-      ? `正在运行测试脚本，当前输出：${parsed.latestLine.slice(0, 140)}`
-      : '正在启动并运行测试脚本，用例结果将在此实时更新…';
+      ? t('tests.in_progress_run_tests_script_current_output_parsed_latestline_slice_0_140', { slice: parsed.latestLine.slice(0, 140) })
+      : t('tests.in_progress_start_run_tests_script_case_result_update');
     listHost.append(mk('div', waitMsg, 'st-muted-xs st-tests-live-placeholder'));
   } else {
     listHost.append(mk(
       'div',
-      `该脚本未输出标准用例逐条记录（共采集 ${parsed.rawLineCount} 行原始输出），请按需展开下方「查看原始终端日志」核对详情。`,
+      t('tests.script_output_standard_case_items_record_total_parsed_rawlinecount_row_raw_output_expand_view', { raw_line_count: parsed.rawLineCount }),
       'st-muted-xs st-tests-live-placeholder',
     ));
   }
   frag.push(listHost);
   if (parsed.items.length > 5) {
-    const hint = mk('div', `共 ${parsed.items.length} 条结果，可在上方列表内向下滚动查看其余条目`, 'st-tests-scroll-hint');
+    const hint = mk('div', t('tests.total_parsed_items_length_items_result_column_view_item', { length: parsed.items.length }), 'st-tests-scroll-hint');
     hint.setAttribute('data-testid', 'tests-parsed-scroll-hint');
     frag.push(hint);
   }
@@ -237,12 +232,14 @@ export function createTestsRunnerController({
     const totalScripts = testFiles.length;
     const liveStatusEl = doc?.querySelector?.('[data-testid="tests-live-status-badge"]');
     if (liveStatusEl && tsState.runStatus === 'running') {
-      const progParts = [`执行中 ${elapsedSec}s`];
+      const progParts = [t('tests.running_elapsedsec_s', { elapsed_sec: elapsedSec })];
       if (scriptHits > 0 && totalScripts > 0 && tsState.runningMode !== 'single') {
-        progParts.push(`脚本 ${Math.min(scriptHits, totalScripts)}/${totalScripts}`);
+        progParts.push(t('tests.script_math_min_scripthits_totalscripts', { min: Math.min(scriptHits, totalScripts), total_scripts: totalScripts }));
       }
       if (passedHits > 0 || failedHits > 0) {
-        progParts.push(`通过 ${passedHits}${failedHits > 0 ? ` / 失败 ${failedHits}` : ''}`);
+        progParts.push(failedHits > 0
+          ? t('tests.runner.progress_passed_failed', { passed: passedHits, failed: failedHits })
+          : t('tests.runner.progress_passed', { passed: passedHits }));
       }
       liveStatusEl.textContent = progParts.join(' | ');
     }
@@ -253,8 +250,8 @@ export function createTestsRunnerController({
       const btnEl = doc?.querySelector?.(`[data-testid="${triggerTestId}"]`);
       if (btnEl) {
         btnEl.textContent = tsState.runningMode === 'full'
-          ? `全量测试运行中 (${elapsedSec}s)…`
-          : `冒烟测试运行中 (${elapsedSec}s)…`;
+          ? t('tests.full_tests_running_elapsedsec_s', { elapsed_sec: elapsedSec })
+          : t('tests.smoke_tests_running_elapsedsec_s', { elapsed_sec: elapsedSec });
       }
     }
     if (syncConclusion && tsState.runStatus === 'running') {
@@ -283,7 +280,7 @@ export function createTestsRunnerController({
     lastParsedSnapshot = parsed;
     resultsBodyRef.replaceChildren(...frag);
     if (rawLogSummaryRef) {
-      rawLogSummaryRef.textContent = `查看原始终端日志（共 ${parsed.rawLineCount} 行）`;
+      rawLogSummaryRef.textContent = t('tests.view_raw_terminal_log_total_parsed_rawlinecount_row', { raw_line_count: parsed.rawLineCount });
     }
     if (tsState.runStatus === 'running') {
       syncTestRunLiveBadges(elapsedSec, { syncConclusion: false });
@@ -335,15 +332,15 @@ export function createTestsRunnerController({
   const trackLogProgress = text => {
     const lines = String(text || '').split(/\r?\n/);
     for (const ln of lines) {
-      const t = ln.trim();
-      if (!t) continue;
-      if (/^(?:ok\s+\d+|✔|✓|PASS\b)/i.test(t) && !/#\s*(?:SKIP|TODO)\b/i.test(t)) {
+      const lineText = ln.trim();
+      if (!lineText) continue;
+      if (/^(?:ok\s+\d+|✔|✓|PASS\b)/i.test(lineText) && !/#\s*(?:SKIP|TODO)\b/i.test(lineText)) {
         tsState.progressPassedCount = (tsState.progressPassedCount || 0) + 1;
       }
-      if (/^(?:not ok\s+\d+|✖|✗|FAIL\b)/i.test(t)) {
+      if (/^(?:not ok\s+\d+|✖|✗|FAIL\b)/i.test(lineText)) {
         tsState.progressFailedCount = (tsState.progressFailedCount || 0) + 1;
       }
-      if (/\.test\.(?:mjs|js|ts)\b/.test(t)) {
+      if (/\.test\.(?:mjs|js|ts)\b/.test(lineText)) {
         tsState.progressScriptCount = (tsState.progressScriptCount || 0) + 1;
       }
     }
@@ -365,11 +362,11 @@ export function createTestsRunnerController({
     tsState.exitCode = null;
     tsState.durationMs = null;
     tsState.rawLogOpen = false;
-    const modeLabel = mode === 'single' ? '单脚本试跑' : (mode === 'smoke' ? '冒烟测试集' : '全量回归集');
+    const modeLabel = mode === 'single' ? t('tests.single_script_trial') : (mode === 'smoke' ? t('tests.smoke_tests') : t('tests.full_regression_ui_3234'));
     const scriptHint = mode === 'single'
-      ? (testFile ? ` | 文件：${testFile}` : '')
-      : (testFiles.length > 0 ? ` | 预计覆盖 ${testFiles.length} 个测试脚本` : '');
-    tsState.consoleLogs = [`正在启动测试运行（${modeLabel}${scriptHint}）…\n`];
+      ? (testFile ? ` | ${t('tests.runner.script_hint_file', { file: testFile })}` : '')
+      : (testFiles.length > 0 ? ` | ${t('tests.runner.script_hint_expected', { count: testFiles.length })}` : '');
+    tsState.consoleLogs = [t('tests.in_progress_start_tests_run_modelabel_scripthint_n', { mode_label: modeLabel, script_hint: scriptHint })];
     if (typeof setInterval === 'function') {
       tsState.runTimer = setInterval(() => {
         if (tsState.runStatus !== 'running') {
@@ -414,7 +411,7 @@ export function createTestsRunnerController({
     }
 
     try {
-      if (typeof apiPost !== 'function') throw new Error('测试运行服务未挂载');
+      if (typeof apiPost !== 'function') throw new Error(t('tests.tests_run'));
       const started = await apiPost('/api/studio/tests/run', {
         repo: curRepoId,
         mode,
@@ -491,30 +488,30 @@ export function createTestsRunnerController({
                 tsState.singleRunResults[testFile] = { status: tsState.runStatus, exitCode, durationMs };
               }
               const humanDur = formatHumanDurationMs(durationMs);
-              const runSourcePrefix = testFile ? '单脚本测试' : (mode === 'full' ? '全量测试' : '冒烟测试');
-              appendConsoleLine(`\n[完成] 退出码 ${exitCode} | 耗时 ${humanDur}\n`);
+              const runSourcePrefix = testFile ? t('tests.single_script_tests') : (mode === 'full' ? t('tests.full_tests') : t('tests.smoke_tests_ui_3240'));
+              appendConsoleLine(t('tests.n_done_exit_code_exitcode_duration_humandur_n', { exit_code: exitCode, human_dur: humanDur }));
               delete tsState.statusByKey[statusKey];
               delete tsState.statusByRepo[curRepoId];
               fetchTestsStatus(true);
               await onRefreshRepo?.();
               onToast?.(
                 exitCode === 0
-                  ? `${runSourcePrefix}通过（${humanDur}）`
-                  : `${runSourcePrefix}未通过（退出码 ${exitCode}，耗时 ${humanDur}）`,
+                  ? t('tests.runsourceprefix_passed_humandur', { run_source_prefix: runSourcePrefix, human_dur: humanDur })
+                  : t('tests.runsourceprefix_failed_exit_code_exitcode_duration_humandur', { run_source_prefix: runSourcePrefix, exit_code: exitCode, human_dur: humanDur }),
                 { tone: exitCode === 0 ? 'emerald' : 'warn' },
               );
               remountTestsIfActive();
             },
           },
           onReconnecting: ({ attempt, maxRetries }) => {
-            appendConsoleLine(`\n[断线重连 ${attempt}/${maxRetries}] 正在按断点续接测试日志…\n`);
+            appendConsoleLine(t('tests.n_reconnect_attempt_maxretries_in_progress_tests_log_n', { attempt: attempt, max_retries: maxRetries }));
           },
           onExhausted: () => {
             clearTestRunTicker();
             tsState.eventSource = null;
             if (tsState.runStatus === 'running') {
               tsState.runStatus = 'failed';
-              appendConsoleLine('\n[连接中断] 流式日志重连次数已达上限，已保留已收日志。\n');
+              appendConsoleLine(`\n${t('tests.runner.stream_reconnect_exhausted')}\n`);
             }
             syncTestRunLiveBadges();
             remountTestsIfActive();
@@ -547,15 +544,18 @@ export function createTestsRunnerController({
       clearTestRunTicker();
       tsState.runStatus = 'failed';
       syncTestRunLiveBadges();
-      appendConsoleLine(`\n[错误] ${err?.message || '启动测试失败'}\n`);
-      onToast?.(err?.message || '启动测试失败', { tone: 'warn' });
+      const startErrorMessage = resolveServerMessage(err, 'tests.runner.start_failed');
+      appendConsoleLine(t('tests.runner.console_error', { message: startErrorMessage }));
+      onToast?.(startErrorMessage, { tone: 'warn' });
       remountTestsIfActive();
     }
   };
 
   const renderExecToolbarAndConsole = (root, { isSmokeAvailable, isRemoteOnlySuite = false, elapsedSecNow, isRunningFull, isRunningSmoke, renderCustomToolbar = null }) => {
     const execLocked = !writable || reviewGateBlocked;
-    const lockTip = reviewGateBlocked ? `本轮尚有 ${reviewGateCount || '待审'} 项方案未审阅签收，完成后方可启动测试` : '当前处于只读浏览模式，无法启动测试';
+    const lockTip = reviewGateBlocked
+      ? t('tests.runner.review_gate_locked', { count: reviewGateCount || t('tests.runner.review_pending') })
+      : t('tests.runner.readonly_locked');
     if (isRemoteOnlySuite) {
       const { execBar, roleGuide } = renderRemoteOnlyExecToolbar({
         mk,
@@ -578,33 +578,33 @@ export function createTestsRunnerController({
       root.append(execBar, roleGuide);
     } else {
     const smokeActionSpec = {
-      label: isRunningSmoke ? `冒烟测试运行中 (${elapsedSecNow}s)…` : '运行冒烟集',
+      label: isRunningSmoke ? t('tests.smoke_tests_running_elapsedsecnow_s', { elapsed_sec_now: elapsedSecNow }) : t('tests.run_smoke'),
       testId: 'tests-run-smoke-btn',
       ...(isSmokeAvailable
         ? { accentClass: isRunningSmoke ? 'st-btn is-loading' : 'st-btn-install-cta' }
         : { className: `st-btn${isRunningSmoke ? ' is-loading' : ''}` }),
       disabled: !isSmokeAvailable || tsState.runStatus === 'running' || execLocked,
-      ...(reviewGateBlocked ? { title: lockTip } : (!isSmokeAvailable ? { title: '当前项目暂无独立冒烟用例（冒烟 0 条），请直接运行全量测试' } : {})),
+      ...(reviewGateBlocked ? { title: lockTip } : (!isSmokeAvailable ? { title: t('tests.current_project_none_independent_smoke_case_smoke_0_items_run_full_tests') } : {})),
       onClick: () => { void startTestRun({ mode: 'smoke' }); },
     };
     const fullActionSpec = {
-      label: isRunningFull ? `全量测试运行中 (${elapsedSecNow}s)…` : '运行全量测试',
+      label: isRunningFull ? t('tests.full_tests_running_elapsedsecnow_s', { elapsed_sec_now: elapsedSecNow }) : t('tests.run_full_tests'),
       testId: 'tests-run-full-btn',
       ...(!isSmokeAvailable
         ? { accentClass: isRunningFull ? 'st-btn is-loading' : 'st-btn-install-cta' }
         : { className: `st-btn${isRunningFull ? ' is-loading' : ''}` }),
       disabled: tsState.runStatus === 'running' || execLocked,
-      title: !execLocked ? '运行全部自动化测试脚本；全部通过后才可解锁正式发布' : lockTip,
+      title: !execLocked ? t('tests.run_all_automated_tests_script_all_passed_unlock_official_publish') : lockTip,
       onClick: () => { void startTestRun({ mode: 'full' }); },
     };
 
     const testsSecondary = [
       {
-        label: tsState.sampleTrialOpen ? '收起最小样例试跑' : '最小样例试跑',
+        label: tsState.sampleTrialOpen ? t('tests.collapse_minimal_sample_trial') : t('tests.minimal_sample_trial'),
         testId: 'tests-run-sample-trial-btn',
         className: `st-btn${tsState.sampleTrialOpen ? ' is-active' : ''}`,
         disabled: tsState.runStatus === 'running' || !writable,
-        title: writable ? '展开查看历史试跑记录或准备最小真实输入预览' : '当前处于只读浏览模式，无法启动最小样例试跑',
+        title: writable ? t('tests.expand_view_history_trial_record_prepare_minimal_input_preview') : t('tests.current_places_readonly_mode_none_start_minimal_sample_trial'),
         onClick: () => {
           if (!writable) return;
           tsState.sampleTrialOpen = !tsState.sampleTrialOpen;
@@ -622,7 +622,7 @@ export function createTestsRunnerController({
     ];
     if (tsState.runStatus === 'running') {
       testsSecondary.push({
-        label: '停止运行',
+        label: t('tests.stop_run'),
         testId: 'tests-abort-run-btn',
         className: 'st-btn st-btn-amber',
         onClick: async () => {
@@ -633,7 +633,7 @@ export function createTestsRunnerController({
           if (typeof apiPost === 'function' && tsState.activeJobId) {
             await apiPost('/api/studio/tests/abort', { repo: curRepoId, jobId: tsState.activeJobId }).catch(() => null);
           }
-          appendConsoleLine('\n[已停止] 测试运行已手动中止。\n');
+          appendConsoleLine(`\n${t('tests.runner.aborted_log')}\n`);
           remountTestsIfActive();
         },
       });
@@ -656,8 +656,8 @@ export function createTestsRunnerController({
       execBar.setAttribute('data-testid', 'tests-action-toolbar');
       const execBarLeft = mk('div', null, 'st-focus-title-row');
       execBarLeft.append(
-        mk('strong', '本机实测执行台'),
-        mk('span', testFiles.length > 0 ? `全量覆盖 ${testFiles.length} 个脚本（运行期间可随时中止）` : '暂未扫描到可执行测试脚本', 'st-muted-xs'),
+        mk('strong', t('tests.local_measured_execute')),
+        mk('span', testFiles.length > 0 ? t('tests.full_coverage_testfiles_length_items_script_run_abort', { length: testFiles.length }) : t('tests.scan_execute_tests_script'), 'st-muted-xs'),
       );
       const execBarBtns = mk('div', null, 'st-graph-controls');
       for (const btnEl of actionButtonEls) execBarBtns.append(btnEl);
@@ -665,8 +665,8 @@ export function createTestsRunnerController({
       const roleGuide = mk(
         'div',
         isSmokeAvailable
-          ? '分工说明：「运行冒烟集」适合改动后快速复核；「运行全量测试」跑完所有脚本以解锁发布；「最小样例试跑」先看最小真实样本产出；下方列表可单脚本试跑。'
-          : '分工说明：「运行全量测试」会跑完所有脚本以解锁发布（本项目无独立冒烟集）；「最小样例试跑」先看真实输入产出预览；下方列表支持单脚本抽测。',
+          ? t('tests.note_run_smoke_review_run_full_tests_all_script_unlock_publish_minimal_sample_trial_minimal')
+          : t('tests.note_run_full_tests_all_script_unlock_publish_project_none_independent_smoke_minimal_sample_trial'),
         'st-tests-role-guide',
       );
       roleGuide.setAttribute('data-testid', 'tests-action-role-guide');
@@ -681,12 +681,12 @@ export function createTestsRunnerController({
     if (showConsole) {
       const cHead = mk('div', null, 'st-focus-card-head');
       const statusBadge = tsState.runStatus === 'running'
-        ? badge(`执行中 ${elapsedSecNow}s`, 'indigo', { withDot: true })
+        ? badge(t('tests.running_elapsedsecnow_s', { elapsed_sec_now: elapsedSecNow }), 'indigo', { withDot: true })
         : (tsState.runStatus === 'passed'
-          ? badge(`已通过（${formatHumanDurationMs(tsState.durationMs || 0)}）`, 'emerald', { withDot: true })
+          ? badge(t('tests.passed_formathumandurationms_tsstate_durationms_0', { format_human_duration_ms: formatHumanDurationMs(tsState.durationMs || 0) }), 'emerald', { withDot: true })
           : (tsState.runStatus === 'failed'
-            ? badge(`未通过（退出码 ${tsState.exitCode ?? '?'}）`, 'rose', { withDot: true })
-            : badge('已中止', 'zinc', { withDot: true })));
+            ? badge(t('tests.failed_exit_code_tsstate_exitcode', { exit_code: tsState.exitCode ?? '?' }), 'rose', { withDot: true })
+            : badge(t('tests.abort'), 'zinc', { withDot: true })));
       statusBadge.setAttribute('data-testid', 'tests-live-status-badge');
 
       const singleTitle = tsState.runningTestFile
@@ -700,10 +700,10 @@ export function createTestsRunnerController({
           })()
         : '';
       const consoleHeading = tsState.runningMode === 'single' && singleTitle
-        ? `单脚本实测结果：${singleTitle}`
+        ? t('tests.single_script_measured_result_singletitle', { single_title: singleTitle })
         : (tsState.runningMode === 'smoke'
-          ? '冒烟测试实测结果'
-          : (tsState.runningMode === 'full' ? '全量测试实测结果' : '本机实测结果'));
+          ? t('tests.smoke_tests_measured_result')
+          : (tsState.runningMode === 'full' ? t('tests.full_tests_measured_result') : t('tests.local_measured_result')));
       const headingEl = mk('strong', consoleHeading);
       if (tsState.runningTestFile) {
         consoleCard.dataset.filePath = tsState.runningTestFile;
@@ -717,7 +717,7 @@ export function createTestsRunnerController({
           g.append(
             statusBadge,
             (() => {
-              const rerunBtn = testBtn('重新运行', 'tests-console-rerun-btn', 'st-btn st-btn-xs', () => {
+              const rerunBtn = testBtn(t('tests.rerun_run'), 'tests-console-rerun-btn', 'st-btn st-btn-xs', () => {
                 void startTestRun({
                   mode: tsState.runningMode || 'smoke',
                   testFile: tsState.runningTestFile || null,
@@ -726,12 +726,12 @@ export function createTestsRunnerController({
               if (execLocked) rerunBtn.title = lockTip;
               return rerunBtn;
             })(),
-            testBtn('清空输出', 'tests-console-clear-btn', 'st-btn st-btn-xs', () => {
+            testBtn(t('tests.clear_output'), 'tests-console-clear-btn', 'st-btn st-btn-xs', () => {
               tsState.consoleLogs = [];
               tsState.rawLogOpen = false;
               remountTestsIfActive();
             }, tsState.runStatus === 'running'),
-            testBtn('收起结果', 'tests-console-close-btn', 'st-btn st-btn-xs', () => {
+            testBtn(t('tests.collapse_result'), 'tests-console-close-btn', 'st-btn st-btn-xs', () => {
               tsState.consoleLogs = [];
               tsState.runStatus = 'idle';
               tsState.rawLogOpen = false;
@@ -769,7 +769,7 @@ export function createTestsRunnerController({
       rawFold.setAttribute('data-testid', 'tests-raw-log-fold');
       rawFold.setAttribute('data-preserve-key', 'tests-raw-log-fold');
       rawFold.open = Boolean(tsState.rawLogOpen);
-      const rawSummary = mk('summary', `查看原始终端日志（共 ${parsed.rawLineCount} 行）`);
+      const rawSummary = mk('summary', t('tests.view_raw_terminal_log_total_parsed_rawlinecount_row', { raw_line_count: parsed.rawLineCount }));
       rawSummary.setAttribute('data-testid', 'tests-raw-log-summary');
       rawFold.addEventListener('toggle', () => {
         tsState.rawLogOpen = Boolean(rawFold.open);

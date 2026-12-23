@@ -10,6 +10,7 @@
 // @design design-studio-ui-architecture
 // 对话工作台独占工具抽屉（配置向导、文档逆向提取、体检队列、表格脱敏、外部会话交接）
 
+import { t, formatList, resolveServerMessage } from '../../i18n.mjs';
 import { describeDocumentIdentity } from '../../human-semantic-summary.mjs';
 import {
   renderCodeBackfillView,
@@ -98,13 +99,13 @@ export function createWorkbenchToolController({
             specs: computeSelectedSpecs(),
             ...(customPaths.length > 0 ? { customPaths } : {}),
             projectId: repo?.name || curRepoId || 'my-project',
-            projectName: curRepoName || '我的研发项目',
+            projectName: curRepoName || t('dialogue.project'),
             ...buildTypeOverridePayload(),
-          }).catch(err => ({ ok: false, error: err?.message || '组合失败' }));
+          }).catch(err => ({ ok: false, error: resolveServerMessage(err, 'dialogue.failed_ui_1934') }));
           state.wbProfileComposed = comp;
         }
       } catch (err) {
-        state._profilesLoadError = err?.message || '读取项目画像配置失败，请重试';
+        state._profilesLoadError = resolveServerMessage(err, 'dialogue.read_project_profile_config_failed');
       } finally {
         dlg._profilesLoading = false;
       }
@@ -131,7 +132,7 @@ export function createWorkbenchToolController({
         const bfRes = await apiJson(`/api/studio/workbench/code-backfill?repo=${encodeURIComponent(curRepoId)}&refresh=1`);
         state.wbCodeBackfill = bfRes;
       } catch (err) {
-        state._codeBackfillLoadError = err?.message || '扫描存量代码模块失败，请重试';
+        state._codeBackfillLoadError = resolveServerMessage(err, 'dialogue.scan_code_module_failed');
       } finally {
         dlg._codeBackfillLoading = false;
       }
@@ -142,7 +143,7 @@ export function createWorkbenchToolController({
       dlg.handoffLoadingByRepo[curRepoId] = true;
       await apiJson(`/api/studio/handoff?repo=${encodeURIComponent(curRepoId)}`)
         .then(res => { dlg.handoffByRepo[curRepoId] = res; })
-        .catch(err => { dlg.handoffByRepo[curRepoId] = { ok: false, notFound: true, error: err?.message || '暂无待接入外部交接包' }; })
+        .catch(err => { dlg.handoffByRepo[curRepoId] = { ok: false, notFound: true, error: resolveServerMessage(err, 'dialogue.none_mount_handoff') }; })
         .finally(() => {
           dlg.handoffLoadingByRepo[curRepoId] = false;
           if (state.cleanTab === 'dialogue' && state.repoId === curRepoId) {
@@ -167,12 +168,12 @@ export function renderDialogueToolPills(doc, {
   const { mk, testBtn } = createDom(doc);
   const toolPills = mk('div', null, 'st-segmented-control clean-tools-seg');
   const toolChoices = [
-    ['profiles', isUnconfigured ? '初始化项目配置' : '调整项目画像'],
-    ['code-backfill', '从存量代码反推补全'],
-    ...(!isUnconfigured || isToolExclusive ? [['sop-reverse', '从文档提取需求']] : []),
-    ...(hasSpreadsheetFiles || dlg.activeToolDrawer === 'sheet-guard' ? [['sheet-guard', '表格敏感信息脱敏']] : []),
-    ['handoff', '承接历史会话交接'],
-    ...(isUnconfigured ? [] : [['remediation', '存量体检队列']]),
+    ['profiles', isUnconfigured ? t('dialogue.initialize_project_config') : t('dialogue.project_profile')],
+    ['code-backfill', t('dialogue.code')],
+    ...(!isUnconfigured || isToolExclusive ? [['sop-reverse', t('dialogue.doc_requirement')]] : []),
+    ...(hasSpreadsheetFiles || dlg.activeToolDrawer === 'sheet-guard' ? [['sheet-guard', t('dialogue.sheet_sensitive_redact')]] : []),
+    ['handoff', t('dialogue.history_session_handoff')],
+    ...(isUnconfigured ? [] : [['remediation', t('dialogue.column_ui_1942')]]),
   ];
   for (const [tKey, tLbl] of toolChoices) {
     const active = dlg.activeToolDrawer === tKey;
@@ -227,33 +228,40 @@ export function renderDialogueExclusiveToolDrawer(doc, {
   const drawerHeadLeft = mk('div', null, 'st-graph-controls');
   const isUnconfDrawer = snap?.configStatus === 'unconfigured';
   const drawerHeadCopy = dlg.activeToolDrawer === 'sop-reverse'
-    ? (state.wbSopPreview ? '只读预演结果已生成（未写入磁盘）' : '选择输入文档以试跑只读预演')
+    ? (state.wbSopPreview ? t('dialogue.readonly_generated_write_disk') : t('dialogue.select_input_doc_trial_readonly'))
     : (dlg.activeToolDrawer === 'code-backfill'
-      ? '只读盘点存量代码与测试覆盖，按模块派发生成制品草案（不改源码）'
+      ? t('dialogue.readonly_code_test_coverage_module_generate_artifact_source')
       : (dlg.activeToolDrawer === 'profiles'
-        ? (isUnconfDrawer ? '选择项目类型并初始化配置' : '调整当前项目画像、启用制品类型或接入自定义领域画像包')
-        : '工具面板（原文件保持只读）'));
+        ? (isUnconfDrawer ? t('dialogue.select_project_initialize_config') : t('dialogue.current_project_profile_artifact_mount_custom_profile_pack'))
+        : t('dialogue.tool_panel_original_file_keep_readonly')));
   const statusLabelEl = mk('span', drawerHeadCopy, 'st-muted-xs');
   statusLabelEl.setAttribute('data-testid', 'dialogue-tool-status-copy');
   drawerHeadLeft.append(toolPills, statusLabelEl);
   const closeToolDrawer = () => {
     const wasProfiles = dlg.activeToolDrawer === 'profiles';
     dlg.activeToolDrawer = null;
-    const retTab = wasProfiles ? state.returnTabBeforeProfileDrawer : null;
-    if (wasProfiles) state.returnTabBeforeProfileDrawer = null;
+    const retTab = wasProfiles ? (state.returnCleanTab || state.returnTabBeforeProfileDrawer) : null;
+    const retSubView = wasProfiles ? state.returnSubView : null;
+    if (wasProfiles) {
+      state.returnCleanTab = null;
+      state.returnSubView = null;
+      state.returnTabBeforeProfileDrawer = null;
+    }
     if (retTab && retTab !== 'dialogue' && retTab !== 'guide' && typeof onOpenTab === 'function') {
+      if (retTab === 'requirements' && retSubView && cleanState?.requirements) cleanState.requirements.subView = retSubView;
       onOpenTab(retTab);
       return;
     }
     rerenderDialogue();
     resetDialogueViewportScroll(doc);
   };
+  const profileReturnTab = state.returnCleanTab || state.returnTabBeforeProfileDrawer;
   drawerHead.append(
     drawerHeadLeft,
     testBtn(
-      dlg.activeToolDrawer === 'profiles' && state.returnTabBeforeProfileDrawer && state.returnTabBeforeProfileDrawer !== 'dialogue'
-        ? '← 返回原页面'
-        : '← 返回对话',
+      dlg.activeToolDrawer === 'profiles' && profileReturnTab && profileReturnTab !== 'dialogue'
+        ? t('dialogue.back_page')
+        : t('dialogue.back_dialogue'),
       'dialogue-close-tool-drawer-btn',
       'st-btn st-btn-xs',
       closeToolDrawer,
@@ -270,7 +278,7 @@ export function renderDialogueExclusiveToolDrawer(doc, {
       return {
         ...entry,
         displayTitle: entry?.displayTitle || identity?.title || entry?.title || entry?.name || rel.split('/').pop() || rel,
-        kindLabel: entry?.kindLabel || identity?.kindLabel || '项目文件',
+        kindLabel: entry?.kindLabel || identity?.kindLabel || t('dialogue.project_file'),
       };
     }),
     apiJson,
@@ -295,10 +303,10 @@ export function renderDialogueExclusiveToolDrawer(doc, {
           specs: computeSelectedSpecs(),
           ...(customPaths.length > 0 ? { customPaths } : {}),
           projectId: repo?.name || curRepoId || 'my-project',
-          projectName: curRepoName || '我的研发项目',
+          projectName: curRepoName || t('dialogue.project'),
           ...(enabledTypes.length > 0 ? { enabledTypes } : {}),
           ...(disabledTypes.length > 0 ? { disabledTypes } : {}),
-        }).catch(err => ({ ok: false, error: err?.message || '组合失败' }));
+        }).catch(err => ({ ok: false, error: resolveServerMessage(err, 'dialogue.failed_ui_1934') }));
       }
       rerenderDialogue();
     },
@@ -377,13 +385,13 @@ export function renderInlineSheetGuardCard(doc, cleanState, treeEntries, repoId,
   const box = mk('div', null, 'st-card st-wb-panel-card');
   box.setAttribute('data-testid', 'dialogue-sheet-guard-card');
   const head = mk('div', null, 'st-focus-card-head');
-  head.append(mk('strong', '选表防泄密探针与仿真替身'), badge('公网脱敏守卫', 'emerald'));
-  box.append(head, mk('p', '选择工作区表格文件或输入路径，自动枚举工作表、扫描敏感列并生成脱敏替身，绝不让原始底价/个人隐私外传。', 'st-muted-xs'));
+  head.append(mk('strong', t('dialogue.surrogate')), badge(t('dialogue.public_redact'), 'emerald'));
+  box.append(head, mk('p', t('dialogue.select_sheet_file_input_path_auto_sheet_scan_sensitive_column_generate_redact'), 'st-muted-xs'));
 
   const row = mk('div', null, 'st-graph-controls');
   if (sheets.length > 0) {
     const sel = mk('select', null, 'st-select');
-    sel.setAttribute('aria-label', '选择待扫描的工作区表格文件');
+    sel.setAttribute('aria-label', t('dialogue.select_scan_sheet_file'));
     sel.style.maxWidth = '320px';
     for (const s of sheets) {
       const opt = mk('option', s.relPath);
@@ -396,13 +404,13 @@ export function renderInlineSheetGuardCard(doc, cleanState, treeEntries, repoId,
   } else {
     const inp = mk('input', null, 'st-input');
     inp.style.maxWidth = '320px';
-    inp.placeholder = '输入仓库内 .xlsx / .csv 相对路径…';
+    inp.placeholder = t('dialogue.input_repo_xlsx_csv_path');
     inp.value = sg.selectedPath || '';
     inp.addEventListener('input', () => { sg.selectedPath = inp.value; });
     row.append(inp);
   }
 
-  row.append(testBtn(sg.loading ? '探测中…' : '探测工作表', 'dialogue-sheet-inspect-btn', 'st-btn st-btn-xs', async () => {
+  row.append(testBtn(sg.loading ? t('dialogue.text_ui_1957') : t('dialogue.sheet'), 'dialogue-sheet-inspect-btn', 'st-btn st-btn-xs', async () => {
     if (!sg.selectedPath || typeof apiPost !== 'function') return;
     sg.loading = true;
     sg.error = null;
@@ -417,7 +425,7 @@ export function renderInlineSheetGuardCard(doc, cleanState, treeEntries, repoId,
       sg.scanRes = null;
       sg.surrogateRes = null;
     } catch (err) {
-      sg.error = err?.message || '工作表探测失败';
+      sg.error = resolveServerMessage(err, 'dialogue.sheet_failed');
     } finally {
       sg.loading = false;
       onRerender();
@@ -434,9 +442,9 @@ export function renderInlineSheetGuardCard(doc, cleanState, treeEntries, repoId,
       if (!sName) return;
       const checked = sg.selectedSheets.includes(sName);
       const byteNote = sg.inspectRes?.sheetBytesRead && Object.hasOwn(sg.inspectRes.sheetBytesRead, sName)
-        ? ` (${sg.inspectRes.sheetBytesRead[sName]} 字节)`
+        ? String(sg.inspectRes.sheetBytesRead[sName])
         : '';
-      const chip = mk('button', `${checked ? '[已选] ' : ''}${sName}${byteNote}`, `st-btn st-btn-xs${checked ? ' is-active' : ''}`);
+      const chip = mk('button', (checked ? (byteNote ? t('dialogue.tool_drawers_sheet_chip_selected_with_bytes', { name: sName, bytes: byteNote }) : t('dialogue.tool_drawers_sheet_chip_selected', { name: sName })) : (byteNote ? t('dialogue.tool_drawers_sheet_chip_with_bytes', { name: sName, bytes: byteNote }) : String(sName))), `st-btn st-btn-xs${checked ? ' is-active' : ''}`);
       chip.type = 'button';
       chip.setAttribute('data-testid', `dialogue-sheet-chip-${idx}`);
       chip.setAttribute('data-sheet-name', sName);
@@ -449,7 +457,7 @@ export function renderInlineSheetGuardCard(doc, cleanState, treeEntries, repoId,
       });
       pickBar.append(chip);
     });
-    pickBar.append(testBtn('扫描敏感列并生成替身', 'dialogue-sheet-scan-btn', 'st-btn st-btn-emerald st-btn-xs', async () => {
+    pickBar.append(testBtn(t('dialogue.scan_sensitive_column_generate_surrogate'), 'dialogue-sheet-scan-btn', 'st-btn st-btn-emerald st-btn-xs', async () => {
       if (typeof apiPost !== 'function') return;
       sg.loading = true;
       sg.error = null;
@@ -463,14 +471,14 @@ export function renderInlineSheetGuardCard(doc, cleanState, treeEntries, repoId,
         });
         sg.scanRes = res;
         sg.surrogateRes = res?.surrogate || null;
-        onToast?.('工作表扫描完成：未检出敏感列外传风险', { tone: 'emerald' });
+        onToast?.(t('dialogue.sheet_scan_complete_sensitive_column'), { tone: 'emerald' });
       } catch (err) {
         if (err?.payload && (err.payload.intercepted || err.payload.code === 'PUBLIC_SENSITIVE_SHEET_INTERCEPTED' || err.payload.sheetBytesRead)) {
           sg.scanRes = err.payload;
           sg.surrogateRes = err.payload.surrogate || null;
-          onToast?.('已拦截敏感列并自动生成仿真替身样本', { tone: 'amber' });
+          onToast?.(t('dialogue.intercept_sensitive_column_auto_generate_surrogate_sample'), { tone: 'amber' });
         } else {
-          sg.error = err?.message || '敏感列扫描失败';
+          sg.error = resolveServerMessage(err, 'dialogue.sensitive_column_scan_failed');
         }
       } finally {
         sg.loading = false;
@@ -486,19 +494,16 @@ export function renderInlineSheetGuardCard(doc, cleanState, treeEntries, repoId,
     const excluded = Array.isArray(sg.scanRes.excludedSheetNames) ? sg.scanRes.excludedSheetNames : [];
     const bytesMap = sg.scanRes.sheetBytesRead || {};
     const zeroReadSummary = excluded.length > 0
-      ? excluded.map(name => `${name}: ${bytesMap[name] ?? 0} 字节读取`).join(' | ')
-      : '全部工作表均已纳管';
-    const sensCols = (sg.scanRes.sensitiveColumns || [])
-      .map(c => (typeof c === 'string' ? c : `${c.sheetName ? `${c.sheetName}.` : ''}${c.colName || c.headerName || ''}`))
-      .filter(Boolean)
-      .join('、');
+      ? excluded.map(name => t('dialogue.name_bytesmap_name_0_byte_read', { name: name, bytes_map: bytesMap[name] ?? 0 })).join(' | ')
+      : t('dialogue.all_sheet');
+    const sensCols = formatList((sg.scanRes.sensitiveColumns || []).map(c => (typeof c === 'string' ? c : `${c.sheetName ? `${c.sheetName}.` : ''}${c.colName || c.headerName || ''}`)).filter(Boolean));
     sCard.append(
-      mk('strong', sg.scanRes.intercepted ? '已拦截高敏列（已阻断原值外传并生成替身）' : '当前选中工作表已通过脱敏扫描'),
-      mk('div', `命中敏感列：${sensCols || '无'}`, 'st-muted-xs'),
-      mk('div', `未选工作表零读取核验：${zeroReadSummary}`, 'st-muted-xs st-tabular'),
+      mk('strong', sg.scanRes.intercepted ? t('dialogue.intercept_sensitive_column_generate_surrogate') : t('dialogue.current_sheet_approved_redact_scan')),
+      mk('div', sensCols ? t('dialogue.tool_drawers_sensitive_columns_hit', { columns: sensCols }) : t('dialogue.tool_drawers_sensitive_columns_none'), 'st-muted-xs'),
+      mk('div', t('dialogue.unselected_sheet_read_verify_zeroreadsummary', { zero_read_summary: zeroReadSummary }), 'st-muted-xs st-tabular'),
     );
     if (sg.surrogateRes?.sheets) {
-      sCard.append(mk('div', `已生成仿真替身工作表：${Object.keys(sg.surrogateRes.sheets).join('、')}`, 'st-muted-xs'));
+      sCard.append(mk('div', t('dialogue.generated_surrogate_sheet_object_keys_sg_surrogateres_sheets_join', { keys: formatList(Object.keys(sg.surrogateRes.sheets)) }), 'st-muted-xs'));
     }
     box.append(sCard);
   }
@@ -514,19 +519,19 @@ export function renderInlineHandoffCard(doc, dlg, repoId, apiJson, apiPost, onTo
 
   const head = mk('div', null, 'st-focus-card-head');
   head.append(
-    mk('strong', '承接本机外部助手历史会话交接'),
-    testBtn(loading ? '扫描中…' : '重新扫描', 'dialogue-handoff-reload-btn', 'st-btn st-btn-xs', () => {
+    mk('strong', t('dialogue.assistant_history_session_handoff')),
+    testBtn(loading ? t('dialogue.scan') : t('dialogue.scan_ui_1975'), 'dialogue-handoff-reload-btn', 'st-btn st-btn-xs', () => {
       onReload?.();
     }, loading),
   );
   box.append(head);
 
   if (loading && !hData) {
-    box.append(mk('div', '正在检索本机待接入外部会话交接包…', 'st-muted-xs'));
+    box.append(mk('div', t('dialogue.in_progress_mount_session_handoff'), 'st-muted-xs'));
     return box;
   }
   if (!hData || !hData.ok || hData.notFound || hData.empty) {
-    box.append(mk('p', hData?.error || '当前工作区暂无待接入的外部助手交接包。若从 Claude Code / Codex / Kimi 发起交接，刷新后将自动列出。', 'st-muted-xs'));
+    box.append(mk('p', resolveServerMessage(hData, 'dialogue.current_none_mount_assistant_handoff_claude_code_codex_kimi_handoff_refresh_auto'), 'st-muted-xs'));
     return box;
   }
 
@@ -534,18 +539,18 @@ export function renderInlineHandoffCard(doc, dlg, repoId, apiJson, apiPost, onTo
   const info = mk('div', null, 'st-wb-subcard');
   info.append(
     mk('div', `${hData.title || hId}`, ''),
-    badge(`来源宿主：${hData.sourceHost || hData.fromHost || '外部助手'}`, 'indigo'),
-    badge(`状态：${hData.handoffStatus === 'incorporated' ? '已并入' : '待接入'}`, hData.handoffStatus === 'incorporated' ? 'emerald' : 'amber'),
+    badge(t('dialogue.tool_drawers_handoff_source_host', { host: hData.sourceHost || hData.fromHost || t('dialogue.tool_drawers_handoff_source_fallback') }), 'indigo'),
+    badge(hData.handoffStatus === 'incorporated' ? t('dialogue.tool_drawers_handoff_status_incorporated') : t('dialogue.tool_drawers_handoff_status_pending'), hData.handoffStatus === 'incorporated' ? 'emerald' : 'amber'),
   );
   if (hData.summary || hData.objective || hData.hostProbe?.summary) {
     info.append(mk('p', hData.summary || hData.objective || hData.hostProbe?.summary, 'st-muted-xs'));
   }
   if (hData.handoffStatus !== 'incorporated') {
-    info.append(testBtn('确认并入当前项目上下文', 'dialogue-handoff-incorp-btn', 'st-btn st-btn-xs', async () => {
+    info.append(testBtn(t('dialogue.confirm_current_project_context'), 'dialogue-handoff-incorp-btn', 'st-btn st-btn-xs', async () => {
       if (typeof apiPost !== 'function') return;
       await apiPost('/api/studio/handoff/incorporate', { repo: repoId, handoffId: hId }).catch(() => null);
       hData.handoffStatus = 'incorporated';
-      onToast?.(`已并入外部会话交接包 ${hId}`, { tone: 'emerald' });
+      onToast?.(t('dialogue.session_handoff_hid', { h_id: hId }), { tone: 'emerald' });
       await onRefreshRepo?.();
       onRerender();
     }));

@@ -21,16 +21,57 @@ import {
   isAllowedSafeLink,
   isExternalHref,
   parseAttributes,
+  neutralizeDisallowedMarkdownLinks,
+  replaceBlockedExternalImagesInHtml,
+  replaceBlockedExternalImagesInMarkdown,
   sanitizeHtml,
 } from './sanitize.mjs';
 import { segmentStreamingMarkdown } from './streaming-segmenter.mjs';
+
+/**
+ * 仅剥离围栏代码块之外的独立整行闭合 HTML 注释，保留行内代码、围栏代码块与未闭合注释原文。
+ * 逐行扫描，严禁跨行匹配或吞并正文；安全净化仍由 html:false 与 sanitizeHtml() 兜底。
+ * @param {string} markdownText
+ * @returns {string}
+ */
+export function stripStandaloneHtmlComments(markdownText) {
+  const text = String(markdownText ?? '');
+  if (!text.includes('<!--')) return text;
+  const lines = text.split('\n');
+  const out = [];
+  let fence = null;
+  for (const rawLine of lines) {
+    const bare = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    const fenceMatch = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(bare);
+    if (fence) {
+      out.push(rawLine);
+      if (
+        fenceMatch
+        && fenceMatch[1][0] === fence.char
+        && fenceMatch[1].length >= fence.len
+        && /^\s*$/.test(fenceMatch[2])
+      ) {
+        fence = null;
+      }
+      continue;
+    }
+    if (fenceMatch) {
+      fence = { char: fenceMatch[1][0], len: fenceMatch[1].length };
+      out.push(rawLine);
+      continue;
+    }
+    if (/^\s*<!--[^\r\n]*?-->\s*$/.test(rawLine)) continue;
+    out.push(rawLine);
+  }
+  return out.join('\n');
+}
 
 /**
  * 内置同步最小 Markdown 兜底渲染器（在 markdown-it 异步模块尚未就绪时使用，绝不启用原生 HTML）。
  */
 function renderInlineSafeFallback(text) {
   const parts = [];
-  const src = String(text ?? '');
+  const src = neutralizeDisallowedMarkdownLinks(String(text ?? ''));
   let pos = 0;
   const tokenRe = /`([^`]+)`|\[([^\]]+)\]\(([^)]+)\)|\*\*([^*]+)\*\*|\*([^*]+)\*|~~([^~]+)~~/g;
   let m;
@@ -44,7 +85,7 @@ function renderInlineSafeFallback(text) {
         const extAttrs = isExternalHref(href) ? ' target="_blank" rel="noopener noreferrer"' : '';
         parts.push(`<a href="${escapeHtmlAttr(href)}"${extAttrs}>${escapeHtmlText(m[2])}</a>`);
       } else {
-        parts.push(`[${escapeHtmlText(m[2])}](${escapeHtmlText(href)})`);
+        parts.push(escapeHtmlText(m[2]));
       }
     } else if (m[4] !== undefined) {
       parts.push(`<strong>${escapeHtmlText(m[4])}</strong>`);
@@ -108,6 +149,11 @@ function renderMarkdownSyncFallback(markdownText) {
  */
 export function createMarkdownRenderer(options = {}) {
   const MarkdownItCtor = options.MarkdownIt || getCachedMarkdownItCtor();
+  const prepare = text => neutralizeDisallowedMarkdownLinks(
+    replaceBlockedExternalImagesInMarkdown(
+      stripStandaloneHtmlComments(String(text ?? '')),
+    ),
+  );
   if (typeof MarkdownItCtor === 'function') {
     const md = new MarkdownItCtor({
       html: false,
@@ -120,14 +166,14 @@ export function createMarkdownRenderer(options = {}) {
     return {
       engine: 'markdown-it',
       render(text) {
-        return md.render(String(text ?? ''));
+        return md.render(prepare(text));
       },
     };
   }
   return {
     engine: 'safe-fallback',
     render(text) {
-      return renderMarkdownSyncFallback(text);
+      return renderMarkdownSyncFallback(prepare(text));
     },
   };
 }
@@ -140,7 +186,10 @@ export function createMarkdownRenderer(options = {}) {
  */
 export function renderMarkdownToSanitizedHtml(markdownText, options = {}) {
   const renderer = options.renderer || createMarkdownRenderer(options);
-  const rawHtml = renderer.render(String(markdownText ?? ''));
+  const preprocessedMarkdown = neutralizeDisallowedMarkdownLinks(
+    replaceBlockedExternalImagesInMarkdown(String(markdownText ?? '')),
+  );
+  const rawHtml = renderer.render(preprocessedMarkdown);
   return sanitizeHtml(rawHtml, options);
 }
 
@@ -238,10 +287,11 @@ export function mountSanitizedHtml(container, dirtyHtml, options = {}) {
     return container;
   }
 
+  const preprocessedInput = replaceBlockedExternalImagesInHtml(input);
   const purify = options.domPurify || getActiveDomPurify(options.window);
   if (purify && typeof purify.sanitize === 'function' && options.preferFragment !== false && typeof doc?.importNode === 'function') {
     try {
-      const frag = purify.sanitize(input, {
+      const frag = purify.sanitize(preprocessedInput, {
         ALLOWED_TAGS: [...DOMPURIFY_ALLOWED_TAGS],
         ALLOWED_ATTR: [...DOMPURIFY_ALLOWED_ATTR],
         FORBID_TAGS: [...DOMPURIFY_FORBID_TAGS],
@@ -256,7 +306,7 @@ export function mountSanitizedHtml(container, dirtyHtml, options = {}) {
     } catch {}
   }
 
-  const cleanHtml = sanitizeHtml(input, options);
+  const cleanHtml = sanitizeHtml(preprocessedInput, options);
   const nodes = doc ? htmlStringToDomNodes(cleanHtml, doc) : [];
   container.replaceChildren(...nodes);
   return container;

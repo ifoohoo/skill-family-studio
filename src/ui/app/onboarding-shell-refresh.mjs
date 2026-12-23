@@ -119,17 +119,7 @@ export async function silentRefreshRepoAndState({
   const repoPromise = (repoUrl
     ? apiJson(repoUrl, { cache: 'no-store' }).catch(() => null)
     : Promise.resolve(null)
-  ).then(freshRepo => {
-    if (freshRepo?.ok && freshRepo.snapshot && !isStaleRefresh() && (!reqRepoId || state.repoId === reqRepoId)) {
-      state.snap = freshRepo.snapshot;
-      if (freshRepo.lifecycleProgress) {
-        state.lifecycleProgress = freshRepo.lifecycleProgress;
-        state.snap.lifecycleProgress = freshRepo.lifecycleProgress;
-      }
-      appActions.updateTopbarSummary();
-    }
-    return freshRepo;
-  });
+  );
 
   const [freshState, freshRepo, freshRel, freshEnv] = await Promise.all([
     apiJson(stateUrl, { cache: 'no-store' }).catch(() => null),

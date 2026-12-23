@@ -7,6 +7,7 @@ import { normalizeSliceId } from './core.mjs';
 import { CLARIFY_DIMENSIONS_META, STATE_SYMBOLS, validateAndNormalizeClarifyDraft } from './clarify-draft.mjs';
 import { extractVersionLabel } from './releases.mjs';
 import { buildLifecycleSubpathTrees } from './lifecycle-subpaths.mjs';
+import { projectA2Value } from '../i18n/a2-projection.mjs';
 
 function makeTreeNode(id, label, status, reason = null, extra = {}) {
   const normStatus = (status === 'completed' || status === 'rework' || status === 'proposed' || status === 'inactive') ? status : 'pending';
@@ -45,6 +46,7 @@ export function deriveLifecycleAndSubpathTree({
   runtimeLlm = null, webUsabilityGate = null,
   profileContext = null, discoveredRuntimeKinds = [], remoteReceipt = null, alignmentHealthy = null, e2eReceipt = null,
   threeTrackSummary = null,
+  locale = null,
 } = {}) {
   const wizardBySlice = uiState?.wizardBySlice && typeof uiState.wizardBySlice === 'object'
     ? uiState.wizardBySlice
@@ -492,6 +494,7 @@ export function deriveLifecycleAndSubpathTree({
   );
 
   const subpathTreesByModule = buildLifecycleSubpathTrees({
+    locale,
     makeTreeNode,
     clarifyNormalized,
     clarifyStatus,
@@ -594,13 +597,13 @@ export function deriveLifecycleAndSubpathTree({
       },
     },
   };
-  return applyProfileExitGatesToLifecycle({
-    baseResult, profileContext, validActiveModule,
+  return projectA2Value(applyProfileExitGatesToLifecycle({
+    baseResult, profileContext, validActiveModule, locale,
     evidence: {
       graphErrorCount, hasVersionLock: Boolean(repoInfo?.hasVersionLock), versionLockStatus: repoInfo?.versionLockStatus ?? null,
       hasLockDrift, lockIssuesCount: Number(repoInfo?.lockIssuesCount || 0), alignmentHealthy,
       latestTestFailed: Boolean(testStatus?.latestRun?.status === 'failed' || testStatus?.latestFailed),
       discoveredRuntimeKinds, remoteReceipt, e2eReceipt, threeTrackSummary,
     },
-  });
+  }), locale);
 }

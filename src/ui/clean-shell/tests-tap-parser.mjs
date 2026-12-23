@@ -4,6 +4,7 @@
 // @design design-studio-ui-architecture
 // 纯前端同构 TAP v13 与测试输出流增量解析器（零 Node 依赖，支持嵌套 suite、失败诊断与实时进度）
 
+import { t } from '../../i18n.mjs';
 const STUDIO_WRAPPER_RE = /^\[(?:启动|完成|已停止|错误|断线重连|连接中断|studio-test-runner)\b/;
 const TAP_VERSION_RE = /^\s*TAP version \d+\s*$/i;
 const TAP_PLAN_RE = /^\s*\d+\.\.\d+(?:\s+#.*)?\s*$/;
@@ -91,7 +92,7 @@ function finalizeYamlBlock(item, yamlLines) {
       nestedBuf = [];
     } else {
       const unquoted = unquoteYamlScalar(rawVal);
-      parsed[key] = unquoted === '' && (rawVal === "''" || rawVal === '""') ? '(空字符串)' : unquoted;
+      parsed[key] = unquoted === '' && (rawVal === "''" || rawVal === '""') ? t('tests.text_ui_3318') : unquoted;
     }
   }
   flushBlock();
@@ -279,7 +280,7 @@ export function parseTestRunOutput(consoleLogs, meta = {}) {
         skipReason = (dirM[3] || '').trim();
       }
       if (!rawTitle) {
-        rawTitle = subtestStack.get(indent) || `测试用例 ${seqNum}`;
+        rawTitle = subtestStack.get(indent) || t('tests.tests_case_seqnum', { seq_num: seqNum });
       }
 
       // 寻找所属外层 suite 名称（严格小于当前 indent 的最近一级 Subtest）
@@ -421,12 +422,12 @@ export function parseTestRunOutput(consoleLogs, meta = {}) {
   }
   if (stderrHighlights.length === 0 && runStatus === 'failed' && failedItems.length === 0) {
     for (const ln of rawContentLines) {
-      const t = ln.trim();
+      const lineText = ln.trim();
       if (
-        /(?:Error:|AssertionError|ERR_|SyntaxError|TypeError|ReferenceError|Exception|\bfailed\b)/i.test(t)
-        && !/\b0\s+(?:fail(?:ed|ures?)|errors?)\b/i.test(t)
+        /(?:Error:|AssertionError|ERR_|SyntaxError|TypeError|ReferenceError|Exception|\bfailed\b)/i.test(lineText)
+        && !/\b0\s+(?:fail(?:ed|ures?)|errors?)\b/i.test(lineText)
       ) {
-        if (!stderrHighlights.includes(t)) stderrHighlights.push(t);
+        if (!stderrHighlights.includes(lineText)) stderrHighlights.push(lineText);
         if (stderrHighlights.length >= 6) break;
       }
     }

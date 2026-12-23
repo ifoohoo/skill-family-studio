@@ -7,9 +7,12 @@
 // @feature STU021
 // @feature STU022
 // @scenario S-027
+// @requirement REQ-STUDIO-031
+// @spec SPEC-STUDIO-P0P1-DOGFOOD-REMEDIATION-20261222
 // @design design-studio-ui-architecture
 // 需求台账新建条目与提交前查重比对表单组件
 
+import { t, resolveServerMessage } from '../../i18n.mjs';
 import {
   formatEntityHoverTooltip,
   formatHumanStatus,
@@ -18,6 +21,8 @@ import {
 import { createDom } from './shared-dom.mjs';
 import { normalizeRequirementsPayload } from './requirements-mod-shared.mjs';
 import { setActiveStage2Drawer } from './requirements-mod-drawer-host.mjs';
+import { ensureSilentCsrfToken } from '../app/api-and-feedback.mjs';
+import { state as appState } from '../app/state-and-dom.mjs';
 
 export function renderRequirementsCreateForm(doc, {
   rq,
@@ -35,24 +40,34 @@ export function renderRequirementsCreateForm(doc, {
   remountRequirementsIfActive,
 }) {
   const { mk, badge, testBtn } = createDom(doc);
+  const refreshCsrfAfterError = async err => {
+    const status = Number(err?.status || err?.statusCode || err?.payload?.status || 0);
+    const msg = String(err?.message || '');
+    const isNetworkError = !status || /network|failed to fetch|load failed/i.test(msg);
+    if (status !== 403 && !isNetworkError) return;
+    try {
+      const fresh = await ensureSilentCsrfToken(true);
+      if (fresh && appState && typeof appState === 'object') appState.csrfToken = fresh;
+    } catch {}
+  };
   const formCard = mk('section', null, 'st-card st-wb-panel-card st-req-form-card');
   formCard.setAttribute('data-testid', 'req-create-form');
   const writeDestLabel = !writable
-    ? '只读模式（生成转交 Markdown，不改文件）'
+    ? t('requirements.readonly_mode_generate_markdown_file_suffix')
     : (isUnconfRepo
-      ? '保存位置：本机工作台隔离台账（原目录保持只读）'
-      : '保存位置：当前项目需求台账');
+      ? t('requirements.save_local_workbench_isolated_ledger_dir_keep_readonly')
+      : t('requirements.save_current_project_requirement_ledger'));
   const formHead = mk('div', null, 'st-focus-card-head');
   formHead.append(
-    mk('h3', '新增需求条目（切换页签草稿自动保留）', 'st-wb-h3'),
+    mk('h3', t('requirements.add_requirement_item_switch_tab_draft_auto_retained'), 'st-wb-h3'),
     badge(writeDestLabel, isUnconfRepo || !writable ? 'amber' : 'emerald'),
   );
   formCard.append(formHead);
 
   const catRow = mk('div', null, 'st-graph-controls');
-  catRow.append(mk('span', '诉求属性：', 'st-muted-xs'));
+  catRow.append(mk('span', t('requirements.text_ui_2637'), 'st-muted-xs'));
   const catSeg = mk('div', null, 'st-segmented-control');
-  for (const [cKey, cLbl] of [['business', '业务场景诉求'], ['technical', '工程与技术能力'], ['hybrid', '混合诉求']]) {
+  for (const [cKey, cLbl] of [['business', t('requirements.scenario_ui_2638')], ['technical', t('requirements.engineering_capability')], ['hybrid', t('requirements.text_ui_2640')]]) {
     const cb = mk('button', cLbl, `st-seg-btn${rq.draftForm.category === cKey ? ' is-active' : ''}`);
     cb.type = 'button';
     cb.setAttribute('data-req-category', cKey);
@@ -78,19 +93,19 @@ export function renderRequirementsCreateForm(doc, {
     return { box, inp };
   };
 
-  const fTitle = mkField('需求标题 *', 'req-input-title', rq.draftForm.title, false, '例如：支持工单明细按部门导出周报');
+  const fTitle = mkField(t('requirements.requirement_title'), 'req-input-title', rq.draftForm.title, false, t('requirements.ticket_export'));
   fTitle.inp.addEventListener('input', () => { rq.draftForm.title = fTitle.inp.value; });
 
-  const fQ = mkField('待确认项（若有未定边界）', 'req-input-questions', rq.draftForm.pendingQuestions, false, '暂无待确认项可留空');
+  const fQ = mkField(t('requirements.pending_confirm_items_boundary'), 'req-input-questions', rq.draftForm.pendingQuestions, false, t('requirements.none_pending_confirm_items_leave_blank'));
   fQ.inp.addEventListener('input', () => { rq.draftForm.pendingQuestions = fQ.inp.value; });
 
-  const fQuote = mkField('用户原话 *', 'req-input-quote', rq.draftForm.quote, true, '保留说话人原话，避免过早压缩失真…');
+  const fQuote = mkField(t('requirements.user_quote'), 'req-input-quote', rq.draftForm.quote, true, t('requirements.retained_quote_compact'));
   fQuote.inp.addEventListener('input', () => { rq.draftForm.quote = fQuote.inp.value; });
 
-  const fCtx = mkField('问题处境（何时/遇到什么阻碍）', 'req-input-context', rq.draftForm.context, true, '当前业务操作时的痛点或前置条件…');
+  const fCtx = mkField(t('requirements.places_ui_2647'), 'req-input-context', rq.draftForm.context, true, t('requirements.current_action_pre_items'));
   fCtx.inp.addEventListener('input', () => { rq.draftForm.context = fCtx.inp.value; });
 
-  const fOut = mkField('期望结果（交付完变成什么样）', 'req-input-outcome', rq.draftForm.outcome, true, '完成后用户可见的可验收结果…');
+  const fOut = mkField(t('requirements.result_delivery'), 'req-input-outcome', rq.draftForm.outcome, true, t('requirements.done_user_acceptance_result'));
   fOut.inp.addEventListener('input', () => { rq.draftForm.outcome = fOut.inp.value; });
 
   const reqMeta = payload?.requirementMeta || null;
@@ -106,7 +121,7 @@ export function renderRequirementsCreateForm(doc, {
 
   const metaRow = mk('div', null, 'grid-2');
   const statusBox = mk('label', null, 'st-field');
-  statusBox.append(mk('span', '初始生命周期状态 *', 'st-field-label'));
+  statusBox.append(mk('span', t('requirements.status_ui_2651'), 'st-field-label'));
   const statusSel = mk('select', null, 'st-select');
   statusSel.setAttribute('data-testid', 'req-input-status');
   for (const stVal of allowedStatuses) {
@@ -121,9 +136,9 @@ export function renderRequirementsCreateForm(doc, {
   statusBox.append(statusSel);
 
   const customIdHint = reqMeta?.nextAutoId
-    ? `留空自动分配（下一可用：${reqMeta.nextAutoId}）`
-    : '留空将按现有编号规则自动顺延';
-  const fCustomId = mkField('需求编号（留空自动分配）', 'req-input-custom-id', rq.draftForm.customId, false, customIdHint);
+    ? t('requirements.leave_blank_auto_reqmeta_nextautoid', { next_auto_id: reqMeta.nextAutoId })
+    : t('requirements.leave_blank_id_rule_auto');
+  const fCustomId = mkField(t('requirements.requirement_id_leave_blank_auto'), 'req-input-custom-id', rq.draftForm.customId, false, customIdHint);
   fCustomId.inp.addEventListener('input', () => { rq.draftForm.customId = fCustomId.inp.value; });
   metaRow.append(statusBox, fCustomId.box);
 
@@ -140,12 +155,14 @@ export function renderRequirementsCreateForm(doc, {
     ruleDet.append(mk(
       'summary',
       reqMeta?.nextAutoId
-        ? `自动编号预览：${reqMeta.nextAutoId}（留空将自动按规则递增，点击查看正则）`
-        : '编号规则与下一自动编号说明（留空将自动按规则递增）',
+        ? t('requirements.auto_id_preview_reqmeta_nextautoid_leave_blank_auto_rule', { next_auto_id: reqMeta.nextAutoId })
+        : t('requirements.id_rule_auto_id_note_leave_blank_auto_rule'),
     ));
     const rBody = mk('div', null, 'st-page-diagnostics-body');
     rBody.append(
-      mk('div', `下一自动可用编号：${reqMeta?.nextAutoId || '自动分配'}${reqMeta?.idPattern ? ` | 仓库编号正则：${reqMeta.idPattern}` : ''}`, 'st-muted-xs st-tabular'),
+      mk('div', (reqMeta?.idPattern
+        ? t('requirements.req_id_next_with_pattern', { next: reqMeta?.nextAutoId || t('requirements.req_id_auto_assign'), pattern: reqMeta.idPattern })
+        : t('requirements.req_id_next', { next: reqMeta?.nextAutoId || t('requirements.req_id_auto_assign') })), 'st-muted-xs st-tabular'),
     );
     ruleDet.append(rBody);
     formCard.append(ruleDet);
@@ -155,7 +172,7 @@ export function renderRequirementsCreateForm(doc, {
   const actBar = mk('div', null, 'st-wb-action-bar');
   actBar.append(
     testBtn(
-      rq.dedupLoading ? '查重比对中…' : '第一步：提交前查重比对（检索当前及关联项目）',
+      rq.dedupLoading ? t('requirements.text_ui_2658') : t('requirements.steps_submit_current_link_project'),
       'req-dedup-check-btn',
       'st-btn',
       async () => {
@@ -164,7 +181,7 @@ export function renderRequirementsCreateForm(doc, {
         rq.createError = null;
         remountRequirementsIfActive();
         try {
-          rq.dedupResult = await apiPost('/api/studio/requirements/dedup-check', {
+          const dedupRes = await apiPost('/api/studio/requirements/dedup-check', {
             repo: curRepoId,
             title: rq.draftForm.title,
             rawQuote: rq.draftForm.quote,
@@ -175,8 +192,15 @@ export function renderRequirementsCreateForm(doc, {
             outcome: rq.draftForm.outcome,
             category: rq.draftForm.category,
           });
+          if (dedupRes?.ok === false) {
+            rq.createError = resolveServerMessage(dedupRes, 'requirements.failed_ui_2660');
+            await refreshCsrfAfterError(dedupRes);
+          } else {
+            rq.dedupResult = dedupRes;
+          }
         } catch (err) {
-          rq.createError = err?.message || '查重比对失败';
+          rq.createError = resolveServerMessage(err, 'requirements.failed_ui_2660');
+          await refreshCsrfAfterError(err);
         } finally {
           rq.dedupLoading = false;
           remountRequirementsIfActive();
@@ -185,12 +209,12 @@ export function renderRequirementsCreateForm(doc, {
       rq.dedupLoading,
     ),
     testBtn(
-      rq.createSaving ? '落盘保存中…' : '第二步：落盘保存新需求',
+      rq.createSaving ? t('requirements.persist_save') : t('requirements.steps_persist_save_requirement'),
       'req-create-submit-btn',
       hasCheckedDedup ? 'st-btn st-btn-emerald' : 'st-btn',
       async () => {
         if (!rq.draftForm.title.trim()) {
-          rq.createError = '请先填写需求标题。';
+          rq.createError = t('requirements.requirement_title_ui_2663');
           remountRequirementsIfActive();
           return;
         }
@@ -216,9 +240,13 @@ export function renderRequirementsCreateForm(doc, {
             pendingQuestions: rq.draftForm.pendingQuestions.trim(),
             category: rq.draftForm.category,
           });
+          if (res?.ok === false) {
+            const failErr = Object.assign(new Error(resolveServerMessage(res, 'requirements.save_requirement_failed')), { status: Number(res?.status || res?.statusCode || 0), payload: res });
+            throw failErr;
+          }
           if (res?.code === 'READONLY_HANDOFF_REQUIRED' || res?.readOnlyHandoff || res?.handoffMarkdown) {
             rq.createReadOnlyHandoff = res.handoffMarkdown || res.readOnlyHandoff || res.markdown || JSON.stringify(res, null, 2);
-            onToast?.('当前需求台账只读，已生成标准化转交单', { tone: 'amber' });
+            onToast?.(t('requirements.current_requirement_ledger_readonly_generated_standard'), { tone: 'amber' });
           } else {
             const createdId = res?.created?.id || res?.id || res?.requirement?.id || null;
             const createdItem = res?.created || res?.requirement || (createdId ? {
@@ -266,20 +294,21 @@ export function renderRequirementsCreateForm(doc, {
               rq.downstreamPreview = null;
               rq.downstreamError = null;
               setActiveStage2Drawer(rq, 'create', 'stage2-open-downstream-btn');
-              onToast?.(`已保存新需求 ${createdId}，已为您打开下游制品抽屉并自动关联`, { tone: 'emerald' });
+              onToast?.(t('requirements.saved_requirement_createdid_open_downstream_artifact_drawer_auto_link', { created_id: createdId }), { tone: 'emerald' });
             } else {
               delete rq.dataByRepo[curRepoId];
               triggerLoadRequirements(true);
               await onRefreshRepo?.();
-              onToast?.(`已保存新需求${createdId ? ` ${createdId}` : ''}`, { tone: 'emerald' });
+              onToast?.(t('requirements.saved_requirement_createdid', { created_id: createdId ? ` ${createdId}` : '' }), { tone: 'emerald' });
             }
           }
         } catch (err) {
           if (err?.code === 'READONLY_HANDOFF_REQUIRED' || err?.payload?.handoffMarkdown) {
             rq.createReadOnlyHandoff = err.payload?.handoffMarkdown || err.payload?.markdown || err.message;
-            onToast?.('当前需求台账只读，已生成标准化转交单', { tone: 'amber' });
+            onToast?.(t('requirements.current_requirement_ledger_readonly_generated_standard'), { tone: 'amber' });
           } else {
-            rq.createError = err?.message || '保存需求失败';
+            rq.createError = resolveServerMessage(err, 'requirements.save_requirement_failed');
+            await refreshCsrfAfterError(err);
           }
         } finally {
           rq.createSaving = false;
@@ -303,7 +332,7 @@ export function renderRequirementsCreateForm(doc, {
     contCb.checked = Boolean(rq.createThenOpenDownstream);
     contCb.setAttribute('data-testid', 'req-create-then-downstream-checkbox');
     contCb.addEventListener('change', () => { rq.createThenOpenDownstream = contCb.checked; });
-    contLbl.append(contCb, mk('span', '保存后立即拆解下游制品'));
+    contLbl.append(contCb, mk('span', t('requirements.save_immediate_downstream_artifact')));
     actBar.append(contLbl);
   }
   formCard.append(actBar);
@@ -317,19 +346,19 @@ export function renderRequirementsCreateForm(doc, {
     const matches = rq.dedupResult.matches || rq.dedupResult.candidates || rq.dedupResult.similar || [];
     const dHead = mk('div', null, 'st-focus-card-head');
     dHead.append(
-      mk('strong', `查重检索结果 (${matches.length} 条相似参考)`),
-      badge('仅供人工核对，不自动合并', 'amber'),
+      mk('strong', t('requirements.result_matches_length_items_reference', { length: matches.length })),
+      badge(t('requirements.human_check_auto'), 'amber'),
     );
     dBox.append(dHead);
     if (matches.length === 0) {
-      dBox.append(mk('div', '未检出明显重复或高度相似需求，可直接落盘保存。', 'st-muted-xs'));
+      dBox.append(mk('div', t('requirements.requirement_persist_save'), 'st-muted-xs'));
     } else {
       for (const m of matches) {
         const mRow = mk('div', null, 'real-repo-receipt-row');
         if (m.id) mRow.dataset.reqId = String(m.id);
-        const mHumanTitle = humanizeDocumentBaseTitle('', m.title || '') || m.title || m.id || '已有需求';
+        const mHumanTitle = humanizeDocumentBaseTitle('', m.title || '') || m.title || m.id || t('requirements.requirement_ui_2672');
         mRow.title = formatEntityHoverTooltip({ title: mHumanTitle, id: m.id || '' });
-        const pctStr = typeof m.similarityScore === 'number' ? ` | 相似度 ${Math.round(m.similarityScore * 100)}%` : '';
+        const titleWithSim = typeof m.similarityScore === 'number' ? t('requirements.dedup_title_similarity', { title: mHumanTitle, percent: Math.round(m.similarityScore * 100) }) : mHumanTitle;
         const cmp = m.comparison || {};
         const diffText = cmp.differencePrompt
           || m.diffSummary
@@ -338,9 +367,9 @@ export function renderRequirementsCreateForm(doc, {
           || m.summary
           || '';
         mRow.append(
-          mk('strong', `${mHumanTitle}${pctStr}`, 'st-primary-title'),
+          mk('strong', titleWithSim, 'st-primary-title'),
           ...(cmp.triggerAndRoleHint ? [mk('div', cmp.triggerAndRoleHint, 'st-muted-xs')] : []),
-          mk('div', `角色、触发、结果差异：${diffText}`, 'st-muted-xs'),
+          mk('div', t('requirements.role_trigger_result_diff_difftext', { diff_text: diffText }), 'st-muted-xs'),
         );
         dBox.append(mRow);
       }
@@ -348,12 +377,12 @@ export function renderRequirementsCreateForm(doc, {
     if (scopes.length > 0) {
       const sFold = mk('details', null, 'clean-thought-fold');
       sFold.setAttribute('data-preserve-key', 'req-dedup-scopes');
-      sFold.append(mk('summary', `已检索范围明细（共扫描 ${scopes.length} 处需求目录，点击展开）`));
+      sFold.append(mk('summary', t('requirements.scope_total_scan_scopes_length_places_requirement_dir_expand', { length: scopes.length })));
       const sRow = mk('div', null, 'real-repo-chip-row');
       for (const sc of scopes) {
         const scopeLbl = typeof sc === 'string'
           ? sc
-          : `${sc?.repoName || sc?.repoId || '工作区'}: ${sc?.scope || ''} (${sc?.itemCount ?? 0} 条)`;
+          : t('requirements.dedup_scope_line', { repo: sc?.repoName || sc?.repoId || t('requirements.dedup_scope_fallback_repo'), scope: sc?.scope || '', count: sc?.itemCount ?? 0 });
         sRow.append(badge(scopeLbl, 'zinc'));
       }
       sFold.append(sRow);
@@ -366,7 +395,7 @@ export function renderRequirementsCreateForm(doc, {
     const roBox = mk('div', null, 'st-wb-subcard');
     roBox.setAttribute('data-testid', 'req-readonly-handoff-box');
     roBox.append(
-      mk('strong', '目标需求台账为只读约束，请复制下方标准化转交单提交给上游仓：'),
+      mk('strong', t('requirements.requirement_ledger_readonly_constraint_copy_standard_submit_upstream_repo')),
       (() => {
         const ta = mk('textarea', null, 'st-textarea');
         ta.readOnly = true;
@@ -374,7 +403,7 @@ export function renderRequirementsCreateForm(doc, {
         ta.value = rq.createReadOnlyHandoff;
         return ta;
       })(),
-      testBtn('一键复制转交单 Markdown', 'req-copy-handoff-btn', 'st-btn st-btn-xs', ev => {
+      testBtn(t('requirements.copy_markdown'), 'req-copy-handoff-btn', 'st-btn st-btn-xs', ev => {
         onCopyText?.(rq.createReadOnlyHandoff, ev?.currentTarget || ev?.target || null);
       }),
     );

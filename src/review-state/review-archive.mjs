@@ -1,12 +1,16 @@
 // @requirement REQ-STUDIO-029
 // @spec SPEC-STUDIO-ZERO-EXTERNAL-AGY-20261214
+// @requirement REQ-STUDIO-031
+// @spec SPEC-STUDIO-P0P1-DOGFOOD-REMEDIATION-20261222
 // 零历史冷读异构独立审阅契约：审阅前后双端 SHA-256 锁、真实模型家族异构核验与 artifacts/reviews/*.review.json 原子归档。
 
+import '../i18n.mjs';
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, realpath } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { loadExecutionDriver } from '../stage-pipeline/environment.mjs';
 import { writeFileAtomic } from 'skill-family-harness-node';
+import { syncFoundationRelockForExplicitFiles } from '../foundation-relock.mjs';
 import {
   defaultWriteLeaseManager,
   readFileModelProvenance,
@@ -551,6 +555,15 @@ export async function archiveIndependentReviewReceipt({
     { owner: 'reviews:archive-receipt' },
   );
 
+  let relockWarning = null;
+  let relockResult = null;
+  try {
+    relockResult = await syncFoundationRelockForExplicitFiles(absRepo, [relOutPath]);
+    if (relockResult?.warning) relockWarning = relockResult.warning;
+  } catch (err) {
+    relockWarning = `Foundation 文件登记自动同步异常：${err?.message || '未知错误'}（${relOutPath}）；收据已落盘，请手动运行 relock 完成登记。`;
+  }
+
   // 正式独立 PASS 归档收口后重置对应文件轮次周期；未通过归档或部分归档的剩余文件记录本轮冷读计数
   if (independent && effectiveVerdict === 'PASS') {
     await resetColdReviewRoundsForPaths({
@@ -587,6 +600,10 @@ export async function archiveIndependentReviewReceipt({
     reviewMode: effectiveReviewMode,
     coldReadRound: archiveColdReadRound,
     partialArchive: partialArchiveMeta,
+    relockWarning,
+    relock: relockResult
+      ? { relocked: Boolean(relockResult.relocked), registeredFiles: relockResult.registeredFiles || [] }
+      : null,
     receipt: receiptDoc,
   };
 }

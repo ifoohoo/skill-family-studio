@@ -5,8 +5,8 @@
 // 运行态源码过期检测（基于包自身根目录 import.meta.url）与阶段 ④ 收据摘要防假绿受控同步
 
 import { createHash } from 'node:crypto';
-import { lstat, readdir, readFile } from 'node:fs/promises';
-import { dirname, join, relative, resolve } from 'node:path';
+import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeFileAtomic } from 'skill-family-harness-node';
 import { assertSafePathWithinBase } from '../runtime-store.mjs';
@@ -172,13 +172,13 @@ export async function syncVerifiedReceiptDigest({
 } = {}) {
   const runsLoc = await resolveContainedRegularFile(repoReal, 'artifacts/tests/sft-runs.json');
   if (!runsLoc) {
-    return { ok: false, statusCode: 404, code: 'SFT_RUNS_NOT_FOUND', error: '当前仓库不存在 artifacts/tests/sft-runs.json。' };
+    return { ok: false, statusCode: 404, code: 'SFT_RUNS_NOT_FOUND', i18nKey: 'server.error.runtime_freshness_1', i18nParams: {  }, error: '当前仓库不存在 artifacts/tests/sft-runs.json。' };
   }
   let runsDoc;
   try {
     runsDoc = JSON.parse(await readFile(runsLoc.abs, 'utf8'));
   } catch {
-    return { ok: false, statusCode: 400, code: 'INVALID_SFT_RUNS_JSON', error: 'artifacts/tests/sft-runs.json 解析失败。' };
+    return { ok: false, statusCode: 400, code: 'INVALID_SFT_RUNS_JSON', i18nKey: 'server.error.runtime_freshness_2', i18nParams: {  }, error: 'artifacts/tests/sft-runs.json 解析失败。' };
   }
 
   // 收集 sft-runs.json 中已声明引用的收据节点
@@ -203,7 +203,7 @@ export async function syncVerifiedReceiptDigest({
       ok: false,
       statusCode: 404,
       code: 'NO_DECLARED_RECEIPT_REF',
-      error: 'artifacts/tests/sft-runs.json 中未找到可同步的已声明 JSON 收据引用。',
+      i18nKey: 'server.error.runtime_freshness_3', i18nParams: {  }, error: 'artifacts/tests/sft-runs.json 中未找到可同步的已声明 JSON 收据引用。',
     };
   }
 
@@ -216,7 +216,7 @@ export async function syncVerifiedReceiptDigest({
         ok: false,
         statusCode: 409,
         code: 'RECEIPT_FILE_MISSING_OR_UNSAFE',
-        error: `声明引用的收据文件缺失或越界：${relPath}`,
+        i18nKey: 'server.error.runtime_freshness_4', i18nParams: { p1: relPath }, error: `声明引用的收据文件缺失或越界：${relPath}`,
       };
     }
     const bytes = await readFile(recLoc.abs);
@@ -224,7 +224,7 @@ export async function syncVerifiedReceiptDigest({
     try {
       parsed = JSON.parse(bytes.toString('utf8'));
     } catch {
-      return { ok: false, statusCode: 409, code: 'RECEIPT_INVALID_JSON', error: `收据文件 JSON 无效：${relPath}` };
+      return { ok: false, statusCode: 409, code: 'RECEIPT_INVALID_JSON', i18nKey: 'server.error.runtime_freshness_5', i18nParams: { p1: relPath }, error: `收据文件 JSON 无效：${relPath}` };
     }
     const failedByOk = parsed?.ok === false;
     const failedByFindings = Number(parsed?.findingCount ?? (Array.isArray(parsed?.findings) ? parsed.findings.length : 0)) > 0;
@@ -235,7 +235,7 @@ export async function syncVerifiedReceiptDigest({
         ok: false,
         statusCode: 409,
         code: 'RECEIPT_NOT_PASSED',
-        error: `磁盘收据 ${relPath} 尚未全部通过，禁止同步摘要以掩盖真实失败。`,
+        i18nKey: 'server.error.runtime_freshness_6', i18nParams: { p1: relPath }, error: `磁盘收据 ${relPath} 尚未全部通过，禁止同步摘要以掩盖真实失败。`,
       };
     }
     // 源码指纹防过期核验（Carbon P1-6）
@@ -244,7 +244,7 @@ export async function syncVerifiedReceiptDigest({
         ok: false,
         statusCode: 409,
         code: 'STALE_RECEIPT_SOURCE_DIGEST',
-        error: `视觉签收收据 ${relPath} 的源码指纹不匹配，请先重跑视觉签收再同步摘要。`,
+        i18nKey: 'server.error.runtime_freshness_7', i18nParams: { p1: relPath }, error: `视觉签收收据 ${relPath} 的源码指纹不匹配，请先重跑视觉签收再同步摘要。`,
       };
     }
     if (parsed?.actualUiSourceDigest || parsed?.uiSourceDigest || relPath.includes('visual-signoff-receipt.json')) {
@@ -258,7 +258,7 @@ export async function syncVerifiedReceiptDigest({
             ok: false,
             statusCode: 409,
             code: 'STALE_RECEIPT_SOURCE_DIGEST',
-            error: `检测到前端 UI 源码在 ${relPath} 生成之后又有改动，请先重跑视觉签收后再同步摘要。`,
+            i18nKey: 'server.error.runtime_freshness_8', i18nParams: { p1: relPath }, error: `检测到前端 UI 源码在 ${relPath} 生成之后又有改动，请先重跑视觉签收后再同步摘要。`,
           };
         }
       }
@@ -276,7 +276,7 @@ export async function syncVerifiedReceiptDigest({
         ok: false,
         statusCode: 409,
         code: 'VISUAL_DIAGNOSTICS_NOT_PASSED',
-        error: '规范视觉收据缺少预期 kind，已按失败关闭并禁止同步摘要。',
+        i18nKey: 'server.error.runtime_freshness_9', i18nParams: {  }, error: '规范视觉收据缺少预期 kind，已按失败关闭并禁止同步摘要。',
       };
     }
     if (isVisualReceipt) {
@@ -292,7 +292,7 @@ export async function syncVerifiedReceiptDigest({
           ok: false,
           statusCode: 409,
           code: 'VISUAL_DIAGNOSTICS_NOT_PASSED',
-          error: `视觉诊断、最近尝试、不可变归档或当前帧未通过完整性核验（${integrity.failures.join(', ')}），禁止同步摘要。`,
+          i18nKey: 'server.error.runtime_freshness_10', i18nParams: { p1: integrity.failures.join(', ') }, error: `视觉诊断、最近尝试、不可变归档或当前帧未通过完整性核验（${integrity.failures.join(', ')}），禁止同步摘要。`,
         };
       }
     }
@@ -334,4 +334,159 @@ export async function syncVerifiedReceiptDigest({
     return enqueueWrite(doWrite);
   }
   return doWrite();
+}
+
+async function sha256PrefixedForFile(absPath) {
+  const bytes = await readFile(absPath);
+  return `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
+}
+
+async function resolveWorkspaceTargetFile(repoReal, targetRepo, targetPath, workspaceParentReal) {
+  if (typeof targetRepo !== 'string' || !targetRepo.trim() || targetRepo.includes('\0')) return null;
+  if (typeof targetPath !== 'string' || !targetPath.trim() || targetPath.includes('\0')) return null;
+  const repoAbs = resolve(repoReal, targetRepo);
+  try {
+    await assertSafePathWithinBase(workspaceParentReal, repoAbs);
+    const repoSt = await lstat(repoAbs);
+    if (repoSt.isSymbolicLink() || !repoSt.isDirectory()) return null;
+    const targetAbs = resolve(repoAbs, targetPath);
+    await assertSafePathWithinBase(workspaceParentReal, targetAbs);
+    await assertSafePathWithinBase(repoAbs, targetAbs);
+    const st = await lstat(targetAbs);
+    if (st.isSymbolicLink() || !st.isFile()) return null;
+    const targetReal = await realpath(targetAbs);
+    await assertSafePathWithinBase(workspaceParentReal, targetReal);
+    await assertSafePathWithinBase(repoAbs, targetReal);
+    return { abs: targetReal, stat: st };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 受控同步 Studio 派生对齐文件摘要（artifacts/upstream-bindings.json 与
+ * artifacts/portfolio-allocations.json），所有路径均经 contained 与 lstat 非符号链接校验。
+ */
+export async function syncAlignmentBindingDigests({ repoReal, enqueueWrite = null } = {}) {
+  let baseReal;
+  try {
+    baseReal = await realpath(resolve(String(repoReal)));
+  } catch {
+    return { ok: true, updatedFiles: [], updatedCount: 0, updates: [] };
+  }
+  const workspaceParent = dirname(baseReal);
+  const workspaceParentReal = await realpath(workspaceParent).catch(() => workspaceParent);
+  const updatedFiles = [];
+  const updates = [];
+  const pendingWrites = [];
+  let updatedCount = 0;
+
+  const upstreamLoc = await resolveContainedRegularFile(baseReal, 'artifacts/upstream-bindings.json');
+  if (upstreamLoc) {
+    let upstreamDoc;
+    try {
+      upstreamDoc = JSON.parse(await readFile(upstreamLoc.abs, 'utf8'));
+    } catch {
+      return { ok: false, statusCode: 400, code: 'INVALID_ALIGNMENT_BINDINGS_JSON', error: 'artifacts/upstream-bindings.json 解析失败。' };
+    }
+    let fileChanged = 0;
+    for (const binding of Array.isArray(upstreamDoc?.bindings) ? upstreamDoc.bindings : []) {
+      if (!binding || typeof binding.localPath !== 'string') continue;
+      const loc = await resolveContainedRegularFile(baseReal, binding.localPath);
+      if (!loc) continue;
+      const digest = await sha256PrefixedForFile(loc.abs);
+      if (binding.localDigest !== digest) {
+        const previous = binding.localDigest ?? null;
+        binding.localDigest = digest;
+        fileChanged += 1;
+        updatedCount += 1;
+        updates.push({
+          file: upstreamLoc.rel,
+          field: 'localDigest',
+          uid: typeof binding.localUid === 'string' ? binding.localUid : null,
+          path: binding.localPath,
+          previous,
+          digest,
+        });
+      }
+    }
+    if (fileChanged > 0) {
+      updatedFiles.push(upstreamLoc.rel);
+      pendingWrites.push({ abs: upstreamLoc.abs, doc: upstreamDoc });
+    }
+  }
+
+  const portfolioLoc = await resolveContainedRegularFile(baseReal, 'artifacts/portfolio-allocations.json');
+  if (portfolioLoc) {
+    let portfolioDoc;
+    try {
+      portfolioDoc = JSON.parse(await readFile(portfolioLoc.abs, 'utf8'));
+    } catch {
+      return { ok: false, statusCode: 400, code: 'INVALID_PORTFOLIO_ALLOCATIONS_JSON', error: 'artifacts/portfolio-allocations.json 解析失败。' };
+    }
+    let fileChanged = 0;
+    for (const item of Array.isArray(portfolioDoc?.items) ? portfolioDoc.items : []) {
+      if (!item || typeof item !== 'object') continue;
+      if (typeof item.sourcePath === 'string') {
+        const sourceLoc = await resolveContainedRegularFile(baseReal, item.sourcePath);
+        if (sourceLoc) {
+          const digest = await sha256PrefixedForFile(sourceLoc.abs);
+          if (item.sourceDigest !== digest) {
+            const previous = item.sourceDigest ?? null;
+            item.sourceDigest = digest;
+            fileChanged += 1;
+            updatedCount += 1;
+            updates.push({
+              file: portfolioLoc.rel,
+              field: 'sourceDigest',
+              uid: typeof item.sourceUid === 'string' ? item.sourceUid : null,
+              path: item.sourcePath,
+              previous,
+              digest,
+            });
+          }
+        }
+      }
+      for (const allocation of Array.isArray(item.allocations) ? item.allocations : []) {
+        if (!allocation || typeof allocation !== 'object') continue;
+        const targetLoc = await resolveWorkspaceTargetFile(
+          baseReal,
+          allocation.targetRepo,
+          allocation.targetPath,
+          workspaceParentReal,
+        );
+        if (!targetLoc) continue;
+        const digest = await sha256PrefixedForFile(targetLoc.abs);
+        if (allocation.targetDigest !== digest) {
+          const previous = allocation.targetDigest ?? null;
+          allocation.targetDigest = digest;
+          fileChanged += 1;
+          updatedCount += 1;
+          updates.push({
+            file: portfolioLoc.rel,
+            field: 'targetDigest',
+            uid: typeof allocation.targetUid === 'string' ? allocation.targetUid : null,
+            path: allocation.targetPath,
+            targetRepo: typeof allocation.targetRepo === 'string' ? allocation.targetRepo : null,
+            previous,
+            digest,
+          });
+        }
+      }
+    }
+    if (fileChanged > 0) {
+      updatedFiles.push(portfolioLoc.rel);
+      pendingWrites.push({ abs: portfolioLoc.abs, doc: portfolioDoc });
+    }
+  }
+
+  const writeUpdatedFiles = async () => {
+    for (const pending of pendingWrites) {
+      await writeFileAtomic(dirname(pending.abs), basename(pending.abs), `${JSON.stringify(pending.doc, null, 2)}\n`);
+    }
+    return { ok: true, updatedFiles, updatedCount, updates };
+  };
+  if (pendingWrites.length === 0) return { ok: true, updatedFiles: [], updatedCount: 0, updates: [] };
+  if (typeof enqueueWrite === 'function') return enqueueWrite(writeUpdatedFiles);
+  return writeUpdatedFiles();
 }

@@ -19,6 +19,7 @@
 // @feature STU022
 // @design design-studio-ui-architecture
 
+import { t } from '../../i18n.mjs';
 import { computeAdaptiveGraphLayout } from '../../graph-layout.mjs';
 import {
   computeDisambiguatedLabels,
@@ -43,13 +44,18 @@ import {
   isGraphNodeIsolated,
   splitGraphNodeTwoLines,
 } from './graph-panel-helpers.mjs';
-
 let graphResizeObserver = null;
 let graphResizeRafId = 0;
-
 export function renderGraphPanel() {
   const host = document.getElementById('st-panel-graph');
   if (!host) return;
+  const curTheme = document.documentElement?.dataset?.theme === 'dark' ? 'dark' : 'light';
+  const curArchFig = state.graphMode === 'archify' ? (state.snap?.archifyDiagrams || [])[state.archifyIdx] : null;
+  const desiredArchifySrc = curArchFig ? `/api/studio/archify/${encodeURIComponent(state.repoId)}/${curArchFig.htmlPath}?theme=${encodeURIComponent(curTheme)}&embed=1` : '';
+  const archifyRenderKey = curArchFig ? [desiredArchifySrc, state.selectedUid || '', state.fullscreenGraph ? '1' : '0', state.archifyZoom || 1].join('|') : '';
+  if (curArchFig && host.__archifyRenderKey === archifyRenderKey && typeof host.querySelector === 'function' && host.querySelector('.st-archify-frame')) return;
+  const prevArchifyFrame = curArchFig && typeof host.querySelector === 'function' ? host.querySelector('.st-archify-frame') : null;
+  const prevArchifySrc = prevArchifyFrame?.getAttribute?.('data-archify-src') || prevArchifyFrame?.getAttribute?.('src') || '';
   host.replaceChildren();
   if (runtimeRefs.graphAbortCtrl) { runtimeRefs.graphAbortCtrl.abort(); runtimeRefs.graphAbortCtrl = null; }
   if (graphResizeRafId) { cancelAnimationFrame(graphResizeRafId); graphResizeRafId = 0; }
@@ -57,11 +63,11 @@ export function renderGraphPanel() {
   if (state.repos.length === 0) {
     const empty = el('div', null, 'st-card st-guide-section');
     empty.append(
-      el('h3', '当前工作区未发现受管仓库', ''),
-      el('p', '请从包含 artifact-graph.config.yaml 的技能族目录启动，或直接点击下方按钮添加本地项目仓库。', 'st-muted-xs'),
+      el('h3', t('graph.current_workspace_managed_repo'), ''),
+      el('p', t('graph.artifact_graph_config_yaml_skill_family_dir_start_button_add_local_project_repo'), 'st-muted-xs'),
     );
     empty.firstChild.style.marginTop = '0';
-    const addBtn = el('button', '＋ 添加本地项目', 'st-btn st-btn-primary');
+    const addBtn = el('button', t('graph.add_local_project'), 'st-btn st-btn-primary');
     addBtn.type = 'button';
     addBtn.disabled = !state.writable;
     addBtn.addEventListener('click', () => appActions.openAddRepoModal({ allowUnconfigured: true }));
@@ -69,12 +75,10 @@ export function renderGraphPanel() {
     host.append(empty);
     return;
   }
-  if (!state.snap) { host.append(el('p', '正在加载仓库制品图谱…', 'st-muted-xs')); return; }
-
+  if (!state.snap) { host.append(el('p', t('graph.in_progress_load_repo_artifact_graph'), 'st-muted-xs')); return; }
   const split = el('div', null, `st-graph-split${state.fullscreenGraph ? ' is-fullscreen' : ''}`);
   const leftCard = el('div', null, 'st-card');
   const toolbar = el('div', null, 'st-graph-toolbar');
-
   const syncArchifyDefaultDoc = fig => {
     state.archifySelectedNode = null;
     state.selectedAnchor = null;
@@ -83,10 +87,9 @@ export function renderGraphPanel() {
       if (docItem) state.selectedUid = docItem.uid;
     }
   };
-
   const modeControls = el('div', null, 'st-graph-controls');
   if ((state.snap.archifyDiagrams || []).length > 0) {
-    const dagBtn = el('button', `制品依赖图谱 (${state.snap.nodes.length})`, `st-btn${state.graphMode === 'dag' ? ' is-active' : ''}`);
+    const dagBtn = el('button', t('graph.artifact_dependency_graph_state_snap_nodes_length', { length: state.snap.nodes.length }), `st-btn${state.graphMode === 'dag' ? ' is-active' : ''}`);
     dagBtn.type = 'button';
     dagBtn.title = GLOSSARY.graphVsArchify?.short || '';
     dagBtn.addEventListener('click', () => {
@@ -95,7 +98,7 @@ export function renderGraphPanel() {
       state.selectedAnchor = null;
       renderGraphPanel();
     });
-    const archBtn = el('button', `Archify 业务逻辑图 (${state.snap.archifyDiagrams.length})`, `st-btn${state.graphMode === 'archify' ? ' is-active' : ''}`);
+    const archBtn = el('button', t('graph.archify_state_snap_archifydiagrams_length', { length: state.snap.archifyDiagrams.length }), `st-btn${state.graphMode === 'archify' ? ' is-active' : ''}`);
     archBtn.type = 'button';
     archBtn.title = GLOSSARY.graphVsArchify?.short || '';
     archBtn.addEventListener('click', () => {
@@ -106,12 +109,11 @@ export function renderGraphPanel() {
     modeControls.append(dagBtn, archBtn);
   }
   if (!appActions.isCleanShellActive()) {
-    const guidedBtn = el('button', '开始按推荐顺序审阅', 'st-btn st-btn-primary');
+    const guidedBtn = el('button', t('graph.start_recommended_review'), 'st-btn st-btn-primary');
     guidedBtn.type = 'button';
     guidedBtn.addEventListener('click', appActions.startGuidedReview);
     modeControls.append(guidedBtn);
   }
-
   const rightCard = el('aside', null, 'st-card st-graph-inspector');
   const floatBar = el('div', null, 'st-archify-float-bar');
   floatBar.hidden = true;
@@ -120,15 +122,12 @@ export function renderGraphPanel() {
   let svgRef = null;
   let currentLayout = null;
   let applyArchifyZoom = () => {};
-
   const canvasControls = el('div', null, 'st-graph-controls');
   let paintSvgCanvas = () => {};
-
   const locatorBar = el('div', null, 'st-graph-locator-bar');
   const locatorLeft = el('div', null, 'st-graph-controls');
   const locatorRight = el('div', null, 'st-graph-controls');
   locatorBar.append(locatorLeft, locatorRight);
-
   const updateLocatorBar = () => {
     locatorLeft.replaceChildren();
     locatorRight.replaceChildren();
@@ -137,21 +136,21 @@ export function renderGraphPanel() {
       const nonDagItem = (state.snap.reviewItems || []).find(i => i.uid === state.selectedUid);
       if (nonDagItem) {
         locatorLeft.append(
-          el('span', '当前位置：', 'st-muted-xs'),
-          el('span', '非图谱附属文稿', 'st-badge st-badge-zinc'),
+          el('span', t('graph.current'), 'st-muted-xs'),
+          el('span', t('graph.graph'), 'st-badge st-badge-zinc'),
           el('strong', nonDagItem.title || nonDagItem.code || nonDagItem.uid),
-          el('span', `(${nonDagItem.code || nonDagItem.uid} | 可在右侧继续阅读签收)`, 'st-muted-xs'),
+          el('span', t('graph.nondagitem_code_nondagitem_uid_continue_read_signoff', { code: nonDagItem.code || nonDagItem.uid }), 'st-muted-xs'),
         );
       } else {
-        locatorLeft.append(el('span', '当前位置：请点击任意图谱节点查看上下游依赖与正文（节点坐标始终保持恒定）', 'st-muted-xs'));
+        locatorLeft.append(el('span', t('graph.current_graph_node_downstream_body_node_keep'), 'st-muted-xs'));
       }
       if (state.fullscreenGraph) {
-        const openSide = el('button', '退出全屏对照右侧正文 →', appActions.isCleanShellActive() ? 'st-btn' : 'st-btn st-btn-primary');
+        const openSide = el('button', t('graph.exit_body'), appActions.isCleanShellActive() ? 'st-btn' : 'st-btn st-btn-primary');
         openSide.type = 'button';
         openSide.addEventListener('click', () => {
           state.fullscreenGraph = false;
           split.classList.remove('is-fullscreen');
-          if (fsBtnRef) { fsBtnRef.classList.remove('is-active'); fsBtnRef.textContent = '全屏画布'; }
+          if (fsBtnRef) { fsBtnRef.classList.remove('is-active'); fsBtnRef.textContent = t('graph.canvas'); }
           updateLocatorBar();
         });
         locatorRight.append(openSide);
@@ -161,7 +160,7 @@ export function renderGraphPanel() {
     const { upEdges, downEdges, bidirectionalCount } = computeGraphNodeRelationSummary(state.snap, curNode);
     const layerBadge = el('span', curNode.layerLabel || curNode.layer, 'st-badge st-badge-indigo');
     layerBadge.title = GLOSSARY[`layer:${curNode.layer}`]?.short || '';
-    const nodeHumanTitle = humanizeDocumentBaseTitle(curNode.path || '', curNode.title || '') || curNode.title || '图谱节点';
+    const nodeHumanTitle = humanizeDocumentBaseTitle(curNode.path || '', curNode.title || '') || curNode.title || t('graph.graph_node');
     locatorLeft.dataset.nodeCode = String(curNode.code || '');
     locatorLeft.dataset.uid = String(curNode.uid || '');
     const curTitleEl = el('strong', nodeHumanTitle, 'st-primary-title');
@@ -173,17 +172,17 @@ export function renderGraphPanel() {
     });
     const isZeroEdgeNode = isGraphNodeIsolated(curNode, upEdges.length, downEdges.length);
     locatorLeft.append(
-      el('span', '当前位置：', 'st-muted-xs'),
+      el('span', t('graph.current'), 'st-muted-xs'),
       layerBadge,
       curTitleEl,
-      el('span', `上游 ${upEdges.length} 项 / 下游 ${downEdges.length} 项${bidirectionalCount > 0 ? '（含双向关联）' : ''}`, 'st-graph-rel-count st-chip st-reader-dock-group-title st-tabular'),
+      el('span', bidirectionalCount > 0 ? t('graph.edges_summary_bidirectional', { up: upEdges.length, down: downEdges.length }) : t('graph.edges_summary', { up: upEdges.length, down: downEdges.length }), 'st-graph-rel-count st-chip st-reader-dock-group-title st-tabular'),
     );
     if (isZeroEdgeNode) {
-      const isoBadge = el('span', '当前节点暂无上下游连线', 'st-badge st-badge-amber');
+      const isoBadge = el('span', t('graph.current_node_none_downstream'), 'st-badge st-badge-amber');
       isoBadge.setAttribute('data-testid', 'graph-locator-isolated-badge');
       locatorLeft.append(isoBadge);
       if (typeof appActions.openRequirementDecompose === 'function') {
-        const decJump = el('button', '一键拆解补链 ›', 'st-btn st-btn-amber st-btn-xs');
+        const decJump = el('button', t('graph.text'), 'st-btn st-btn-amber st-btn-xs');
         decJump.type = 'button';
         decJump.setAttribute('data-testid', 'graph-locator-decompose-btn');
         decJump.addEventListener('click', () => {
@@ -195,13 +194,13 @@ export function renderGraphPanel() {
         locatorRight.append(decJump);
       }
     } else if (state.focusSubgraph && upEdges.length === 0 && downEdges.length === 0) {
-      locatorLeft.append(el('span', '当前节点暂无上下游连线', 'st-badge st-badge-amber'));
+      locatorLeft.append(el('span', t('graph.current_node_none_downstream'), 'st-badge st-badge-amber'));
     }
     const EDGE_KIND_LABELS_ZH = {
-      implements: '代码实现',
-      verifies: '验证覆盖',
-      covers: '场景覆盖',
-      'derives-from': '派生自',
+      implements: t('graph.implements'),
+      verifies: t('graph.verify_coverage'),
+      covers: t('graph.scenario_coverage'),
+      'derives-from': t('graph.text_ui_0374'),
     };
     const neighborEdges = [...upEdges, ...downEdges];
     const edgeKinds = [...new Set(neighborEdges.map(e => e.kind))].slice(0, 3);
@@ -218,12 +217,12 @@ export function renderGraphPanel() {
       }
     }
     if (state.fullscreenGraph) {
-      const openSide = el('button', '退出全屏对照右侧正文 →', appActions.isCleanShellActive() ? 'st-btn' : 'st-btn st-btn-primary');
+      const openSide = el('button', t('graph.exit_body'), appActions.isCleanShellActive() ? 'st-btn' : 'st-btn st-btn-primary');
       openSide.type = 'button';
       openSide.addEventListener('click', () => {
         state.fullscreenGraph = false;
         split.classList.remove('is-fullscreen');
-        if (fsBtnRef) { fsBtnRef.classList.remove('is-active'); fsBtnRef.textContent = '全屏画布'; }
+        if (fsBtnRef) { fsBtnRef.classList.remove('is-active'); fsBtnRef.textContent = t('graph.canvas'); }
         updateLocatorBar();
       });
       locatorRight.append(openSide);
@@ -248,7 +247,7 @@ export function renderGraphPanel() {
       if (zoomBadgeBtn) zoomBadgeBtn.textContent = `${Math.round(state.zoom * 100)}%`;
     };
 
-    const subBtn = mkCtrl('仅看上下游关联子图', state.focusSubgraph, () => {
+    const subBtn = mkCtrl(t('graph.downstream_link'), state.focusSubgraph, () => {
       state.focusSubgraph = !state.focusSubgraph;
       subBtn.classList.toggle('is-active', state.focusSubgraph);
       updateLocatorBar();
@@ -264,18 +263,18 @@ export function renderGraphPanel() {
       state.zoom = Math.min(2.4, Number((state.zoom + 0.15).toFixed(2)));
       applyZoomInPlace();
     });
-    const resetBtn = mkCtrl('重置视角', false, () => {
+    const resetBtn = mkCtrl(t('graph.text_ui_0376'), false, () => {
       state.zoom = 1; state.panX = 0; state.panY = 0; state.focusSubgraph = false;
       subBtn.classList.remove('is-active');
       applyZoomInPlace();
       updateLocatorBar();
       paintSvgCanvas();
     });
-    fsBtnRef = mkCtrl(state.fullscreenGraph ? '退出全屏' : '全屏画布', state.fullscreenGraph, () => {
+    fsBtnRef = mkCtrl(state.fullscreenGraph ? t('graph.exit') : t('graph.canvas'), state.fullscreenGraph, () => {
       state.fullscreenGraph = !state.fullscreenGraph;
       split.classList.toggle('is-fullscreen', state.fullscreenGraph);
       fsBtnRef.classList.toggle('is-active', state.fullscreenGraph);
-      fsBtnRef.textContent = state.fullscreenGraph ? '退出全屏' : '全屏画布';
+      fsBtnRef.textContent = state.fullscreenGraph ? t('graph.exit') : t('graph.canvas');
       updateLocatorBar();
     });
     canvasControls.append(
@@ -287,7 +286,7 @@ export function renderGraphPanel() {
     const curFig = state.snap.archifyDiagrams[state.archifyIdx];
     const docMatch = curFig?.docPageId ? resolveStudioItemByPageId(curFig.docPageId) : null;
     if (totalArch > 1) {
-      const prevArch = el('button', '◀ 上一张', 'st-btn');
+      const prevArch = el('button', t('graph.charts'), 'st-btn');
       prevArch.type = 'button';
       prevArch.addEventListener('click', () => {
         state.archifyIdx = (state.archifyIdx - 1 + totalArch) % totalArch;
@@ -307,7 +306,7 @@ export function renderGraphPanel() {
         syncArchifyDefaultDoc(state.snap.archifyDiagrams[state.archifyIdx]);
         renderGraphPanel();
       });
-      const nextArch = el('button', '下一张 ▶', 'st-btn');
+      const nextArch = el('button', t('graph.charts_ui_0379'), 'st-btn');
       nextArch.type = 'button';
       nextArch.addEventListener('click', () => {
         state.archifyIdx = (state.archifyIdx + 1) % totalArch;
@@ -316,11 +315,11 @@ export function renderGraphPanel() {
       });
       canvasControls.append(prevArch, sel, nextArch);
     } else if (curFig) {
-      canvasControls.append(el('span', `当前业务图：${curFig.title}`, 'st-badge st-badge-indigo'));
+      canvasControls.append(el('span', t('graph.current_curfig_title', { title: curFig.title }), 'st-badge st-badge-indigo'));
     }
     if (docMatch) {
-      const docHuman = humanizeDocumentBaseTitle(docMatch.path || '', docMatch.title || '') || docMatch.title || '关联说明';
-      const docBadge = el('span', `关联正文：${docHuman}`, 'st-badge st-badge-zinc');
+      const docHuman = humanizeDocumentBaseTitle(docMatch.path || '', docMatch.title || '') || docMatch.title || t('graph.link_note');
+      const docBadge = el('span', t('graph.link_body_dochuman', { doc_human: docHuman }), 'st-badge st-badge-zinc');
       if (docMatch.code) docBadge.dataset.nodeCode = docMatch.code;
       docBadge.title = formatEntityHoverTooltip({
         title: docHuman,
@@ -331,7 +330,7 @@ export function renderGraphPanel() {
     }
     const archOutBtn = el('button', '－', 'st-btn');
     archOutBtn.type = 'button';
-    archOutBtn.title = '缩小内嵌业务图';
+    archOutBtn.title = t('graph.text_ui_0383');
     archOutBtn.addEventListener('click', () => {
       state.archifyZoom = Math.max(0.5, Number((state.archifyZoom - 0.15).toFixed(2)));
       applyArchifyZoom();
@@ -339,25 +338,25 @@ export function renderGraphPanel() {
     zoomBadgeBtn = el('span', `${Math.round(state.archifyZoom * 100)}%`, 'st-zoom-readout');
     const archInBtn = el('button', '＋', 'st-btn');
     archInBtn.type = 'button';
-    archInBtn.title = '放大内嵌业务图';
+    archInBtn.title = t('graph.text_ui_0384');
     archInBtn.addEventListener('click', () => {
       state.archifyZoom = Math.min(2.0, Number((state.archifyZoom + 0.15).toFixed(2)));
       applyArchifyZoom();
     });
     const archResetBtn = el('button', '1:1', 'st-btn');
     archResetBtn.type = 'button';
-    archResetBtn.title = '恢复 100% 原始比例';
+    archResetBtn.title = t('graph.restore_100_original');
     archResetBtn.addEventListener('click', () => {
       state.archifyZoom = 1;
       applyArchifyZoom();
     });
-    fsBtnRef = el('button', state.fullscreenGraph ? '退出全屏' : '全屏画布', `st-btn${state.fullscreenGraph ? ' is-active' : ''}`);
+    fsBtnRef = el('button', state.fullscreenGraph ? t('graph.exit') : t('graph.canvas'), `st-btn${state.fullscreenGraph ? ' is-active' : ''}`);
     fsBtnRef.type = 'button';
     fsBtnRef.addEventListener('click', () => {
       state.fullscreenGraph = !state.fullscreenGraph;
       split.classList.toggle('is-fullscreen', state.fullscreenGraph);
       fsBtnRef.classList.toggle('is-active', state.fullscreenGraph);
-      fsBtnRef.textContent = state.fullscreenGraph ? '退出全屏' : '全屏画布';
+      fsBtnRef.textContent = state.fullscreenGraph ? t('graph.exit') : t('graph.canvas');
       if (!state.fullscreenGraph) floatBar.hidden = true;
       applyArchifyZoom();
     });
@@ -369,13 +368,15 @@ export function renderGraphPanel() {
 
   if (state.graphMode === 'archify' && state.snap.archifyDiagrams[state.archifyIdx]) {
     const fig = state.snap.archifyDiagrams[state.archifyIdx];
-    const curTheme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
     const stage = el('div', null, 'st-archify-stage');
     const zoomWrap = el('div', null, 'st-archify-zoom-wrap');
-    const iframe = el('iframe', null, 'st-archify-frame');
-    iframe.setAttribute('sandbox', 'allow-scripts');
-    iframe.title = fig.title;
-    iframe.src = `/api/studio/archify/${encodeURIComponent(state.repoId)}/${fig.htmlPath}?theme=${encodeURIComponent(curTheme)}&embed=1`;
+    const iframe = prevArchifyFrame && prevArchifySrc === desiredArchifySrc ? prevArchifyFrame : el('iframe', null, 'st-archify-frame');
+    if (prevArchifySrc !== desiredArchifySrc) {
+      iframe.setAttribute('sandbox', 'allow-scripts');
+      iframe.title = fig.title;
+      iframe.setAttribute('data-archify-src', desiredArchifySrc);
+      if (iframe.getAttribute?.('src') !== desiredArchifySrc) iframe.src = desiredArchifySrc;
+    }
 
     applyArchifyZoom = () => {
       const z = Math.max(0.5, Math.min(2.0, Number(state.archifyZoom) || 1));
@@ -422,7 +423,7 @@ export function renderGraphPanel() {
       const primary = matched.find(b => b.pageId === fig.docPageId) || matched[0] || (fig.docPageId ? { pageId: fig.docPageId, anchor: null } : null);
       const targetItem = resolveStudioItemByPageId(primary?.pageId || fig.docPageId);
       if (!targetItem) {
-        showStudioToast(`图节点「${nodeLabel || nodeId}」暂无绑定的正文文档`, { tone: 'warn', durationMs: 3500 });
+        showStudioToast(t('graph.node_nodelabel_nodeid_none_body_doc', { node_label: nodeLabel || nodeId }), { tone: 'warn', durationMs: 3500 });
         return;
       }
       state.archifySelectedNode = { nodeId, label: nodeLabel || nodeId, bindings: matched };
@@ -436,15 +437,15 @@ export function renderGraphPanel() {
       if (state.fullscreenGraph) {
         floatBar.replaceChildren();
         floatBar.append(
-          el('span', `已选中图节点「${nodeLabel || nodeId}」，定位至：${targetItem.code || targetItem.title}${primary?.anchor ? ` #${primary.anchor}` : ''}（共 ${matched.length} 处关联）`),
+          el('span', primary?.anchor ? t('graph.node_selected_locate_with_anchor', { label: nodeLabel || nodeId, target: targetItem.code || targetItem.title, anchor: primary.anchor, count: matched.length }) : t('graph.node_selected_locate', { label: nodeLabel || nodeId, target: targetItem.code || targetItem.title, count: matched.length })),
           (() => {
-            const openBtn = el('button', '退出全屏对照右侧正文 →', appActions.isCleanShellActive() ? 'st-btn' : 'st-btn st-btn-primary');
+            const openBtn = el('button', t('graph.exit_body'), appActions.isCleanShellActive() ? 'st-btn' : 'st-btn st-btn-primary');
             openBtn.type = 'button';
             openBtn.style.height = '26px';
             openBtn.addEventListener('click', () => {
               state.fullscreenGraph = false;
               split.classList.remove('is-fullscreen');
-              if (fsBtnRef) { fsBtnRef.classList.remove('is-active'); fsBtnRef.textContent = '全屏画布'; }
+              if (fsBtnRef) { fsBtnRef.classList.remove('is-active'); fsBtnRef.textContent = t('graph.canvas'); }
               floatBar.hidden = true;
             });
             return openBtn;
@@ -466,7 +467,7 @@ export function renderGraphPanel() {
       } else if (msg.type === 'escape' && state.fullscreenGraph) {
         state.fullscreenGraph = false;
         split.classList.remove('is-fullscreen');
-        if (fsBtnRef) { fsBtnRef.classList.remove('is-active'); fsBtnRef.textContent = '全屏画布'; }
+        if (fsBtnRef) { fsBtnRef.classList.remove('is-active'); fsBtnRef.textContent = t('graph.canvas'); }
         floatBar.hidden = true;
       }
     }, { signal: runtimeRefs.graphAbortCtrl.signal });
@@ -483,7 +484,7 @@ export function renderGraphPanel() {
     svg.setAttribute('class', 'st-graph-svg');
     svgRef = svg;
     viewport.append(svg);
-    const scrollHint = el('div', '更多图谱卡片在下方，可在画布内上下滚动查看', 'st-graph-scroll-hint');
+    const scrollHint = el('div', t('graph.more_graph_card_canvas'), 'st-graph-scroll-hint');
     scrollHint.setAttribute('data-testid', 'graph-viewport-scroll-hint');
     leftCard.append(viewport, scrollHint);
     const syncGraphScrollHint = () => {
@@ -566,7 +567,7 @@ export function renderGraphPanel() {
         if (layerList.length >= 2 && distinctTypes.size === 1) {
           uniformTypeByLayer.set(b.id, [...distinctTypes][0]);
         }
-        const labelTxt = `${b.label}（${b.total} 项${allPending ? ' | 待审阅' : ''}）`;
+        const labelTxt = allPending ? t('graph.layer_label_pending', { label: b.label, total: b.total }) : t('graph.layer_label', { label: b.label, total: b.total });
         const pillW = Math.min(b.w - 24, Math.max(132, Math.round(labelTxt.length * 12.2 + 24)));
         const pillG = svgEl('g', { class: 'st-lane-header-group' });
         pillG.append(svgEl('rect', { x: b.x + 12, y: b.y + 9, width: pillW, height: 25, rx: 12.5, class: 'st-lane-pill' }));
@@ -578,7 +579,7 @@ export function renderGraphPanel() {
       const svgNodeDisambigByUid = new Map();
       for (const layerNodes of nodesByLayer.values()) {
         const layerDisambig = computeDisambiguatedLabels(layerNodes, {
-          getTitle: n => humanizeDocumentBaseTitle(n.path || '', n.title || '') || n.title || '图谱节点',
+          getTitle: n => humanizeDocumentBaseTitle(n.path || '', n.title || '') || n.title || t('graph.graph_node'),
           getId: n => n.code || n.uid,
           getContextHint: n => extractPathDisambiguator(n.path || '', n.code),
         });
@@ -592,7 +593,7 @@ export function renderGraphPanel() {
         const eff = getEffectiveStatus(nd.target || nd.uid);
         const sm = STATUS_META[eff] || STATUS_META.pending;
         const dNode = svgNodeDisambigByUid.get(nd.uid);
-        const ndHumanTitle = dNode?.title || humanizeDocumentBaseTitle(nd.path || '', nd.title || '') || nd.title || '图谱节点';
+        const ndHumanTitle = dNode?.title || humanizeDocumentBaseTitle(nd.path || '', nd.title || '') || nd.title || t('graph.graph_node');
         const ndFullTitle = dNode?.fullLabel || ndHumanTitle;
         const parentBand = bandByLayer.get(nd.layer) || null;
         const isUniformPending = false;
@@ -610,7 +611,6 @@ export function renderGraphPanel() {
           id: nd.code || nd.uid || '',
           path: nd.path || '',
         });
-        g.setAttribute('aria-label', fullHoverText);
         const svgTitleEl = svgEl('title', {});
         svgTitleEl.textContent = fullHoverText;
         g.append(
@@ -642,7 +642,7 @@ export function renderGraphPanel() {
           class: 'st-node-status',
         });
         sTxt.textContent = isIsolatedNode
-          ? '◉ 孤立待补链'
+          ? t('graph.isolated_pending_fill')
           : (isUniformPending ? sm.dot : `${sm.dot} ${sm.label}`);
         g.append(tTxt, sTxt);
 
@@ -660,8 +660,6 @@ export function renderGraphPanel() {
           cTxt.textContent = bottomMeta.length > maxCodeChars ? `${bottomMeta.slice(0, maxCodeChars - 1)}…` : bottomMeta;
           g.append(cTxt);
         }
-        const visibleNodeLabel = [...g.querySelectorAll('text')].map(textEl => textEl.textContent.trim()).filter(Boolean).join('，');
-        g.setAttribute('aria-label', visibleNodeLabel);
         const selectCurrentNode = () => {
           state.selectedUid = nd.uid;
           if (state.focusSubgraph) {
@@ -749,7 +747,7 @@ export function renderGraphPanel() {
     const resizer = el('div', null, 'st-graph-resizer');
     resizer.setAttribute('role', 'separator');
     resizer.setAttribute('aria-orientation', 'vertical');
-    resizer.setAttribute('aria-label', '调整图谱画布与文档阅读器宽度比例');
+    resizer.setAttribute('aria-label', t('graph.graph_canvas_doc_reading'));
     resizer.setAttribute('aria-valuemin', '34');
     resizer.setAttribute('aria-valuemax', '66');
     resizer.setAttribute('aria-valuenow', String(savedPct));
@@ -794,4 +792,5 @@ export function renderGraphPanel() {
     split.append(leftCard, rightCard);
   }
   host.append(split);
+  if (archifyRenderKey) host.__archifyRenderKey = archifyRenderKey; else delete host.__archifyRenderKey;
 }

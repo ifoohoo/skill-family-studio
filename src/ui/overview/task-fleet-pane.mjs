@@ -9,6 +9,7 @@
 // @scenario S-026
 // 业务任务 <-> 子会话双向编排总控台双栏视图
 
+import { t } from '../../i18n.mjs';
 import {
   callV1ApiWithFallback,
   computeTrueWindowStats,
@@ -30,11 +31,11 @@ export function renderTaskFleetDualPane(doc, state, navState, extra, opts, onSta
 
   const topHead = mk('div', null, 'st-focus-card-head');
   topHead.append(
-    mk('strong', '业务任务 <-> 子会话双向编排总控台'),
+    mk('strong', t('orchestration.task_child_session_hub')),
     badge(
       blockers.releaseBlocked
-        ? `待解除阻塞：502 ${blockers.error502Count} | 高水位 ${blockers.highWatermarkCount} | 在途子批次 ${blockers.runningChildrenCount}`
-        : '全批次校验链路就绪',
+        ? t('orchestration.blocked_502_blockers_error502count_watermark_blockers_highwatermarkcount_in_progress_batch_blockers_runningchildrencount', { error502_count: blockers.error502Count, high_watermark_count: blockers.highWatermarkCount, running_children_count: blockers.runningChildrenCount })
+        : t('orchestration.batch_validate_ready'),
       blockers.releaseBlocked ? 'rose' : 'emerald',
     ),
   );
@@ -48,7 +49,7 @@ export function renderTaskFleetDualPane(doc, state, navState, extra, opts, onSta
   const unboundList = Array.isArray(tf?.unboundSessions) ? tf.unboundSessions : [];
   const anyErrorSess = sessions.some(s => s.status === 'error');
   const retry502AllBtn = testBtn(
-    anyErrorSess ? '502 单批重发 (待重试)' : '无 502 失败批次',
+    anyErrorSess ? t('orchestration.x_502_batch_retry') : t('orchestration.none_502_failed_batch'),
     'batch-retry-502-btn',
     `pill-btn ${anyErrorSess ? 'badge-red' : ''}`,
     async () => {
@@ -74,7 +75,7 @@ export function renderTaskFleetDualPane(doc, state, navState, extra, opts, onSta
           s.errorCode = null;
         }
       }
-      opts.onToast?.('已完成 502 失败单批精确重发并清零失败标记', { tone: 'emerald' });
+      opts.onToast?.(t('orchestration.completed_502_failed_batch_failed'), { tone: 'emerald' });
       onStateChange();
     },
     !anyErrorSess,
@@ -82,7 +83,7 @@ export function renderTaskFleetDualPane(doc, state, navState, extra, opts, onSta
 
   const tierSelect = mk('select', null, 'pill-btn');
   tierSelect.setAttribute('data-testid', 'batch-model-tier-select');
-  for (const [val, lbl] of [['flash_lite', '轻量档位'], ['flash', '均衡默认档'], ['pro', '深度核验档']]) {
+  for (const [val, lbl] of [['flash_lite', t('orchestration.tier')], ['flash', t('orchestration.default')], ['pro', t('orchestration.verify')]]) {
     const opt = mk('option', lbl);
     opt.value = val;
     if ((tf.modelTier || 'flash') === val) opt.selected = true;
@@ -108,7 +109,7 @@ export function renderTaskFleetDualPane(doc, state, navState, extra, opts, onSta
       },
       () => ({ ok: true }),
     );
-    opts.onToast?.(`已切换批执行模型档位：${tf.modelTier}`, { tone: 'emerald' });
+    opts.onToast?.(t('orchestration.switched_batch_execute_model_tier_tf_modeltier', { model_tier: tf.modelTier }), { tone: 'emerald' });
     onStateChange();
   });
 
@@ -137,7 +138,7 @@ export function renderTaskFleetDualPane(doc, state, navState, extra, opts, onSta
     );
     onStateChange();
   });
-  overnightLabel.append(overnightCb, mk('span', '23:00~07:30 免打扰连跑至下一人工门禁', 'st-muted-xs'));
+  overnightLabel.append(overnightCb, mk('span', t('orchestration.x_23_00_07_30_human_gate'), 'st-muted-xs'));
 
   ctrlBar.append(retry502AllBtn, tierSelect, overnightLabel);
   root.append(ctrlBar);
@@ -147,50 +148,50 @@ export function renderTaskFleetDualPane(doc, state, navState, extra, opts, onSta
   // Left: Semantic Task Checklist (M1..M4)
   const taskCol = mk('div', null, 'pane-col');
   taskCol.setAttribute('data-testid', 'task-tree-panel');
-  taskCol.append(mk('strong', '业务里程碑与门禁清单'));
+  taskCol.append(mk('strong', t('orchestration.milestone_gate_list')));
 
-  const selectedTask = tasks.find(t => t.id === tf.selectedTaskId) || tasks[0];
+  const selectedTask = tasks.find(taskItem => taskItem.id === tf.selectedTaskId) || tasks[0];
   const linkedSessions = new Set(selectedTask?.linkedSessionIds || []);
 
-  for (const t of tasks) {
-    const isFocus = t.id === tf.selectedTaskId;
-    const isGateBlocked = t.gateRequired && blockers.releaseBlocked;
+  for (const taskItem of tasks) {
+    const isFocus = taskItem.id === tf.selectedTaskId;
+    const isGateBlocked = taskItem.gateRequired && blockers.releaseBlocked;
     const nodeCls = `task-node${isFocus ? ' active-focus' : ''}${isGateBlocked ? ' blocked-chain' : ''}`;
     const card = mk('div', null, nodeCls);
-    card.setAttribute('data-testid', `task-tree-item-${t.id}`);
+    card.setAttribute('data-testid', `task-tree-item-${taskItem.id}`);
     card.addEventListener('click', () => {
-      tf.selectedTaskId = t.id;
-      if (navState?.taskBoardCursor) navState.taskBoardCursor.selectedTaskId = t.id;
+      tf.selectedTaskId = taskItem.id;
+      if (navState?.taskBoardCursor) navState.taskBoardCursor.selectedTaskId = taskItem.id;
       onStateChange();
     });
 
     const row = mk('div', null, 'st-focus-card-head');
     row.append(
-      mk('strong', t.title),
+      mk('strong', taskItem.title),
       badge(
-        t.status === 'done'
-          ? '已验收'
-          : (isGateBlocked ? '等待子批次完成及 502 重发' : (t.gateReleased ? '已放行' : '可放行')),
-        t.status === 'done' || t.gateReleased ? 'emerald' : (isGateBlocked ? 'rose' : 'indigo'),
+        taskItem.status === 'done'
+          ? t('orchestration.acceptance')
+          : (isGateBlocked ? t('orchestration.batch_done_502') : (taskItem.gateReleased ? t('orchestration.release_gate') : t('orchestration.release_gate_ui_4813'))),
+        taskItem.status === 'done' || taskItem.gateReleased ? 'emerald' : (isGateBlocked ? 'rose' : 'indigo'),
       ),
     );
     card.append(row);
 
-    if (t.gateRequired) {
+    if (taskItem.gateRequired) {
       const gateRow = mk('div', null, 'st-focus-title-row');
       const gateBtn = testBtn(
-        t.gateReleased ? 'Gate 已放行' : (isGateBlocked ? '放行 Gate (受阻拦截)' : '放行 Gate'),
-        `task-gate-release-${t.id}`,
+        taskItem.gateReleased ? t('orchestration.gate_release_gate_ui_4814') : (isGateBlocked ? t('orchestration.release_gate_gate_blocked_intercept') : t('orchestration.release_gate_gate')),
+        `task-gate-release-${taskItem.id}`,
         'pill-btn primary',
         ev => {
           ev?.stopPropagation?.();
           if (isGateBlocked) return;
-          t.gateReleased = true;
-          t.status = 'done';
-          opts.onToast?.(`${t.title} 已放行通过`, { tone: 'emerald' });
+          taskItem.gateReleased = true;
+          taskItem.status = 'done';
+          opts.onToast?.(t('orchestration.t_title_release_gate_passed', { title: taskItem.title }), { tone: 'emerald' });
           onStateChange();
         },
-        Boolean(isGateBlocked || t.gateReleased),
+        Boolean(isGateBlocked || taskItem.gateReleased),
       );
       gateRow.append(gateBtn);
       card.append(gateRow);
@@ -200,7 +201,7 @@ export function renderTaskFleetDualPane(doc, state, navState, extra, opts, onSta
 
   // Right: Session Orchestration Fleet + Unbound Pool
   const sessCol = mk('div', null, 'pane-col');
-  sessCol.append(mk('strong', '主子会话拓扑、真实窗口水位与待归属池'));
+  sessCol.append(mk('strong', t('orchestration.child_session_topology_watermark')));
 
   const doneSessions = sessions.filter(s => s.status === 'done');
   const activeOrPendingSessions = sessions.filter(s => s.status !== 'done');
@@ -208,7 +209,7 @@ export function renderTaskFleetDualPane(doc, state, navState, extra, opts, onSta
   if (doneSessions.length > 0) {
     const fold = mk('details', null);
     fold.setAttribute('data-testid', 'completed-sessions-fold');
-    const summary = mk('summary', `已完成会话 (${doneSessions.length} 批，默认折叠让出首屏空间)`);
+    const summary = mk('summary', t('orchestration.completed_session_donesessions_length_batch_default_space', { length: doneSessions.length }));
     fold.append(summary);
     const foldList = mk('div', null, 'st-focus-stack');
     for (const ss of doneSessions) {
@@ -220,7 +221,7 @@ export function renderTaskFleetDualPane(doc, state, navState, extra, opts, onSta
         onStateChange();
       });
       const r = mk('div', null, 'st-focus-card-head');
-      r.append(mk('span', ss.name), badge(`已完成 | 窗口 ${wStat.displayPercentText}`, 'emerald'));
+      r.append(mk('span', ss.name), badge(t('orchestration.completed_wstat_displaypercenttext', { display_percent_text: wStat.displayPercentText }), 'emerald'));
       card.append(r);
       foldList.append(card);
     }
@@ -250,10 +251,10 @@ export function renderTaskFleetDualPane(doc, state, navState, extra, opts, onSta
       mk('strong', ss.name),
       badge(
         isHandedOff
-          ? '已拆为 2 个子批次'
+          ? t('orchestration.x_2_items_batch')
           : (ss.status === 'error'
-            ? 'HTTP 502 异常'
-            : (pctNum > 35 ? `高水位 ${wStat.displayPercentText}` : (ss.status === 'pending' ? '待运行' : `窗口 ${wStat.displayPercentText}`))),
+            ? t('orchestration.http_502_error')
+            : (pctNum > 35 ? t('orchestration.watermark_wstat_displaypercenttext', { display_percent_text: wStat.displayPercentText }) : (ss.status === 'pending' ? t('orchestration.pending_run') : t('orchestration.wstat_displaypercenttext', { display_percent_text: wStat.displayPercentText })))),
         isHandedOff ? 'zinc' : (isDanger ? 'rose' : (ss.status === 'pending' ? 'zinc' : 'indigo')),
       ),
     );
@@ -262,7 +263,7 @@ export function renderTaskFleetDualPane(doc, state, navState, extra, opts, onSta
     const actionRow = mk('div', null, 'st-focus-title-row');
     if (ss.status === 'error') {
       actionRow.append(
-        testBtn('502 单批重发', 'card-retry-502-btn', 'pill-btn primary', async ev => {
+        testBtn(t('orchestration.x_502_batch'), 'card-retry-502-btn', 'pill-btn primary', async ev => {
           ev?.stopPropagation?.();
           extra._userTouchedFleet = true;
           await callV1ApiWithFallback(
@@ -289,7 +290,7 @@ export function renderTaskFleetDualPane(doc, state, navState, extra, opts, onSta
     }
     if (!isHandedOff && pctNum > 35) {
       actionRow.append(
-        testBtn('按写集拆半重派 (2 子批次)', 'card-split-half-btn', 'pill-btn primary', async ev => {
+        testBtn(t('orchestration.split_half_redispatch_2_batch'), 'card-split-half-btn', 'pill-btn primary', async ev => {
           ev?.stopPropagation?.();
           extra._userTouchedFleet = true;
           await callV1ApiWithFallback(
@@ -320,7 +321,7 @@ export function renderTaskFleetDualPane(doc, state, navState, extra, opts, onSta
     }
     if (isHandedOff) {
       actionRow.append(
-        testBtn('撤回拆半', 'undo-split-half-btn', 'pill-btn', ev => {
+        testBtn(t('orchestration.split_half'), 'undo-split-half-btn', 'pill-btn', ev => {
           ev?.stopPropagation?.();
           ss.status = 'running';
           ss.childShards = [];
@@ -344,7 +345,7 @@ export function renderTaskFleetDualPane(doc, state, navState, extra, opts, onSta
       );
       if (Array.isArray(ss.childShards) && ss.childShards.some(ch => ch.status !== 'done')) {
         actionRow.append(
-          testBtn('模拟子批次执行完成', 'complete-split-children-btn', 'pill-btn primary', ev => {
+          testBtn(t('orchestration.batch_execute_done'), 'complete-split-children-btn', 'pill-btn primary', ev => {
             ev?.stopPropagation?.();
             for (const ch of ss.childShards) ch.status = 'done';
             ss.status = 'done';
@@ -354,7 +355,7 @@ export function renderTaskFleetDualPane(doc, state, navState, extra, opts, onSta
                 if (mt.gateRequired) mt.status = 'ready';
               }
             }
-            opts.onToast?.('全部拆半子批次已执行完成，可核验门禁状态', { tone: 'emerald' });
+            opts.onToast?.(t('orchestration.all_split_half_batch_execute_done_verify_gate_status'), { tone: 'emerald' });
             onStateChange();
             void callV1ApiWithFallback(
               fetchFn,
@@ -391,7 +392,7 @@ export function renderTaskFleetDualPane(doc, state, navState, extra, opts, onSta
         const chHead = mk('div', null, 'st-focus-card-head');
         chHead.append(
           mk('strong', ch.label),
-          badge(ch.status === 'done' ? `已完成 | ${chStat.displayPercentText}` : `运行中 | ${chStat.displayPercentText}`, ch.status === 'done' ? 'emerald' : 'indigo'),
+          badge(ch.status === 'done' ? t('orchestration.completed_chstat_displaypercenttext', { display_percent_text: chStat.displayPercentText }) : t('orchestration.running_chstat_displaypercenttext', { display_percent_text: chStat.displayPercentText }), ch.status === 'done' ? 'emerald' : 'indigo'),
         );
         chCard.append(chHead);
         sessCol.append(chCard);
@@ -402,15 +403,15 @@ export function renderTaskFleetDualPane(doc, state, navState, extra, opts, onSta
   // Unbound session pool
   const poolWrap = mk('div', null, 'st-focus-subpanel');
   poolWrap.setAttribute('data-testid', 'unbound-session-pool');
-  poolWrap.append(mk('strong', '待归属会话池'));
+  poolWrap.append(mk('strong', t('orchestration.session_ui_4828')));
   for (const u of unboundList.filter(x => !x.archived)) {
     const row = mk('div', null, 'list-row');
     row.append(mk('span', u.name));
     const ops = mk('div', null, 'st-focus-title-row');
     if (u.assignedTaskId) {
       ops.append(
-        badge(`已归属 ${u.assignedTaskId.toUpperCase()}`, 'emerald'),
-        testBtn('撤回', `undo-unbound-assign-btn-${u.id}`, 'pill-btn', () => {
+        badge(t('orchestration.u_assignedtaskid_touppercase', { to_upper_case: u.assignedTaskId.toUpperCase() }), 'emerald'),
+        testBtn(t('orchestration.text_ui_4830'), `undo-unbound-assign-btn-${u.id}`, 'pill-btn', () => {
           const prevTaskId = u.assignedTaskId;
           u.assignedTaskId = null;
           onStateChange();
@@ -435,16 +436,16 @@ export function renderTaskFleetDualPane(doc, state, navState, extra, opts, onSta
     } else {
       const sel = mk('select', null, 'pill-btn');
       sel.setAttribute('data-testid', `unbound-target-select-${u.id}`);
-      for (const t of tasks) {
-        const op = mk('option', t.title);
-        op.value = t.id;
+      for (const taskItem of tasks) {
+        const op = mk('option', taskItem.title);
+        op.value = taskItem.id;
         sel.append(op);
       }
       sel.value = u._pendingTarget || 'm3';
       sel.addEventListener('change', () => { u._pendingTarget = sel.value; });
       ops.append(
         sel,
-        testBtn('确认归属', `unbound-session-assign-btn-${u.id}`, 'pill-btn primary', async () => {
+        testBtn(t('orchestration.confirm'), `unbound-session-assign-btn-${u.id}`, 'pill-btn primary', async () => {
           const targetTaskId = sel.value || 'm3';
           await callV1ApiWithFallback(
             fetchFn,
@@ -465,7 +466,7 @@ export function renderTaskFleetDualPane(doc, state, navState, extra, opts, onSta
           u.assignedTaskId = targetTaskId;
           onStateChange();
         }),
-        testBtn('归档隐藏', `unbound-session-archive-btn-${u.id}`, 'pill-btn', () => {
+        testBtn(t('orchestration.archive_ui_4832'), `unbound-session-archive-btn-${u.id}`, 'pill-btn', () => {
           u.archived = true;
           onStateChange();
           void callV1ApiWithFallback(
@@ -495,7 +496,7 @@ export function renderTaskFleetDualPane(doc, state, navState, extra, opts, onSta
   root.append(dualPane);
 
   // Bottom session telemetry drawer
-  const selSess = sessions.find(s => s.id === tf.selectedSessionId) || sessions[0] || { id: 'main', name: '主控调度会话', occupancyTokens: 16000, contextWindowTokens: 100000 };
+  const selSess = sessions.find(s => s.id === tf.selectedSessionId) || sessions[0] || { id: 'main', name: t('orchestration.lead_session'), occupancyTokens: 16000, contextWindowTokens: 100000 };
   const selStat = computeTrueWindowStats(selSess.occupancyTokens, selSess.contextWindowTokens);
   const selPct = selStat.trueWindowPercent ?? 0;
   const canSplitSel = selSess.status !== 'handed_off' && selPct > 35;
@@ -504,9 +505,9 @@ export function renderTaskFleetDualPane(doc, state, navState, extra, opts, onSta
   drawer.setAttribute('data-testid', 'fleet-session-bottom-drawer');
   const drawerInner = mk('div', null, 'bezel-inner st-focus-card-head');
   drawerInner.append(
-    mk('span', `当前选中会话：${selSess.name} | 真实窗口占用 ${selStat.displayPercentText} (${selStat.windowRatioBp} bp)`),
+    mk('span', t('orchestration.current_session_selsess_name_selstat_displaypercenttext_selstat_windowratiobp_bp', { name: selSess.name, display_percent_text: selStat.displayPercentText, window_ratio_bp: selStat.windowRatioBp })),
     testBtn(
-      selSess.status === 'handed_off' ? '已拆分为 2 个子批次' : (canSplitSel ? `一键拆半重派 (降水位至 ${(selPct / 2).toFixed(1)}%)` : '当前水位安全无需拆半'),
+      selSess.status === 'handed_off' ? t('orchestration.x_2_items_batch_ui_4835') : (canSplitSel ? t('orchestration.split_half_redispatch_watermark_selpct_2_tofixed_1', { sel_pct: (selPct / 2).toFixed(1) }) : t('orchestration.current_watermark_security_none_split_half')),
       'session-split-half-redispatch-btn',
       'pill-btn primary',
       () => {

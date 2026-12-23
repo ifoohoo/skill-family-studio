@@ -13,6 +13,7 @@ import {
   inspectDownstreamLockFreshness,
   inspectInternalCodeLocks,
 } from './locks-and-receipts.mjs';
+import { projectA2Value } from '../i18n/a2-projection.mjs';
 import {
   inferCodeFromUid,
   inferTypeLabelFromUid,
@@ -68,7 +69,7 @@ async function loadPortfolioRingByRepoName(repoReal) {
   return map;
 }
 
-export async function inspectPortfolioAllocations(repoReal, catalog) {
+async function inspectPortfolioAllocationsCore(repoReal, catalog) {
   const doc = await readJsonContainedSafe(repoReal, 'artifacts/portfolio-allocations.json');
   if (!doc) return { present: false, portfolioId: null, title: null, items: [], summary: null, ringByRepoName: {} };
   const ringByRepoName = await loadPortfolioRingByRepoName(repoReal);
@@ -278,7 +279,7 @@ export async function inspectPortfolioAllocations(repoReal, catalog) {
   };
 }
 
-export async function inspectUpstreamBindings(repoReal, catalog) {
+async function inspectUpstreamBindingsCore(repoReal, catalog) {
   const doc = await readJsonContainedSafe(repoReal, 'artifacts/upstream-bindings.json');
   if (!doc) return { present: false, upstreamPortfolio: null, upstreamRepoId: null, upstreamRepoName: null, bindings: [], driftCount: 0 };
 
@@ -381,7 +382,7 @@ export async function inspectUpstreamBindings(repoReal, catalog) {
   };
 }
 
-export async function inspectRepoAlignment(record, catalog) {
+async function inspectRepoAlignmentCore(record, catalog) {
   const [portfolio, upstreamBindings, internalCodeLocks] = await Promise.all([
     inspectPortfolioAllocations(record.realPath, catalog),
     inspectUpstreamBindings(record.realPath, catalog),
@@ -433,4 +434,21 @@ export async function inspectRepoAlignment(record, catalog) {
     upstreamBindings,
     internalCodeLocks,
   };
+}
+
+function resolveA2Locale(localeOrOptions) {
+  if (localeOrOptions && typeof localeOrOptions === 'object') return localeOrOptions.locale ?? null;
+  return localeOrOptions ?? null;
+}
+
+export async function inspectPortfolioAllocations(repoReal, catalog, localeOrOptions = null) {
+  return projectA2Value(await inspectPortfolioAllocationsCore(repoReal, catalog), resolveA2Locale(localeOrOptions));
+}
+
+export async function inspectUpstreamBindings(repoReal, catalog, localeOrOptions = null) {
+  return projectA2Value(await inspectUpstreamBindingsCore(repoReal, catalog), resolveA2Locale(localeOrOptions));
+}
+
+export async function inspectRepoAlignment(record, catalog, localeOrOptions = null) {
+  return projectA2Value(await inspectRepoAlignmentCore(record, catalog), resolveA2Locale(localeOrOptions));
 }

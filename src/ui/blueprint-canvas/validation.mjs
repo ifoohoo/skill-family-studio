@@ -1,6 +1,7 @@
 // @feature STU004
 // @feature STU005
 
+import { t } from '../../i18n.mjs';
 /**
  * 编排蓝图规范化 SHA-256 摘要与拓扑/防自审/HITL 门禁实时校验。
  */
@@ -104,17 +105,17 @@ const SIDE_EFFECT_RANK = Object.freeze({
 export function validateBlueprintCanvasDraft(bp) {
   const issues = [];
   if (!bp || typeof bp !== 'object') {
-    return { valid: false, issues: ['蓝图根对象缺失'] };
+    return { valid: false, issues: [t('orchestration.blueprint')] };
   }
   const nodeMap = new Map((bp.nodes || []).map((n) => [n.nodeId, n]));
-  const toolMap = new Map((bp.toolContracts || []).map((t) => [t.toolId, t]));
+  const toolMap = new Map((bp.toolContracts || []).map((toolItem) => [toolItem.toolId, toolItem]));
 
   if (!nodeMap.has(bp.entryNodeId)) {
-    issues.push(`入口节点 ${bp.entryNodeId} 不存在于 nodes 列表中`);
+    issues.push(t('orchestration.entry_node_bp_entrynodeid_nodes_column', { entry_node_id: bp.entryNodeId }));
   }
   for (const termId of bp.terminalNodeIds || []) {
     if (!nodeMap.has(termId)) {
-      issues.push(`终止节点 ${termId} 不存在于 nodes 列表中`);
+      issues.push(t('orchestration.node_termid_nodes_column', { term_id: termId }));
     }
   }
 
@@ -122,11 +123,11 @@ export function validateBlueprintCanvasDraft(bp) {
   const forwardAdj = new Map((bp.nodes || []).map((n) => [n.nodeId, []]));
   for (const edge of bp.edges || []) {
     if (!nodeMap.has(edge.fromNodeId) || !nodeMap.has(edge.toNodeId)) {
-      issues.push(`有向边 ${edge.edgeId} 引用了不存在的起止节点`);
+      issues.push(t('orchestration.edge_edgeid_node', { edge_id: edge.edgeId }));
       continue;
     }
     if (edge.fromNodeId === edge.toNodeId) {
-      issues.push(`有向边 ${edge.edgeId} 不允许节点自环`);
+      issues.push(t('orchestration.edge_edgeid_node_ui_1586', { edge_id: edge.edgeId }));
     }
     incomingEdgesByNode.get(edge.toNodeId)?.push(edge);
     if (edge.edgeKind !== 'rework_feedback') {
@@ -148,7 +149,7 @@ export function validateBlueprintCanvasDraft(bp) {
     }
     for (const n of bp.nodes || []) {
       if (!reachable.has(n.nodeId)) {
-        issues.push(`节点 ${n.nodeId} 无法从入口节点 ${bp.entryNodeId} 到达`);
+        issues.push(t('orchestration.node_n_nodeid_none_entry_node_bp_entrynodeid', { node_id: n.nodeId, entry_node_id: bp.entryNodeId }));
       }
     }
   }
@@ -165,65 +166,65 @@ export function validateBlueprintCanvasDraft(bp) {
   };
   for (const n of bp.nodes || []) {
     if (!visitState.has(n.nodeId) && hasForwardCycle(n.nodeId)) {
-      issues.push('非返工边存在有向环路（违反主干 DAG 约束）');
+      issues.push(t('orchestration.rework_dag_constraint'));
       break;
     }
   }
 
   for (const node of bp.nodes || []) {
     if (!BLUEPRINT_ENUMS.executor.includes(node.executor)) {
-      issues.push(`节点 ${node.nodeId} 的 executor="${String(node.executor)}" 不在受控枚举内`);
+      issues.push(t('orchestration.node_nodeid_executor_string_node_executor_controlled', { node_id: node.nodeId, node: String(node.executor) }));
     }
     if (!BLUEPRINT_ENUMS.role.includes(node.role)) {
-      issues.push(`节点 ${node.nodeId} 的 role="${String(node.role)}" 不在受控枚举内`);
+      issues.push(t('orchestration.node_nodeid_role_string_node_role_controlled', { node_id: node.nodeId, node: String(node.role) }));
     }
     if (!BLUEPRINT_ENUMS.decisionAuthority.includes(node.decisionAuthority)) {
-      issues.push(`节点 ${node.nodeId} 的 decisionAuthority="${String(node.decisionAuthority)}" 不在受控枚举内`);
+      issues.push(t('orchestration.node_nodeid_decisionauthority_string_node_decisionauthority_controlled', { node_id: node.nodeId, node: String(node.decisionAuthority) }));
     }
     if (!BLUEPRINT_ENUMS.modelTier.includes(node.modelTier)) {
-      issues.push(`节点 ${node.nodeId} 的 modelTier="${String(node.modelTier)}" 不在受控枚举内`);
+      issues.push(t('orchestration.node_nodeid_modeltier_string_node_modeltier_controlled', { node_id: node.nodeId, node: String(node.modelTier) }));
     }
     if (!BLUEPRINT_ENUMS.sideEffectCeiling.includes(node.sideEffectCeiling)) {
-      issues.push(`节点 ${node.nodeId} 的 sideEffectCeiling="${String(node.sideEffectCeiling)}" 不在受控枚举内`);
+      issues.push(t('orchestration.node_nodeid_sideeffectceiling_string_node_sideeffectceiling_controlled', { node_id: node.nodeId, node: String(node.sideEffectCeiling) }));
     }
     if (node.executor === 'deterministic_script' && node.modelTier !== 'deterministic_no_llm') {
-      issues.push(`节点 ${node.nodeId} 为 deterministic_script，modelTier 必须设为 deterministic_no_llm`);
+      issues.push(t('orchestration.node_nodeid_deterministic_script_modeltier_deterministic_no_llm', { node_id: node.nodeId }));
     }
     if (node.executor !== 'deterministic_script' && node.modelTier === 'deterministic_no_llm') {
-      issues.push(`节点 ${node.nodeId} 为 ${node.executor}，modelTier 不能设为 deterministic_no_llm（仅 deterministic_script 可用）`);
+      issues.push(t('orchestration.node_nodeid_node_executor_modeltier_cannot_deterministic_no_llm_deterministic_script', { node_id: node.nodeId, executor: node.executor }));
     }
     if (node.sideEffectCeiling === 'read_only' && (node.allowedWriteSet || []).length > 0) {
-      issues.push(`节点 ${node.nodeId} 副作用上限为 read_only，但 allowedWriteSet 非空`);
+      issues.push(t('orchestration.node_nodeid_read_only_allowedwriteset', { node_id: node.nodeId }));
     }
     const nodeRank = SIDE_EFFECT_RANK[node.sideEffectCeiling] ?? -1;
     for (const tid of node.allowedTools || []) {
       const tc = toolMap.get(tid);
       if (!tc) {
-        issues.push(`节点 ${node.nodeId} 引用了未声明的工具 ${tid}`);
+        issues.push(t('orchestration.node_nodeid_claim_tool_tid', { node_id: node.nodeId, tid: tid }));
       } else {
         const toolRank = SIDE_EFFECT_RANK[tc.sideEffectClass] ?? 99;
         if (toolRank > nodeRank) {
           issues.push(
-            `节点 ${node.nodeId} (${node.sideEffectCeiling}) 不能挂载更高副作用等级的工具 ${tid} (${tc.sideEffectClass})`,
+            t('orchestration.node_nodeid_node_sideeffectceiling_cannot_tool_tid_tc_sideeffectclass', { node_id: node.nodeId, side_effect_ceiling: node.sideEffectCeiling, tid: tid, side_effect_class: tc.sideEffectClass }),
           );
         }
       }
     }
     if (node.role === 'reviewer') {
       if (node.sideEffectCeiling !== 'read_only') {
-        issues.push(`复核节点 ${node.nodeId} 必须保持 read_only 副作用上限`);
+        issues.push(t('orchestration.review_node_nodeid_keep_read_only', { node_id: node.nodeId }));
       }
       const ind = node.independence;
       const revTargets = Array.isArray(ind?.reviewsNodes) ? ind.reviewsNodes : [];
       if (revTargets.length === 0) {
-        issues.push(`复核节点 ${node.nodeId} 必须声明非空 independence.reviewsNodes`);
+        issues.push(t('orchestration.review_node_nodeid_claim_independence_reviewsnodes', { node_id: node.nodeId }));
       }
       for (const targetId of revTargets) {
         const targetNode = nodeMap.get(targetId);
         if (!targetNode) {
-          issues.push(`复核节点 ${node.nodeId} 的 reviewsNodes 引用了不存在节点 ${targetId}`);
+          issues.push(t('orchestration.review_node_nodeid_reviewsnodes_node_targetid', { node_id: node.nodeId, target_id: targetId }));
         } else if (targetId === node.nodeId || targetNode.role === 'reviewer') {
-          issues.push(`复核节点 ${node.nodeId} 严禁自审或互审复核节点 (${targetId})`);
+          issues.push(t('orchestration.review_node_nodeid_review_node_targetid', { node_id: node.nodeId, target_id: targetId }));
         }
       }
       if (
@@ -232,7 +233,7 @@ export function validateBlueprintCanvasDraft(bp) {
         ind?.forbidWriteTools !== true
       ) {
         issues.push(
-          `复核节点 ${node.nodeId} 必须同时开启 requireFreshContext、requireDistinctModelFamily 与 forbidWriteTools 反自审保护`,
+          t('orchestration.review_node_nodeid_requirefreshcontext_requiredistinctmodelfamily_forbidwritetools_protect', { node_id: node.nodeId }),
         );
       }
       if (
@@ -240,7 +241,7 @@ export function validateBlueprintCanvasDraft(bp) {
         node.isolation?.workspaceMode !== 'fresh_readonly'
       ) {
         issues.push(
-          `复核节点 ${node.nodeId} 的 isolation 必须设为 contextMode="fresh" 且 workspaceMode="fresh_readonly"`,
+          t('orchestration.review_node_nodeid_isolation_contextmode_fresh_workspacemode_fresh_readonly', { node_id: node.nodeId }),
         );
       }
     }
@@ -261,7 +262,7 @@ export function validateBlueprintCanvasDraft(bp) {
         inEdges.every((e) => gates.some((g) => g.placement === 'on_edge' && g.edgeId === e.edgeId));
       if (!beforeNodeCovered && !allInEdgesCovered) {
         issues.push(
-          `外部副作用节点 ${node.nodeId} 缺少前置 before_node 或覆盖全部入边的 plan_approve_digest 人工确认门禁 (BP-HITL-DOMINATOR)`,
+          t('orchestration.node_nodeid_pre_before_node_coverage_all_plan_approve_digest_human_confirm_gate_bp', { node_id: node.nodeId }),
         );
       }
     }

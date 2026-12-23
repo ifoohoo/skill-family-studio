@@ -20,8 +20,9 @@
 // @design design-studio-ui-architecture
 // 运行环境配置浮层、热更新补丁与空白技能项目创建。
 
+import { t, resolveServerMessage } from '../../i18n.mjs';
 import { ensureCleanShellState } from '../clean-shell-modules-ui.mjs';
-import { mountEnvironmentPopover } from '../focus-wizard-ui.mjs';
+import { captureEnvPopoverDraft, mountEnvironmentPopover } from '../focus-wizard-ui.mjs';
 import { appActions, state } from './state-and-dom.mjs';
 import {
   apiJson,
@@ -61,9 +62,9 @@ async function handleEnvPatch(patch) {
     renderEnvPopover();
     if (state.uiMode === 'focus') renderFocusView();
     if (appActions.isCleanShellActive()) appActions.renderCleanRightProgressRail();
-    showStudioToast('已热更新运行环境配置', { tone: 'emerald' });
+    showStudioToast(t('common.hot_update_run_env_config'), { tone: 'emerald' });
   } catch (err) {
-    showStudioToast(err?.message || '更新环境配置失败', { tone: 'warn' });
+    showStudioToast(resolveServerMessage(err?.payload || err, 'common.update_env_config_failed'), { tone: 'warn' });
   }
 }
 
@@ -85,9 +86,9 @@ async function handleCreateBlankSkill(title) {
       await appActions.applyEcosystemUpdate(fresh.ecosystem);
     }
     triFocusHooks.applyUiMode?.('focus');
-    showStudioToast(`已创建空白技能项目「${res.activeProjectName || title}」`, { tone: 'emerald' });
+    showStudioToast(t('common.created_skill_project_res_activeprojectname_title', { active_project_name: res.activeProjectName || title }), { tone: 'emerald' });
   } catch (err) {
-    showStudioToast(err?.message || '新建空白技能失败', { tone: 'warn' });
+    showStudioToast(resolveServerMessage(err?.payload || err, 'common.new_skill_failed'), { tone: 'warn' });
   }
 }
 
@@ -109,6 +110,7 @@ function renderEnvPopover() {
   const effectiveEnv = envData && activeName
     ? { ...envData, activeProjectName: activeName }
     : envData;
+  const prevDraft = wasOpen ? captureEnvPopoverDraft(pop) : { modelFoldOpen: false, modelDraft: null };
   mountEnvironmentPopover(pop, {
     doc: document,
     envState: effectiveEnv,
@@ -116,6 +118,8 @@ function renderEnvPopover() {
     writable: state.writable,
     securityTier: state.navState?.securityTier || 'public',
     modelBindings: state.navState?.modelBindings || {},
+    initialModelFoldOpen: prevDraft.modelFoldOpen,
+    initialModelDraft: prevDraft.modelDraft,
     onLoadHostModels: async (hostId, forceRefresh = false) => apiJson(
       `/api/studio/env/models?hostId=${encodeURIComponent(hostId || 'antigravity')}${forceRefresh ? '&refresh=1' : ''}`,
     ),
@@ -127,9 +131,9 @@ function renderEnvPopover() {
         });
         state.navState = saved?.uiState || saved?.state || { ...(state.navState || {}), modelBindings: nextBindings };
         renderEnvPopover();
-        showStudioToast('已保存分层模型绑定配置', { tone: 'emerald' });
+        showStudioToast(t('common.saved_model_binding_config'), { tone: 'emerald' });
       } catch (err) {
-        showStudioToast(err?.message || '保存分层模型绑定失败', { tone: 'warn' });
+        showStudioToast(resolveServerMessage(err?.payload || err, 'common.save_model_binding_failed'), { tone: 'warn' });
       }
     },
     onSwitchSecurityTier: async tier => {

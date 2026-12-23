@@ -7,12 +7,16 @@
 // @feature STU021
 // @feature STU022
 // @scenario S-027
+// @requirement REQ-STUDIO-031
+// @spec SPEC-STUDIO-P0P1-DOGFOOD-REMEDIATION-20261222
 // @design design-studio-ui-architecture
 // 对话会话顶栏、历史会话抽屉与事务修订 Diff 卡片组件
 
-import { humanizeDocumentBaseTitle } from '../../human-semantic-summary.mjs';
+import { t, resolveServerMessage } from '../../i18n.mjs';
+import { classifyWorkspaceFileGroup, humanizeDocumentBaseTitle } from '../../human-semantic-summary.mjs';
 import { renderTxnFileDiffDetails } from './dialogue-txn-diff-preview.mjs';
-import { renderCompactAndCarryBackButtons } from './dialogue-review-and-compact.mjs';
+import { renderCompactAndCarryBackButtons, resolveBoundModelForTier } from './dialogue-review-and-compact.mjs';
+import { normalizeReviewHostId } from './dialogue-review-host-models.mjs';
 import { createDom } from './shared-dom.mjs';
 import {
   extractErrorCodeAndStatus,
@@ -59,21 +63,21 @@ export function renderDialogueSessionTopbar(doc, {
   const ratioPct = usageObj?.windowRatioBp ? (Number(usageObj.windowRatioBp) / 100).toFixed(1) : null;
   const hasCompletedAssistantTurn = turns.some(t => t && t.role === 'assistant' && !t.isStreaming);
   const tokenText = totalTokens > 0
-    ? `上下文 ${totalTokens.toLocaleString()}${ratioPct ? ` (${ratioPct}%)` : ''}`
-    : (dlg.streamingActive ? '用量统计中…' : (hasCompletedAssistantTurn ? '引擎未上报用量' : '尚无对话用量'));
+    ? ratioPct ? t('dialogue.topbar_token_context_with_ratio', { tokens: totalTokens.toLocaleString(), ratio: ratioPct }) : t('dialogue.topbar_token_context', { tokens: totalTokens.toLocaleString() })
+    : (dlg.streamingActive ? t('dialogue.usage') : (hasCompletedAssistantTurn ? t('dialogue.engine_usage') : t('dialogue.none_dialogue_usage')));
 
   const stageLabel = dlg.streamingActive
-    ? (queuedAhead > 0 ? `排队中（前方 ${queuedAhead} 项事务）` : '运行中')
-    : (isLeaseBusy ? `写锁占用（排队 ${queuedAhead}）` : '就绪');
+    ? (queuedAhead > 0 ? t('dialogue.queuedahead_item_txn', { queued_ahead: queuedAhead }) : t('dialogue.running'))
+    : (isLeaseBusy ? t('dialogue.lock_queuedahead', { queued_ahead: queuedAhead }) : t('dialogue.ready'));
   const stageTone = dlg.streamingActive ? 'indigo' : (isLeaseBusy ? 'amber' : 'emerald');
 
   const chatHead = mk('div', null, 'st-focus-card-head st-session-topbar');
   chatHead.setAttribute('data-testid', 'studio-session-topbar');
   const chatHeadLeft = mk('div', null, 'st-graph-controls');
-  const hostRoleBadge = badge(activeMeta?.role === 'review' ? '冷读审阅' : '主会话', activeMeta?.role === 'review' ? 'amber' : 'indigo');
-  hostRoleBadge.title = `当前执行引擎：${activeHostLabel}${activeMeta?.modelId ? ` / ${activeMeta.modelId}` : ''}（可在左下角执行引擎面板切换）`;
+  const hostRoleBadge = badge(activeMeta?.role === 'review' ? t('dialogue.cold_read_review') : t('dialogue.session'), activeMeta?.role === 'review' ? 'amber' : 'indigo');
+  hostRoleBadge.title = activeMeta?.modelId ? t('dialogue.topbar_engine_title_with_model', { host: activeHostLabel, model: activeMeta.modelId }) : t('dialogue.topbar_engine_title', { host: activeHostLabel });
   chatHeadLeft.append(
-    mk('strong', isUnconfigured ? '需求梳理对话' : `协作会话 | ${anchorTitleLabel}`, 'st-primary-title'),
+    mk('strong', isUnconfigured ? t('dialogue.requirement_dialogue') : t('dialogue.collab_session_anchortitlelabel', { anchor_title_label: anchorTitleLabel }), 'st-primary-title'),
     hostRoleBadge,
     ...(activeMeta?.modelId ? [badge(String(activeMeta.modelId).slice(0, 28), 'zinc')] : []),
     badge(stageLabel, stageTone, { withDot: true }),
@@ -87,7 +91,7 @@ export function renderDialogueSessionTopbar(doc, {
 
   const treeCollapsedInitial = getTreeCollapsedNow();
   const toggleTreeBtnRef = testBtn(
-    `项目文件 (${getTreeEntries().length})`,
+    t('dialogue.project_file_gettreeentries_length', { get_tree_entries: getTreeEntries().length }),
     'dialogue-toggle-file-tree-btn',
     `st-btn st-btn-xs${!treeCollapsedInitial ? ' is-active' : ''}`,
     () => {
@@ -107,9 +111,22 @@ export function renderDialogueSessionTopbar(doc, {
     return hid && hid !== activeHostId;
   }) || null;
 
-  const handleForkHostClick = async () => {
+  const reviewSlot = resolveBoundModelForTier(state, 'review', altCliHost?.hostId || altCliHost?.id || activeHostId || 'auto');
+  const defaultReviewHost = normalizeReviewHostId(reviewSlot.hostId)
+    || normalizeReviewHostId(altCliHost?.hostId || altCliHost?.id)
+    || normalizeReviewHostId(activeHostId)
+    || 'antigravity';
+
+  const focusAfterForkSwitch = () => {
+    if (typeof requestAnimationFrame !== 'function') return;
+    requestAnimationFrame(() => {
+      const target = document.querySelector?.('[data-testid="clean-acp-composer-input"], [data-testid="clean-dialogue-composer-input"]');
+      target?.focus?.({ preventScroll: true });
+    });
+  };
+
+  const executeForkHostSwitch = async (targetHost) => {
     if (typeof apiPost !== 'function' || !writable) return;
-    const targetHost = altCliHost?.hostId || altCliHost?.id || 'auto';
     const existingSessionId = dlg.activeSessionId || dlg.activeSessionByRepo[curRepoId] || '';
     const hasPersistedTurns = Boolean(existingSessionId && turns.length > 0);
     if (!hasPersistedTurns) {
@@ -117,15 +134,17 @@ export function renderDialogueSessionTopbar(doc, {
         ...activeMeta,
         hostId: targetHost,
         role: 'review',
-        title: `独立复核：${anchorTitleLabel}`,
+        title: t('dialogue.independent_review_anchortitlelabel', { anchor_title_label: anchorTitleLabel }),
       };
+      dlg.forkReviewConfirmOpen = false;
       onToast?.(
         altCliHost
-          ? `已切换下一轮会话引擎为 ${formatStudioHostLabel(targetHost)}（独立复核模式）`
-          : '已切换为独立复核模式（当前仅 1 个可用执行引擎，同模型自审不计独立审阅门禁）',
+          ? t('dialogue.switched_round_session_engine_formatstudiohostlabel_targethost_independent_review', { format_studio_host_label: formatStudioHostLabel(targetHost) })
+          : t('dialogue.switched_independent_review_current_1_count_engine_model_independent_review'),
         { tone: altCliHost ? 'emerald' : 'amber' },
       );
       rerenderDialogue();
+      focusAfterForkSwitch();
       return;
     }
     try {
@@ -134,7 +153,7 @@ export function renderDialogueSessionTopbar(doc, {
         sessionId: existingSessionId,
         hostId: targetHost,
         role: 'review',
-        newTitle: `独立复核：${anchorTitleLabel}`,
+        newTitle: t('dialogue.independent_review_anchortitlelabel', { anchor_title_label: anchorTitleLabel }),
         anchor: activeMeta.anchor || undefined,
       });
       if (forked?.sessionId) {
@@ -145,42 +164,48 @@ export function renderDialogueSessionTopbar(doc, {
           sessionId: forked.sessionId,
           hostId: targetHost,
           role: 'review',
-          title: `独立复核：${anchorTitleLabel}`,
+          title: t('dialogue.independent_review_anchortitlelabel', { anchor_title_label: anchorTitleLabel }),
         };
         if (forked.session) {
           dlg.turnsByRepo[curRepoId] = hydrateSessionTurnsFromPayload(forked.session);
         }
       }
+      dlg.forkReviewConfirmOpen = false;
       opts.onSessionsChanged?.();
       onToast?.(
         altCliHost
-          ? `已派生异构独立复核会话（宿主：${formatStudioHostLabel(targetHost)}）`
-          : '已派生新复核分叉会话（当前仅 1 个可用执行引擎，同模型自审不计独立审阅门禁）',
+          ? t('dialogue.heterogeneous_independent_review_session_host_formatstudiohostlabel_targethost', { format_studio_host_label: formatStudioHostLabel(targetHost) })
+          : t('dialogue.review_session_current_1_count_engine_model_independent_review'),
         { tone: altCliHost ? 'emerald' : 'amber' },
       );
       rerenderDialogue();
+      focusAfterForkSwitch();
     } catch (err) {
-      onToast?.(err?.message || '换宿主分叉失败', { tone: 'warn' });
+      onToast?.(resolveServerMessage(err, 'dialogue.host_failed'), { tone: 'warn' });
     }
   };
 
   const forkHostBtn = testBtn(
-    altCliHost ? '切换另一助手独立复核' : '发起独立复核',
+    altCliHost ? t('dialogue.switch_assistant_independent_review') : t('dialogue.independent_review'),
     'session-topbar-fork-host-btn',
     'st-btn st-btn-xs',
-    handleForkHostClick,
+    () => {
+      if (!writable || dlg.streamingActive) return;
+      dlg.forkReviewConfirmOpen = true;
+      rerenderDialogue();
+    },
     !writable || Boolean(dlg.streamingActive),
   );
   forkHostBtn.title = altCliHost
-    ? `将切换至 ${formatStudioHostLabel(altCliHost.hostId || altCliHost.id)} 进行独立复核`
-    : '以独立复核视角开启新会话';
+    ? t('dialogue.switch_formatstudiohostlabel_altclihost_hostid_altclihost_id_in_progress_independent_review', { format_studio_host_label: formatStudioHostLabel(altCliHost.hostId || altCliHost.id) })
+    : t('dialogue.independent_review_session');
   forkHostBtn.setAttribute('data-dispatch', 'think');
 
   const repoHistorySessions = Array.isArray(state?.studioSessionsByRepo?.[curRepoId])
     ? state.studioSessionsByRepo[curRepoId]
     : (Array.isArray(state?.studioSessions) ? state.studioSessions.filter(s => !s.repoId || s.repoId === curRepoId) : []);
   const historyBtn = testBtn(
-    `历史会话 (${repoHistorySessions.length})`,
+    t('dialogue.history_session_repohistorysessions_length', { length: repoHistorySessions.length }),
     'dialogue-history-sessions-btn',
     `st-btn st-btn-xs${dlg.historyPopoverOpen ? ' is-active' : ''}`,
     async () => {
@@ -214,7 +239,7 @@ export function renderDialogueSessionTopbar(doc, {
     }) || null
     : null;
   if (matchingOpenRet && writable && typeof apiPost === 'function') {
-    const resolveRetBtn = testBtn('同步标为已处理', 'session-resolve-return-sample-btn', 'st-btn st-btn-emerald st-btn-xs', async () => {
+    const resolveRetBtn = testBtn(t('dialogue.sync_change_count'), 'session-resolve-return-sample-btn', 'st-btn st-btn-emerald st-btn-xs', async () => {
       try {
         const res = await apiPost('/api/studio/return-samples', {
           action: 'resolve',
@@ -226,15 +251,15 @@ export function renderDialogueSessionTopbar(doc, {
           state._cleanShell.release.returnSamplesByRepo[curRepoId] = queue;
         }
         await opts.onRefreshEnvAndRail?.();
-        onToast?.('已将该返工单同步标为已处理', { tone: 'emerald' });
+        onToast?.(t('dialogue.rework_item_sync_change_count'), { tone: 'emerald' });
         rerenderDialogue();
       } catch (err) {
-        onToast?.(err?.message || '更新返工单状态失败', { tone: 'warn' });
+        onToast?.(resolveServerMessage(err, 'dialogue.update_rework_item_status_failed'), { tone: 'warn' });
       }
     }, Boolean(dlg.streamingActive));
     chatHeadRight.append(resolveRetBtn);
   }
-  const newDialogueBtn = testBtn('新建对话', 'dialogue-clear-turns-btn', 'st-btn st-btn-xs', () => {
+  const newDialogueBtn = testBtn(t('dialogue.create_dialogue'), 'dialogue-clear-turns-btn', 'st-btn st-btn-xs', () => {
     if (!writable) return;
     const prevSid = dlg.activeSessionId || dlg.activeSessionByRepo[curRepoId] || '';
     if (prevSid && dlg.streamingActive) {
@@ -242,6 +267,11 @@ export function renderDialogueSessionTopbar(doc, {
       dlg.streamingBySessionId[prevSid] = true;
     }
     dlg.streamSeq = (Number(dlg.streamSeq) || 0) + 1;
+    dlg.hydrateReqSeq = (Number(dlg.hydrateReqSeq) || 0) + 1;
+    dlg.userClearedDraftByRepo = dlg.userClearedDraftByRepo || {};
+    dlg.userClearedDraftByRepo[curRepoId] = true;
+    try { dlg._hydrateAbortByRepo?.[curRepoId]?.abort?.(); } catch {}
+    if (dlg._hydrateAbortByRepo) delete dlg._hydrateAbortByRepo[curRepoId];
     if (dlg.eventSource) { try { dlg.eventSource.close(); } catch {} dlg.eventSource = null; }
     dlg.streamingActive = false;
     dlg.activeRunId = null;
@@ -249,11 +279,14 @@ export function renderDialogueSessionTopbar(doc, {
     dlg.activeSessionId = null;
     dlg.activeSessionByRepo[curRepoId] = null;
     dlg.activeSessionMetaByRepo[curRepoId] = { sessionId: null, title: curRepoName, role: 'clarify' };
+    dlg.execProfileByRepo = dlg.execProfileByRepo || {};
+    dlg.execProfileByRepo[curRepoId] = 'doc_edit';
+    dlg.pendingExecPrefill = null;
     dlg.historyPopoverOpen = false;
     rerenderDialogue();
   }, !writable);
   if (!writable) {
-    newDialogueBtn.title = '当前为只读浏览模式（--readonly），不可新建对话';
+    newDialogueBtn.title = t('dialogue.current_readonly_create_dialogue');
   }
   const extraSessionBtns = renderCompactAndCarryBackButtons(doc, {
     state,
@@ -279,7 +312,7 @@ export function renderDialogueSessionTopbar(doc, {
   );
   if (isUnconfigured && autoCollapseUnconfOnChat) {
     chatHeadRight.append(
-      testBtn('起步工具 ▾', 'dialogue-expand-unconf-tools-btn', 'st-btn st-btn-xs', () => {
+      testBtn(t('dialogue.tool'), 'dialogue-expand-unconf-tools-btn', 'st-btn st-btn-xs', () => {
         dlg.unconfGuideUserExpanded = true;
         rerenderDialogue();
       }),
@@ -288,7 +321,7 @@ export function renderDialogueSessionTopbar(doc, {
   if (!activePreviewPath) {
     chatHeadRight.append(
       testBtn(
-        Boolean(dlg.previewManualOpen) ? '收起内联预览 ▴' : '展开内联预览 ▾',
+        Boolean(dlg.previewManualOpen) ? t('dialogue.collapse_ui_1831') : t('dialogue.expand'),
         'dialogue-toggle-preview-btn',
         'st-btn st-btn-xs',
         () => {
@@ -306,24 +339,24 @@ export function renderDialogueSessionTopbar(doc, {
     historyPanel.setAttribute('data-testid', 'dialogue-history-sessions-panel');
     const hHead = mk('div', null, 'st-focus-card-head');
     hHead.append(
-      mk('strong', `本仓历史协作会话 (${repoHistorySessions.length} 条)`),
-      testBtn('收起', 'dialogue-history-close-btn', 'st-btn st-btn-xs', () => {
+      mk('strong', t('dialogue.this_repo_history_collab_session_repohistorysessions_length_item_count', { length: repoHistorySessions.length })),
+      testBtn(t('dialogue.collapse_ui_0180'), 'dialogue-history-close-btn', 'st-btn st-btn-xs', () => {
         dlg.historyPopoverOpen = false;
         rerenderDialogue();
       }),
     );
     historyPanel.append(hHead);
     if (repoHistorySessions.length === 0) {
-      historyPanel.append(mk('div', '当前工作区暂无已保存的历史会话；发送首条消息后将自动持久记录，后续可随时在此切换回看。', 'st-muted-xs'));
+      historyPanel.append(mk('div', t('dialogue.current_none_saved_history_session_send_item_count_message_auto_record_switch'), 'st-muted-xs'));
     } else {
       const hList = mk('div', null, 'st-focus-stack');
       for (const hs of repoHistorySessions.slice(0, 8)) {
         const sid = hs.sessionId || hs.id;
         const row = mk('div', null, 'list-row');
-        const sTitle = String(hs.title || hs.displayTitle || '协作会话').slice(0, 40);
+        const sTitle = String(hs.title || hs.displayTitle || t('dialogue.collab_session')).slice(0, 40);
         row.append(
           mk('span', `${sTitle}（${formatStudioHostLabel(hs.hostId || 'auto')}）`, 'st-muted-xs'),
-          testBtn(sid === dlg.activeSessionId ? '当前会话' : (dlg.streamingBySessionId?.[sid] ? '后台运行中 | 切换' : '切换打开'), `dialogue-open-history-${sid}`, 'st-btn st-btn-xs', async () => {
+          testBtn(sid === dlg.activeSessionId ? t('dialogue.current_session') : (dlg.streamingBySessionId?.[sid] ? t('dialogue.running_switch') : t('dialogue.switch_open')), `dialogue-open-history-${sid}`, 'st-btn st-btn-xs', async () => {
             if (!sid || sid === dlg.activeSessionId || typeof apiJson !== 'function') return;
             try {
               const prevSid = dlg.activeSessionId || '';
@@ -332,6 +365,9 @@ export function renderDialogueSessionTopbar(doc, {
                 dlg.streamingBySessionId[prevSid] = true;
               }
               dlg.streamSeq = (dlg.streamSeq || 0) + 1;
+              dlg.hydrateReqSeq = (Number(dlg.hydrateReqSeq) || 0) + 1;
+              if (dlg.userClearedDraftByRepo) delete dlg.userClearedDraftByRepo[curRepoId];
+              try { dlg._hydrateAbortByRepo?.[curRepoId]?.abort?.(); } catch {}
               if (dlg.eventSource && typeof dlg.eventSource.close === 'function') {
                 dlg.eventSource.close();
                 dlg.eventSource = null;
@@ -352,7 +388,7 @@ export function renderDialogueSessionTopbar(doc, {
                 rerenderDialogue();
               }
             } catch {
-              onToast?.('加载该历史会话失败', { tone: 'warn' });
+              onToast?.(t('dialogue.load_history_session_failed'), { tone: 'warn' });
             }
           }, sid === dlg.activeSessionId),
         );
@@ -362,7 +398,58 @@ export function renderDialogueSessionTopbar(doc, {
     }
   }
 
-  return { chatHead, historyPanel };
+  let forkConfirmPanel = null;
+  if (dlg.forkReviewConfirmOpen) {
+    forkConfirmPanel = mk('div', null, 'st-wb-subcard st-focus-stack');
+    forkConfirmPanel.setAttribute('data-testid', 'session-fork-review-confirm-bar');
+    forkConfirmPanel.append(
+      mk('strong', t('dialogue.fork_review_confirm_title')),
+      mk('div', t('dialogue.fork_review_confirm_host', { host_label: formatStudioHostLabel(defaultReviewHost) }), 'st-muted-xs'),
+      mk('div', t('dialogue.fork_review_confirm_anchor', { anchor_title: anchorTitleLabel }), 'st-muted-xs'),
+      mk('div', t('dialogue.fork_review_confirm_context_note'), 'st-muted-xs'),
+    );
+    const confirmRow = mk('div', null, 'st-graph-controls');
+    const confirmBtn = testBtn(
+      t('dialogue.confirm_switch_review_session'),
+      'session-fork-confirm-submit-btn',
+      'st-btn st-btn-xs st-btn-emerald',
+      () => { void executeForkHostSwitch(defaultReviewHost); },
+    );
+    const coldBtn = testBtn(
+      t('dialogue.fork_review_use_zero_history_cold_read'),
+      'session-fork-goto-cold-review-btn',
+      'st-btn st-btn-xs',
+      () => {
+        dlg.forkReviewConfirmOpen = false;
+        dlg.coldReviewFoldOpen = true;
+        rerenderDialogue();
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => {
+            const toolsFold = document.querySelector?.('[data-testid="dialogue-tools-fold"]');
+            const coldFold = document.querySelector?.('[data-testid="dialogue-cold-review-fold"]');
+            if (toolsFold) toolsFold.open = true;
+            if (coldFold) coldFold.open = true;
+            const target = coldFold || toolsFold;
+            target?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+            target?.querySelector?.('summary')?.focus?.({ preventScroll: true });
+          });
+        }
+      },
+    );
+    const cancelBtn = testBtn(
+      t('dialogue.cancel'),
+      'session-fork-confirm-cancel-btn',
+      'st-btn st-btn-xs',
+      () => {
+        dlg.forkReviewConfirmOpen = false;
+        rerenderDialogue();
+      },
+    );
+    confirmRow.append(confirmBtn, coldBtn, cancelBtn);
+    forkConfirmPanel.append(confirmRow);
+  }
+
+  return { chatHead, historyPanel, forkConfirmPanel };
 }
 
 export function renderTxnDiffCard(doc, {
@@ -395,11 +482,11 @@ export function renderTxnDiffCard(doc, {
   const isStillPendingConfirm = Boolean(txnId && pendingItems.some(p => p && p.txnId === txnId));
   const feedbackDiscarded = Boolean(
     actionFeedback && !actionFeedback.isError
-    && (actionFeedback.outcome === 'discarded' || String(actionFeedback.message || '').includes('放弃')),
+    && (actionFeedback.outcome === 'discarded' || String(actionFeedback.message || '').includes(t('dialogue.discard_ui_1840'))),
   );
   const feedbackConfirmed = Boolean(
     actionFeedback && !actionFeedback.isError
-    && (actionFeedback.outcome === 'confirmed' || String(actionFeedback.message || '').includes('已确认采纳')),
+    && (actionFeedback.outcome === 'confirmed' || String(actionFeedback.message || '').includes(t('dialogue.confirmed_accept'))),
   );
   const isDiscarded = Boolean(
     feedbackDiscarded
@@ -417,11 +504,37 @@ export function renderTxnDiffCard(doc, {
     )),
   );
   const isBusy = Boolean(txnId && dlg?.txnInFlightById?.[txnId]);
+  const stopReasonRaw = String(extraMeta.stopReason || txnRec?.stopReason || '').toLowerCase();
+  const isRiskStopped = Boolean(
+    /(timeout|aborted|interrupted|error)/.test(stopReasonRaw)
+    || extraMeta.aborted
+    || txnRec?.aborted
+    || txnRec?.timedOut
+    || txnRec?.timeoutKind
+    || ['timed_out', 'aborted', 'blocked'].includes(recStatus),
+  );
+  const isRiskError = Boolean(stopReasonRaw.includes('error') || recStatus === 'blocked');
+  if (isRiskStopped) {
+    const riskBanner = mk('div', null, `st-notice-banner ${isRiskError ? 'is-error' : 'is-warn'}`);
+    riskBanner.setAttribute('data-testid', 'txn-risk-banner');
+    riskBanner.append(mk('strong', t('dialogue.txn_risk_banner_timeout_or_abort')));
+    diffCard.append(riskBanner);
+  }
+  const restoredDerivedList = [...new Set([
+    ...(Array.isArray(extraMeta.restoredDerivedFiles) ? extraMeta.restoredDerivedFiles : []),
+    ...(Array.isArray(txnRec?.restoredDerivedFiles) ? txnRec.restoredDerivedFiles : []),
+  ].map(String).filter(Boolean))];
+  if (restoredDerivedList.length > 0) {
+    const derivedNotice = mk('div', null, 'st-notice-banner is-info');
+    derivedNotice.setAttribute('data-testid', 'txn-restored-derived-notice');
+    derivedNotice.append(mk('span', t('dialogue.txn_restored_derived_notice')));
+    diffCard.append(derivedNotice);
+  }
 
   const dHead = mk('div', null, 'st-focus-card-head');
   dHead.append(
-    mk('strong', `修订变更对比（${safeChanges.length} 处文件）`),
-    badge(isConfirmed ? '已确认采纳' : (isDiscarded ? '已放弃回滚' : '待确认'), isConfirmed ? 'emerald' : (isDiscarded ? 'zinc' : 'amber'), { withDot: true }),
+    mk('strong', t('dialogue.revision_change_diff_safechanges_length_change_count_file_suffix', { length: safeChanges.length })),
+    badge(isConfirmed ? t('dialogue.confirmed_accept') : (isDiscarded ? t('dialogue.discard_ui_1843') : t('dialogue.pending_confirm')), isConfirmed ? 'emerald' : (isDiscarded ? 'zinc' : 'amber'), { withDot: true }),
   );
   diffCard.append(dHead);
 
@@ -434,10 +547,7 @@ export function renderTxnDiffCard(doc, {
     const map = new Map();
     for (const ch of list) {
       const p = resolveChangePath(ch).replace(/\\/g, '/');
-      const segs = p.split('/').filter(Boolean);
-      const groupTitle = segs[0] === 'artifacts'
-        ? `制品层：${segs[1] || '通用'}`
-        : (['packages', 'skills', 'scripts', 'src'].includes(segs[0]) ? '源码与技能实现' : '业务样表与说明文件');
+      const groupTitle = classifyWorkspaceFileGroup(p, { separateTestAndConfig: true });
       if (!map.has(groupTitle)) map.set(groupTitle, []);
       map.get(groupTitle).push(ch);
     }
@@ -454,12 +564,12 @@ export function renderTxnDiffCard(doc, {
       gBox.append(subLbl);
       for (const ch of subItems) {
         const rawPath = resolveChangePath(ch);
-        const displayPath = rawPath || '未知文件';
-        const op = ch.kind === 'created' || ch.op === 'add' || ch.op === 'added' ? '新增' : (ch.kind === 'deleted' || ch.op === 'delete' || ch.op === 'deleted' ? '删除' : '修改');
+        const displayPath = rawPath || t('dialogue.file');
+        const op = ch.kind === 'created' || ch.op === 'add' || ch.op === 'added' ? t('dialogue.text_ui_1845') : (ch.kind === 'deleted' || ch.op === 'delete' || ch.op === 'deleted' ? t('dialogue.delete') : t('dialogue.change'));
         const row = mk('div', null, 'st-txn-diff-row');
         row.setAttribute('data-diff-path', displayPath);
         row.append(
-          badge(op, op === '删除' ? 'rose' : (op === '新增' ? 'emerald' : 'indigo')),
+          badge(op, op === t('dialogue.delete') ? 'rose' : (op === t('dialogue.text_ui_1845') ? 'emerald' : 'indigo')),
           mk('span', humanizeDocumentBaseTitle(displayPath, '') || displayPath, 'st-primary-title'),
         );
         const diffFold = txnId
@@ -472,8 +582,8 @@ export function renderTxnDiffCard(doc, {
     diffCard.append(gBox);
   };
 
-  renderDiffGroup('智能体写入', attributed, 'indigo');
-  renderDiffGroup('归属不明（疑似并发外部改动）', unattributed, 'amber');
+  renderDiffGroup(t('dialogue.agent_write'), attributed, 'indigo');
+  renderDiffGroup(t('dialogue.text_ui_1848'), unattributed, 'amber');
 
   if (actionFeedback) {
     diffCard.append(mk('div', actionFeedback.message, actionFeedback.isError ? 'st-wb-inline-error' : 'st-muted-xs'));
@@ -482,7 +592,7 @@ export function renderTxnDiffCard(doc, {
   const settleTxnCache = outcome => {
     dlg.txnActionMsgById = dlg.txnActionMsgById || {};
     dlg.txnActionMsgById[txnId] = {
-      message: outcome === 'confirmed' ? '已确认采纳本次修订并解除待确认门禁。' : '已按前像原子放弃修订并恢复原文件。',
+      message: outcome === 'confirmed' ? t('dialogue.confirmed_accept_revision_pending_confirm') : t('dialogue.discard_revision_restore_original_file'),
       isError: false,
       outcome,
     };
@@ -497,11 +607,13 @@ export function renderTxnDiffCard(doc, {
   if (txnId && !isConfirmed && !isDiscarded) {
     const dActs = mk('div', null, 'st-graph-controls');
     dActs.append(
-      testBtn(isBusy ? '确认中…' : '确认采纳', `txn-confirm-btn-${txnId}`, 'st-btn st-btn-emerald st-btn-xs', async () => {
+      testBtn(isBusy ? t('dialogue.confirm') : t('dialogue.confirm_accept'), `txn-confirm-btn-${txnId}`, 'st-btn st-btn-emerald st-btn-xs', async () => {
         if (typeof apiPost !== 'function' || !writable || dlg.txnInFlightById?.[txnId]) return;
         dlg.txnInFlightById = dlg.txnInFlightById || {};
         dlg.txnInFlightById[txnId] = true;
         rerenderDialogue();
+        const reqSeqAtStart = Number(dlg.hydrateReqSeq) || 0;
+        let toastSpec = null;
         try {
           await apiPost('/api/studio/txn/confirm', {
             repo: curRepoId,
@@ -509,51 +621,63 @@ export function renderTxnDiffCard(doc, {
             approveReviews: true,
           });
           settleTxnCache('confirmed');
-          if (typeof apiJson === 'function') {
+          const staleAfterConfirm = (Number(dlg.hydrateReqSeq) || 0) !== reqSeqAtStart
+            || Boolean(dlg.userClearedDraftByRepo?.[curRepoId]);
+          if (!staleAfterConfirm && typeof apiJson === 'function') {
             dlg.txnsByRepo[curRepoId] = await apiJson(`/api/studio/txns?repo=${encodeURIComponent(curRepoId)}&limit=10`).catch(() => dlg.txnsByRepo[curRepoId]);
           }
-          await opts.onRefreshEnvAndRail?.();
-          opts.onSessionsChanged?.();
-          onToast?.('已确认采纳修订事务', { tone: 'emerald' });
+          if (!staleAfterConfirm) {
+            await opts.onRefreshEnvAndRail?.();
+            opts.onSessionsChanged?.();
+          }
+          toastSpec = { message: t('dialogue.confirmed_accept_revision_txn'), opts: { tone: 'emerald' } };
         } catch (err) {
           dlg.txnActionMsgById = dlg.txnActionMsgById || {};
-          dlg.txnActionMsgById[txnId] = { message: err?.message || '确认采纳失败', isError: true };
-          onToast?.(dlg.txnActionMsgById[txnId].message, { tone: 'warn' });
+          dlg.txnActionMsgById[txnId] = { message: resolveServerMessage(err, 'dialogue.confirm_accept_failed'), isError: true };
+          toastSpec = { message: dlg.txnActionMsgById[txnId].message, opts: { tone: 'warn' } };
         } finally {
           delete dlg.txnInFlightById[txnId];
           rerenderDialogue();
         }
+        if (toastSpec) onToast?.(toastSpec.message, toastSpec.opts);
       }, !writable || isBusy),
-      testBtn(isBusy ? '处理中…' : '放弃修订', `txn-discard-btn-${txnId}`, 'st-btn st-btn-xs', async () => {
+      testBtn(isBusy ? t('dialogue.change_count_ui_1854') : t('dialogue.discard_revision'), `txn-discard-btn-${txnId}`, 'st-btn st-btn-xs', async () => {
         if (typeof apiPost !== 'function' || !writable || dlg.txnInFlightById?.[txnId]) return;
         dlg.txnInFlightById = dlg.txnInFlightById || {};
         dlg.txnInFlightById[txnId] = true;
         rerenderDialogue();
+        const reqSeqAtStart = Number(dlg.hydrateReqSeq) || 0;
+        let toastSpec = null;
         try {
           await apiPost('/api/studio/txn/discard', {
             repo: curRepoId,
             txnId,
           });
           settleTxnCache('discarded');
-          if (typeof apiJson === 'function') {
+          const staleAfterDiscard = (Number(dlg.hydrateReqSeq) || 0) !== reqSeqAtStart
+            || Boolean(dlg.userClearedDraftByRepo?.[curRepoId]);
+          if (!staleAfterDiscard && typeof apiJson === 'function') {
             dlg.txnsByRepo[curRepoId] = await apiJson(`/api/studio/txns?repo=${encodeURIComponent(curRepoId)}&limit=10`).catch(() => dlg.txnsByRepo[curRepoId]);
           }
-          await opts.onRefreshEnvAndRail?.();
-          opts.onSessionsChanged?.();
-          onToast?.('已放弃本次修订', { tone: 'emerald' });
+          if (!staleAfterDiscard) {
+            await opts.onRefreshEnvAndRail?.();
+            opts.onSessionsChanged?.();
+          }
+          toastSpec = { message: t('dialogue.discard_revision_ui_1856'), opts: { tone: 'emerald' } };
         } catch (err) {
           const { status, code } = extractErrorCodeAndStatus(err);
           const isSuperseded = status === 409 || code === 'ROLLBACK_SUPERSEDED';
           const msg = isSuperseded
-            ? '目标文件已被后续修订覆盖（409 ROLLBACK_SUPERSEDED），已保护最新改动未被回滚覆盖，请核对最新变更后再处理。'
-            : (err?.message || '放弃修订失败');
+            ? t('dialogue.file_revision_coverage_409_rollback_superseded_protect_coverage_check_change_change_count')
+            : (resolveServerMessage(err, 'dialogue.discard_revision_failed'));
           dlg.txnActionMsgById = dlg.txnActionMsgById || {};
           dlg.txnActionMsgById[txnId] = { message: msg, isError: true };
-          onToast?.(msg, { tone: 'warn' });
+          toastSpec = { message: msg, opts: { tone: 'warn' } };
         } finally {
           delete dlg.txnInFlightById[txnId];
           rerenderDialogue();
         }
+        if (toastSpec) onToast?.(toastSpec.message, toastSpec.opts);
       }, !writable || isBusy),
     );
     diffCard.append(dActs);

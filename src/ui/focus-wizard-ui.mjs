@@ -26,6 +26,7 @@ export {
 } from './focus-wizard/wizard-shell.mjs';
 
 export {
+  captureEnvPopoverDraft,
   formatEnvPillLabel,
   formatHostShortName,
   mountEnvironmentPopover,

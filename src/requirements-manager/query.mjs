@@ -9,6 +9,7 @@ import { realpath } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { readFileContained } from 'skill-family-harness-node';
 import { inspectDownstreamExecutionReceipt, inspectPortfolioAllocations } from '../alignment-inspector.mjs';
+import { inspectRequirementClosureLocks, isReceiptCoverageRejectingClosure } from '../alignment-inspector/locks-and-receipts.mjs';
 import { humanizeDocumentBaseTitle } from '../human-semantic-summary.mjs';
 import { cleanInlinePlain, sanitizePublicText } from '../markdown-render.mjs';
 import { cleanString, qualifyRepoTargetId } from '../review-state.mjs';
@@ -325,7 +326,6 @@ export async function listInteractiveRequirements({
   // 5. 非高阶组合仓时，结合本仓图谱边、文档显式关联、版本锁与执行收据派生每条需求的真实承接与满足度
   if (!portfolioResult?.present && snapshot) {
     const vLock = snapshot?.versionLock || null;
-    const hasVersionLock = Boolean(vLock?.present);
     const versionLockFresh = Boolean(
       vLock?.present
       && vLock?.status === 'fresh'
@@ -362,6 +362,27 @@ export async function listInteractiveRequirements({
       });
     }
 
+    const closureSpecById = new Map();
+    for (const it of items) {
+      const detail = mergedDetailsByReqId.get(it.id) || { codes: [], resolvedTargets: [] };
+      const nodeIds = [it.id, it.uid || `requirement:${it.id}`];
+      const nodePaths = [];
+      const addPath = p => {
+        const clean = String(p || '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
+        if (clean && !clean.startsWith('runtime/') && !nodePaths.includes(clean)) nodePaths.push(clean);
+      };
+      addPath(it.sourcePath);
+      const reqSnap = snapNodeByCode.get(it.uid || `requirement:${it.id}`) || snapNodeByCode.get(it.id);
+      if (reqSnap?.path) addPath(reqSnap.path);
+      for (const t of detail.resolvedTargets || []) {
+        if (t.code) nodeIds.push(t.code);
+        if (t.uid) nodeIds.push(t.uid);
+        if (t.path) addPath(t.path);
+      }
+      closureSpecById.set(it.id, { reqId: it.id, nodeIds: [...new Set(nodeIds)], nodePaths });
+    }
+    const closureLocksByReq = await inspectRequirementClosureLocks(repoReal, [...closureSpecById.values()]).catch(() => ({}));
+
     const hasAnyGraphTargets = items.some(it => (mergedDetailsByReqId.get(it.id)?.codes?.length || 0) > 0);
     const execReceipt = (versionLockFresh && hasAnyGraphTargets)
       ? await inspectDownstreamExecutionReceipt(repoReal).catch(() => ({ passed: false }))
@@ -375,9 +396,13 @@ export async function listInteractiveRequirements({
       if (it.disposition === 'deferred' || it.disposition === 'merged' || it.disposition === 'abandoned') {
         it.computedSatisfaction = 'not_applicable';
       } else if (targets.length > 0) {
-        if (versionLockFresh && execReceipt?.passed === true) {
+        const closureLock = closureLocksByReq[it.id] || {};
+        const hasFreshDualLocks = Boolean(closureLock.hasFreshDualLocks || (closureLock.hasFreshImplements && closureLock.hasFreshVerifies));
+        const coverageRejects = Boolean(execReceipt?.passed === true
+          && isReceiptCoverageRejectingClosure(execReceipt.coverage, closureSpecById.get(it.id)?.nodeIds || []));
+        if (hasFreshDualLocks && versionLockFresh && execReceipt?.passed === true && !coverageRejects) {
           it.computedSatisfaction = 'verified_satisfied';
-        } else if (hasVersionLock) {
+        } else if (hasFreshDualLocks) {
           it.computedSatisfaction = 'traceability_locked';
         } else {
           it.computedSatisfaction = 'design_linked';

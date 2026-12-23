@@ -18,6 +18,7 @@
 // @scenario S-027
 // 形态与流水线 Schema 常量、字面保真锁定、切片 ID 归一化与首次运行导览真源。
 
+import { t } from '../../i18n.mjs';
 export const ARTIFACT_KINDS = Object.freeze([
   'skill_assistant',
   'internal_webapp',
@@ -26,20 +27,18 @@ export const ARTIFACT_KINDS = Object.freeze([
 ]);
 
 export const ARTIFACT_KIND_LABELS = Object.freeze({
-  skill_assistant: '审单助手',
-  internal_webapp: '内部小网页',
-  process_governance: '部门流程',
-  hybrid_skill_webapp: '网页 + 审单混合',
+  get skill_assistant() { return t('common.single_assistant'); },
+  get internal_webapp() { return t('common.internal_webapp'); },
+  get process_governance() { return t('common.department_process'); },
+  get hybrid_skill_webapp() { return t('common.page_single'); },
 });
-
 export const V1_WIZARD_STEPS = Object.freeze([
-  { id: 'chat', key: 'chat', num: '①', label: '1. 试做与选表' },
-  { id: 'steps', key: 'steps', num: '②', label: '2. 提炼与暂停' },
-  { id: 'decision', key: 'decision', num: '③', label: '3. 边界确认' },
-  { id: 'verify', key: 'verify', num: '④', label: '4. 人工盲测' },
-  { id: 'activate', key: 'activate', num: '⑤', label: '5. 启用与分享' },
+  { id: 'chat', key: 'chat', num: '①', get label() { return t('common.x_1_sheet_select'); } },
+  { id: 'steps', key: 'steps', num: '②', get label() { return t('common.x_2_paused'); } },
+  { id: 'decision', key: 'decision', num: '③', get label() { return t('common.x_3_boundary_confirm'); } },
+  { id: 'verify', key: 'verify', num: '④', get label() { return t('common.x_4_manual_blind_eval'); } },
+  { id: 'activate', key: 'activate', num: '⑤', get label() { return t('common.x_5_enable_share'); } },
 ]);
-
 export const ALL_COMPLETENESS_DIMENSIONS = Object.freeze([
   'value',
   'ontology',
@@ -48,12 +47,11 @@ export const ALL_COMPLETENESS_DIMENSIONS = Object.freeze([
 ]);
 
 export const COMPLETENESS_DIMENSION_LABELS = Object.freeze({
-  value: '业务价值把关',
-  ontology: '边界与实体定义',
-  epistemology: '真实验证依据',
-  methodology: '安全操作流程',
+  get value() { return t('common.lock_unit'); },
+  get ontology() { return t('common.boundary_define'); },
+  get epistemology() { return t('common.verify_basis'); },
+  get methodology() { return t('common.safe_action_process'); },
 });
-
 export const NON_REMOVABLE_PIPELINE_NODES = Object.freeze([
   'sheet_privacy_guard',
   'human_decision_gate',
@@ -64,8 +62,8 @@ export const NON_REMOVABLE_PIPELINE_NODES = Object.freeze([
 export const DEFAULT_PIPELINE_NODES = Object.freeze([
   Object.freeze({
     id: 'sheet_privacy_guard',
-    name: '先选表防泄密守卫',
-    label: '先选表防泄密守卫',
+    get name() { return t('common.sheet_select'); },
+    get label() { return t('common.sheet_select'); },
     removable: false,
     enabled: true,
     dim: 'methodology',
@@ -73,8 +71,8 @@ export const DEFAULT_PIPELINE_NODES = Object.freeze([
   }),
   Object.freeze({
     id: 'human_decision_gate',
-    name: '盲区边界确认与红线锁定',
-    label: '盲区边界确认与红线锁定',
+    get name() { return t('common.blind_spot_boundary_confirm_redline_lock'); },
+    get label() { return t('common.blind_spot_boundary_confirm_redline_lock'); },
     removable: false,
     enabled: true,
     dim: 'value',
@@ -82,8 +80,8 @@ export const DEFAULT_PIPELINE_NODES = Object.freeze([
   }),
   Object.freeze({
     id: 'human_truth_blind_eval',
-    name: '人工定标盲测与真实验真门禁',
-    label: '人工定标盲测与真实验真门禁',
+    get name() { return t('common.manual_label_blind_eval_gate'); },
+    get label() { return t('common.manual_label_blind_eval_gate'); },
     removable: false,
     enabled: true,
     dim: 'epistemology',
@@ -91,8 +89,8 @@ export const DEFAULT_PIPELINE_NODES = Object.freeze([
   }),
   Object.freeze({
     id: 'redaction_export_guard',
-    name: '敏感脱敏与净室导出底线守卫',
-    label: '敏感脱敏与净室导出底线守卫',
+    get name() { return t('common.sensitive_redact_export'); },
+    get label() { return t('common.sensitive_redact_export'); },
     removable: false,
     enabled: true,
     dim: 'ontology',
@@ -100,8 +98,8 @@ export const DEFAULT_PIPELINE_NODES = Object.freeze([
   }),
   Object.freeze({
     id: 'industry_glossary',
-    name: '行业术语与口径词库复核',
-    label: '行业术语与口径词库复核',
+    get name() { return t('common.row_baseline_review'); },
+    get label() { return t('common.row_baseline_review'); },
     removable: true,
     enabled: true,
     dim: 'ontology',
@@ -109,8 +107,8 @@ export const DEFAULT_PIPELINE_NODES = Object.freeze([
   }),
   Object.freeze({
     id: 'humanize_expression',
-    name: '确认后自然中文表达润色',
-    label: '确认后自然中文表达润色',
+    get name() { return t('common.confirm_polish'); },
+    get label() { return t('common.confirm_polish'); },
     removable: true,
     enabled: false,
     dim: 'methodology',
@@ -118,15 +116,14 @@ export const DEFAULT_PIPELINE_NODES = Object.freeze([
   }),
   Object.freeze({
     id: 'adversarial_recheck',
-    name: '对抗样例加严复测',
-    label: '对抗样例加严复测',
+    get name() { return t('common.sample_retest'); },
+    get label() { return t('common.sample_retest'); },
     removable: true,
     enabled: false,
     dim: 'epistemology',
     dimensions: Object.freeze(['epistemology']),
   }),
 ]);
-
 export const LEGACY_OVERVIEW_TABS = new Set(['lifecycle', 'review', 'graph', 'runtime', 'guide', 'overview', 'monitor']);
 export const LEGACY_WIZARD_TABS = new Set(['wizard', 'guided', 'workbench']);
 const VALID_DEV_TABS = new Set(['workbench', 'lifecycle', 'review', 'graph', 'runtime', 'guide']);
@@ -247,15 +244,15 @@ export function buildLockedEditEntry(fieldKey, text) {
 }
 
 const NEGATION_TOKENS = Object.freeze([
-  '不得',
-  '严禁',
-  '禁止',
-  '不可',
-  '不能',
-  '不含税',
-  '含税',
-  '不予',
-  '必须',
+  t('common.text_ui_5286'),
+  t('common.forbid'),
+  t('common.forbid_ui_5288'),
+  t('common.text_ui_5289'),
+  t('common.cannot'),
+  t('common.text_ui_5291'),
+  t('common.text_ui_5292'),
+  t('common.text_ui_5293'),
+  t('common.text_ui_5294'),
 ]);
 
 /**
@@ -289,11 +286,11 @@ export const FIRST_RUN_ONBOARDING_STEPS = Object.freeze([
     stepNum: 1,
     totalSteps: 6,
     targetTab: null,
-    title: '先认清工作台四块区域，再确认环境就绪',
-    layoutSummary: '工作台固定分四块：左栏管项目与执行引擎（可收成窄轨），顶栏按 ① 到 ⑤ 推进，中央是当前阶段工作区，阶段 ① 居中专注对话，进入阶段 ② 至 ⑤ 时右侧常驻协作对话栏（窄屏收成底部追问条）。流程健康灯在顶栏，点开可查看未完成项与返工提醒。',
-    actionTip: '先确认左侧项目与左下角「执行引擎」已连上本机智能体，随时可点「新建项目」或「导入既有目录」切换工作区。',
-    missingEnvActionTip: '当前尚未检测到可用本机智能体引擎，请点下方「一键安装缺失组件」预览官方白名单与目标目录，确认后自动安装；暂不安装也可先浏览本地文档。',
-    optionalExtActionTip: '本机智能体已连通，可直接发起对话；已配置项目可点顶栏画像徽章切换项目类型，未配置目录可点下方快捷工具初始化配置或反推补全；推荐扩展可点「查看可选扩展」按需安装。',
+    get title() { return t('common.workbench_confirm_env_ready'); },
+    get layoutSummary() { return t('common.workbench_left_rail_project_engine_topbar_advance_current_stage_workspace_stage_dialogue_enter_stage_right_collab_dialogue_rail'); },
+    get actionTip() { return t('common.confirm_left_project_engine_local_agent_new_project_import_dir_switch_workspace'); },
+    get missingEnvActionTip() { return t('common.current_not_yet_local_agent_engine_install_missing_component_preview_whitelist_target_dir_confirm_auto'); },
+    get optionalExtActionTip() { return t('common.local_agent_dialogue_config_project_topbar_profile_badge_switch_project_config_dir_tool_init'); },
     primarySelector: '[data-testid="env-pill-btn"]',
     highlightSelectors: Object.freeze([
       '[data-testid="env-pill-btn"]',
@@ -310,10 +307,10 @@ export const FIRST_RUN_ONBOARDING_STEPS = Object.freeze([
     stepNum: 2,
     totalSteps: 6,
     targetTab: 'dialogue',
-    title: '① 构想与对话：把想法或现有材料聊清楚',
-    layoutSummary: '中央用于与智能体实时对话和从文档提取需求，点会话栏「项目文件」可随时展开或收起目录树。',
-    actionTip: '在下方输入框直接说出目标，或使用「从文档提取需求」试跑只读预演；聊清方向后再决定是否写入草稿或进入方案设计。',
-    configuredActionTip: '在下方输入框直接说出目标，或通过 @ 引用项目文件；已有方案文档时可点「开始逐篇审阅」进入方案设计。',
+    get title() { return t('common.concept_dialogue_lock_unit'); },
+    get layoutSummary() { return t('common.agent_dialogue_doc_requirement_session_rail_project_file_expand_collapse_dir_tree'); },
+    get actionTip() { return t('common.input_target_doc_requirement_trial_run_readonly_preview_direction_write_draft_enter_proposal_design'); },
+    get configuredActionTip() { return t('common.input_target_passed_reference_project_file_proposal_doc_start_per_doc_review_enter_proposal_design'); },
     primarySelector: '[data-testid="clean-acp-composer-input"]',
     highlightSelectors: Object.freeze([
       '[data-testid="clean-acp-composer-input"]',
@@ -326,10 +323,10 @@ export const FIRST_RUN_ONBOARDING_STEPS = Object.freeze([
     stepNum: 3,
     totalSteps: 6,
     targetTab: 'requirements',
-    title: '② 方案设计：管清需求条目、逐篇审阅与看懂关联',
-    layoutSummary: '主画布顶区并列四张视图：「需求清单」「逐篇文档审阅」「拆分进度」「制品图谱」，可随时在清单、正文签收与关系图间切换。',
-    actionTip: '点「＋ 新增需求」记下新想法，切到「逐篇文档审阅」逐篇批注与签收，或在「制品图谱」查看文档全局依赖。',
-    emptyStateActionTip: '当前还没有需求条目，点下方高亮的「从已有文档提取需求」一键从现有制度文档整理需求，或点「＋ 新增需求」记下第一条想法。',
+    get title() { return t('common.proposal_design_requirement_item_per_doc_review_link'); },
+    get layoutSummary() { return t('common.canvas_column_charts_view_requirement_list_per_doc_doc_review_progress_artifact_graph_list_body_signoff_switch'); },
+    get actionTip() { return t('common.add_requirement_per_doc_doc_review_per_doc_annotation_signoff_artifact_graph_view_doc_global_dependency'); },
+    get emptyStateActionTip() { return t('common.current_not_yet_requirement_item_highlight_doc_requirement_doc_full_requirement_add_requirement_entry'); },
     primarySelector: '[data-testid="module-tab-graph"]',
     highlightSelectors: Object.freeze([
       '[data-testid="req-create-open-btn"]',
@@ -342,9 +339,9 @@ export const FIRST_RUN_ONBOARDING_STEPS = Object.freeze([
     stepNum: 4,
     totalSteps: 6,
     targetTab: 'orchestration',
-    title: '③ 开发与任务：追踪开发推进与多会话协作',
-    layoutSummary: '顶部切换「任务与会话拓扑」和「运行日志与锁排障」；拓扑视图左侧列规格任务清单，右侧实时展示多宿主智能体会话进度。',
-    actionTip: '方案确认开工后，来这里核对规格任务与智能体会话的归属关系及独立复核进度；遇到卡住可直接切到「运行日志与锁排障」排障。',
+    get title() { return t('common.develop_task_trace_develop_advance_session_collab'); },
+    get layoutSummary() { return t('common.switch_task_session_topology_run_log_lock_troubleshoot_topology_view_left_column_spec_task'); },
+    get actionTip() { return t('common.proposal_confirm_check_spec_task_agent_sessions_independent_review_progress_run_log_lock_troubleshoot'); },
     primarySelector: '[data-testid="orch-subview-topology"]',
     highlightSelectors: Object.freeze([
       '[data-testid="orch-subview-topology"]',
@@ -356,9 +353,9 @@ export const FIRST_RUN_ONBOARDING_STEPS = Object.freeze([
     stepNum: 5,
     totalSteps: 6,
     targetTab: 'tests',
-    title: '④ 测试与验证：拿实测绿灯验收，不靠嘴说',
-    layoutSummary: '右上方工具栏发起测试执行，中央查看端到端用例与盲测清单，底部折叠区收纳每次运行的实测记录与防篡改收据。',
-    actionTip: '日常改动先点右上方「运行冒烟集」快速验证，发版前点「运行全量测试」，也可以点「最小样例试跑」在隔离沙箱里看真实产出。',
+    get title() { return t('common.tests_verify_measured_acceptance'); },
+    get layoutSummary() { return t('common.toolbar_tests_execute_view_case_blind_eval_list_collapse_run_measured_record_receipt'); },
+    get actionTip() { return t('common.daily_change_run_smoke_verify_release_run_full_tests_minimal_sample_trial_run_isolated_sandbox_output'); },
     primarySelector: '[data-testid="tests-run-smoke-btn"]',
     highlightSelectors: Object.freeze([
       '[data-testid="tests-run-smoke-btn"]',
@@ -373,9 +370,9 @@ export const FIRST_RUN_ONBOARDING_STEPS = Object.freeze([
     stepNum: 6,
     totalSteps: 6,
     targetTab: 'release',
-    title: '⑤ 试用与发布：收口交付，看顶栏流程健康灯',
-    layoutSummary: '中央自上而下依次为发布状态（上线后开启双轨与反馈回收）、离线分发打包、底部正式发布门禁；流程健康与返工提醒改看顶栏流程健康灯，点开可展开未完成项，右侧是当前阶段协作对话。',
-    actionTip: '实测全部通过后即可在下方批准正式版或打包给同事试用。关掉引导后忘了下一步点哪，点顶栏流程健康灯展开未完成条目，可直达对应页面。',
+    get title() { return t('common.trial_release_deliver_topbar_process_health'); },
+    get layoutSummary() { return t('common.release_status_online_dual_track_feedback_reclaim_offline_pack_official_release_gate_process_health_rework_reminder'); },
+    get actionTip() { return t('common.measured_all_passed_approve_release_pack_colleague_trial_guide_next_topbar_process_health_expand'); },
     primarySelector: '[data-testid="clean-collab-rail"]',
     highlightSelectors: Object.freeze([
       '[data-testid="clean-dual-track-card"]',
@@ -384,7 +381,6 @@ export const FIRST_RUN_ONBOARDING_STEPS = Object.freeze([
     ]),
   }),
 ]);
-
 export function normalizeOnboardingState(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { completed: false, dismissed: false, currentStepId: null };

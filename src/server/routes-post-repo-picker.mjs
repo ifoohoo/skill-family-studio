@@ -18,22 +18,22 @@ export async function listLocalDirectories(requestedPath, { fallbackPath }) {
   try {
     current = await realpath(resolve(String(raw || '')));
   } catch {
-    return { ok: false, code: 'DIRECTORY_NOT_FOUND', error: '该文件夹不存在或当前无法读取，请返回上一级重新选择。' };
+    return { ok: false, code: 'DIRECTORY_NOT_FOUND', i18nKey: 'server.error.routes_post_repo_picker_1', i18nParams: {  }, error: '该文件夹不存在或当前无法读取，请返回上一级重新选择。' };
   }
   let st;
   try {
     st = await stat(current);
   } catch {
-    return { ok: false, code: 'DIRECTORY_NOT_FOUND', error: '该文件夹不存在或当前无法读取，请返回上一级重新选择。' };
+    return { ok: false, code: 'DIRECTORY_NOT_FOUND', i18nKey: 'server.error.routes_post_repo_picker_1', i18nParams: {  }, error: '该文件夹不存在或当前无法读取，请返回上一级重新选择。' };
   }
   if (!st.isDirectory()) {
-    return { ok: false, code: 'NOT_A_DIRECTORY', error: '填写的路径不是文件夹，请选择一个文件夹。' };
+    return { ok: false, code: 'NOT_A_DIRECTORY', i18nKey: 'server.error.routes_post_repo_picker_2', i18nParams: {  }, error: '填写的路径不是文件夹，请选择一个文件夹。' };
   }
   let entries = [];
   try {
     entries = await readdir(current, { withFileTypes: true });
   } catch {
-    return { ok: false, code: 'DIRECTORY_NOT_READABLE', error: '该文件夹当前无法读取，请检查访问权限或选择其他位置。' };
+    return { ok: false, code: 'DIRECTORY_NOT_READABLE', i18nKey: 'server.error.routes_post_repo_picker_3', i18nParams: {  }, error: '该文件夹当前无法读取，请检查访问权限或选择其他位置。' };
   }
   const dirs = entries
     .filter(entry => entry.isDirectory() && !entry.isSymbolicLink() && !entry.name.startsWith('.'))
@@ -50,13 +50,13 @@ export async function listLocalDirectories(requestedPath, { fallbackPath }) {
 export async function handlePostRepoPickerRoutes(ctx, mut, req, res, url, pathname, reqMethod) {
   if (pathname !== '/api/studio/repos/browse-directory') return false;
   if (reqMethod !== 'POST') {
-    sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' });
+    sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' });
     return true;
   }
   if (!mut.requireV1Csrf()) return true;
   if (await mut.rejectIfConsumerLocked('浏览本地项目目录')) return true;
   if (ctx.readonlyLocked === true || !ctx.activeWritable) {
-    sendJson(res, 403, { ok: false, code: 'READONLY_MODE', error: '当前处于只读模式，无法浏览本地目录。', ...mut.issueNextCsrfFields() });
+    sendJson(res, 403, { ok: false, code: 'READONLY_MODE', i18nKey: 'server.error.routes_post_repo_picker_4', i18nParams: {  }, error: '当前处于只读模式，无法浏览本地目录。', ...mut.issueNextCsrfFields() });
     return true;
   }
   const result = await listLocalDirectories(mut.body?.path, { fallbackPath: ctx.activeRootReal || ctx.effectiveHomeDir });

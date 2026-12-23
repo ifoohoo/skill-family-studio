@@ -114,7 +114,7 @@ if (pathname === '/api/studio/webapp/export-resident') {
             sendJson(res, 400, {
               ok: false,
               code: 'CLIENT_FILES_OVERRIDE_FORBIDDEN',
-              error: '禁止客户端传 files 覆盖导出载荷，后端仅从受管磁盘白名单或校验通过草稿采集。',
+              i18nKey: 'server.error.routes_post_webapp_skillpack_1', i18nParams: {  }, error: '禁止客户端传 files 覆盖导出载荷，后端仅从受管磁盘白名单或校验通过草稿采集。',
               ...mut.issueNextCsrfFields(),
             });
             return;
@@ -155,7 +155,7 @@ if (pathname === '/api/studio/webapp/export-resident') {
             sendJson(res, 409, {
               ok: false,
               code: 'NO_RELEASABLE_FILES',
-              error: '当前项目未找到可打包的受管小网页或技能文件（如 webapp/schema.json、webapp/src/、plugin.json、skills/*/SKILL.md），已拒绝生成空壳包。',
+              i18nKey: 'server.error.routes_post_webapp_skillpack_2', i18nParams: {  }, error: '当前项目未找到可打包的受管小网页或技能文件（如 webapp/schema.json、webapp/src/、plugin.json、skills/*/SKILL.md），已拒绝生成空壳包。',
               ...mut.issueNextCsrfFields(),
             });
             return;
@@ -280,7 +280,7 @@ if (pathname === '/api/studio/process/import-meeting') {
             sendJson(res, 422, {
               ok: false,
               code: 'MD-UNFINALIZED',
-              error: '会议包尚处于草稿未定稿态，不可覆盖现有流程四件套。',
+              i18nKey: 'server.error.routes_post_webapp_skillpack_3', i18nParams: {  }, error: '会议包尚处于草稿未定稿态，不可覆盖现有流程四件套。',
               ...mut.issueNextCsrfFields(),
             });
             return;
@@ -299,7 +299,7 @@ if (pathname === '/api/studio/skillpack/export') {
             sendJson(res, 400, {
               ok: false,
               code: 'CLIENT_FILES_OVERRIDE_FORBIDDEN',
-              error: '禁止客户端传 files 覆盖导出包内容，后端仅从受管仓库或已验证草稿真实文件采集。',
+              i18nKey: 'server.error.routes_post_webapp_skillpack_4', i18nParams: {  }, error: '禁止客户端传 files 覆盖导出包内容，后端仅从受管仓库或已验证草稿真实文件采集。',
               ...mut.issueNextCsrfFields(),
             });
             return;
@@ -340,7 +340,7 @@ if (pathname === '/api/studio/skillpack/export') {
             sendJson(res, 400, {
               ok: false,
               code: 'PACK_FORBIDDEN_PATH',
-              error: `检测到禁止进入 .skillpack 的敏感路径：${diskRes.excludedBlacklistedPaths[0]}`,
+              i18nKey: 'server.error.routes_post_webapp_skillpack_5', i18nParams: { p1: diskRes.excludedBlacklistedPaths[0] }, error: `检测到禁止进入 .skillpack 的敏感路径：${diskRes.excludedBlacklistedPaths[0]}`,
               ...mut.issueNextCsrfFields(),
             });
             return;
@@ -349,7 +349,7 @@ if (pathname === '/api/studio/skillpack/export') {
             sendJson(res, 409, {
               ok: false,
               code: 'NO_RELEASABLE_FILES',
-              error: '源目录中未发现任何白名单内的受管产物（如 plugin.json、skills/*/SKILL.md、webapp/ 或 artifacts/），已拒绝生成空壳包。',
+              i18nKey: 'server.error.routes_post_webapp_skillpack_6', i18nParams: {  }, error: '源目录中未发现任何白名单内的受管产物（如 plugin.json、skills/*/SKILL.md、webapp/ 或 artifacts/），已拒绝生成空壳包。',
               ...mut.issueNextCsrfFields(),
             });
             return;
@@ -433,7 +433,7 @@ if (pathname === '/api/studio/skillpack/sync-hosts') {
             sendJson(res, 400, {
               ok: false,
               code: 'CLIENT_FILES_OVERRIDE_FORBIDDEN',
-              error: '禁止客户端传 files 覆盖本地宿主同步内容，后端仅采信已通过门禁的受管仓库。',
+              i18nKey: 'server.error.routes_post_webapp_skillpack_7', i18nParams: {  }, error: '禁止客户端传 files 覆盖本地宿主同步内容，后端仅采信已通过门禁的受管仓库。',
               ...mut.issueNextCsrfFields(),
             });
             return;

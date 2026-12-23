@@ -107,7 +107,7 @@ export function renderUserGuideMarkdown() {
     '  pending --> reviewing: 点「＋ 添加批注（自动转入审阅中）」',
     '  reviewing --> pending: 批注「标为已解决」/「删除」清空或点「重置待审」',
     '  pending --> approved: 点击「标为已通过」',
-    '  reviewing --> approved: 点击「通过并审下一项 →」',
+    '  reviewing --> approved: 点击「通过并看下一篇 →」',
     '  reviewing --> changes_requested: 点「需修改」保存待改，或点「保存意见并由智能体修订」派发改稿',
     '  changes_requested --> reviewing: 智能体异步修订落盘后自动回流待确认',
     '  pending --> deferred: 点击「暂缓」',

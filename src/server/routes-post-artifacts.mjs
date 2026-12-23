@@ -88,7 +88,7 @@ async function generateAgentDecomposeDraft(ctx, { repoRecord, requirementItem, o
   const resolved = await resolveHostForExecution(hostId || 'auto', driver);
   if (!resolved?.hostId || typeof driver.runManagedHostCliSession !== 'function') {
     throw Object.assign(
-      new Error('当前本机未检测到可用的受管智能体 CLI，请改用「按需求规则预填四联草案」或先绑定 CLI 宿主。'),
+      Object.assign(new Error('当前本机未检测到可用的受管智能体 CLI，请改用「按需求规则预填四联草案」或先绑定 CLI 宿主。'), { i18nKey: 'server.error.routes_post_artifacts_1', i18nParams: {  } }),
       { statusCode: 503, code: 'NO_AVAILABLE_HOST' },
     );
   }
@@ -107,7 +107,7 @@ async function generateAgentDecomposeDraft(ctx, { repoRecord, requirementItem, o
     `已有设计文档可关联：${designHint}`,
     '当前仓库支持的可建类型与建议编号规则：',
     typeSpecs,
-    '请仅在回复末尾输出一段 ```studio-artifact-draft JSON 块（包含 summary 与 artifacts 数组，每项包含 type、title、status、summary、content、acceptanceCriteria 与 links），全部内容使用自然专业中文，不要修改仓库文件。',
+    '请仅在回复末尾输出一段 ```studio-artifact-draft JSON 块（仅用于新建下游制品，每项必须使用 "action":"create"，包含 type、title、status、summary、content、acceptanceCriteria 与 links；严禁输出 update/deprecate、targetRef 或 expectedTargetSha256），全部内容使用自然专业中文，不要修改仓库文件。',
   ].filter(Boolean).join('\n');
 
   const tmpBase = await realpath(tmpdir());
@@ -132,20 +132,25 @@ async function generateAgentDecomposeDraft(ctx, { repoRecord, requirementItem, o
     const parsed = parseArtifactDraftBlock(reply);
     if (!parsed.ok || !parsed.draft) {
       throw Object.assign(
-        new Error('智能体未能输出有效的多制品 JSON 草案块，请重试或改用规则预填草案。'),
+        Object.assign(new Error('智能体未能输出有效的多制品 JSON 草案块，请重试或改用规则预填草案。'), { i18nKey: 'server.error.routes_post_artifacts_2', i18nParams: {  } }),
         { statusCode: 422, code: 'INVALID_AGENT_DRAFT_OUTPUT' },
       );
     }
-    const normArtifacts = parsed.draft.artifacts.map(art => ({
-      ...art,
-      links: {
-        ...(art.links || {}),
-        requirements: [
-          requirementItem.id,
-          ...((art.links?.requirements || []).filter(r => r !== requirementItem.id)),
-        ],
-      },
-    }));
+    const normArtifacts = parsed.draft.artifacts.map(art => {
+      const normalized = { ...art, action: 'create' };
+      delete normalized.targetRef;
+      delete normalized.expectedTargetSha256;
+      return {
+        ...normalized,
+        links: {
+          ...(art.links || {}),
+          requirements: [
+            requirementItem.id,
+            ...((art.links?.requirements || []).filter(r => r !== requirementItem.id)),
+          ],
+        },
+      };
+    });
     const preview = await buildMultiArtifactDraftPreview({
       repoRecord,
       draftFilesOverlayDir: overlayDir,
@@ -167,7 +172,7 @@ async function generateAgentDecomposeDraft(ctx, { repoRecord, requirementItem, o
 export async function handlePostArtifactLifecycleRoutes(ctx, mut, req, res, url, pathname, reqMethod) {
   if (pathname === '/api/studio/requirements/status') {
     await (async () => {
-      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (!mut.requireV1Csrf()) return;
       if (await mut.rejectIfConsumerLocked('流转需求生命周期状态')) return;
       const { catalog, record } = await mut.resolveExplicitRepoRecord();
@@ -211,7 +216,7 @@ export async function handlePostArtifactLifecycleRoutes(ctx, mut, req, res, url,
 
   if (pathname === '/api/studio/artifacts/draft-preview') {
     await (async () => {
-      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (!mut.requireV1Csrf()) return;
       if (await mut.rejectIfConsumerLocked('生成制品变更预览')) return;
       const { record } = await mut.resolveExplicitRepoRecord();
@@ -259,7 +264,7 @@ export async function handlePostArtifactLifecycleRoutes(ctx, mut, req, res, url,
 
   if (pathname === '/api/studio/artifacts/apply-draft' || pathname === '/api/studio/artifacts/create') {
     await (async () => {
-      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (!mut.requireV1Csrf()) return;
       if (await mut.rejectIfConsumerLocked('创建制品并补齐关联边')) return;
       const { record } = await mut.resolveExplicitRepoRecord();
@@ -338,7 +343,7 @@ export async function handlePostArtifactLifecycleRoutes(ctx, mut, req, res, url,
 
   if (pathname === '/api/studio/requirements/decompose') {
     await (async () => {
-      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (!mut.requireV1Csrf()) return;
       if (mut.body.apply === true && await mut.rejectIfConsumerLocked('拆解需求并生成下游制品')) return;
       const { catalog, record } = await mut.resolveExplicitRepoRecord();
@@ -354,7 +359,7 @@ export async function handlePostArtifactLifecycleRoutes(ctx, mut, req, res, url,
       const draftOverlayDir = draftCtx.track === 'draft' ? (draftCtx.rawFilesDir || draftCtx.filesDir) : null;
       const rawReqId = String(mut.body.reqId ?? mut.body.id ?? '').replace(/^requirement:/i, '').trim();
       if (!rawReqId) {
-        sendJson(res, 400, { ok: false, error: '请指定待拆解的需求编号 reqId。', ...mut.issueNextCsrfFields() });
+        sendJson(res, 400, { ok: false, i18nKey: 'server.error.routes_post_artifacts_3', i18nParams: {  }, error: '请指定待拆解的需求编号 reqId。', ...mut.issueNextCsrfFields() });
         return;
       }
       const listed = await listInteractiveRequirements({
@@ -365,7 +370,7 @@ export async function handlePostArtifactLifecycleRoutes(ctx, mut, req, res, url,
       });
       const requirementItem = (listed.items || []).find(it => it.id === rawReqId || it.uid === `requirement:${rawReqId}`);
       if (!requirementItem) {
-        sendJson(res, 404, { ok: false, error: `未找到目标需求：${rawReqId}`, ...mut.issueNextCsrfFields() });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.routes_post_artifacts_4', i18nParams: { p1: rawReqId }, error: `未找到目标需求：${rawReqId}`, ...mut.issueNextCsrfFields() });
         return;
       }
 
@@ -423,7 +428,7 @@ export async function handlePostArtifactLifecycleRoutes(ctx, mut, req, res, url,
 
   if (pathname === '/api/studio/requirements/update') {
     await (async () => {
-      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (!mut.requireV1Csrf()) return;
       if (await mut.rejectIfConsumerLocked('原位修订需求条目')) return;
       const { catalog, record } = await mut.resolveExplicitRepoRecord();
@@ -467,7 +472,7 @@ export async function handlePostArtifactLifecycleRoutes(ctx, mut, req, res, url,
 
   if (pathname === '/api/studio/artifacts/update') {
     await (async () => {
-      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (!mut.requireV1Csrf()) return;
       if (await mut.rejectIfConsumerLocked('修订下游或受管制品')) return;
       const { record } = await mut.resolveExplicitRepoRecord();

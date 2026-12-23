@@ -9,6 +9,7 @@
 // @scenario S-026
 // 真实项目工作台子页签：测试套件归一化与测试用例/实测执行收据面板
 
+import { t } from '../../i18n.mjs';
 import {
   computeDisambiguatedLabels,
   formatEntityHoverTooltip,
@@ -71,7 +72,7 @@ export function normalizeRealTestSuite(snap) {
         skippedCount: Number(rawSum.skippedCount ?? runItems.filter(r => classifyRunItemOutcome(r).kind === 'skipped').length) || 0,
         failedCount: Number(rawSum.failedCount ?? runItems.filter(r => classifyRunItemOutcome(r).kind === 'failed').length) || 0,
         testFileCount: Number(rawSum.testFileCount ?? testFiles.length) || 0,
-        overallVerdict: rawSum.overallVerdict || (runItems.length > 0 ? '已记录实测' : '待实测'),
+        overallVerdict: rawSum.overallVerdict || (runItems.length > 0 ? t('tests.record_measured') : t('tests.measured')),
       },
     };
   }
@@ -131,7 +132,7 @@ export function normalizeRealTestSuite(snap) {
       ? [{
           specId: 'scenario-scripts',
           uid: scenarioNodes[0].uid || 'scenario-scripts',
-          title: '阶段②验收场景覆盖追踪',
+          title: t('tests.phase_acceptance_scenario_coverage_trace'),
           path: scenarioNodes[0].path || '',
           isScenarioProjection: true,
           cases: scenarioNodes.map(n => {
@@ -181,7 +182,7 @@ export function normalizeRealTestSuite(snap) {
       skippedCount: 0,
       failedCount: 0,
       testFileCount: testFiles.length,
-      overallVerdict: e2eSpecs.length > 0 || testFiles.length > 0 ? '图谱索引就绪' : '暂无测试数据',
+      overallVerdict: e2eSpecs.length > 0 || testFiles.length > 0 ? t('tests.graph_ready') : t('tests.none_tests'),
     },
   };
 }
@@ -196,30 +197,30 @@ export function renderRealTestsSubTab(doc, snap, navState, opts) {
   const banner = mk('div', null, 'st-card st-focus-card real-repo-panel-card');
   banner.setAttribute('data-testid', 'real-repo-tests-banner');
   const bHead = mk('div', null, 'st-focus-card-head');
-  const vStr = sanitizeRealInspectorCopy(ts.summary.overallVerdict || '待核验', navState);
+  const vStr = sanitizeRealInspectorCopy(ts.summary.overallVerdict || t('tests.verify_ui_4749'), navState);
   const vTone = ts.summary.failedCount > 0 ? 'rose' : (ts.summary.passedCount > 0 ? 'emerald' : 'indigo');
   const bLeft = mk('div', null, 'st-focus-title-row');
   bLeft.append(
-    mk('strong', '真实测试用例与实测执行收据'),
+    mk('strong', t('tests.measured_trial_measured_execute_receipt')),
     badge(vStr, vTone),
-    ...(ts.fromFallback ? [badge('来自图谱节点索引', 'zinc')] : []),
+    ...(ts.fromFallback ? [badge(t('tests.graph_node'), 'zinc')] : []),
   );
   banner.append(bHead);
   bHead.append(bLeft);
 
   const metricsRow = mk('div', null, 'real-repo-chip-row');
   metricsRow.append(
-    badge(`验收标准 ${ts.summary.acceptanceCount}`, 'zinc'),
-    badge(`实测通过 ${ts.summary.passedCount} / ${ts.summary.executedTotal}`, ts.summary.passedCount > 0 ? 'emerald' : 'zinc'),
-    badge(`已跳过 ${ts.summary.skippedCount}`, ts.summary.skippedCount > 0 ? 'amber' : 'zinc'),
-    badge(`失败 ${ts.summary.failedCount}`, ts.summary.failedCount > 0 ? 'rose' : 'zinc'),
+    badge(t('tests.acceptance_criteria_ts_summary_acceptancecount', { acceptance_count: ts.summary.acceptanceCount }), 'zinc'),
+    badge(t('tests.measured_passed_ts_summary_passedcount_ts_summary_executedtotal', { passed_count: ts.summary.passedCount, executed_total: ts.summary.executedTotal }), ts.summary.passedCount > 0 ? 'emerald' : 'zinc'),
+    badge(t('tests.skipped_ts_summary_skippedcount', { skipped_count: ts.summary.skippedCount }), ts.summary.skippedCount > 0 ? 'amber' : 'zinc'),
+    badge(t('tests.failed_ts_summary_failedcount', { failed_count: ts.summary.failedCount }), ts.summary.failedCount > 0 ? 'rose' : 'zinc'),
     badge(
       ts.summary.scenarioProjectionOnly
-        ? `验收场景覆盖 ${ts.summary.coveredScenarioCount ?? 0} / ${ts.summary.e2eCaseCount}`
-        : `E2E 用例 ${ts.summary.e2eCaseCount} (冒烟 ${ts.summary.smokeCaseCount})`,
+        ? t('tests.acceptance_scenario_coverage_ts_summary_coveredscenariocount_0_ts_summary_e2ecasecount', { covered_scenario_count: ts.summary.coveredScenarioCount ?? 0, e2e_case_count: ts.summary.e2eCaseCount })
+        : t('tests.e2e_case_ts_summary_e2ecasecount_smoke_ts_summary_smokecasecount', { e2e_case_count: ts.summary.e2eCaseCount, smoke_case_count: ts.summary.smokeCaseCount }),
       'indigo',
     ),
-    badge(`测试脚本 ${ts.summary.testFileCount}`, 'blue'),
+    badge(t('tests.tests_script_ts_summary_testfilecount', { test_file_count: ts.summary.testFileCount }), 'blue'),
   );
   banner.append(metricsRow);
   root.append(banner);
@@ -231,13 +232,13 @@ export function renderRealTestsSubTab(doc, snap, navState, opts) {
   e2eHead.append(mk(
     'strong',
     ts.summary.scenarioProjectionOnly
-      ? `阶段②验收场景覆盖追踪 (${ts.summary.e2eCaseCount} 条场景)`
-      : `E2E 规格与用例清单 (${ts.e2eSpecs.length} 份规格 / ${ts.summary.e2eCaseCount} 条用例)`,
+      ? t('tests.phase_acceptance_scenario_coverage_trace_ts_summary_e2ecasecount_items_scenario', { e2e_case_count: ts.summary.e2eCaseCount })
+      : t('tests.e2e_spec_case_list_ts_e2especs_length_copies_spec_ts_summary_e2ecasecount_items_case', { length: ts.e2eSpecs.length, e2e_case_count: ts.summary.e2eCaseCount }),
   ));
   e2eCard.append(e2eHead);
 
   if (ts.e2eSpecs.length === 0) {
-    e2eCard.append(mk('div', '当前仓库暂无结构化 E2E 规格记录。', 'st-muted-xs'));
+    e2eCard.append(mk('div', t('tests.current_repo_none_structured_e2e_spec_record'), 'st-muted-xs'));
   } else {
     for (const sp of ts.e2eSpecs) {
       const spBox = mk('div', null, 'real-repo-spec-box');
@@ -260,7 +261,7 @@ export function renderRealTestsSubTab(doc, snap, navState, opts) {
       spHead.append(spTitle);
       if (sp.path || sp.uid) {
         spHead.append(
-          testBtn('查看规格原文', `real-repo-open-spec-btn-${sp.specId || sp.uid || 'doc'}`, 'st-btn st-btn-xs', () => {
+          testBtn(t('tests.view_spec'), `real-repo-open-spec-btn-${sp.specId || sp.uid || 'doc'}`, 'st-btn st-btn-xs', () => {
             opts.onOpenArtifactDoc?.({ path: sp.path, uid: sp.uid, code: sp.specId, title: sp.title });
           }),
         );
@@ -286,7 +287,7 @@ export function renderRealTestsSubTab(doc, snap, navState, opts) {
         const caseDisambig = computeDisambiguatedLabels(cleanedCaseItems, {
           getTitle: x => x.cleanCaseTitle,
           getId: x => x.displayId,
-          getContextHint: x => x.raw.line ? `第 ${x.raw.line} 行` : '',
+          getContextHint: x => x.raw.line ? t('tests.x_raw_line_row', { line: x.raw.line }) : '',
         });
         cleanedCaseItems.forEach((entry, cIdx) => {
           const { raw: c, cleanCaseTitle, displayId } = entry;
@@ -310,10 +311,10 @@ export function renderRealTestsSubTab(doc, snap, navState, opts) {
           const cRight = mk('div', null, 'st-focus-title-row');
           if (sp.isScenarioProjection) {
             const linkedCount = Array.isArray(c.linkedTestFiles) ? c.linkedTestFiles.length : 0;
-            cRight.append(badge(linkedCount > 0 ? `已绑 ${linkedCount} 个脚本` : '未绑验证脚本', linkedCount > 0 ? 'emerald' : 'amber'));
+            cRight.append(badge(linkedCount > 0 ? t('tests.bound_linkedcount_items_script', { linked_count: linkedCount }) : t('tests.unbound_verify_script'), linkedCount > 0 ? 'emerald' : 'amber'));
           } else {
             cRight.append(
-              badge(isSmoke ? '冒烟集' : '全量回归', isSmoke ? 'emerald' : 'indigo'),
+              badge(isSmoke ? t('tests.smoke') : t('tests.full_regression'), isSmoke ? 'emerald' : 'indigo'),
             );
           }
           cRow.append(cLeft, cRight);
@@ -329,26 +330,26 @@ export function renderRealTestsSubTab(doc, snap, navState, opts) {
   // Card 2: Test Plan Criteria & Real Execution Receipts
   const recCard = mk('section', null, 'st-card st-focus-card real-repo-panel-card');
   recCard.setAttribute('data-testid', 'real-repo-run-receipts-card');
-  recCard.append(mk('strong', `测试计划与实测执行收据 (${ts.runItems.length} 条实测 / ${ts.planCriteria.length} 条计划准则)`));
+  recCard.append(mk('strong', t('tests.tests_measured_execute_receipt_ts_runitems_length_items_measured_ts_plancriteria_length_items', { length: ts.runItems.length, length_2: ts.planCriteria.length })));
 
   const criteriaById = new Map(ts.planCriteria.map(p => [p.id, p]));
   const recGrid = mk('div', null, 'grid-2');
   const runsCol = mk('div', null, 'st-focus-stack');
-  runsCol.append(mk('div', '实测执行收据', 'sidebar-section-lbl'));
+  runsCol.append(mk('div', t('tests.measured_execute_receipt_ui_4765'), 'sidebar-section-lbl'));
   if (ts.runItems.length === 0) {
-    runsCol.append(mk('div', '当前仓库暂无已记录的实测执行条目。', 'st-muted-xs'));
+    runsCol.append(mk('div', t('tests.current_repo_none_record_measured_execute_item'), 'st-muted-xs'));
   } else {
     for (const r of ts.runItems) {
       const rCard = mk('div', null, 'real-repo-receipt-row');
       const rTop = mk('div', null, 'st-focus-card-head');
       const outcome = classifyRunItemOutcome(r);
       const matchedCrit = r.requirementId ? criteriaById.get(r.requirementId) : null;
-      const cleanReason = r.reason ? sanitizeRealInspectorCopy(r.reason, navState).replace(/按范围显式跳过/g, '按范围跳过').replace(/显式跳过/g, '已跳过') : '';
+      const cleanReason = r.reason ? sanitizeRealInspectorCopy(r.reason, navState).replace(/按范围显式跳过/g, t('tests.skipped_by_scope')).replace(/显式跳过/g, t('tests.skipped')) : '';
       const reasonHeading = cleanReason && /[\u4e00-\u9fff]/.test(cleanReason)
         ? cleanReason.split(/[。；;\n]/)[0].trim()
         : '';
       const humanTitle = sanitizeRealInspectorCopy(
-        matchedCrit?.displayTitle || matchedCrit?.title || matchedCrit?.description || r.displayTitle || r.title || reasonHeading || '实测验收条目',
+        matchedCrit?.displayTitle || matchedCrit?.title || matchedCrit?.description || r.displayTitle || r.title || reasonHeading || t('tests.measured_acceptance_item'),
         navState,
       );
       rCard.dataset.runId = r.id || '';
@@ -372,14 +373,14 @@ export function renderRealTestsSubTab(doc, snap, navState, opts) {
   }
 
   const planCol = mk('div', null, 'st-focus-stack');
-  planCol.append(mk('div', '测试计划验收准则', 'sidebar-section-lbl'));
+  planCol.append(mk('div', t('tests.tests_acceptance'), 'sidebar-section-lbl'));
   if (ts.planCriteria.length === 0) {
-    planCol.append(mk('div', '当前仓库暂无结构化测试计划准则条目。', 'st-muted-xs'));
+    planCol.append(mk('div', t('tests.current_repo_none_structured_tests_item'), 'st-muted-xs'));
   } else {
     for (const p of ts.planCriteria) {
       const pCard = mk('div', null, 'real-repo-receipt-row');
       const critTitle = sanitizeRealInspectorCopy(
-        p.displayTitle || stripLeadingMachineIdPrefix(p.description || '') || p.description || '行为验收准则',
+        p.displayTitle || stripLeadingMachineIdPrefix(p.description || '') || p.description || t('tests.row_acceptance'),
         navState,
       );
       pCard.dataset.criteriaId = p.id || '';
@@ -390,7 +391,7 @@ export function renderRealTestsSubTab(doc, snap, navState, opts) {
       const pTop = mk('div', null, 'st-focus-card-head');
       pTop.append(
         mk('strong', critTitle, 'st-primary-title'),
-        badge(p.requireDirectBehavior ? '要求直接行为验证' : '常规覆盖', p.requireDirectBehavior ? 'indigo' : 'zinc'),
+        badge(p.requireDirectBehavior ? t('tests.require_direct_behavior_verify') : t('tests.coverage'), p.requireDirectBehavior ? 'indigo' : 'zinc'),
       );
       pCard.append(pTop);
       planCol.append(pCard);
@@ -403,9 +404,9 @@ export function renderRealTestsSubTab(doc, snap, navState, opts) {
   // Card 3: Automated Test Files & Verifies Locks
   const filesCard = mk('section', null, 'st-card st-focus-card real-repo-panel-card');
   filesCard.setAttribute('data-testid', 'real-repo-test-files-card');
-  filesCard.append(mk('strong', `仓库测试脚本与验证锁清单 (${ts.testFiles.length} 个脚本)`));
+  filesCard.append(mk('strong', t('tests.repo_tests_script_verify_lock_list_ts_testfiles_length_items_script', { length: ts.testFiles.length })));
   if (ts.testFiles.length === 0) {
-    filesCard.append(mk('div', '未扫描到关联测试脚本文件。', 'st-muted-xs'));
+    filesCard.append(mk('div', t('tests.scan_link_tests_script_file'), 'st-muted-xs'));
   } else {
     const fList = mk('div', null, 'real-repo-case-list');
     for (const tf of ts.testFiles) {
@@ -417,7 +418,7 @@ export function renderRealTestsSubTab(doc, snap, navState, opts) {
       );
       const right = mk('div', null, 'st-focus-title-row');
       const vc = Number(tf.verifiersCount) || 0;
-      right.append(badge(`验证锁 ${vc} 条`, vc > 0 ? 'emerald' : 'zinc'));
+      right.append(badge(t('tests.verify_lock_vc_items', { vc: vc }), vc > 0 ? 'emerald' : 'zinc'));
       row.append(left, right);
       fList.append(row);
     }

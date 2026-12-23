@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 // 三态顶栏渲染、模块切换器与模型安全去向浮层。
 
+import { t, formatList } from '../../i18n.mjs';
 import {
   createStatusBadgeNode,
   createStatusDotNode,
@@ -93,7 +94,7 @@ function renderModuleSwitcher() {
       return;
     }
     const cur = visible[0];
-    host.append(el('span', cur?.displayName || '主规则模块', 'st-badge st-badge-zinc'));
+    host.append(el('span', cur?.displayName || t('common.rule_module_ui_1212'), 'st-badge st-badge-zinc'));
     return;
   }
 
@@ -118,11 +119,11 @@ function renderModuleSwitcher() {
   const pausedCount = visible.filter(s => s.runStatus === 'paused').length;
   const reverifyCount = visible.filter(s => s.needsReverify).length;
   const parts = [];
-  if (pausedCount > 0) parts.push(`${pausedCount} 暂停`);
-  if (reverifyCount > 0) parts.push(`${reverifyCount} 待复测`);
-  const summaryText = parts.length > 0 ? parts.join(' | ') : '全部稳定';
+  if (pausedCount > 0) parts.push(t('common.pausedcount_paused', { paused_count: pausedCount }));
+  if (reverifyCount > 0) parts.push(t('common.reverifycount_pending_reverify', { reverify_count: reverifyCount }));
+  const summaryText = parts.length > 0 ? parts.join(' | ') : t('common.all_stable');
 
-  const trig = el('button', `${current?.displayName || '模块'} (${visible.length} 模块) ▾`, 'st-btn st-btn-xs');
+  const trig = el('button', t('common.topbar_module_selector', { module_name: current?.displayName || t('common.module_fallback'), visible_count: visible.length }), 'st-btn st-btn-xs');
   trig.type = 'button';
   trig.setAttribute('data-testid', 'module-selector-dropdown');
   trig.addEventListener('click', ev => {
@@ -144,15 +145,15 @@ function renderModuleSwitcher() {
     const downNames = visible
       .filter(other => (other.dependsOnSliceIds || []).includes(s.sliceId))
       .map(other => other.orderIndex);
-    const depHint = `${upNames.length ? `← 依赖 ${upNames.join(',')}` : '源头模块'}${downNames.length ? ` | → 被 ${downNames.join(',')} 引用` : ''}`;
+    const depHint = upNames.length && downNames.length ? t('common.topbar_dep_hint_both', { up_names: upNames.join(','), down_names: downNames.join(',') }) : upNames.length ? t('common.topbar_dep_hint_up_only', { up_names: upNames.join(',') }) : downNames.length ? t('common.topbar_dep_hint_down_only', { down_names: downNames.join(',') }) : t('common.topbar_dep_hint_none');
 
     const opt = el('button', null, `st-module-option-row${s.sliceId === current?.sliceId ? ' is-active' : ''}`);
     opt.type = 'button';
     opt.setAttribute('data-testid', `module-option-${s.sliceId}`);
     const topLine = el('div', null, 'st-focus-title-row');
     topLine.append(el('strong', s.displayName), el('span', getArtifactKindLabel(s.artifactKind), 'st-badge st-badge-zinc'));
-    if (s.needsReverify) topLine.append(createStatusBadgeNode(document, '待复测', 'amber', { withDot: true }));
-    if (s.runStatus === 'paused') topLine.append(createStatusBadgeNode(document, '已暂停', 'indigo', { withDot: true }));
+    if (s.needsReverify) topLine.append(createStatusBadgeNode(document, t('common.pending_reverify'), 'amber', { withDot: true }));
+    if (s.runStatus === 'paused') topLine.append(createStatusBadgeNode(document, t('common.paused'), 'indigo', { withDot: true }));
     opt.append(topLine, el('span', depHint, 'st-muted-xs'));
     opt.addEventListener('click', () => { void selectModuleFromTopbar(s.sliceId); });
     menu.append(opt);
@@ -167,11 +168,11 @@ function renderSecurityPopoverContent() {
   if (!state.securityPopoverOpen) return;
   pop.replaceChildren();
   const popHead = el('div', null, 'st-repo-opt-head');
-  popHead.append(el('strong', '切换模型安全去向'), (() => {
-    const closeBtn = el('button', '关闭', 'st-btn st-btn-xs');
+  popHead.append(el('strong', t('common.switch_model_safe')), (() => {
+    const closeBtn = el('button', t('common.close'), 'st-btn st-btn-xs');
     closeBtn.type = 'button';
-    closeBtn.title = '关闭安全去向弹窗 (Esc)';
-    closeBtn.setAttribute('aria-label', '关闭模型安全去向弹窗');
+    closeBtn.title = t('common.close_safe_modal_esc');
+    closeBtn.setAttribute('aria-label', t('common.close_model_safe_modal'));
     closeBtn.addEventListener('click', ev => {
       ev.stopPropagation();
       closeSecurityPopover();
@@ -180,9 +181,9 @@ function renderSecurityPopoverContent() {
   })());
   pop.append(popHead);
   for (const [tier, label] of [
-    ['intranet', '公司内网私密模型（数据不出内网）'],
-    ['public', '外部公网模型（敏感列自动改用仿真替身）'],
-    ['unconfigured', '模拟未连接模型（显示 30 秒接入引导）'],
+    ['intranet', t('common.company_intranet_private_model_data_stays_intranet')],
+    ['public', t('common.public_model_sensitive_column_auto_simulate_surrogate')],
+    ['unconfigured', t('common.simulate_connect_model_30_second_mount_guide')],
   ]) {
     const btn = el('button', label, `st-btn st-btn-xs${state.navState.securityTier === tier ? ' st-btn-primary' : ''}`);
     btn.type = 'button';
@@ -228,17 +229,17 @@ export function renderTriShellTopbar() {
   const ovBadge = document.getElementById('navOverviewReverifyBadge');
   if (ovBadge) {
     ovBadge.hidden = reverifySlices.length === 0;
-    if (reverifySlices.length > 0) ovBadge.textContent = `${reverifySlices.length} 待复测`;
+    if (reverifySlices.length > 0) ovBadge.textContent = t('common.reverifyslices_length_pending_reverify', { length: reverifySlices.length });
   }
 
   const secBadge = document.getElementById('modelSecurityBadge');
   if (secBadge) {
     secBadge.dataset.securityTier = nav.securityTier || 'public';
     secBadge.textContent = nav.securityTier === 'intranet'
-      ? '内网私密模型 ▾'
+      ? t('common.intranet_model')
       : (nav.securityTier === 'unconfigured'
-        ? '尚未连模型 ▾'
-        : '公网脱敏模型 ▾');
+        ? t('common.not_yet_model')
+        : t('common.public_redact_model'));
     secBadge.setAttribute('aria-expanded', String(Boolean(state.securityPopoverOpen)));
   }
   renderSecurityPopoverContent();
@@ -254,19 +255,19 @@ export function renderTriShellTopbar() {
     cascadeBanner.hidden = reverifySlices.length === 0;
     const txt = document.getElementById('cascadeReverifyText');
     if (txt && reverifySlices.length > 0) {
-      txt.textContent = `上游口径已改动，共 ${reverifySlices.length} 个关联模块需要重新核对（${reverifySlices.map(s => s.displayName).join('、')}）。`;
+      txt.textContent = t('common.topbar_reverify_banner', { count: reverifySlices.length, names: formatList(reverifySlices.map(s => s.displayName)) });
     }
   }
 
   const modeBtn = document.getElementById('studioModeToggleBtn');
   if (modeBtn) {
     if (!isDemoMode && !nav.isEmbed && !appActions.isCleanReadOnlyConsumer()) {
-      modeBtn.textContent = appActions.isCleanShellActive() ? '开发者视图 ⌘E' : '返回工作台 ⌘E';
+      modeBtn.textContent = appActions.isCleanShellActive() ? t('common.developer_view_e') : t('common.back_workbench_e');
       modeBtn.title = appActions.isCleanShellActive()
-        ? '切到底层开发者诊断视图（快捷键 ⌘E）'
-        : '返回干净标准工作台（快捷键 ⌘E）';
+        ? t('common.dev_diagnostics_view_e')
+        : t('common.back_standard_workbench_e');
     } else {
-      modeBtn.textContent = nav.developerDetailsExpanded ? '收起详情 ⌘E' : '详情 ⌘E';
+      modeBtn.textContent = nav.developerDetailsExpanded ? t('common.collapse_details_e') : t('common.details_e');
     }
   }
 
@@ -274,7 +275,7 @@ export function renderTriShellTopbar() {
   const devPanel = document.getElementById('overviewDevDetailsPanel');
   if (devToggle) {
     devToggle.setAttribute('aria-expanded', String(Boolean(nav.developerDetailsExpanded)));
-    devToggle.textContent = nav.developerDetailsExpanded ? '收起开发者详情 ▴' : '展开开发者详情 ▾';
+    devToggle.textContent = nav.developerDetailsExpanded ? t('common.collapse_dev_details') : t('common.expand_dev_details');
   }
   if (devPanel) devPanel.hidden = !nav.developerDetailsExpanded;
 

@@ -28,6 +28,7 @@ export {
   mountSanitizedHtml,
   mountSanitizedMarkdown,
   renderMarkdownToSanitizedHtml,
+  stripStandaloneHtmlComments,
 } from './rich-content/markdown-and-dom.mjs';
 
 export {

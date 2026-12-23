@@ -10,6 +10,7 @@
 // @design design-studio-ui-architecture
 // 预览扩展包映射、环境数据同步、会话轮次恢复与就地扩展启用条
 
+import { t, resolveServerMessage } from '../../i18n.mjs';
 import { createDom } from './shared-dom.mjs';
 
 export function getRequiredUiPackForPreview(relPath, content = '') {
@@ -18,25 +19,25 @@ export function getRequiredUiPackForPreview(relPath, content = '') {
   if (ext === '.xlsx' || ext === '.xlsm' || ext === '.xls' || ext === '.csv') {
     return {
       packId: 'studio-pack-data-workbench',
-      title: '大数据虚拟表格包',
+      title: t('common.data_table'),
       license: 'MIT',
-      desc: '69 列双向虚拟分页与宽表增强浏览',
+      desc: t('common.x_69_column_page_wide_grid'),
     };
   }
   if (['.mjs', '.js', '.ts', '.jsx', '.tsx', '.py', '.java', '.go', '.sh', '.json', '.yaml', '.yml', '.toml', '.css'].includes(ext)) {
     return {
       packId: 'studio-pack-code-and-diff',
-      title: '代码高亮与 Diff 对比包',
+      title: t('common.code_highlight_diff'),
       license: 'MIT / BSD-3-Clause',
-      desc: '词法高亮与逐行结构对照',
+      desc: t('common.highlight_row'),
     };
   }
   if ((ext === '.md' || ext === '.markdown') && /```(?:mermaid|math)\b|\$\$[\s\S]+?\$\$/i.test(String(content || ''))) {
     return {
       packId: 'studio-pack-diagram-and-math',
-      title: '关系图谱与公式增强包',
+      title: t('common.graph'),
       license: 'MIT',
-      desc: '矢量拓扑图与离线数学公式渲染',
+      desc: t('common.topology_offline'),
     };
   }
   return null;
@@ -81,40 +82,40 @@ export function resolveTurnStatusBadge(turn, elapsedSec) {
   if (turn?.isStreaming) {
     return {
       text: turn.text
-        ? `流式输出中 (${Math.floor(Number(elapsedSec))}s)…`
-        : `正在连接并思考 (${Math.floor(Number(elapsedSec))}s)…`,
+        ? t('common.stream_output_math_floor_number_elapsedsec_s', { floor: Math.floor(Number(elapsedSec)) })
+        : t('common.in_progress_connect_thought_math_floor_number_elapsedsec_s', { floor: Math.floor(Number(elapsedSec)) }),
       tone: 'indigo',
     };
   }
   const stopReason = String(turn?.stopReason || '');
-  if (stopReason === 'permission_denied') return { text: '等待权限授权', tone: 'amber' };
+  if (stopReason === 'permission_denied') return { text: t('common.permission'), tone: 'amber' };
   if (['idle_timeout', 'wall_timeout', 'timed_out', 'timeout'].includes(stopReason)) {
-    return { text: '等待超时', tone: 'amber' };
+    return { text: t('common.timeout'), tone: 'amber' };
   }
-  if (Boolean(turn?.aborted)) return { text: '已中止待纠偏', tone: 'amber' };
+  if (Boolean(turn?.aborted)) return { text: t('common.abort_fix'), tone: 'amber' };
   if (['error', 'process_failed', 'tool_aborted', 'cancelled'].includes(stopReason)) {
-    return { text: '执行中断', tone: 'amber' };
+    return { text: t('common.running'), tone: 'amber' };
   }
-  return { text: '已完成', tone: 'zinc' };
+  return { text: t('common.done'), tone: 'zinc' };
 }
 
 export function resolveEmptyTurnFallback(turn) {
   if (String(turn?.text || '').trim()) return '';
   const stopReason = String(turn?.stopReason || '');
   if (stopReason === 'permission_denied') {
-    return '当前只读模式下该操作触发了权限边界，未产出直接正文；可点击下方「授权并续跑」或在输入框改问只读分析问题。';
+    return t('common.current_readonly_mode_action_trigger_permission_boundary_output_body_input_readonly_problem');
   }
   if ((Array.isArray(turn?.changes) && turn.changes.length > 0)
     || (Array.isArray(turn?.fileDiffs) && turn.fileDiffs.length > 0)) {
-    return '本轮已生成文件变更，请查看下方修订对比并决定是否采纳。';
+    return t('common.current_generated_file_change_view_revise_diff_accept');
   }
   if (['idle_timeout', 'wall_timeout', 'timed_out', 'timeout'].includes(stopReason)) {
-    return '本轮执行等待超时，暂未返回最终正文；可展开思考过程核对已执行步骤后重试。';
+    return t('common.current_execute_timeout_back_body_expand_thought_check_execute_step_retry');
   }
   if (Boolean(turn?.aborted) || ['error', 'process_failed', 'tool_aborted', 'aborted', 'cancelled'].includes(stopReason)) {
-    return '本轮执行中途停止，未生成最终正文；可展开上方过程摘要核对进展后继续。';
+    return t('common.current_running_stop_generate_body_expand_summary_check_continue');
   }
-  return '本轮引擎已结束但未返回可见正文，可重试或切换执行引擎。';
+  return t('common.current_engine_exited_back_body_retry_switch_engine');
 }
 
 export function hydrateSessionTurnsFromPayload(sess) {
@@ -215,9 +216,9 @@ export function buildInlineUiPackBar(doc, packMeta, state, apiPost, onEnableUiPa
   bar.style.minHeight = '36px';
   bar.style.maxHeight = '36px';
   const desc = mk('span', `${packMeta.title} | ${packMeta.license} | ${packMeta.desc}`, 'inline-pack-desc');
-  const btn = testBtn('就地启用', 'clean-inline-uipack-enable-btn', 'st-btn st-btn-emerald st-btn-xs inline-pack-btn', async () => {
+  const btn = testBtn(t('common.enable'), 'clean-inline-uipack-enable-btn', 'st-btn st-btn-emerald st-btn-xs inline-pack-btn', async () => {
     btn.disabled = true;
-    btn.textContent = '启用中…';
+    btn.textContent = t('common.enable_ui_3010');
     try {
       if (typeof onEnableUiPack === 'function') {
         await onEnableUiPack(packMeta.packId);
@@ -232,10 +233,10 @@ export function buildInlineUiPackBar(doc, packMeta, state, apiPost, onEnableUiPa
           state.v8.uiPacks[packMeta.packId].installed = true;
           state.v8.uiPacks[packMeta.packId].enabled = true;
         }
-        onToast?.(`已就地启用扩展组件「${packMeta.title}」`, { tone: 'emerald' });
+        onToast?.(t('common.enable_extension_component_packmeta_title', { title: packMeta.title }), { tone: 'emerald' });
       }
     } catch (err) {
-      onToast?.(err?.message || '启用扩展组件失败', { tone: 'warn' });
+      onToast?.(resolveServerMessage(err?.payload || err, 'common.enable_extension_component_failed'), { tone: 'warn' });
     } finally {
       onRerender();
     }

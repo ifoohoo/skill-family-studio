@@ -59,12 +59,12 @@ export async function handleReadWorkbenchCoreRoutes(ctx, req, res, url, pathname
 
   if (pathname === '/api/studio/releases/current') {
     await (async () => {
-      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {  }, error: '仅支持 GET 请求。' }); return; }
       const target = await ctx.resolveTargetRepoFromRequest({
         queryRepo: url.searchParams.get('repo') ?? url.searchParams.get('repoId'),
       });
       if (target.notFoundRepo) {
-        sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundRepo}` });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定的技能族仓库：${target.notFoundRepo}` });
         return;
       }
       const pointer = await readCurrentReleasePointer({
@@ -85,10 +85,10 @@ export async function handleReadWorkbenchCoreRoutes(ctx, req, res, url, pathname
 
   if (pathname.startsWith('/api/studio/jobs/')) {
     await (async () => {
-      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {  }, error: '仅支持 GET 请求。' }); return; }
       const jobId = cleanString(pathname.slice('/api/studio/jobs/'.length), 140);
       if (!jobId) {
-        sendJson(res, 404, { ok: false, error: '缺少任务编号 jobId。' });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.routes_read_workbench_core_1', i18nParams: {  }, error: '缺少任务编号 jobId。' });
         return;
       }
       const pinnedJob = await readPinnedBatchJob({
@@ -106,7 +106,7 @@ export async function handleReadWorkbenchCoreRoutes(ctx, req, res, url, pathname
         sendJson(res, 200, { ok: true, job: pipeSnap, ...pipeSnap });
         return;
       }
-      sendJson(res, 404, { ok: false, error: `未找到指定的后台任务：${jobId}` });
+      sendJson(res, 404, { ok: false, i18nKey: 'server.error.routes_read_workbench_core_2', i18nParams: { p1: jobId }, error: `未找到指定的后台任务：${jobId}` });
       return;
     })();
     return true;
@@ -114,7 +114,7 @@ export async function handleReadWorkbenchCoreRoutes(ctx, req, res, url, pathname
 
   if (pathname === '/api/studio/daily/export-audit-excel') {
     await (async () => {
-      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {  }, error: '仅支持 GET 请求。' }); return; }
       const [uiRes, extraSecrets] = await Promise.all([
         readUiState({
           workspaceRoot: ctx.activeRootReal,
@@ -144,7 +144,7 @@ export async function handleReadWorkbenchCoreRoutes(ctx, req, res, url, pathname
 
   if (pathname === '/api/studio/webapp/status') {
     await (async () => {
-      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {  }, error: '仅支持 GET 请求。' }); return; }
       const reqSlice = url.searchParams.get('sliceId') ? normalizeSliceId(url.searchParams.get('sliceId')) : null;
       const sup = (reqSlice && ctx.webappSupervisors.get(reqSlice)) || ctx.webappSupervisors.values().next().value || null;
       if (!sup) {
@@ -168,7 +168,7 @@ export async function handleReadWorkbenchCoreRoutes(ctx, req, res, url, pathname
     || pathname === '/api/admin/export-delta-xlsx'
   ) {
     await (async () => {
-      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {  }, error: '仅支持 GET 请求。' }); return; }
       const reqSlice = url.searchParams.get('sliceId') ? normalizeSliceId(url.searchParams.get('sliceId')) : null;
       const sup = (reqSlice && ctx.webappSupervisors.get(reqSlice)) || ctx.webappSupervisors.values().next().value || null;
       const roleParam = String(url.searchParams.get('role') || '').trim().toLowerCase();
@@ -180,7 +180,7 @@ export async function handleReadWorkbenchCoreRoutes(ctx, req, res, url, pathname
         sendJson(res, 403, {
           ok: false,
           code: 'SUBAPP_TOKEN_FORBIDDEN',
-          error: '填表口令无权查看或导出全表及增量台账（仅管理员口令可导出）。',
+          i18nKey: 'server.error.routes_read_workbench_core_3', i18nParams: {  }, error: '填表口令无权查看或导出全表及增量台账（仅管理员口令可导出）。',
         });
         return;
       }
@@ -190,7 +190,7 @@ export async function handleReadWorkbenchCoreRoutes(ctx, req, res, url, pathname
           sendJson(res, 403, {
             ok: false,
             code: 'SUBAPP_TOKEN_FORBIDDEN',
-            error: '填表口令、缺失或无效口令无权导出全表及增量台账（仅管理员口令可导出）。',
+            i18nKey: 'server.error.routes_read_workbench_core_4', i18nParams: {  }, error: '填表口令、缺失或无效口令无权导出全表及增量台账（仅管理员口令可导出）。',
           });
           return;
         }
@@ -219,7 +219,7 @@ export async function handleReadWorkbenchCoreRoutes(ctx, req, res, url, pathname
 
   if (pathname === '/api/studio/release/preflight') {
     await (async () => {
-      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {  }, error: '仅支持 GET 请求。' }); return; }
       const hasReleaseCfg = existsSync(join(ctx.activeRootReal, '.release-skill')) || existsSync(join(ctx.activeRootReal, 'release.config.json'));
       const tier = url.searchParams.get('tier') || (hasReleaseCfg ? 'L3' : 'L1');
       sendJson(res, 200, {
@@ -239,11 +239,11 @@ export async function handleReadWorkbenchCoreRoutes(ctx, req, res, url, pathname
 
   if (pathname === '/api/studio/workbench/profiles') {
     await (async () => {
-      if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+      if (req.method !== 'GET') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {  }, error: '仅支持 GET 请求。' }); return; }
       const catalog = await ctx.getCatalog(url.searchParams.get('refresh') === '1');
       const target = ctx.resolveWorkbenchRepo(catalog, url.searchParams.get('repo') || url.searchParams.get('repoId'));
       if (target.notFoundId) {
-        sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundId}` });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundId }, error: `未找到指定的技能族仓库：${target.notFoundId}` });
         return;
       }
       const payload = await getWorkbenchProfilesPayload(target.repoReal);
@@ -255,11 +255,11 @@ export async function handleReadWorkbenchCoreRoutes(ctx, req, res, url, pathname
 
   if (pathname === '/api/studio/workbench/remediation') {
     await (async () => {
-      if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+      if (req.method !== 'GET') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {  }, error: '仅支持 GET 请求。' }); return; }
       const catalog = await ctx.getCatalog(url.searchParams.get('refresh') === '1');
       const target = ctx.resolveWorkbenchRepo(catalog, url.searchParams.get('repo') || url.searchParams.get('repoId'));
       if (target.notFoundId) {
-        sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundId}` });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundId }, error: `未找到指定的技能族仓库：${target.notFoundId}` });
         return;
       }
       const payload = await buildOrderedRemediationQueue({
@@ -274,12 +274,12 @@ export async function handleReadWorkbenchCoreRoutes(ctx, req, res, url, pathname
 
   if (pathname === '/api/studio/workbench/code-backfill') {
     await (async () => {
-      if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+      if (req.method !== 'GET') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {  }, error: '仅支持 GET 请求。' }); return; }
       const force = url.searchParams.get('refresh') === '1';
       const catalog = await ctx.getCatalog(force);
       const target = ctx.resolveWorkbenchRepo(catalog, url.searchParams.get('repo') || url.searchParams.get('repoId'));
       if (target.notFoundId) {
-        sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundId}` });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundId }, error: `未找到指定的技能族仓库：${target.notFoundId}` });
         return;
       }
       const repoEntry = target.record ? await ctx.getRepoEntry(target.record, false).catch(() => null) : null;
@@ -303,11 +303,11 @@ export async function handleReadWorkbenchCoreRoutes(ctx, req, res, url, pathname
 
   if (pathname === '/api/studio/workbench/slices-board') {
     await (async () => {
-      if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+      if (req.method !== 'GET') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {  }, error: '仅支持 GET 请求。' }); return; }
       const catalog = await ctx.getCatalog(url.searchParams.get('refresh') === '1');
       const target = ctx.resolveWorkbenchRepo(catalog, url.searchParams.get('repo') || url.searchParams.get('repoId'));
       if (target.notFoundId) {
-        sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundId}` });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundId }, error: `未找到指定的技能族仓库：${target.notFoundId}` });
         return;
       }
       const force = url.searchParams.get('refresh') === '1';
@@ -326,7 +326,7 @@ export async function handleReadWorkbenchCoreRoutes(ctx, req, res, url, pathname
 
   if (pathname === '/api/studio/ui-packs') {
     await (async () => {
-      if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+      if (req.method !== 'GET') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {  }, error: '仅支持 GET 请求。' }); return; }
       const listed = await listUiPacks({
         homeDir: ctx.effectiveHomeDir,
         runtimeBaseDir: ctx.runtimeBaseDir,
@@ -339,13 +339,13 @@ export async function handleReadWorkbenchCoreRoutes(ctx, req, res, url, pathname
 
   if (pathname === '/api/studio/web-usability/status') {
     await (async () => {
-      if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+      if (req.method !== 'GET') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {  }, error: '仅支持 GET 请求。' }); return; }
       const target = await ctx.resolveTargetRepoFromRequest({
         queryRepo: url.searchParams.get('repo') || url.searchParams.get('repoId'),
         fallbackPrimaryWhenOmitted: true,
       });
       if (target.notFoundRepo) {
-        sendJson(res, 404, { ok: false, code: 'REPO_NOT_FOUND', error: `未找到指定的技能族仓库：${target.notFoundRepo}` });
+        sendJson(res, 404, { ok: false, code: 'REPO_NOT_FOUND', i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定的技能族仓库：${target.notFoundRepo}` });
         return;
       }
       const stageParam = cleanString(url.searchParams.get('stage') || '', 64) || null;
@@ -374,13 +374,13 @@ export async function handleReadWorkbenchCoreRoutes(ctx, req, res, url, pathname
 
   if (pathname === '/api/studio/artifacts/read') {
     await (async () => {
-      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {  }, error: '仅支持 GET 请求。' }); return; }
       const catalog = await ctx.getCatalog(url.searchParams.get('refresh') === '1');
       const rawRepoParam = url.searchParams.get('repo') ?? url.searchParams.get('repoId');
       const repoId = rawRepoParam !== null ? rawRepoParam.trim() : catalog.primaryRepoId;
       const record = repoId ? catalog.byId.get(repoId) : null;
       if (!record) {
-        sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${rawRepoParam ?? ''}` });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: rawRepoParam ?? '' }, error: `未找到指定的技能族仓库：${rawRepoParam ?? ''}` });
         return;
       }
       const storageRoot = ctx.resolveStorageRootForRecord(record, Boolean(rawRepoParam));
@@ -409,14 +409,14 @@ export async function handleReadWorkbenchCoreRoutes(ctx, req, res, url, pathname
 
   if (pathname === '/api/studio/delivery/summary') {
     await (async () => {
-      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, error: '仅支持 GET 请求。' }); return; }
+      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {  }, error: '仅支持 GET 请求。' }); return; }
       const uiStateCheck = await readUiState({
         workspaceRoot: ctx.activeRootReal,
         homeDir: ctx.effectiveHomeDir,
         runtimeBaseDir: ctx.runtimeBaseDir,
       }).catch(() => null);
       if (uiStateCheck?.state?.consumerLockMode === 'locked_consumer') {
-        sendJson(res, 403, { ok: false, code: 'CONSUMER_LOCKED_READONLY', error: '当前工作区处于部门只读锁定模式（locked_consumer），禁止读取仓库交付变更明细。' });
+        sendJson(res, 403, { ok: false, code: 'CONSUMER_LOCKED_READONLY', i18nKey: 'server.error.routes_read_workbench_core_5', i18nParams: {  }, error: '当前工作区处于部门只读锁定模式（locked_consumer），禁止读取仓库交付变更明细。' });
         return;
       }
       const target = await ctx.resolveTargetRepoFromRequest({
@@ -424,7 +424,7 @@ export async function handleReadWorkbenchCoreRoutes(ctx, req, res, url, pathname
         fallbackPrimaryWhenOmitted: true,
       });
       if (target.notFoundRepo) {
-        sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundRepo}` });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定的技能族仓库：${target.notFoundRepo}` });
         return;
       }
       const extraSecrets = await ctx.getExtraSecrets();

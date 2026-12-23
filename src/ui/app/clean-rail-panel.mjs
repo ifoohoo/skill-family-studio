@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 // 右侧进展导航栏主渲染器（返工阻塞告警区、四维澄清清单与各模块准出体检单）
 
+import { t, resolveServerMessage } from '../../i18n.mjs';
 import { ensureCleanShellState } from '../clean-shell-modules-ui.mjs';
 import { preserveScrollAndFocus } from '../dom-preserve.mjs';
 import { createStatusDotNode } from '../tri-shell-state.mjs';
@@ -120,12 +121,12 @@ export function renderCleanRightProgressRail() {
     const slimTrigger = el('button', null, `st-rail-slim-trigger${reworkStages.length > 0 || envWarn ? ' is-warn' : ''}`);
     slimTrigger.type = 'button';
     slimTrigger.setAttribute('data-testid', 'clean-rail-slim-trigger');
-    slimTrigger.setAttribute('aria-label', reworkStages.length > 0 ? `${reworkStages.length} 项返工告警，点击展开体检单` : `本页待完成 ${slimBlockerCount} 项，点击展开体检单`);
+    slimTrigger.setAttribute('aria-label', reworkStages.length > 0 ? t('dialogue.reworkstages_length_item_rework_alert_expand', { length: reworkStages.length }) : t('dialogue.complete_slimblockercount_item_expand', { slim_blocker_count: slimBlockerCount }));
     slimTrigger.setAttribute('aria-expanded', String(rail.classList.contains('is-rail-popover-open')));
     slimTrigger.append(
       el('span', reworkStages.length > 0 ? '◉' : (slimBlockerCount === 0 ? '✓' : '○'), 'st-rail-slim-glyph'),
       el('span', String(reworkStages.length > 0 ? reworkStages.length : slimBlockerCount), 'st-rail-slim-count'),
-      el('span', '体检', 'st-rail-slim-label'),
+      el('span', t('dialogue.text_ui_0226'), 'st-rail-slim-label'),
       el('span', rail.classList.contains('is-rail-popover-open') ? '▸' : '◂', 'st-rail-slim-arrow'),
     );
     const setRailPopoverOpen = nextOpen => {
@@ -147,11 +148,11 @@ export function renderCleanRightProgressRail() {
     if (lp.liveReleaseBadge?.hasLiveRelease) {
       const badgeBox = el('div', null, 'st-clean-rail-live-badge');
       badgeBox.setAttribute('data-testid', 'clean-live-release-badge');
-      badgeBox.append(el('span', '线上正式版：稳定运行 ✓'));
+      badgeBox.append(el('span', t('dialogue.online_stable_run')));
       if (lp.liveReleaseBadge.versionLabel || lp.liveReleaseBadge.draftIsolated) {
         const subMeta = [
-          lp.liveReleaseBadge.versionLabel ? `当前正式版 ${lp.liveReleaseBadge.versionLabel}` : '',
-          lp.liveReleaseBadge.draftIsolated ? '草稿独立隔离演进中' : '',
+          lp.liveReleaseBadge.versionLabel ? t('dialogue.current_stable_lp_livereleasebadge_versionlabel', { version_label: lp.liveReleaseBadge.versionLabel }) : '',
+          lp.liveReleaseBadge.draftIsolated ? t('dialogue.draft_independent_isolate') : '',
         ].filter(Boolean).join(' | ');
         if (subMeta) badgeBox.append(el('span', subMeta, 'st-muted-xs'));
       }
@@ -163,11 +164,11 @@ export function renderCleanRightProgressRail() {
       const warnBox = el('div', null, 'st-clean-rail-env-warning');
       warnBox.setAttribute('data-testid', 'clean-rail-env-warning');
       const warnHead = el('strong', null, 'st-focus-title-row');
-      warnHead.append(createStatusDotNode(document, 'amber'), el('span', '执行引擎待就绪'));
+      warnHead.append(createStatusDotNode(document, 'amber'), el('span', t('dialogue.engine_ready')));
       warnBox.append(warnHead);
       warnBox.append(el('div', envWarn));
       if (!roConsumer) {
-        const goBindBtn = el('button', '前往环境就绪检查 ->', 'st-btn st-btn-xs st-btn-amber');
+        const goBindBtn = el('button', t('dialogue.go_environment_ready_check'), 'st-btn st-btn-xs st-btn-amber');
         goBindBtn.type = 'button';
         goBindBtn.setAttribute('data-testid', 'clean-rail-go-bind-btn');
         goBindBtn.addEventListener('click', () => {
@@ -190,9 +191,9 @@ export function renderCleanRightProgressRail() {
       const macroHead = el('div', null, 'st-clean-rail-section-title');
       const macroHeadTools = el('div', null, 'st-graph-controls');
       if (lp.activeTrack === 'draft') {
-        macroHeadTools.append(el('span', 'v2 草稿轨', 'st-badge st-badge-zinc'));
+        macroHeadTools.append(el('span', t('dialogue.v2_draft'), 'st-badge st-badge-zinc'));
       }
-      macroHead.append(el('span', '返工与阻塞告警'), macroHeadTools);
+      macroHead.append(el('span', t('dialogue.rework_blocked_alert')), macroHeadTools);
       macroSec.append(macroHead);
 
       const macroList = el('div', null, 'st-clean-macro-strip');
@@ -218,9 +219,9 @@ export function renderCleanRightProgressRail() {
           nextSet.add(st.id);
           const isNewlyRework = Boolean(prevSet && !prevSet.has(st.id));
           if (isNewlyRework) {
-            newlyFlashedStages.push(`${compactMeta.num}${compactMeta.short}：${st.reason || '上游改动触发待复核'}`);
+            newlyFlashedStages.push(t('dialogue.rail_panel_newly_rework_stage', { stage_num: compactMeta.num, stage_short: compactMeta.short, reason: st.reason || t('dialogue.upstream_review') }));
           }
-          const reasonTxt = st.reason || '上游改动触发待复核';
+          const reasonTxt = st.reason || t('dialogue.upstream_review');
           reworkAlerts.push(`${compactMeta.num}${compactMeta.short}：${reasonTxt}`);
           const alertBtn = el(
             'button',
@@ -263,12 +264,12 @@ export function renderCleanRightProgressRail() {
         retRow.setAttribute('data-testid', `rail-rework-item-${retId}`);
         const retBody = el('div', null, 'st-rework-manual-body');
         retBody.append(
-          el('span', `退回上游：${ret.summary || ret.colleagueNote || '待上游修订'}`),
-          ...(ret.targetCat ? [el('div', `目标：${ret.targetCat}`, 'st-muted-xs')] : []),
+          el('span', t('dialogue.rail_panel_return_upstream', { reason: ret.summary || ret.colleagueNote || t('dialogue.rail_panel_return_reason_fallback') })),
+          ...(ret.targetCat ? [el('div', t('dialogue.ret_targetcat', { target_cat: ret.targetCat }), 'st-muted-xs')] : []),
         );
         const retActs = el('div', null, 'st-graph-controls');
         if (!roConsumer && state.writable && typeof appActions.openAnchorCollaborationSession === 'function') {
-          const fixMiniBtn = el('button', '派修', 'st-btn st-btn-xs');
+          const fixMiniBtn = el('button', t('dialogue.text_ui_0237'), 'st-btn st-btn-xs');
           fixMiniBtn.type = 'button';
           fixMiniBtn.setAttribute('data-testid', `rail-rework-fix-btn-${cleanRetId}`);
           fixMiniBtn.setAttribute('data-dispatch', 'exec');
@@ -278,7 +279,7 @@ export function renderCleanRightProgressRail() {
           });
           retActs.append(fixMiniBtn);
         }
-        const resolveMiniBtn = el('button', '已处理', 'st-btn st-btn-xs');
+        const resolveMiniBtn = el('button', t('dialogue.change_count'), 'st-btn st-btn-xs');
         resolveMiniBtn.type = 'button';
         resolveMiniBtn.disabled = roConsumer;
         resolveMiniBtn.addEventListener('click', async ev => {
@@ -292,23 +293,23 @@ export function renderCleanRightProgressRail() {
             if (Array.isArray(res?.returnSamples)) {
               relCleanState.returnSamplesByRepo[repoKey] = res.returnSamples;
             }
-            showStudioToast('已标记该返工退回单为已处理', { tone: 'emerald' });
+            showStudioToast(t('dialogue.rework_change_count'), { tone: 'emerald' });
             await appActions.silentRefreshRepoAndState({ refresh: true });
             renderCleanRightProgressRail();
           } catch (err) {
-            showStudioToast(err?.message || '更新返工状态失败', { tone: 'warn' });
+            showStudioToast(resolveServerMessage(err, 'dialogue.update_rework_status_failed'), { tone: 'warn' });
           }
         });
         retActs.append(resolveMiniBtn);
         retRow.append(el('span', '◉', 'st-clean-rail-symbol'), retBody, retActs);
         macroList.append(retRow);
-        reworkAlerts.push(`人工退回：${ret.summary || retId}`);
+        reworkAlerts.push(t('dialogue.human_ret_summary_retid', { summary: ret.summary || retId }));
       }
 
       if (newlyFlashedStages.length > 0) {
         const liveEl = document.getElementById('st-rework-live-announcer');
         if (liveEl) {
-          liveEl.textContent = `状态提醒：${newlyFlashedStages.join('；')}`;
+          liveEl.textContent = t('dialogue.status_newlyflashedstages_join', { join: newlyFlashedStages.join('；') });
         }
       }
 
@@ -333,10 +334,10 @@ export function renderCleanRightProgressRail() {
           const alertJumpBtn = el('button', null, 'st-rework-alert-row is-rework');
           alertJumpBtn.type = 'button';
           alertJumpBtn.setAttribute('data-testid', 'clean-rail-stage-alert-btn');
-          alertJumpBtn.title = '点击直接前往对应处理位置修复该告警';
+          alertJumpBtn.title = t('dialogue.go_change_count_alert');
           alertJumpBtn.append(
             el('span', '◉', 'st-clean-rail-symbol'),
-            el('span', detailTxt ? `当前阶段有 ${activeReworkCount} 项告警：${detailTxt} ›` : `当前阶段有 ${activeReworkCount} 项告警待修复 ›`),
+            el('span', detailTxt ? t('dialogue.current_stage_activereworkcount_item_alert_detailtxt', { active_rework_count: activeReworkCount, detail_txt: detailTxt }) : t('dialogue.current_stage_activereworkcount_item_alert', { active_rework_count: activeReworkCount })),
           );
           alertJumpBtn.addEventListener('click', () => {
             const targetMod = firstEntry.mod || activeClean;
@@ -352,11 +353,11 @@ export function renderCleanRightProgressRail() {
         } else {
           const quietOk = el('div', null, (activePendingCount > 0 || pendingMacroStages > 0) ? 'st-rework-quiet-pending' : 'st-rework-quiet-ok');
           if (activeClean === 'release') {
-            quietOk.append(el('span', '✓', 'st-clean-rail-symbol'), el('span', '暂无本地返工单'));
+            quietOk.append(el('span', '✓', 'st-clean-rail-symbol'), el('span', t('dialogue.none_local_rework_item')));
           } else if (activePendingCount > 0 || pendingMacroStages > 0) {
-            quietOk.append(el('span', '○', 'st-clean-rail-symbol'), el('span', '暂无本地返工单'));
+            quietOk.append(el('span', '○', 'st-clean-rail-symbol'), el('span', t('dialogue.none_local_rework_item')));
           } else {
-            quietOk.append(el('span', '✓', 'st-clean-rail-symbol'), el('span', '五阶段达标且无返工'));
+            quietOk.append(el('span', '✓', 'st-clean-rail-symbol'), el('span', t('dialogue.five_stage_pass_none_rework')));
           }
           macroList.append(quietOk);
         }
@@ -371,11 +372,11 @@ export function renderCleanRightProgressRail() {
         const defaultReworkStage = activeClean === 'release' || activeClean === 'tests'
           ? 'design'
           : (activeClean === 'orchestration' ? 'design' : 'clarify');
-        const initReworkBtn = el('button', '记录本地返工单', 'st-btn st-btn-xs st-rail-rework-trigger');
+        const initReworkBtn = el('button', t('dialogue.record_local_rework_item'), 'st-btn st-btn-xs st-rail-rework-trigger');
         initReworkBtn.type = 'button';
         initReworkBtn.disabled = appActions.isCleanReadOnlyConsumer();
         initReworkBtn.setAttribute('data-testid', 'rail-initiate-rework-btn');
-        initReworkBtn.title = '记录问题至本地返工清单供人工复制交接（不自动改稿）';
+        initReworkBtn.title = t('dialogue.record_local_rework_list_human_copy_handoff_auto');
         initReworkBtn.addEventListener('click', () => {
           openCrossRoleReworkDialog({ defaultStage: defaultReworkStage });
         });
@@ -389,7 +390,7 @@ export function renderCleanRightProgressRail() {
     // 4. Lower checklist: Exit-criteria Assertions for current active module
     const microSec = el('section', null, 'st-clean-rail-section');
     const microHead = el('div', null, 'st-clean-rail-section-title');
-    microHead.append(el('span', activeClean === 'guide' ? '手册章节导览' : '本页准出体检单'));
+    microHead.append(el('span', activeClean === 'guide' ? t('dialogue.manual') : t('dialogue.text_ui_0251')));
     microSec.append(microHead);
 
     const microWrap = el('div', null, 'st-clean-rail-list');
@@ -404,7 +405,7 @@ export function renderCleanRightProgressRail() {
       initBtn.setAttribute('data-node-state', 'pending');
       const rowHead = el('div', null, 'st-clean-rail-node-head');
       const rowTitle = el('span', null, 'st-clean-rail-node-title');
-      rowTitle.append(el('span', '○', 'st-clean-rail-symbol'), el('span', '项目配置：待初始化'));
+      rowTitle.append(el('span', '○', 'st-clean-rail-symbol'), el('span', t('dialogue.project_config_initialize')));
       rowHead.append(rowTitle);
       initBtn.append(rowHead);
       initBtn.addEventListener('click', () => {
@@ -437,12 +438,12 @@ export function renderCleanRightProgressRail() {
         hdrNode.replaceChildren();
         if (remainingCount === 0) {
           hdrNode.append(
-            el('span', '四维目标与验收边界已全部确认'),
+            el('span', t('dialogue.acceptance_all_confirm')),
             document.createTextNode(' '),
             el('span', '(4/4)', 'st-clean-rail-nowrap'),
           );
         } else {
-          hdrNode.textContent = `业务四维澄清（第 ${dimIdx}/4 维 | 已确认 ${confirmedDims}/4 | 预计还剩约 ${remainingCount} 题待澄清）`;
+          hdrNode.textContent = t('dialogue.dimidx_4_confirmed_confirmeddims_4_remainingcount', { dim_idx: dimIdx, confirmed_dims: confirmedDims, remaining_count: remainingCount });
         }
       };
       const clarifyHdr = el('div', null, 'st-clean-rail-subhead st-clean-clarify-header');
@@ -467,13 +468,13 @@ export function renderCleanRightProgressRail() {
         if (isPureBusinessUnconfigured) {
           const engFold = el('details', null, 'st-clean-rail-eng-fold');
           engFold.setAttribute('data-testid', 'clean-rail-eng-fold');
-          engFold.append(el('summary', '工程配置与引擎检查（可选）', 'st-clean-rail-subhead st-clean-rail-eng-summary'));
+          engFold.append(el('summary', t('dialogue.config_engine_check'), 'st-clean-rail-subhead st-clean-rail-eng-summary'));
           const engBody = el('div', null, 'st-clean-rail-list');
           engFold.append(engBody);
           microWrap.append(engFold);
           preflightTargetHost = engBody;
         } else {
-          microWrap.append(el('div', '前置环境与配置就绪', 'st-clean-rail-subhead'));
+          microWrap.append(el('div', t('dialogue.environment_config_ready'), 'st-clean-rail-subhead'));
         }
         if (isUnconfigured && !roConsumer && activeClean !== 'guide') {
           const initBtn = el('button', null, 'st-clean-rail-node is-clickable is-pending is-init-guide');
@@ -482,7 +483,7 @@ export function renderCleanRightProgressRail() {
           initBtn.setAttribute('data-node-state', 'pending');
           const rowHead = el('div', null, 'st-clean-rail-node-head');
           const rowTitle = el('span', null, 'st-clean-rail-node-title');
-          rowTitle.append(el('span', '○', 'st-clean-rail-symbol'), el('span', '项目配置：待初始化'));
+          rowTitle.append(el('span', '○', 'st-clean-rail-symbol'), el('span', t('dialogue.project_config_initialize')));
           rowHead.append(rowTitle);
           initBtn.append(rowHead);
           initBtn.addEventListener('click', () => {
@@ -563,7 +564,7 @@ export function renderCleanRightProgressRail() {
         || dimNodes.some(d => d.status === 'rework' || Boolean(d.conclusion) || (Array.isArray(d.children) && d.children.length > 0)),
       );
       if (hasUncommittedClarifyDraft && !roConsumer) {
-        const abandonBtn = el('button', '放弃本次澄清', 'st-btn st-btn-xs');
+        const abandonBtn = el('button', t('dialogue.discard'), 'st-btn st-btn-xs');
         abandonBtn.type = 'button';
         abandonBtn.disabled = !state.writable;
         abandonBtn.setAttribute('data-testid', 'clean-abandon-clarify-btn');
@@ -577,9 +578,9 @@ export function renderCleanRightProgressRail() {
             dlg.focusedClarifyDimId = null;
             await appActions.silentRefreshRepoAndState({ refresh: true, includeSession: true });
             appActions.renderCleanShell();
-            showStudioToast('已放弃本次澄清草稿（保留历史对话记录）', { tone: 'emerald' });
+            showStudioToast(t('dialogue.discard_draft_retained_history_dialogue_record'), { tone: 'emerald' });
           } catch (err) {
-            showStudioToast(err?.message || '放弃澄清草稿失败', { tone: 'warn' });
+            showStudioToast(resolveServerMessage(err, 'dialogue.discard_draft_failed'), { tone: 'warn' });
           }
         });
         microWrap.append(abandonBtn);
@@ -611,7 +612,7 @@ export function renderCleanRightProgressRail() {
         if (isReadOnlyInactive) btn.disabled = true;
         btn.setAttribute('data-testid', `micro-subpath-node-${node.id}`);
         if (!isGuideNode) btn.setAttribute('data-node-state', nState);
-        btn.setAttribute('aria-label', isGuideNode ? `跳转到章节：${assertionLabel}` : `${assertionLabel}${nState === 'completed' ? '，已达标' : (nState === 'inactive' ? '，待生效或免检' : '，待核对')}`);
+        btn.setAttribute('aria-label', isGuideNode ? t('dialogue.assertionlabel', { assertion_label: assertionLabel }) : (nState === 'completed' ? t('dialogue.rail_panel_node_aria_completed', { label: assertionLabel }) : (nState === 'inactive' ? t('dialogue.rail_panel_node_aria_inactive', { label: assertionLabel }) : t('dialogue.rail_panel_node_aria_pending', { label: assertionLabel }))));
         const rowHead = el('div', null, 'st-clean-rail-node-head');
         const rowTitle = el('span', null, 'st-clean-rail-node-title');
         const guideNumPrefix = isGuideNode
@@ -623,7 +624,7 @@ export function renderCleanRightProgressRail() {
         rowTitle.append(el('span', assertionLabel));
         rowHead.append(rowTitle);
         if (isCur && !isReadOnlyInactive) {
-          rowHead.append(el('span', '当前所在', 'st-clean-rail-here-pill st-sr-only'));
+          rowHead.append(el('span', t('dialogue.current'), 'st-clean-rail-here-pill st-sr-only'));
         }
         btn.append(rowHead);
         if (!isGuideNode && nState === 'rework' && (node.reason || node.reworkReason)) {

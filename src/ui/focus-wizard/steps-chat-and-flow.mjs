@@ -11,6 +11,7 @@
 // @scenario S-027
 // 向导第 1 步（试做与选表双槽）与第 2 步（操作步骤流提炼与暂停）。
 
+import { t, formatList } from '../../i18n.mjs';
 import { mountSanitizedMarkdown } from '../rich-content-sanitized-mount.mjs';
 import { EXAMPLE_BUBBLES, createDom } from './shared.mjs';
 import { renderProgressTheater } from './theater-and-stepper.mjs';
@@ -23,13 +24,13 @@ export function renderChatStep(doc, view, slice, opts) {
   const hero = mk('section', null, 'st-card st-focus-card');
   const heroHead = mk('div', null, 'st-focus-hero-head');
   heroHead.append(
-    mk('h2', '今天想把手头的哪件重复工作教给 AI？', 'st-focus-h2'),
-    mk('p', '先用大白话和样例把事跑通，规则指令与样本单据双槽严格隔离，确认做法对了再存成可复用能力。', 'st-focus-lead'),
+    mk('h2', t('wizard_env.ai_ui_4005'), 'st-focus-h2'),
+    mk('p', t('wizard_env.sample_rule_sample_isolated_confirm_capability'), 'st-focus-lead'),
   );
   hero.append(heroHead);
 
   if (isLockedConsumer) {
-    hero.append(badge('只读锁定模式：本步规则指令与样本输入已禁用，请去「日常运行」直接使用', 'amber'));
+    hero.append(badge(t('wizard_env.readonly_lock_rule_sample_input_disable_run'), 'amber'));
   }
 
   const bubbleRow = mk('div', null, 'st-focus-example-row');
@@ -54,18 +55,18 @@ export function renderChatStep(doc, view, slice, opts) {
   // Dual Input Box A: Rule instruction input + sandbox conversation stream
   const chatCol = mk('div', null, 'st-focus-subpanel st-rule-box-panel');
   const chatHead = mk('div', null, 'st-focus-card-head');
-  chatHead.append(mk('span', '输入框 A：提改规则要求（只改规则，不混入单据）', 'st-focus-field-lbl'), badge('规则指令槽', 'indigo'));
+  chatHead.append(mk('span', t('wizard_env.input_a_rule_requirement_rule'), 'st-focus-field-lbl'), badge(t('wizard_env.rule'), 'indigo'));
   chatCol.append(chatHead);
 
   const stream = mk('div', null, 'st-focus-chat-stream');
   stream.id = 'st-focus-chat-stream';
   const msgs = Array.isArray(view.focusChatMessages) ? view.focusChatMessages : [];
   if (msgs.length === 0) {
-    stream.append(mk('div', '选一个上方示例气泡，或在下面规则框说说您想怎么处理这类业务，先让 AI 试跑一轮看看效果。', 'st-focus-chat-empty'));
+    stream.append(mk('div', t('wizard_env.count_rule_change_count_ai_trial_round'), 'st-focus-chat-empty'));
   } else {
     for (const m of msgs) {
       const bubble = mk('div', null, `st-focus-msg is-${m.role === 'user' ? 'user' : 'assistant'}`);
-      const roleEl = mk('div', m.role === 'user' ? '您的规则要求' : 'AI 试做结果', 'st-focus-msg-role');
+      const roleEl = mk('div', m.role === 'user' ? t('wizard_env.rule_requirement') : t('wizard_env.ai_result'), 'st-focus-msg-role');
       const bodyEl = mk('div', null, 'st-focus-msg-body');
       const rawText = String(m.content ?? m.text ?? '');
       if (m.role === 'user') {
@@ -86,15 +87,15 @@ export function renderChatStep(doc, view, slice, opts) {
   chatInput.rows = 2;
   chatInput.value = view.focusChatInput || '';
   chatInput.placeholder = isLockedConsumer
-    ? '只读锁定包禁止修改规则指令'
-    : '输入您的规则要求（只改规则，不放敏感单据），例如：“一线城市住宿上限 500 元”…';
+    ? t('wizard_env.readonly_lock_forbid_change_rule')
+    : t('wizard_env.input_rule_requirement_rule_sensitive_500');
   chatInput.disabled = Boolean(view.focusChatBusy || isLockedConsumer);
   chatInput.addEventListener('input', () => {
     view.focusChatInput = chatInput.value;
     onScheduleSave?.();
   });
 
-  const sendBtn = mk('button', view.focusChatBusy ? '试做中…' : '▶ 发送规则试做', 'st-btn st-btn-primary');
+  const sendBtn = mk('button', view.focusChatBusy ? t('wizard_env.text_ui_4015') : t('wizard_env.send_rule'), 'st-btn st-btn-primary');
   sendBtn.type = 'button';
   sendBtn.id = 'st-focus-chat-send-btn';
   sendBtn.setAttribute('data-testid', 'wizard-rule-send-btn');
@@ -109,7 +110,7 @@ export function renderChatStep(doc, view, slice, opts) {
       slice.chatMessages = [
         ...(slice.chatMessages || []),
         { id: `u-${Date.now()}`, role: 'user', text: msg, createdAt: new Date().toISOString() },
-        { id: `a-${Date.now()}`, role: 'assistant', text: '已按规则要求更新试做草稿，未混入私人单据内容。', createdAt: new Date().toISOString() },
+        { id: `a-${Date.now()}`, role: 'assistant', text: t('wizard_env.rule_requirement_update_draft'), createdAt: new Date().toISOString() },
       ];
       slice.chatInput = '';
       slice.draftDirty = true;
@@ -123,9 +124,9 @@ export function renderChatStep(doc, view, slice, opts) {
   const sampleCol = mk('div', null, 'st-focus-subpanel st-sample-box-panel');
   sampleCol.setAttribute('data-testid', 'wizard-sample-dropzone');
   const sampleHead = mk('div', null, 'st-focus-card-head');
-  const sampleLbl = mk('label', '输入框 B：喂测试单据 / 选表防泄密（仅存本机保险箱）', 'st-focus-field-lbl');
+  const sampleLbl = mk('label', t('wizard_env.input_b_test_sheet_select'), 'st-focus-field-lbl');
   sampleLbl.setAttribute('for', 'st-focus-sample-input');
-  sampleHead.append(sampleLbl, badge('零泄漏保险箱', 'zinc'));
+  sampleHead.append(sampleLbl, badge(t('wizard_env.text_ui_4019'), 'zinc'));
   sampleCol.append(sampleHead);
 
   const sampleBox = mk('textarea', null, 'st-textarea st-focus-sample-ta');
@@ -135,8 +136,8 @@ export function renderChatStep(doc, view, slice, opts) {
   sampleBox.value = view.focusSampleText || '';
   sampleBox.disabled = Boolean(isLockedConsumer);
   sampleBox.placeholder = isLockedConsumer
-    ? '只读锁定包禁止喂入测试单据'
-    : '粘贴脱敏文本样例，或点击下方「选表防泄密导入多表 Excel」（关闭窗口后自动清空明文）…';
+    ? t('wizard_env.readonly_lock_forbid_test')
+    : t('wizard_env.paste_redact_sample_sheet_select_import_excel_close_auto_clear');
   sampleBox.addEventListener('input', () => {
     view.focusSampleText = sampleBox.value;
     if (slice) slice.draftDirty = true;
@@ -169,7 +170,7 @@ export function renderChatStep(doc, view, slice, opts) {
   });
 
   const sheetBtnRow = mk('div', null, 'st-focus-title-row');
-  const sheetPickBtn = mk('button', '拖入 / 选取多工作表 Excel（先选表再读取）', 'st-btn st-btn-xs');
+  const sheetPickBtn = mk('button', t('wizard_env.drag_in_sheet_excel_sheet_select_read'), 'st-btn st-btn-xs');
   sheetPickBtn.type = 'button';
   sheetPickBtn.disabled = Boolean(isLockedConsumer || !writable);
   sheetPickBtn.addEventListener('click', () => opts.onOpenSheetGuard?.(null));
@@ -179,12 +180,12 @@ export function renderChatStep(doc, view, slice, opts) {
   if (meta?.fileName) {
     sheetBtnRow.append(
       badge(
-        `已选：${meta.fileName}（${(meta.selectedSheets || []).join('、') || '文本'}）${meta.usedSurrogate ? ' | 已启用仿真替身数字' : ''}`,
+        (meta.usedSurrogate ? t('wizard_env.selected_file_sheets_surrogate', { file: meta.fileName, sheets: formatList(meta.selectedSheets || []) || t('wizard_env.sheets_text_fallback') }) : t('wizard_env.selected_file_sheets', { file: meta.fileName, sheets: formatList(meta.selectedSheets || []) || t('wizard_env.sheets_text_fallback') })),
         meta.usedSurrogate ? 'amber' : 'emerald',
       ),
     );
   }
-  sampleCol.append(sampleBox, sheetBtnRow, mk('div', '未勾选的工作表将保持 0 字节读取；样本明文绝不写入跨重启状态文件，也不进入分享包。', 'st-muted-xs'));
+  sampleCol.append(sampleBox, sheetBtnRow, mk('div', t('wizard_env.sheet_keep_0_byte_read_sample_write_restart_status_file_enter'), 'st-muted-xs'));
 
   twoCol.append(chatCol, sampleCol);
   hero.append(twoCol);
@@ -197,7 +198,7 @@ export function renderChatStep(doc, view, slice, opts) {
   titleInp.type = 'text';
   titleInp.value = view.focusSkillTitle || '';
   titleInp.disabled = Boolean(isLockedConsumer);
-  titleInp.placeholder = '给这个能力模块起个中文名字（留空则自动起名）';
+  titleInp.placeholder = t('wizard_env.count_capability_module_count_leave_blank_auto');
   titleInp.addEventListener('input', () => {
     view.focusSkillTitle = titleInp.value;
     onScheduleSave?.();
@@ -206,7 +207,7 @@ export function renderChatStep(doc, view, slice, opts) {
 
   const distillBtn = mk(
     'button',
-    view.focusDistilling ? '正在提炼步骤…' : '做得对，把刚才的做法存成草稿',
+    view.focusDistilling ? t('wizard_env.in_progress_step') : t('wizard_env.draft'),
     `st-btn ${hasSuccessTurn ? 'st-btn-primary' : ''}`,
   );
   distillBtn.type = 'button';
@@ -224,7 +225,7 @@ export function renderChatStep(doc, view, slice, opts) {
 
   foot.append(titleWrap, distillBtn);
   if (navState && !isLockedConsumer) {
-    const nextStepQuickBtn = mk('button', '直接去第 2 步：提炼与暂停 →', 'st-btn');
+    const nextStepQuickBtn = mk('button', t('wizard_env.x_2_pause_ui_4028'), 'st-btn');
     nextStepQuickBtn.type = 'button';
     nextStepQuickBtn.addEventListener('click', () => {
       if (slice) slice.focusStep = 'steps';
@@ -233,7 +234,7 @@ export function renderChatStep(doc, view, slice, opts) {
     foot.append(nextStepQuickBtn);
   }
   if (!writable && !isLockedConsumer) {
-    foot.append(badge('只读模式下不可落盘草稿，请在右上角环境胶囊打开可写', 'amber'));
+    foot.append(badge(t('wizard_env.readonly_draft_env_pill_open'), 'amber'));
   }
   hero.append(foot);
   stack.append(hero);
@@ -252,49 +253,49 @@ export function renderStepsStep(doc, view, slice, opts) {
   const head = mk('div', null, 'st-focus-card-head');
   const titleBox = mk('div', null, 'st-focus-title-row');
   titleBox.append(
-    mk('h2', `② 确认操作步骤流：${distilled.title || view.focusSkillTitle || '当前能力模块'}`, 'st-focus-h2'),
-    badge(isLockedConsumer ? '只读锁定浏览' : '已存成草稿', isLockedConsumer ? 'amber' : 'emerald'),
+    mk('h2', t('wizard_env.steps_flow_title', { title: distilled.title || view.focusSkillTitle || t('wizard_env.default_capability_module') }), 'st-focus-h2'),
+    badge(isLockedConsumer ? t('wizard_env.readonly_lock_ui_4031') : t('wizard_env.draft_ui_4032'), isLockedConsumer ? 'amber' : 'emerald'),
   );
   head.append(titleBox);
   card.append(head);
-  card.append(mk('p', 'AI 已把做法提炼成步骤流。后台分析期间可随时点击「暂停并补充说明」，安全停机保留检查点。', 'st-focus-lead'));
+  card.append(mk('p', t('wizard_env.ai_step_background_pause_supplement_note_security_retained_checkpoint'), 'st-focus-lead'));
 
   if (isLockedConsumer) {
-    card.append(badge('只读锁定包：本步步骤修改、后台重算与补充说明已禁用', 'amber'));
+    card.append(badge(t('wizard_env.readonly_lock_step_change_background_supplement_note_disable'), 'amber'));
   }
 
   const flow = mk('div', null, 'st-focus-flow-list');
   steps.forEach((st, idx) => {
     const item = mk('div', null, 'st-focus-flow-card');
     item.dataset.stepIndex = String(idx);
-    const num = mk('div', `第 ${st.stepNumber || idx + 1} 步`, 'st-focus-flow-num');
+    const num = mk('div', t('wizard_env.st_stepnumber_idx_1', { step_number: st.stepNumber || idx + 1 }), 'st-focus-flow-num');
     const body = mk('div', null, 'st-focus-flow-body');
 
     const titleInp = mk('input', null, 'st-input st-focus-flow-title-input');
     titleInp.value = st.title || '';
     titleInp.disabled = Boolean(isLockedConsumer);
-    titleInp.placeholder = '这一步做什么';
+    titleInp.placeholder = t('wizard_env.text_ui_4036');
     titleInp.addEventListener('input', () => { st.title = titleInp.value; });
 
     const detailInp = mk('textarea', null, 'st-textarea st-focus-flow-detail-input');
     detailInp.rows = 2;
     detailInp.value = st.detail || '';
     detailInp.disabled = Boolean(isLockedConsumer);
-    detailInp.placeholder = '查什么、注意什么细节';
+    detailInp.placeholder = t('wizard_env.text_ui_4037');
     detailInp.addEventListener('input', () => { st.detail = detailInp.value; });
 
-    const outLine = mk('div', `产出：${st.output || '结构化结果'}`, 'st-muted-xs');
+    const outLine = mk('div', t('wizard_env.step_output_line', { output: st.output || t('wizard_env.structured_result_fallback') }), 'st-muted-xs');
     body.append(titleInp, detailInp, outLine);
     item.append(num, body);
     flow.append(item);
   });
   if (steps.length === 0) {
-    flow.append(mk('div', '暂未提炼出定制步骤，可直接运行规则提炼或返回第 1 步补充试做。', 'st-muted-xs'));
+    flow.append(mk('div', t('wizard_env.step_run_rule_back_1_supplement'), 'st-muted-xs'));
   }
   card.append(flow);
 
   const foot = mk('div', null, 'st-focus-cta-bar');
-  const backBtn = mk('button', '← 返回试做与选表', 'st-btn');
+  const backBtn = mk('button', t('wizard_env.back_sheet_select'), 'st-btn');
   backBtn.type = 'button';
   backBtn.addEventListener('click', () => {
     view.focusStep = 'chat';
@@ -303,7 +304,7 @@ export function renderStepsStep(doc, view, slice, opts) {
 
   const nextBtn = mk(
     'button',
-    view.focusRunningStage === 'reverse_and_contract' ? '规则提炼分析中…' : '✓ 生成业务规则与盲区选项',
+    view.focusRunningStage === 'reverse_and_contract' ? t('wizard_env.rule_ui_4041') : t('wizard_env.generate_rule_blind_spot_item'),
     'st-btn st-btn-primary',
   );
   nextBtn.type = 'button';
@@ -325,7 +326,7 @@ export function renderStepsStep(doc, view, slice, opts) {
   });
   foot.append(backBtn, nextBtn);
   if (navState && !isLockedConsumer) {
-    const goDecisionBtn = mk('button', '进入第 3 步：边界确认 →', 'st-btn');
+    const goDecisionBtn = mk('button', t('wizard_env.enter_3_boundary_confirm'), 'st-btn');
     goDecisionBtn.type = 'button';
     goDecisionBtn.addEventListener('click', () => {
       if (slice) slice.focusStep = 'decision';

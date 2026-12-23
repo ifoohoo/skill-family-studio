@@ -10,6 +10,7 @@
 // @design design-studio-ui-architecture
 // 对话工作区数据预水合、文件与工作表分页加载器、流式计时器与视口滚动辅助
 
+import { t, resolveServerMessage } from '../../i18n.mjs';
 import {
   hydrateSessionTurnsFromPayload,
   resolveEnvData,
@@ -40,6 +41,7 @@ export function hydrateDialogueRepoData({
 
   if (!dlg.sessionHydratedByRepo[curRepoId] && !dlg.sessionHydratingByRepo[curRepoId] && typeof apiJson === 'function') {
     dlg.sessionHydratingByRepo[curRepoId] = true;
+    const hydrateSeqAtStart = Number(dlg.hydrateReqSeq) || 0;
     const prevSessionId = dlg.activeSessionId;
     const prevTurnsLen = Array.isArray(dlg.turnsByRepo[curRepoId]) ? dlg.turnsByRepo[curRepoId].length : 0;
     const hadClarifyDraft = Boolean(dlg.clarifyDraftByRepo[curRepoId]);
@@ -51,7 +53,9 @@ export function hydrateDialogueRepoData({
     ])
       .then(([sess, clarifyRes, txnStat, txnsRes]) => {
         dlg.sessionHydratedByRepo[curRepoId] = true;
-        if (sess && sess.ok !== false) {
+        const staleHydrate = (Number(dlg.hydrateReqSeq) || 0) !== hydrateSeqAtStart;
+        const userClearedDraft = Boolean(dlg.userClearedDraftByRepo?.[curRepoId]);
+        if (sess && sess.ok !== false && !staleHydrate && !userClearedDraft) {
           if (sess.sessionId && !dlg.activeSessionByRepo[curRepoId]) {
             dlg.activeSessionId = sess.sessionId;
             dlg.activeSessionByRepo[curRepoId] = sess.sessionId;
@@ -66,7 +70,7 @@ export function hydrateDialogueRepoData({
             dlg.turnsByRepo[curRepoId] = hydratedTurns;
           }
         }
-        if (clarifyRes && clarifyRes.ok !== false) {
+        if (clarifyRes && clarifyRes.ok !== false && !staleHydrate && !userClearedDraft) {
           dlg.clarifyStateByRepo[curRepoId] = clarifyRes;
           const nextClarify = clarifyRes.clarify || clarifyRes.clarifyTreeDraft || null;
           if (nextClarify) {
@@ -184,7 +188,7 @@ export function createDialoguePreviewLoaders({
       .catch(err => {
         dlg.sheetPreviewByPath[pKey] = {
           loading: false,
-          error: err?.message || '分页读取工作表失败',
+          error: resolveServerMessage(err, 'dialogue.read_sheet_failed'),
           offsetRow,
           pageSize,
           data: prev?.data || null,
@@ -234,10 +238,10 @@ export function createDialoguePreviewLoaders({
               };
             })
             .catch(() => {
-              dlg.previewByKey[key] = { ok: false, error: err?.message || '读取文件失败' };
+              dlg.previewByKey[key] = { ok: false, error: resolveServerMessage(err, 'dialogue.read_file_failed') };
             });
         }
-        dlg.previewByKey[key] = { ok: false, error: err?.message || '当前后端暂未返回该文件内容' };
+        dlg.previewByKey[key] = { ok: false, error: resolveServerMessage(err, 'dialogue.current_backend_back_file') };
         return null;
       })
       .finally(() => {
@@ -276,12 +280,12 @@ export function createStreamTickerController(host, dlg) {
       const secStr = elapsed.toFixed(1);
       turn.thoughtSeconds = secStr;
       const sumEl = host.querySelector?.(`[data-clean-thought-summary="${turn.id}"]`);
-      if (sumEl) sumEl.textContent = `思考过程 (已耗时 ${secStr}s)`;
+      if (sumEl) sumEl.textContent = t('dialogue.elapsed_secstr_s', { sec_str: secStr });
       const badgeEl = host.querySelector?.(`[data-clean-stream-badge="${turn.id}"]`);
       if (badgeEl) {
         badgeEl.textContent = turn.text
-          ? `流式输出中 (${Math.floor(elapsed)}s)…`
-          : `正在连接并思考 (${Math.floor(elapsed)}s)…`;
+          ? t('dialogue.stream_output_math_floor_elapsed_s', { floor: Math.floor(elapsed) })
+          : t('dialogue.in_progress_connect_math_floor_elapsed_s', { floor: Math.floor(elapsed) });
       }
     }, 1000);
   };

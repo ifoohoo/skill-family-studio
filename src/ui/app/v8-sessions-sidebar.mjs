@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 // 左侧导航栏（极简三板块项目切换器、协作会话列表与传统模式真实项目/演示折叠区）
 
+import { t } from '../../i18n.mjs';
 import {
   computeDisambiguatedLabels,
   formatEntityHoverTooltip,
@@ -105,12 +106,12 @@ export function renderV8Sidebar() {
   if (newBtn) {
     newBtn.classList.toggle('hidden', isColleague || isLocked);
     newBtn.disabled = !state.writable || isColleague || isLocked;
-    newBtn.title = state.writable ? '从模板新建项目' : '当前处于只读模式（--readonly），禁止新建项目';
+    newBtn.title = state.writable ? t('dialogue.template_create_project') : t('dialogue.current_change_count_readonly_forbid_create_project');
   }
   if (importDirBtn) {
     importDirBtn.classList.toggle('hidden', isColleague || isLocked);
     importDirBtn.disabled = !state.writable || isColleague || isLocked;
-    importDirBtn.title = state.writable ? '导入本地既有项目或文档目录' : '当前处于只读模式（--readonly），禁止导入新目录';
+    importDirBtn.title = state.writable ? t('dialogue.import_local_project_doc_dir') : t('dialogue.current_change_count_readonly_forbid_import_dir');
   }
   if (backBtn) backBtn.classList.toggle('hidden', !canExitPreviewToAuthor);
   if (offPill) offPill.classList.toggle('hidden', isColleague || isLocked);
@@ -125,10 +126,10 @@ export function renderV8Sidebar() {
   if (appActions.isCleanShellActive()) {
     if (isColleague || isLocked) {
       const realTools = appActions.getRealPublishedTools();
-      if (colPill) colPill.textContent = realTools.length > 0 ? '同事已发布只读工具（安全保护中）' : '同事只读访问（暂无已发布工具）';
-      listsHost.append(el('div', '当前可用工具', 'sidebar-section-lbl'));
+      if (colPill) colPill.textContent = realTools.length > 0 ? t('dialogue.colleague_published_readonly_tool_security_protect') : t('dialogue.colleague_readonly_none_published_tool');
+      listsHost.append(el('div', t('dialogue.current_tool'), 'sidebar-section-lbl'));
       if (realTools.length === 0) {
-        listsHost.append(el('div', '当前没有可用的已发布工具；等待作者完成验证并发布后，在此刷新查看。', 'st-muted-xs sidebar-real-empty'));
+        listsHost.append(el('div', t('dialogue.current_no_published_tool_author_complete_verify_publish_refresh'), 'st-muted-xs sidebar-real-empty'));
       } else {
         for (const rt of realTools) {
           const tBtn = el('button', null, `sidebar-item${state.cleanTab === 'release' ? ' active' : ''}`);
@@ -156,12 +157,12 @@ export function renderV8Sidebar() {
     const projZone = el('section', null, 'st-sidebar-projects-zone');
     projZone.setAttribute('data-testid', 'sidebar-projects-section');
     const projHead = el('div', null, 'sidebar-real-header');
-    projHead.append(el('div', `我的项目 (${state.repos.length})`, 'sidebar-section-lbl'));
+    projHead.append(el('div', t('dialogue.project_state_repos_length', { length: state.repos.length }), 'sidebar-section-lbl'));
     if (hasValidRepoNow && state.writable) {
-      const handoffBtn = el('button', '承接交接', 'sidebar-open-dir-btn');
+      const handoffBtn = el('button', t('dialogue.handoff_ui_0410'), 'sidebar-open-dir-btn');
       handoffBtn.type = 'button';
       handoffBtn.setAttribute('data-testid', 'sidebar-handoff-btn');
-      handoffBtn.title = '从外部 CLI 会话承接历史上下文';
+      handoffBtn.title = t('dialogue.cli_session_history_context');
       handoffBtn.addEventListener('click', () => {
         ensureCleanShellState(state).dialogue.activeToolDrawer = 'handoff';
         appActions.switchCleanTab('dialogue');
@@ -194,23 +195,24 @@ export function renderV8Sidebar() {
       rBtn.title = formatEntityHoverTooltip({
         title: repoLabel,
         id: repo.id !== repoLabel ? repo.id : '',
-        extra: `包含 ${repo.nodeCount || 0} 个文档与规则节点`,
+        extra: t('dialogue.repo_nodecount_0_count_doc_rule_node', { node_count: repo.nodeCount || 0 }),
       });
       const reqCount = Number(repo.requirementCount || 0);
       const nodeCount = Number(repo.nodeCount || 0);
-      let badgeText = '本地目录';
+      let badgeText = t('dialogue.local_dir_ui_1478');
       let badgeCls = 'badge-neutral';
       if (repo.repoRole === 'portfolio') {
-        badgeText = '总规划';
+        badgeText = t('dialogue.text_ui_1479');
         badgeCls = 'badge-blue';
       } else if (reqCount > 0) {
-        badgeText = `${reqCount} 项需求`;
+        badgeText = t('dialogue.reqcount_item_requirement', { req_count: reqCount });
         badgeCls = 'badge-blue';
       } else if (nodeCount > 0) {
-        badgeText = '已建链';
+        badgeText = t('dialogue.text_ui_1481');
         badgeCls = 'badge-blue';
       }
       const nameWrap = el('span', null, 'sidebar-real-name');
+      nameWrap.title = repoLabel;
       nameWrap.append(el('span', repoLabel));
       if (dRepo?.isColliding && dRepo.disambigSuffix) {
         const disHint = el('span', `（${dRepo.disambigSuffix}）`, 'st-disambig-hint');
@@ -228,10 +230,10 @@ export function renderV8Sidebar() {
       const canRemoveRow = state.writable && !isLocked && (isUninitRow || repo.isExtraRepo || state.repos.length > 1);
       if (canRemoveRow) {
         const rowWrap = el('div', null, 'st-sidebar-repo-wrap');
-        const rmBtn = el('button', '移除', 'st-sidebar-repo-remove-btn');
+        const rmBtn = el('button', t('dialogue.remove'), 'st-sidebar-repo-remove-btn');
         rmBtn.type = 'button';
         rmBtn.setAttribute('data-testid', 'sidebar-remove-repo-btn');
-        rmBtn.title = '移除此目录（仅从工作台列表移除，不改动磁盘原文件）';
+        rmBtn.title = t('dialogue.remove_dir_workbench_column_remove_disk_original_file');
         rmBtn.addEventListener('click', ev => {
           ev.stopPropagation();
           void requestUnregisterRepo(repo.id, repoLabel, { allowEmpty: false });
@@ -244,17 +246,17 @@ export function renderV8Sidebar() {
     };
 
     if (state.repos.length === 0) {
-      realList.append(el('div', '暂未发现本地项目，请点击上方「新建项目」或「导入既有目录」', 'st-muted-xs sidebar-real-empty'));
+      realList.append(el('div', t('dialogue.local_project_create_project_import_dir'), 'st-muted-xs sidebar-real-empty'));
     } else {
       const primaryRepos = state.repos.filter(r => !r.discoveredViaParentFallback);
       const fallbackRepos = state.repos.filter(r => r.discoveredViaParentFallback === true);
       if (primaryRepos.length > 0 && fallbackRepos.length > 0) {
-        realList.append(el('div', '当前打开项目', 'sidebar-section-lbl'));
+        realList.append(el('div', t('dialogue.current_open_project'), 'sidebar-section-lbl'));
         for (const repo of primaryRepos) appendCleanRepoRow(repo);
         const fbFold = el('details', null, 'st-sidebar-siblings-fold');
         fbFold.setAttribute('data-testid', 'sidebar-siblings-fold');
         fbFold.open = fallbackRepos.length <= 2 || fallbackRepos.some(r => r.id === state.repoId);
-        fbFold.append(el('summary', `同目录其他项目 (${fallbackRepos.length})`));
+        fbFold.append(el('summary', t('dialogue.dir_project_fallbackrepos_length', { length: fallbackRepos.length })));
         const fbList = el('div', null, 'st-sidebar-siblings-fold-list');
         for (const repo of fallbackRepos) appendCleanRepoRow(repo, fbList);
         fbFold.append(fbList);
@@ -281,25 +283,33 @@ export function renderV8Sidebar() {
       void loadStudioSessionsForRepo(curRepoId, { force: false });
     }
     const sessionsList = cachedSessions || [];
-    sessHead.append(el('div', `协作会话 (${sessionsList.length})`, 'sidebar-section-lbl'));
-    const newSessBtn = el('button', '＋ 新会话', 'sidebar-open-dir-btn');
+    sessHead.append(el('div', t('dialogue.collab_session_sessionslist_length', { length: sessionsList.length }), 'sidebar-section-lbl'));
+    const newSessBtn = el('button', t('dialogue.session_ui_1487'), 'sidebar-open-dir-btn');
     newSessBtn.type = 'button';
     newSessBtn.setAttribute('data-testid', 'sidebar-new-session-btn');
     const canStartNewSession = Boolean(state.writable && curRepoId && state.repos.length > 0);
     newSessBtn.disabled = !canStartNewSession;
     newSessBtn.title = !state.writable
-      ? '当前处于只读浏览模式（--readonly），不可新建会话'
-      : (!curRepoId ? '请先新建项目或导入既有目录后再发起会话' : '基于当前项目发起新协作会话');
+      ? t('dialogue.current_change_count_readonly_create_session')
+      : (!curRepoId ? t('dialogue.create_project_import_dir_session') : t('dialogue.current_project_collab_session'));
     newSessBtn.addEventListener('click', () => {
       if (!canStartNewSession) return;
       const dlg = ensureCleanShellState(state).dialogue;
       dlg.activeToolDrawer = null;
       dlg.pendingExecPrefill = null;
       dlg.pendingAnchorDispatch = null;
+      dlg.hydrateReqSeq = (Number(dlg.hydrateReqSeq) || 0) + 1;
+      if (curRepoId) {
+        dlg.userClearedDraftByRepo = dlg.userClearedDraftByRepo || {};
+        dlg.userClearedDraftByRepo[curRepoId] = true;
+        dlg.execProfileByRepo = dlg.execProfileByRepo || {};
+        dlg.execProfileByRepo[curRepoId] = 'doc_edit';
+      }
+      try { dlg._hydrateAbortByRepo?.[curRepoId]?.abort?.(); } catch {}
       if (curRepoId) {
         const draftBucket = activateSessionBucket(dlg, curRepoId, null, {
           turns: [],
-          meta: { sessionId: null, title: '新构想会话', role: 'clarify' },
+          meta: { sessionId: null, title: t('dialogue.concept_session'), role: 'clarify' },
           resetDraft: true,
         });
         if (draftBucket.streamingActive) {
@@ -345,7 +355,13 @@ export function renderV8Sidebar() {
         (!isGenericTitle ? rawTitle : '')
         || firstPromptShort
         || rawAnchorTitle
-        || '新建协作会话',
+        || t('dialogue.create_collab_session'),
+      );
+      const fullHoverTitle = sanitizeSidebarLabel(
+        (!isGenericTitle ? rawTitle : '')
+        || firstPromptSeed
+        || rawAnchorTitle
+        || displayTitle,
       );
       const sBtn = el('button', null, `sidebar-item sidebar-session-item${isAct ? ' active' : ''}${pinned ? ' is-pinned' : ''}`);
       sBtn.type = 'button';
@@ -357,22 +373,24 @@ export function renderV8Sidebar() {
         sBtn.dataset.anchorUid = anchorUid;
       }
       sBtn.title = formatEntityHoverTooltip({
-        title: displayTitle,
+        title: fullHoverTitle,
         id: sid,
-        extra: `宿主：${hostLabel} | 角色：${roleMeta.label}${rawAnchorTitle ? ` | 关联：${rawAnchorTitle}` : ''}`,
+        extra: (rawAnchorTitle ? t('dialogue.session_hover_meta_with_anchor', { host: hostLabel, role: roleMeta.label, anchor: rawAnchorTitle }) : t('dialogue.session_hover_meta', { host: hostLabel, role: roleMeta.label })),
       });
 
       const topLine = el('div', null, 'st-sidebar-session-top');
       const dotTone = pinned
         ? (String(sess.status || '').toLowerCase() === 'running' ? 'indigo' : 'amber')
         : 'emerald';
+      const sessionTitleEl = el('span', displayTitle, 'sidebar-session-title');
+      sessionTitleEl.title = fullHoverTitle;
       topLine.append(
         createStatusDotNode(document, dotTone),
-        el('span', displayTitle, 'sidebar-session-title'),
+        sessionTitleEl,
       );
 
       const metaLine = el('div', null, 'st-sidebar-session-meta');
-      if (rawAnchorTitle && rawAnchorTitle !== displayTitle && rawAnchorTitle !== '项目构想') {
+      if (rawAnchorTitle && rawAnchorTitle !== displayTitle && rawAnchorTitle !== t('dialogue.project_concept')) {
         metaLine.append(el('span', rawAnchorTitle, 'st-badge st-badge-zinc'));
       }
       metaLine.append(el('span', hostLabel, 'st-badge st-badge-indigo'));
@@ -389,20 +407,20 @@ export function renderV8Sidebar() {
     const sessBody = el('div', null, 'st-sidebar-sessions-list');
     if (sessionsList.length === 0) {
       const emptySessMsg = !curRepoId || state.repos.length === 0
-        ? '请先新建项目或导入既有目录后再发起协作会话。'
+        ? t('dialogue.create_project_import_dir_collab_session')
         : (!state.writable
-          ? '当前处于只读浏览模式，暂不创建新协作会话。'
-          : (state.studioSessionsLoadingByRepo?.[curRepoId] ? '正在加载项目会话…' : '暂无历史会话，发起对话或点击任意需求/文档即可创建可续聊会话。'));
+          ? t('dialogue.current_change_count_readonly_collab_session')
+          : (state.studioSessionsLoadingByRepo?.[curRepoId] ? t('dialogue.in_progress_load_project_session') : t('dialogue.none_history_session_dialogue_requirement_doc_continue_chat_session')));
       sessBody.append(el('div', emptySessMsg, 'st-muted-xs sidebar-real-empty'));
     } else {
       if (pinnedSessions.length > 0) {
-        const pinLbl = el('div', `运行中 / 等你确认 (${pinnedSessions.length})`, 'st-sidebar-session-group-lbl');
+        const pinLbl = el('div', t('dialogue.running_confirm_pinnedsessions_length', { length: pinnedSessions.length }), 'st-sidebar-session-group-lbl');
         sessBody.append(pinLbl);
         for (const s of pinnedSessions) appendSessionRow(s, sessBody);
       }
       if (recentSessions.length > 0) {
         if (pinnedSessions.length > 0) {
-          sessBody.append(el('div', `最近活跃 (${recentSessions.length})`, 'st-sidebar-session-group-lbl'));
+          sessBody.append(el('div', t('dialogue.recentsessions_length', { length: recentSessions.length }), 'st-sidebar-session-group-lbl'));
         }
         for (const s of recentSessions.slice(0, 20)) appendSessionRow(s, sessBody);
       }
@@ -412,7 +430,7 @@ export function renderV8Sidebar() {
 
     const realTools = appActions.getRealPublishedTools();
     if (realTools.length > 0) {
-      const toolLbl = el('div', `已发布日常工具 (${realTools.length})`, 'sidebar-section-lbl');
+      const toolLbl = el('div', t('dialogue.published_tool_realtools_length', { length: realTools.length }), 'sidebar-section-lbl');
       listsHost.append(toolLbl);
       for (const rt of realTools) {
         const tBtn = el('button', null, `sidebar-item${state.cleanTab === 'release' ? ' active' : ''}`);
@@ -437,7 +455,7 @@ export function renderV8Sidebar() {
 
   if (isColleague) {
     // 演示模式下同事只读视图保留兼容列表
-    const toolLbl = el('div', '我的部门工具', 'sidebar-section-lbl');
+    const toolLbl = el('div', t('dialogue.tool_ui_1501'), 'sidebar-section-lbl');
     listsHost.append(toolLbl);
     for (const asset of v8.dualTrackAssets) {
       const btn = el('button', null, `sidebar-item${v8.selectedAssetId === asset.assetId && nav.triView === 'run' ? ' active' : ''}`);
@@ -455,8 +473,8 @@ export function renderV8Sidebar() {
 
   // 一等公民区：「本地真实项目」
   const realHead = el('div', null, 'sidebar-real-header');
-  realHead.append(el('div', `本地真实项目 (${state.repos.length})`, 'sidebar-section-lbl'));
-  const openDirBtn = el('button', '＋ 打开目录', 'sidebar-open-dir-btn');
+  realHead.append(el('div', t('dialogue.local_project_state_repos_length', { length: state.repos.length }), 'sidebar-section-lbl'));
+  const openDirBtn = el('button', t('dialogue.open_dir'), 'sidebar-open-dir-btn');
   openDirBtn.type = 'button';
   openDirBtn.setAttribute('data-testid', 'sidebar-open-local-dir-btn');
   openDirBtn.disabled = isLocked;
@@ -466,7 +484,7 @@ export function renderV8Sidebar() {
 
   const realList = el('div', null, 'sidebar-real-list');
   if (state.repos.length === 0) {
-    realList.append(el('div', '暂未发现本地项目，点右上角打开目录', 'st-muted-xs sidebar-real-empty'));
+    realList.append(el('div', t('dialogue.local_project_open_dir'), 'st-muted-xs sidebar-real-empty'));
   } else {
     for (const repo of state.repos) {
       const isRealActive = nav.activeScenario === 'real_project' && state.repoId === repo.id;
@@ -476,9 +494,17 @@ export function renderV8Sidebar() {
       rBtn.setAttribute('data-testid', `sidebar-real-repo-${repo.name}`);
       rBtn.setAttribute('data-repo-id', repo.id);
       rBtn.dataset.repoId = repo.id;
-      const countText = (repo.nodeCount || 0) > 0 ? `${repo.nodeCount} 节点` : '本地目录';
+      const countText = (repo.nodeCount || 0) > 0 ? t('dialogue.repo_nodecount_node', { node_count: repo.nodeCount }) : t('dialogue.local_dir_ui_1478');
+      const legacyRepoLabel = sanitizeSidebarLabel(repo.displayName || repo.name);
+      rBtn.title = formatEntityHoverTooltip({
+        title: legacyRepoLabel,
+        id: repo.id !== legacyRepoLabel ? repo.id : '',
+        extra: countText,
+      });
+      const legacyNameEl = el('span', legacyRepoLabel, 'sidebar-real-name');
+      legacyNameEl.title = legacyRepoLabel;
       rBtn.append(
-        el('span', sanitizeSidebarLabel(repo.displayName || repo.name), 'sidebar-real-name'),
+        legacyNameEl,
         el('span', countText, `badge ${(repo.nodeCount || 0) > 0 ? 'badge-blue' : 'badge-neutral'}`),
       );
       rBtn.addEventListener('click', () => {
@@ -505,10 +531,10 @@ export function renderV8Sidebar() {
     v8.demoFoldOpen = demoFold.open;
     v8._demoFoldExpected = demoFold.open;
   });
-  demoFold.append(el('summary', '示例演练项目', 'sidebar-demo-summary'));
+  demoFold.append(el('summary', t('dialogue.project_ui_1506'), 'sidebar-demo-summary'));
 
-  const devLbl = el('div', '构建与开发', 'sidebar-section-lbl');
-  const studioBtn = el('button', 'Studio 自举编排控制台', `sidebar-item${nav.activeScreen === 'overview' && nav.activeScenario === 'studio' ? ' active' : ''}`);
+  const devLbl = el('div', t('dialogue.develop'), 'sidebar-section-lbl');
+  const studioBtn = el('button', t('dialogue.studio_bootstrap_orchestration'), `sidebar-item${nav.activeScreen === 'overview' && nav.activeScenario === 'studio' ? ' active' : ''}`);
   studioBtn.type = 'button';
   studioBtn.setAttribute('data-testid', 'sidebar-project-studio');
   studioBtn.addEventListener('click', () => {
@@ -532,7 +558,7 @@ export function renderV8Sidebar() {
 
   const showCodeReviewBtn = shouldShowGlaf4CodeReviewButton(state, nav);
   if (showCodeReviewBtn) {
-    const codeBtn = el('button', 'glaf4-dev 代码规范审查', `sidebar-item${nav.activeScreen === 'project' && nav.activeScenario === 'code_review' ? ' active' : ''}`);
+    const codeBtn = el('button', t('dialogue.glaf4_dev_code_spec_audit'), `sidebar-item${nav.activeScreen === 'project' && nav.activeScenario === 'code_review' ? ' active' : ''}`);
     codeBtn.type = 'button';
     codeBtn.setAttribute('data-testid', 'sidebar-project-code');
     codeBtn.addEventListener('click', () => {
@@ -546,7 +572,7 @@ export function renderV8Sidebar() {
   }
 
   // 合并唯一资产列表行：彻底消除 AP-014 重复呈现同一资产
-  const toolLbl = el('div', '已发布技能与工具', 'sidebar-section-lbl');
+  const toolLbl = el('div', t('dialogue.published_skill_tool'), 'sidebar-section-lbl');
   demoFold.append(toolLbl);
 
   for (const asset of v8.dualTrackAssets) {
@@ -563,7 +589,7 @@ export function renderV8Sidebar() {
     });
 
     const pillLabel = asset.hasDraft
-      ? `${asset.publishedVersion} / ${asset.draftVersion} 迭代中`
+      ? t('dialogue.asset_publishedversion_asset_draftversion_iteration', { published_version: asset.publishedVersion, draft_version: asset.draftVersion })
       : asset.publishedVersion;
     const pillBtn = el('button', pillLabel, `sidebar-dual-pill${!asset.hasDraft ? ' ready' : ''}`);
     pillBtn.type = 'button';

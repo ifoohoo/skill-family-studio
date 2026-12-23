@@ -34,7 +34,7 @@ if (pathname === '/api/studio/env') {
               sendJson(res, 403, {
                 ok: false,
                 code: 'CONSUMER_LOCKED_READONLY',
-                error: `只读锁定消费态（locked_consumer）仅允许切换首选宿主 preferredHostId，已拦截：${illegalKeys.join('、')}`,
+                i18nKey: 'server.error.routes_post_readonly_allowed_1', i18nParams: { p1: illegalKeys.join('、') }, error: `只读锁定消费态（locked_consumer）仅允许切换首选宿主 preferredHostId，已拦截：${illegalKeys.join('、')}`,
                 ...mut.issueNextCsrfFields(),
               });
               return;
@@ -43,7 +43,7 @@ if (pathname === '/api/studio/env') {
           if (ctx.readonlyLocked === true && ((Object.hasOwn(patch, 'readonly') && patch.readonly === false) || patch.createProjectTitle)) {
             sendJson(res, 403, {
               ok: false,
-              error: '当前控制台由 CLI 以 --readonly 强锁定只读模式，禁止切换为可写或创建新项目。',
+              i18nKey: 'server.error.routes_post_readonly_allowed_2', i18nParams: {  }, error: '当前控制台由 CLI 以 --readonly 强锁定只读模式，禁止切换为可写或创建新项目。',
               ...mut.issueNextCsrfFields(),
             });
             return;
@@ -51,7 +51,7 @@ if (pathname === '/api/studio/env') {
           if (!ctx.activeWritable && patch.createProjectTitle) {
             sendJson(res, 403, {
               ok: false,
-              error: '当前控制台处于只读模式，禁止在工作区新建空白项目目录。',
+              i18nKey: 'server.error.routes_post_readonly_allowed_3', i18nParams: {  }, error: '当前控制台处于只读模式，禁止在工作区新建空白项目目录。',
               ...mut.issueNextCsrfFields(),
             });
             return;
@@ -60,7 +60,7 @@ if (pathname === '/api/studio/env') {
             sendJson(res, 403, {
               ok: false,
               code: 'READONLY_INIT_SCRIPT_FORBIDDEN',
-              error: '只读模式下禁止修改启动前置环境脚本路径 cliEnvInitScript。',
+              i18nKey: 'server.error.routes_post_readonly_allowed_4', i18nParams: {  }, error: '只读模式下禁止修改启动前置环境脚本路径 cliEnvInitScript。',
               ...mut.issueNextCsrfFields(),
             });
             return;
@@ -74,7 +74,7 @@ if (pathname === '/api/studio/env') {
             sendJson(res, 403, {
               ok: false,
               code: 'READONLY_DIRECTORY_SWITCH_FORBIDDEN',
-              error: '只读模式下禁止切换工作区根目录或修改扫描目录列表。',
+              i18nKey: 'server.error.routes_post_readonly_allowed_5', i18nParams: {  }, error: '只读模式下禁止切换工作区根目录或修改扫描目录列表。',
               ...mut.issueNextCsrfFields(),
             });
             return;
@@ -83,7 +83,7 @@ if (pathname === '/api/studio/env') {
             sendJson(res, 400, {
               ok: false,
               code: 'UNSUPPORTED_HOST_ID',
-              error: '宿主 loopback-api-key 已退役，请改用受支持的本机 CLI 宿主（auto / antigravity / claude-code / codex / kimi-code / deepseek-harness）。',
+              i18nKey: 'server.error.routes_post_readonly_allowed_6', i18nParams: {  }, error: '宿主 loopback-api-key 已退役，请改用受支持的本机 CLI 宿主（auto / antigravity / claude-code / codex / kimi-code / deepseek-harness）。',
               ...mut.issueNextCsrfFields(),
             });
             return;
@@ -158,7 +158,7 @@ if (pathname === '/api/studio/env') {
 
 if (pathname === '/api/studio/agents/recheck') {
   await (async () => {
-          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
           ctx.cliHostsProbeAt = 0;
           const [envState, cliHosts] = await Promise.all([
             ctx.ops.getStudioEnvironmentState({
@@ -266,7 +266,7 @@ if (pathname === '/api/studio/workbench/sop-reverse') {
           const wantsWrite = mut.body.writeToRepo === true;
           if (wantsWrite) {
             if (!ctx.activeWritable) {
-              sendJson(res, 403, { ok: false, error: '当前控制台处于只读模式；请去掉 --readonly 参数以启用落盘写入。' });
+              sendJson(res, 403, { ok: false, i18nKey: 'server.error.routes_post_readonly_allowed_7', i18nParams: {  }, error: '当前控制台处于只读模式；请去掉 --readonly 参数以启用落盘写入。' });
               return;
             }
             if (!mut.requireV1Csrf()) return;
@@ -274,7 +274,7 @@ if (pathname === '/api/studio/workbench/sop-reverse') {
             if (mut.body.hitlConfirmed !== true) {
               sendJson(res, 400, {
                 ok: false,
-                error: '缺少人工显式确认（hitlConfirmed: true），已拒绝写入 artifacts/。',
+                i18nKey: 'server.error.routes_post_readonly_allowed_8', i18nParams: {  }, error: '缺少人工显式确认（hitlConfirmed: true），已拒绝写入 artifacts/。',
                 ...mut.issueNextCsrfFields(),
               });
               return;
@@ -285,7 +285,7 @@ if (pathname === '/api/studio/workbench/sop-reverse') {
           if (target.notFoundId) {
             sendJson(res, 404, {
               ok: false,
-              error: `未找到指定的技能族仓库：${target.notFoundId}`,
+              i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundId }, error: `未找到指定的技能族仓库：${target.notFoundId}`,
               ...(wantsWrite ? mut.issueNextCsrfFields() : {}),
             });
             return;
@@ -362,7 +362,7 @@ if (pathname === '/api/studio/workbench/sop-reverse') {
 
 if (pathname === '/api/studio/requirements/dedup-check') {
   await (async () => {
-          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
           if (await mut.rejectIfConsumerLocked('执行需求查重比对')) return;
           const { catalog, record } = await mut.resolveExplicitRepoRecord();
           if (!record) return;
@@ -380,7 +380,7 @@ if (pathname === '/api/studio/requirements/dedup-check') {
 
 if (pathname === '/api/studio/requirements/create') {
   await (async () => {
-          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
           if (!mut.requireV1Csrf()) return;
           if (await mut.rejectIfConsumerLocked('新增需求条目')) return;
           const { catalog, record } = await mut.resolveExplicitRepoRecord();
@@ -434,7 +434,7 @@ if (pathname === '/api/studio/requirements/create') {
 
 if (pathname === '/api/studio/requirements/disposition') {
   await (async () => {
-          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
           if (!mut.requireV1Csrf()) return;
           if (await mut.rejectIfConsumerLocked('修改需求处置状态')) return;
           const { catalog, record } = await mut.resolveExplicitRepoRecord();

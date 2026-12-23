@@ -6,19 +6,24 @@
 
 import { refreshRepoVersionLockIfPresent } from '../requirements-manager/mutations.mjs';
 import { getRepoLiveTestStatus, createThreeTrackReviewAssignment, recordThreeTrackReview } from '../test-suite-runner.mjs';
+import {
+  createBaselineFinalSignoff,
+  createContractRelaxationApproval,
+  promoteUiVerifyBaseline,
+} from '../test-suite-runner/ui-verify-contract.mjs';
 import { sendJson } from './http-security.mjs';
 import { preflightUiAndServerBundle } from './ui-bundle-snapshot.mjs';
-import { syncVerifiedReceiptDigest } from './runtime-freshness.mjs';
+import { syncVerifiedReceiptDigest, syncAlignmentBindingDigests } from './runtime-freshness.mjs';
 
 export async function handlePostErgonomicsRoutes(ctx, mut, req, res, url, pathname, reqMethod) {
   if (pathname === '/api/studio/tests/sync-receipt-digest') {
     if (reqMethod !== 'POST') {
-      sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' });
+      sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' });
       return true;
     }
     if (await mut.rejectIfConsumerLocked('同步测试收据摘要')) return true;
     if (!ctx.activeWritable) {
-      sendJson(res, 403, { ok: false, error: '当前控制台处于只读模式，禁止同步测试收据摘要。' });
+      sendJson(res, 403, { ok: false, i18nKey: 'server.error.routes_post_ergonomics_1', i18nParams: {  }, error: '当前控制台处于只读模式，禁止同步测试收据摘要。' });
       return true;
     }
     if (!mut.requireV1Csrf('同步测试收据摘要')) return true;
@@ -51,6 +56,11 @@ export async function handlePostErgonomicsRoutes(ctx, mut, req, res, url, pathna
       sendJson(res, result.statusCode || 409, {
         ok: false,
         code: result.code || 'SYNC_RECEIPT_FAILED',
+        ...(result.i18nKey
+          ? { i18nKey: result.i18nKey, i18nParams: result.i18nParams || {} }
+          : (result.error
+            ? { i18nKey: 'server.error.dynamic_detail', i18nParams: { detail: result.error } }
+            : { i18nKey: 'server.error.sync_receipt_failed', i18nParams: {} })),
         error: result.error || '同步测试收据摘要失败。',
         ...mut.issueNextCsrfFields(),
       });
@@ -71,14 +81,65 @@ export async function handlePostErgonomicsRoutes(ctx, mut, req, res, url, pathna
     return true;
   }
 
+  if (pathname === '/api/studio/alignment/sync-digests') {
+    if (reqMethod !== 'POST') {
+      sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' });
+      return true;
+    }
+    if (await mut.rejectIfConsumerLocked('同步对齐绑定摘要')) return true;
+    if (!ctx.activeWritable) {
+      sendJson(res, 403, {
+        ok: false,
+        i18nKey: 'server.error.dynamic_detail',
+        i18nParams: { detail: '当前控制台处于只读模式，禁止同步对齐绑定摘要。' },
+        error: '当前控制台处于只读模式，禁止同步对齐绑定摘要。',
+      });
+      return true;
+    }
+    if (!mut.requireV1Csrf('同步对齐绑定摘要')) return true;
+    const { record } = await mut.resolveExplicitRepoRecord();
+    if (!record) return true;
+    const result = await syncAlignmentBindingDigests({
+      repoReal: record.realPath,
+      enqueueWrite: typeof ctx.enqueueWrite === 'function'
+        ? fn => ctx.enqueueWrite(fn, { rootReal: record.realPath, owner: 'sync-alignment-digests' })
+        : null,
+    });
+    if (!result.ok) {
+      sendJson(res, result.statusCode || 409, {
+        ok: false,
+        code: result.code || 'SYNC_ALIGNMENT_DIGESTS_FAILED',
+        i18nKey: 'server.error.dynamic_detail',
+        i18nParams: { detail: result.error || '同步对齐绑定摘要失败。' },
+        error: result.error || '同步对齐绑定摘要失败。',
+        ...mut.issueNextCsrfFields(),
+      });
+      return true;
+    }
+    ctx.repoCache?.delete(record.id);
+    ctx.lifecycleCache?.clear?.();
+    ctx.broadcast?.('repo_changed', {
+      repoId: record.id,
+      reason: 'alignment_digests_synced',
+      updatedCount: result.updatedCount,
+      updatedFiles: result.updatedFiles,
+    });
+    sendJson(res, 200, {
+      ...result,
+      repoId: record.id,
+      ...mut.issueNextCsrfFields(),
+    });
+    return true;
+  }
+
   if (pathname === '/api/studio/tests/three-track-dispatch') {
     if (reqMethod !== 'POST') {
-      sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' });
+      sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' });
       return true;
     }
     if (await mut.rejectIfConsumerLocked('派发多模态复核')) return true;
     if (!ctx.activeWritable) {
-      sendJson(res, 403, { ok: false, error: '当前控制台处于只读模式，禁止派发多模态复核。' });
+      sendJson(res, 403, { ok: false, i18nKey: 'server.error.routes_post_ergonomics_2', i18nParams: {  }, error: '当前控制台处于只读模式，禁止派发多模态复核。' });
       return true;
     }
     if (!mut.requireV1Csrf('派发多模态复核')) return true;
@@ -113,6 +174,11 @@ export async function handlePostErgonomicsRoutes(ctx, mut, req, res, url, pathna
       sendJson(res, result.statusCode || 400, {
         ok: false,
         code: result.code || 'THREE_TRACK_DISPATCH_FAILED',
+        ...(result.i18nKey
+          ? { i18nKey: result.i18nKey, i18nParams: result.i18nParams || {} }
+          : (result.error
+            ? { i18nKey: 'server.error.dynamic_detail', i18nParams: { detail: result.error } }
+            : { i18nKey: 'server.error.three_track_dispatch_failed', i18nParams: {} })),
         error: result.error || '派发多模态复核失败。',
         ...mut.issueNextCsrfFields(),
       });
@@ -128,12 +194,12 @@ export async function handlePostErgonomicsRoutes(ctx, mut, req, res, url, pathna
 
   if (pathname === '/api/studio/tests/three-track-review') {
     if (reqMethod !== 'POST') {
-      sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' });
+      sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' });
       return true;
     }
     if (await mut.rejectIfConsumerLocked('登记三轨复核结论')) return true;
     if (!ctx.activeWritable) {
-      sendJson(res, 403, { ok: false, error: '当前控制台处于只读模式，禁止登记三轨复核结论。' });
+      sendJson(res, 403, { ok: false, i18nKey: 'server.error.routes_post_ergonomics_3', i18nParams: {  }, error: '当前控制台处于只读模式，禁止登记三轨复核结论。' });
       return true;
     }
     if (!mut.requireV1Csrf('登记三轨复核结论')) return true;
@@ -183,6 +249,11 @@ export async function handlePostErgonomicsRoutes(ctx, mut, req, res, url, pathna
       sendJson(res, result.statusCode || 400, {
         ok: false,
         code: result.code || 'THREE_TRACK_REVIEW_FAILED',
+        ...(result.i18nKey
+          ? { i18nKey: result.i18nKey, i18nParams: result.i18nParams || {} }
+          : (result.error
+            ? { i18nKey: 'server.error.dynamic_detail', i18nParams: { detail: result.error } }
+            : { i18nKey: 'server.error.three_track_review_failed', i18nParams: {} })),
         error: result.error || '登记三轨复核结论失败。',
         ...mut.issueNextCsrfFields(),
       });
@@ -202,9 +273,92 @@ export async function handlePostErgonomicsRoutes(ctx, mut, req, res, url, pathna
     return true;
   }
 
+  const uiVerifyApprovalRoute = pathname === '/api/studio/tests/contract-relaxation-approval'
+    ? {
+      actionLabel: '写入契约放宽审批存根',
+      reason: 'ui_verify_contract_relaxation_approval_written',
+      run: args => createContractRelaxationApproval(args),
+    }
+    : pathname === '/api/studio/tests/baseline-final-signoff'
+      ? {
+        actionLabel: '写入基线终审签收存根',
+        reason: 'ui_verify_baseline_final_signoff_written',
+        run: args => createBaselineFinalSignoff(args),
+      }
+      : pathname === '/api/studio/tests/promote-ui-baseline'
+        ? {
+          actionLabel: '晋升视觉签收基线',
+          reason: 'ui_verify_baseline_promoted',
+          run: args => promoteUiVerifyBaseline(args),
+        }
+        : null;
+  if (uiVerifyApprovalRoute) {
+    if (reqMethod !== 'POST') {
+      sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' });
+      return true;
+    }
+    if (await mut.rejectIfConsumerLocked(uiVerifyApprovalRoute.actionLabel)) return true;
+    if (!ctx.activeWritable) {
+      sendJson(res, 403, {
+        ok: false,
+        i18nKey: 'server.error.dynamic_detail',
+        i18nParams: { detail: `当前控制台处于只读模式，禁止${uiVerifyApprovalRoute.actionLabel}。` },
+        error: `当前控制台处于只读模式，禁止${uiVerifyApprovalRoute.actionLabel}。`,
+      });
+      return true;
+    }
+    if (!mut.requireV1Csrf(uiVerifyApprovalRoute.actionLabel)) return true;
+    if (mut.body?.hitlConfirmed !== true) {
+      sendJson(res, 400, {
+        ok: false,
+        code: 'HITL_CONFIRMATION_REQUIRED',
+        i18nKey: 'server.error.dynamic_detail',
+        i18nParams: { detail: `${uiVerifyApprovalRoute.actionLabel}需要显式传入 hitlConfirmed: true。` },
+        error: `${uiVerifyApprovalRoute.actionLabel}需要显式传入 hitlConfirmed: true。`,
+        ...mut.issueNextCsrfFields(),
+      });
+      return true;
+    }
+    const { record } = await mut.resolveExplicitRepoRecord();
+    if (!record) return true;
+    const requestArgs = {
+      repoRoot: record.realPath,
+      runtimeDir: ctx.activeLayout.runtimeDir,
+      csrfNonceId: mut.body?.csrfNonceId ?? null,
+      expected: mut.body,
+    };
+    if (pathname === '/api/studio/tests/promote-ui-baseline') {
+      if (typeof mut.body?.diagnosticsPath === 'string') requestArgs.diagnosticsPath = mut.body.diagnosticsPath;
+      if (typeof mut.body?.verifyInputsPath === 'string') requestArgs.verifyInputsPath = mut.body.verifyInputsPath;
+    }
+    const result = await uiVerifyApprovalRoute.run(requestArgs);
+    if (!result.ok) {
+      sendJson(res, result.statusCode || 409, {
+        ok: false,
+        code: result.code ? String(result.code).toUpperCase() : 'UI_VERIFY_CONTROLLED_WRITE_FAILED',
+        i18nKey: 'server.error.dynamic_detail',
+        i18nParams: { detail: result.error || `${uiVerifyApprovalRoute.actionLabel}失败。` },
+        error: result.error || `${uiVerifyApprovalRoute.actionLabel}失败。`,
+        ...(Array.isArray(result.failures) ? { failures: result.failures } : {}),
+        ...mut.issueNextCsrfFields(),
+      });
+      return true;
+    }
+    ctx.broadcast?.('repo_changed', {
+      repoId: record.id,
+      reason: uiVerifyApprovalRoute.reason,
+    });
+    sendJson(res, 200, {
+      ...result,
+      repoId: record.id,
+      ...mut.issueNextCsrfFields(),
+    });
+    return true;
+  }
+
   if (pathname === '/api/studio/runtime/restart') {
     if (reqMethod !== 'POST') {
-      sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' });
+      sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' });
       return true;
     }
     if (await mut.rejectIfConsumerLocked('平滑重启工作台')) return true;
@@ -213,7 +367,7 @@ export async function handlePostErgonomicsRoutes(ctx, mut, req, res, url, pathna
       sendJson(res, 400, {
         ok: false,
         code: 'CONFIRM_REQUIRED',
-        error: '平滑重启工作台需要显式传入 confirm: true。',
+        i18nKey: 'server.error.routes_post_ergonomics_4', i18nParams: {  }, error: '平滑重启工作台需要显式传入 confirm: true。',
         ...mut.issueNextCsrfFields(),
       });
       return true;
@@ -223,7 +377,7 @@ export async function handlePostErgonomicsRoutes(ctx, mut, req, res, url, pathna
       sendJson(res, 409, {
         ok: false,
         code: 'RESTART_UNAVAILABLE',
-        error: '当前运行模式不支持自动平滑重启（例如临时测试端口或未接入 CLI 托管重启回调），请手动重启服务。',
+        i18nKey: 'server.error.routes_post_ergonomics_5', i18nParams: {  }, error: '当前运行模式不支持自动平滑重启（例如临时测试端口或未接入 CLI 托管重启回调），请手动重启服务。',
         ...mut.issueNextCsrfFields(),
       });
       return true;
@@ -233,7 +387,7 @@ export async function handlePostErgonomicsRoutes(ctx, mut, req, res, url, pathna
       sendJson(res, 409, {
         ok: false,
         code: 'ACTIVE_WORK_IN_PROGRESS',
-        error: `当前存在进行中的受控任务（${activeWork.reasons.join('、')}），请等待完成后再重启，或显式确认强制中断。`,
+        i18nKey: 'server.error.routes_post_ergonomics_6', i18nParams: { p1: activeWork.reasons.join('、') }, error: `当前存在进行中的受控任务（${activeWork.reasons.join('、')}），请等待完成后再重启，或显式确认强制中断。`,
         activeWork,
         ...mut.issueNextCsrfFields(),
       });
@@ -246,7 +400,7 @@ export async function handlePostErgonomicsRoutes(ctx, mut, req, res, url, pathna
       sendJson(res, 409, {
         ok: false,
         code: 'UI_BUNDLE_BROKEN',
-        error: `磁盘前端或入口模块预检未通过，已阻止重启以保护当前运行中的控制台（${sample}）。请先补全改动或回滚事务后再重启。`,
+        i18nKey: 'server.error.routes_post_ergonomics_7', i18nParams: { p1: sample }, error: `磁盘前端或入口模块预检未通过，已阻止重启以保护当前运行中的控制台（${sample}）。请先补全改动或回滚事务后再重启。`,
         issues: preflight.issues,
         ...mut.issueNextCsrfFields(),
       });

@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 // V8 深度双栏工作台主视图：交接核对卡、会话消息流与 @ 文件引用。
 
+import { t, formatList } from '../../i18n.mjs';
 import { StreamingBlockRenderer } from '../rich-content-sanitized-mount.mjs';
 import {
   callV1ApiWithFallback,
@@ -59,9 +60,9 @@ export function renderV8Workbench(host) {
     bench.setAttribute('data-testid', 'handoff-four-card-bench');
     const bHead = el('div', null, 'st-focus-card-head');
     bHead.append(
-      el('strong', `外部宿主交接核对卡 (${hostDisplay})`),
+      el('strong', t('dialogue.host_handoff_check_hostdisplay', { host_display: hostDisplay })),
       (() => {
-        const tg = el('button', v8.handoffExpanded ? '收起核对明细 ▴' : '展开核对脚本分拣与表结构 ▾', 'pill-btn outlined');
+        const tg = el('button', v8.handoffExpanded ? t('dialogue.collapse_check') : t('dialogue.expand_check_script'), 'pill-btn outlined');
         tg.type = 'button';
         tg.setAttribute('data-testid', 'back-to-handoff-bench-btn');
         tg.addEventListener('click', () => { v8.handoffExpanded = !v8.handoffExpanded; appActions.renderTriView(); });
@@ -79,27 +80,27 @@ export function renderV8Workbench(host) {
       const primaryScriptNames = (pCard?.primaryScripts || []).map(fmtScriptLabel).filter(Boolean);
       const draftScriptList = pCard?.draftScripts || pCard?.draftOrLegacyScripts || [];
       const pBody = pCard
-        ? `主干：${primaryScriptNames.slice(0, 3).join('、') || pCard.summary || '已提取主干管线'}${draftScriptList.length ? ` | 隔离旧版：${draftScriptList.length} 份` : ''}`
-        : '已从原生会话日志提取最近阶段边界';
+        ? (draftScriptList.length ? t('dialogue.workbench_pipeline_with_isolated', { sources: formatList(primaryScriptNames.slice(0, 3)) || pCard.summary || t('dialogue.workbench_pipeline_fallback'), count: draftScriptList.length }) : t('dialogue.workbench_pipeline_base', { sources: formatList(primaryScriptNames.slice(0, 3)) || pCard.summary || t('dialogue.workbench_pipeline_fallback') }))
+        : t('dialogue.session_stage_boundary');
       const wbList = Array.isArray(sCard?.workbooks) ? sCard.workbooks : [];
       const wbCount = Number.isFinite(sCard?.workbooksDetected) ? sCard.workbooksDetected : wbList.length;
-      const wbNames = wbList.slice(0, 2).map(w => w?.fileName || w?.relPath).filter(Boolean).join('、');
+      const wbNames = formatList(wbList.slice(0, 2).map(w => w?.fileName || w?.relPath).filter(Boolean));
       const sBody = sCard
-        ? (sCard.summary || `${wbCount} 份数据表${wbNames ? `（${wbNames}）` : ''} | ${sCard.hasSensitiveWorkbooks ? '已识别敏感列并准备脱敏替身' : '脱敏替身与零消耗探针已就绪'}`)
-        : '21,328 行 × 69 列（按流式分页读取）';
+        ? (sCard.summary || (sCard.hasSensitiveWorkbooks ? (wbNames ? t('dialogue.workbench_sheet_summary_with_names_sensitive', { count: wbCount, names: wbNames }) : t('dialogue.workbench_sheet_summary_sensitive', { count: wbCount })) : (wbNames ? t('dialogue.workbench_sheet_summary_with_names_ready', { count: wbCount, names: wbNames }) : t('dialogue.workbench_sheet_summary_ready', { count: wbCount }))))
+        : t('dialogue.x_21_328_row_69_column_read');
       const firstAnchor = (dCard?.anchors || [])[0];
       const dAnchorPath = dCard?.primaryDeliverablePath || firstAnchor?.relPath || firstAnchor?.path || '';
       const dBody = dCard
-        ? `锚定交付物：${dAnchorPath || '部门核对工具 + 永久回归样本集'}`
-        : '部门核对工具 + 永久回归样本集';
+        ? t('dialogue.workbench_deliverable_anchor', { path: dAnchorPath || t('dialogue.check_tool_regression_sample') })
+        : t('dialogue.check_tool_regression_sample');
       const rBody = rCard
-        ? `已锁定 ${(rCard.redlines || []).length} 条红线（${(rCard.redlines || []).slice(0, 2).map(x => x.text || x).join('；') || '不得跳过人工核验与底价脱敏'}）`
-        : '不得跳过人工核验与底价脱敏边界';
+        ? t('dialogue.workbench_redlines_locked', { count: (rCard.redlines || []).length, items: (rCard.redlines || []).slice(0, 2).map(x => x.text || x).join('；') || t('dialogue.workbench_redlines_fallback') })
+        : t('dialogue.skipped_human_verify_redact_boundary');
       for (const [cid, title, body] of [
-        ['handoff-card-pipeline', '① 流水线与交接来源', pBody],
-        ['handoff-card-sheet-probe', '② 宽表与样本结构', sBody],
-        ['handoff-card-deliverable', '③ 目标交付形态', dBody],
-        ['handoff-card-redlines', '④ 已带入红线清单', rBody],
+        ['handoff-card-pipeline', t('dialogue.pipeline_handoff_source'), pBody],
+        ['handoff-card-sheet-probe', t('dialogue.wide_grid_sample'), sBody],
+        ['handoff-card-deliverable', t('dialogue.delivery'), dBody],
+        ['handoff-card-redlines', t('dialogue.list'), rBody],
       ]) {
         const co = el('div', null, 'bezel-outer');
         const ci = el('div', null, 'bezel-inner');
@@ -111,7 +112,7 @@ export function renderV8Workbench(host) {
       bench.append(cGrid);
     }
     const bFoot = el('div', null, 'st-focus-title-row');
-    const incBtn = el('button', '确认接入设置', 'pill-btn primary');
+    const incBtn = el('button', t('dialogue.confirm_mount_settings'), 'pill-btn primary');
     incBtn.type = 'button';
     incBtn.setAttribute('data-testid', 'handoff-incorporate-btn');
     incBtn.addEventListener('click', async () => {
@@ -126,7 +127,7 @@ export function renderV8Workbench(host) {
         () => ({ ok: true, handoffStatus: 'incorporated' }),
       );
       v8.handoffIncorporated = true;
-      showStudioToast('已完成外部助手交接导入，当前对话与画布无缝衔接', { tone: 'emerald' });
+      showStudioToast(t('dialogue.completed_assistant_handoff_import_current_dialogue_canvas_none'), { tone: 'emerald' });
       appActions.renderTriView();
     });
     bFoot.append(incBtn);
@@ -136,15 +137,15 @@ export function renderV8Workbench(host) {
 
   // Situation A/B clean readiness notice (no fake user bubble!)
   if (isPublishedTrack) {
-    centerPane.append(el('div', `当前浏览线上正式版 ${asset.publishedVersion} 只读快照；切回「迭代工作台」即可安全修订。`, 'slim-banner badge-green'));
+    centerPane.append(el('div', t('dialogue.current_online_stable_asset_publishedversion_readonly_iteration_workbench_security_revision', { published_version: asset.publishedVersion }), 'slim-banner badge-green'));
   } else if (asset?.draftBaselineReadyNote && (scKey === 'itsm' || scKey === 'travel')) {
     centerPane.append(el('div', asset.draftBaselineReadyNote, 'slim-banner badge-blue'));
   }
 
   // Center pane header with abort button (hidden in idle!)
   const headBar = el('div', null, 'st-focus-card-head');
-  headBar.append(el('strong', appActions.v8Plain(scKey === 'code_review' ? '智能协助对话（代码安全审查）' : '智能协助对话与修订')));
-  const abortBtn = el('button', '停止生成', 'pill-btn badge-red');
+  headBar.append(el('strong', appActions.v8Plain(scKey === 'code_review' ? t('dialogue.dialogue_code_security_audit') : t('dialogue.dialogue_revision'))));
+  const abortBtn = el('button', t('dialogue.stop_generate'), 'pill-btn badge-red');
   abortBtn.type = 'button';
   abortBtn.id = 'acpAbortBtn';
   abortBtn.setAttribute('data-testid', 'acp-abort-btn');
@@ -187,14 +188,14 @@ export function renderV8Workbench(host) {
     const msgCard = el('div', null, `acp-msg${turn.role === 'user' ? ' is-user' : ''}`);
     msgCard.setAttribute('data-turn-id', turn.id);
     if (turn.role === 'user') {
-      msgCard.append(el('strong', '您的要求'), el('div', turn.text || ''));
+      msgCard.append(el('strong', t('dialogue.require')), el('div', turn.text || ''));
     } else {
       const assistantIdx = assistantSeq;
       assistantSeq += 1;
       const fold = el('details', null, 'st-thought-fold');
       const thoughtBody = el('div', turn.thought || '');
       thoughtBody.setAttribute('data-turn-thought-body', turn.id);
-      fold.append(el('summary', `已思考 ${turn.thoughtSeconds || '0.5'}s`), thoughtBody);
+      fold.append(el('summary', t('dialogue.turn_thoughtseconds_0_5_s', { thought_seconds: turn.thoughtSeconds || '0.5' })), thoughtBody);
       if (!turn.thought) fold.classList.add('hidden');
       msgCard.append(fold);
 
@@ -232,7 +233,7 @@ export function renderV8Workbench(host) {
           dChip.type = 'button';
           dChip.setAttribute('data-testid', `acp-diff-chip-${df.fileId}`);
           dChip.append(
-            el('span', `建议补丁: ${df.file}`),
+            el('span', t('dialogue.df_file', { file: df.file })),
             el('span', `+${df.added}`, 'diff-chip-add'),
             el('span', `-${df.removed}`, 'diff-chip-del'),
           );
@@ -244,7 +245,7 @@ export function renderV8Workbench(host) {
           footRow.append(dChip);
         }
       }
-      const forkBtn = el('button', '撤回本轮重跑', 'pill-btn');
+      const forkBtn = el('button', t('dialogue.round'), 'pill-btn');
       forkBtn.type = 'button';
       forkBtn.setAttribute('data-testid', `acp-fork-btn-${assistantIdx}`);
       forkBtn.addEventListener('click', async () => {
@@ -260,7 +261,7 @@ export function renderV8Workbench(host) {
           },
           () => ({ ok: true, forkedAtTurnIndex: targetTurnIdx }),
         );
-        showStudioToast(`已从第 ${assistantIdx + 1} 轮原地分叉新会话（原历史零修改）`, { tone: 'emerald' });
+        showStudioToast(t('dialogue.assistantidx_1_round_session_history_change', { assistant_idx: assistantIdx + 1 }), { tone: 'emerald' });
       });
       footRow.append(forkBtn);
       msgCard.append(footRow);
@@ -280,7 +281,7 @@ export function renderV8Workbench(host) {
   const compTa = el('textarea', null, 'launcher-textarea');
   compTa.id = 'acpComposerInput';
   compTa.setAttribute('data-testid', 'acp-composer-input');
-  compTa.placeholder = isPublishedTrack ? '线上正式版只读保护中，切至迭代工作台后可补充规则…' : '补充规则或输入 @ 引用受管文件…';
+  compTa.placeholder = isPublishedTrack ? t('dialogue.online_stable_readonly_protect_iteration_workbench_supplement_rule') : t('dialogue.supplement_rule_input_managed_file');
   compTa.value = v8.acpComposerText || '';
   compTa.disabled = isPublishedTrack;
 
@@ -324,7 +325,7 @@ export function renderV8Workbench(host) {
     }
   });
 
-  const sendBtn = el('button', '发送', 'pill-btn primary');
+  const sendBtn = el('button', t('dialogue.send_ui_0170'), 'pill-btn primary');
   sendBtn.type = 'button';
   sendBtn.id = 'acpSendBtn';
   sendBtn.setAttribute('data-testid', 'acp-send-btn');

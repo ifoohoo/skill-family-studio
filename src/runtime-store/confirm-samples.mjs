@@ -5,7 +5,9 @@
 // @scenario S-025
 // @scenario S-027
 
+import { createHash } from 'node:crypto';
 import { lstat, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { maskSensitiveLiterals } from '../sheet-guard/redaction.mjs';
 import {
   RUNTIME_STORE_ERROR_CODES,
@@ -17,8 +19,13 @@ import {
   writeAtomicWithFsync,
 } from './core.mjs';
 import { normalizeReturnSampleItem, readUiState, writeUiState } from './ui-state.mjs';
+import { hydrateA2Metadata } from '../i18n/a2-projection.mjs';
 
 export const PENDING_CONFIRM_SCHEMA_VERSION = 1;
+
+const RETURN_SAMPLE_I18N_KEYS = Object.freeze({
+  default_summary: 'server.a2.default_return_sample_summary',
+});
 
 
 function createEmptyPendingConfirmStore(rootDigest = '') {
@@ -254,6 +261,204 @@ export async function clearPendingConfirmForTxn({
   }, { rootReal: layout.rootReal, owner: 'pending-confirm:clear' });
 }
 
+function normalizePruneRelPath(rawPath) {
+  return String(rawPath || '').replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^(?:\.\/)+/, '');
+}
+
+function hashBytesForPrune(bytes) {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+async function readTxnRecordForPendingLayout(layout, txnId) {
+  const safeTxnId = String(txnId || '').replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '');
+  if (!safeTxnId) return null;
+  const txnRoot = layout.txnDir || join(layout.runtimeDir, 'txn');
+  try {
+    const txnDir = await assertSafePathWithinBase(txnRoot, join(txnRoot, safeTxnId));
+    const txnFile = join(txnDir, 'txn.json');
+    const st = await lstat(txnFile);
+    if (!st.isFile() || st.isSymbolicLink()) return null;
+    return JSON.parse(await readFile(txnFile, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+async function inspectPendingConfirmSuperseded(item, layout, txnCache) {
+  const txnId = String(item?.txnId || '').trim();
+  if (!txnId) return { superseded: false, reason: 'missing_txn_id' };
+  let txn = txnCache.get(txnId);
+  if (txn === undefined) {
+    txn = await readTxnRecordForPendingLayout(layout, txnId);
+    txnCache.set(txnId, txn);
+  }
+  if (!txn) return { superseded: false, reason: 'txn_record_missing' };
+  const changes = Array.isArray(txn.changes) ? txn.changes : [];
+  const pathList = (Array.isArray(item.remainingPaths) && item.remainingPaths.length > 0
+    ? item.remainingPaths
+    : (Array.isArray(item.paths) ? item.paths : []))
+    .map(normalizePruneRelPath)
+    .filter(Boolean);
+  if (pathList.length === 0) return { superseded: false, reason: 'no_paths' };
+  const baseRoot = String(txn.execRoot || layout.rootReal || '');
+  if (!baseRoot) return { superseded: false, reason: 'missing_root' };
+  const pathStates = [];
+  for (const relPath of pathList) {
+    const change = changes.find(ch => ch && normalizePruneRelPath(ch.relPath) === relPath) || null;
+    if (!change) {
+      pathStates.push({ relPath, superseded: false, reason: 'change_missing' });
+      continue;
+    }
+    let curExists = false;
+    let curSha256 = null;
+    try {
+      const targetAbs = await assertSafePathWithinBase(baseRoot, join(baseRoot, relPath));
+      const st = await lstat(targetAbs);
+      if (st.isFile() && !st.isSymbolicLink()) {
+        curExists = true;
+        curSha256 = hashBytesForPrune(await readFile(targetAbs));
+      }
+    } catch {
+      curExists = false;
+    }
+    if (change.op === 'deleted') {
+      pathStates.push({
+        relPath,
+        superseded: curExists,
+        reason: curExists ? 'recreated_after_delete' : 'still_deleted',
+      });
+    } else {
+      const stillMatchesPost = curExists && curSha256 === change.postSha256;
+      pathStates.push({
+        relPath,
+        superseded: !stillMatchesPost,
+        reason: stillMatchesPost ? 'matches_post_sha256' : (curExists ? 'disk_hash_changed' : 'file_missing'),
+      });
+    }
+  }
+  const superseded = pathStates.length > 0 && pathStates.every(ps => ps.superseded);
+  return {
+    superseded,
+    reason: superseded ? 'superseded' : 'active',
+    paths: pathList,
+    pathStates,
+  };
+}
+
+/**
+ * DF-013 受控清理预览：仅对仓外 pending-confirm 台账逐路径实时核验磁盘 SHA-256，
+ * 全部路径均已失效（不再等于事务 postSha256）的历史条目才归为可清理 superseded。
+ */
+export async function analyzeSupersededPendingConfirms({
+  workspaceRoot = '.',
+  homeDir = null,
+  runtimeBaseDir = null,
+} = {}) {
+  const layout = await resolveStudioRuntimeLayout({ workspaceRoot, homeDir, runtimeBaseDir });
+  const cur = await readPendingConfirmStore({ workspaceRoot: layout.rootReal, homeDir, runtimeBaseDir });
+  const txnCache = new Map();
+  const superseded = [];
+  const activeTxnIds = [];
+  const unverifiableTxnIds = [];
+  for (const item of cur.pendingItems) {
+    const inspected = await inspectPendingConfirmSuperseded(item, layout, txnCache);
+    if (inspected.superseded) {
+      superseded.push({
+        txnId: item.txnId,
+        sessionId: item.sessionId || null,
+        sessionTitle: item.sessionTitle || null,
+        createdAt: item.createdAt || null,
+        paths: inspected.paths,
+        pathStates: inspected.pathStates,
+      });
+    } else if (inspected.reason === 'active') {
+      activeTxnIds.push(item.txnId);
+    } else {
+      unverifiableTxnIds.push(item.txnId);
+    }
+  }
+  return {
+    ok: true,
+    mode: 'preview',
+    superseded,
+    supersededCount: superseded.length,
+    activeCount: activeTxnIds.length,
+    unverifiableCount: unverifiableTxnIds.length,
+    activeTxnIds,
+    unverifiableTxnIds,
+    pendingConfirmCount: cur.pendingConfirmCount,
+  };
+}
+
+/**
+ * DF-013 受控清理执行：仅从仓外 pending-confirm.json 移除实时核验仍为 superseded 的条目；
+ * 对工作区磁盘零写入、对 reviews.json 零自动审批；仍匹配 postSha256 的活跃条目一律拒绝清理。
+ */
+export async function pruneSupersededPendingConfirms({
+  workspaceRoot = '.',
+  homeDir = null,
+  runtimeBaseDir = null,
+  txnIds = null,
+} = {}) {
+  const layout = await resolveStudioRuntimeLayout({ workspaceRoot, homeDir, runtimeBaseDir });
+  const requested = Array.isArray(txnIds) && txnIds.length > 0
+    ? new Set(txnIds.map(id => String(id || '').trim()).filter(Boolean))
+    : null;
+  return await enqueueForRoot(layout.rootDigest, async () => {
+    await ensureStudioRuntimeDirs(layout);
+    const cur = await readPendingConfirmStore({ workspaceRoot: layout.rootReal, homeDir, runtimeBaseDir });
+    const nowIso = new Date().toISOString();
+    const txnCache = new Map();
+    const prunedTxnIds = [];
+    const skippedActiveTxnIds = [];
+    const skippedUnverifiableTxnIds = [];
+    const nextItems = [];
+    for (const item of cur.store.items) {
+      if (!item || item.status !== 'pending_confirm') {
+        nextItems.push(item);
+        continue;
+      }
+      const txnId = String(item.txnId || '').trim();
+      if (requested && !requested.has(txnId)) {
+        nextItems.push(item);
+        continue;
+      }
+      const inspected = await inspectPendingConfirmSuperseded(item, layout, txnCache);
+      if (inspected.superseded) {
+        prunedTxnIds.push(txnId);
+        continue;
+      }
+      if (inspected.reason === 'active') skippedActiveTxnIds.push(txnId);
+      else skippedUnverifiableTxnIds.push(txnId);
+      nextItems.push(item);
+    }
+    if (prunedTxnIds.length > 0) {
+      const nextStore = {
+        schemaVersion: PENDING_CONFIRM_SCHEMA_VERSION,
+        rootDigest: layout.rootDigest,
+        updatedAt: nowIso,
+        items: nextItems,
+      };
+      await writeAtomicWithFsync(cur.filePath, `${JSON.stringify(nextStore, null, 2)}\n`, {
+        baseDir: layout.safeBaseBoundary,
+      });
+    }
+    const pendingItems = nextItems.filter(i => i && i.status === 'pending_confirm');
+    return {
+      ok: true,
+      mode: 'apply',
+      prunedTxnIds,
+      prunedCount: prunedTxnIds.length,
+      skippedActiveTxnIds,
+      rejectedActiveTxnIds: skippedActiveTxnIds,
+      skippedUnverifiableTxnIds,
+      pendingConfirmCount: pendingItems.length,
+      pendingItems,
+      at: nowIso,
+    };
+  }, { rootReal: layout.rootReal, owner: 'pending-confirm:prune-superseded' });
+}
+
 // ─── L4 多条 #RET 退回样本队列（兼容派生 returnedSampleTodo） ───
 
 export async function listReturnSamples({
@@ -261,22 +466,25 @@ export async function listReturnSamples({
   homeDir = null,
   runtimeBaseDir = null,
   includeResolved = false,
+  locale = null,
 } = {}) {
-  const uiCur = await readUiState({ workspaceRoot, homeDir, runtimeBaseDir });
+  const uiCur = await readUiState({ workspaceRoot, homeDir, runtimeBaseDir, locale });
   const allSamples = Array.isArray(uiCur.state?.returnSamples)
     ? uiCur.state.returnSamples
     : (uiCur.state?.returnedSampleTodo ? [uiCur.state.returnedSampleTodo] : []);
   const openItems = allSamples.filter(item => item && !item.resolved);
   const resolvedItems = allSamples.filter(item => item && item.resolved);
+  const projectItem = item => (item ? hydrateA2Metadata({ ...item }, locale) : item);
+  const projectedOpen = openItems.map(projectItem);
   return {
     ok: true,
-    returnSamples: (includeResolved ? allSamples : openItems).map(item => ({ ...item })),
-    allItems: allSamples.map(item => ({ ...item })),
-    openItems: openItems.map(item => ({ ...item })),
-    resolvedItems: resolvedItems.map(item => ({ ...item })),
+    returnSamples: (includeResolved ? allSamples : openItems).map(projectItem),
+    allItems: allSamples.map(projectItem),
+    openItems: projectedOpen,
+    resolvedItems: resolvedItems.map(projectItem),
     openCount: openItems.length,
     totalCount: allSamples.length,
-    returnedSampleTodo: openItems[0] ? { ...openItems[0] } : null,
+    returnedSampleTodo: projectedOpen[0] ? projectItem(openItems[0]) : null,
   };
 }
 
@@ -286,6 +494,7 @@ export async function enqueueReturnSample({
   runtimeBaseDir = null,
   sample = {},
   extraSecrets = [],
+  locale = null,
 } = {}) {
   const layout = await resolveStudioRuntimeLayout({ workspaceRoot, homeDir, runtimeBaseDir });
   return await enqueueForRoot(layout.rootDigest, async () => {
@@ -296,11 +505,14 @@ export async function enqueueReturnSample({
     const ym = new Date().toISOString().slice(0, 7).replace('-', '');
     const defaultRetId = `#RET-${ym}-${String(existing.length + 1).padStart(2, '0')}`;
     const mask = val => maskSensitiveLiterals(String(val ?? ''), { extraSecrets });
+    const explicitSummaryRaw = sample?.summary || sample?.reason || sample?.note || '';
+    const hasExplicitSummary = Boolean(String(explicitSummaryRaw).trim());
     const incoming = normalizeReturnSampleItem({
       ...sample,
       returnId: mask(sample?.returnId || sample?.receiptId || defaultRetId).trim() || defaultRetId,
       sampleId: mask(sample?.sampleId || sample?.ticketId || sample?.rowId || `SAMPLE-${String(existing.length + 1).padStart(2, '0')}`).trim(),
-      summary: mask(sample?.summary || sample?.reason || sample?.note || '同事标记为错判退回待重审').trim(),
+      summary: hasExplicitSummary ? mask(explicitSummaryRaw).trim() : 'DEFAULT_RETURN_SAMPLE_SUMMARY',
+      ...(hasExplicitSummary ? {} : { summaryI18nKey: RETURN_SAMPLE_I18N_KEYS.default_summary, summaryI18nParams: {} }),
       oldCat: sample?.oldCat !== undefined ? mask(sample.oldCat).trim() : undefined,
       targetCat: sample?.targetCat !== undefined ? mask(sample.targetCat).trim() : undefined,
       targetStage: ['clarify', 'design', 'build', 'verify'].includes(sample?.targetStage) ? sample.targetStage : undefined,
@@ -321,11 +533,12 @@ export async function enqueueReturnSample({
       { extraSecrets },
     );
     const savedQueue = Array.isArray(saved.returnSamples) ? saved.returnSamples : existing;
-    const openItems = savedQueue.filter(item => item && !item.resolved);
+    const projectedQueue = savedQueue.map(item => (item ? hydrateA2Metadata({ ...item }, locale) : item));
+    const openItems = projectedQueue.filter(item => item && !item.resolved);
     return {
       ok: true,
-      item: incoming,
-      returnSamples: savedQueue,
+      item: hydrateA2Metadata({ ...incoming }, locale),
+      returnSamples: projectedQueue,
       openItems,
       openCount: openItems.length,
       returnedSampleTodo: openItems[0] || null,
@@ -341,6 +554,7 @@ export async function resolveReturnSample({
   action = 'resolve',
   resolveAll = false,
   extraSecrets = [],
+  locale = null,
 } = {}) {
   const layout = await resolveStudioRuntimeLayout({ workspaceRoot, homeDir, runtimeBaseDir });
   return await enqueueForRoot(layout.rootDigest, async () => {
@@ -375,12 +589,13 @@ export async function resolveReturnSample({
       { extraSecrets },
     );
     const savedQueue = Array.isArray(saved.returnSamples) ? saved.returnSamples : nextQueue;
-    const openItems = savedQueue.filter(item => item && !item.resolved);
+    const projectedQueue = savedQueue.map(item => (item ? hydrateA2Metadata({ ...item }, locale) : item));
+    const openItems = projectedQueue.filter(item => item && !item.resolved);
     return {
       ok: true,
       action,
       resolvedIds,
-      returnSamples: savedQueue,
+      returnSamples: projectedQueue,
       openItems,
       openCount: openItems.length,
       returnedSampleTodo: openItems[0] || null,

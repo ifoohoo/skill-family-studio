@@ -5,6 +5,7 @@
 // @design design-studio-ui-architecture
 // 阶段二双模自适应侧滑抽屉宿主（宽屏 >=960px 主舞台内联分栏绝不遮盖右栏；<960px 退化为 z-index:85 无障碍模态抽屉）
 
+import { t } from '../../i18n.mjs';
 import { createDom } from './shared-dom.mjs';
 
 const WIDE_SPLIT_MIN_WIDTH_PX = 960;
@@ -83,7 +84,7 @@ export function renderRequirementQuoteCell(doc, {
     const quoteExpanded = rq.expandedQuotes.has(reqId);
     wrap.append(mk('div', displayQuote, `st-muted-xs st-req-quote-clamp${quoteExpanded ? ' is-expanded' : ''}`));
     if (displayQuote.length > 80) {
-      const toggleBtn = mk('button', quoteExpanded ? '收起' : '展开全文', 'st-btn st-btn-xs');
+      const toggleBtn = mk('button', quoteExpanded ? t('requirements.collapse') : t('requirements.expand_ui_2753'), 'st-btn st-btn-xs');
       toggleBtn.type = 'button';
       toggleBtn.style.marginTop = '3px';
       toggleBtn.setAttribute('data-testid', `req-quote-toggle-${reqId}`);
@@ -98,7 +99,7 @@ export function renderRequirementQuoteCell(doc, {
     return wrap;
   }
   if (writable && !isUnconfRepo) {
-    const addQuoteLink = mk('button', '＋ 补充原话摘要', 'st-inline-link-btn st-muted-xs');
+    const addQuoteLink = mk('button', t('requirements.supplement_quote_summary'), 'st-inline-link-btn st-muted-xs');
     addQuoteLink.type = 'button';
     addQuoteLink.setAttribute('data-testid', `req-inline-add-quote-${reqId}`);
     addQuoteLink.addEventListener('click', ev => {
@@ -114,7 +115,7 @@ export function renderRequirementQuoteCell(doc, {
     });
     wrap.append(addQuoteLink);
   } else {
-    wrap.append(mk('span', '暂无原话摘要', 'st-muted-xs'));
+    wrap.append(mk('span', t('requirements.none_quote_summary'), 'st-muted-xs'));
   }
   return wrap;
 }
@@ -149,11 +150,11 @@ export function mountStage2DualModeDrawer(doc, {
   const headingId = `st-stage2-drawer-title-${drawerKind}`;
 
   const dHead = mk('div', null, 'st-stage2-drawer-head');
-  const dTitle = mk('strong', titleText || (drawerKind === 'edit' ? '编辑已有制品' : '新建下游制品与建立关联'));
+  const dTitle = mk('strong', titleText || (drawerKind === 'edit' ? t('requirements.edit_artifact') : t('requirements.create_downstream_artifact_link')));
   dTitle.id = headingId;
   const closeBtn = mk('button', '×', 'st-btn st-btn-xs st-stage2-drawer-close-btn');
   closeBtn.type = 'button';
-  closeBtn.setAttribute('aria-label', '关闭抽屉');
+  closeBtn.setAttribute('aria-label', t('requirements.close_drawer'));
   closeBtn.setAttribute('data-testid', 'stage2-drawer-close-btn');
 
   const triggerClose = () => {
@@ -181,11 +182,11 @@ export function mountStage2DualModeDrawer(doc, {
   if (previewReqs.length > 0) {
     const refFold = mk('details', null, 'st-stage2-drawer-ref-fold');
     refFold.setAttribute('data-testid', 'stage2-drawer-req-ref-fold');
-    refFold.append(mk('summary', `需求原话速览（${previewReqs.length} 条参考，窄屏对照）`));
+    refFold.append(mk('summary', t('requirements.requirement_quote_previewreqs_length_items_reference', { length: previewReqs.length })));
     const refList = mk('div', null, 'st-stage2-drawer-ref-list');
     for (const r of previewReqs.slice(0, 3)) {
       const rId = r.id || r.reqId || '';
-      const qTxt = r.quote || r.rawQuote || r.summary || '暂无原话摘要';
+      const qTxt = r.quote || r.rawQuote || r.summary || t('requirements.none_quote_summary');
       refList.append(mk('div', `${rId} ${r.title || ''}：${qTxt}`, 'st-muted-xs'));
     }
     refFold.append(refList);

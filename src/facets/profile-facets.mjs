@@ -12,6 +12,7 @@ import {
   detectRepoTechSignals,
 } from '../guided-workbench/profiles-stack.mjs';
 import { sanitizeProfileCheckReport } from '../guided-workbench/shared.mjs';
+import { projectA2Value } from '../i18n/a2-projection.mjs';
 
 export const STAGE_LABELS_SKILL_FAMILY = Object.freeze({
   verify: '测试与盲测',
@@ -64,7 +65,7 @@ function extractEnabledConfigTypes(schema) {
  * 纯函数派生当前仓库的 ProfileContext（3 策略 + 1 配置异常态，2 套阶段标题）。
  * 严禁返回绝对路径或不存在的 Schema 字段。
  */
-export function resolveWorkspaceProfileContext({
+function resolveWorkspaceProfileContextCore({
   configStatus = 'ok',
   profileCheck = null,
   schema = null,
@@ -174,6 +175,11 @@ export function resolveWorkspaceProfileContext({
   };
 }
 
+export function resolveWorkspaceProfileContext(options = {}) {
+  const locale = options?.locale ?? null;
+  return projectA2Value(resolveWorkspaceProfileContextCore(options), locale);
+}
+
 /**
  * 服务端读取指定仓库的 profilePacks、技术栈信号并输出脱敏后的 ProfileContext。
  */
@@ -181,9 +187,10 @@ export async function inspectRepoProfileContext({
   repoReal,
   configStatus = 'ok',
   schema = null,
+  locale = null,
 } = {}) {
   if (!repoReal) {
-    return resolveWorkspaceProfileContext({ configStatus, profileCheck: null, schema, repoSignals: null });
+    return resolveWorkspaceProfileContext({ configStatus, profileCheck: null, schema, repoSignals: null, locale });
   }
   const hasWebUsabilityConfig = existsSync(join(repoReal, 'web-usability.json'));
   const repoSignals = await detectRepoTechSignals(repoReal).catch(() => null);
@@ -194,6 +201,7 @@ export async function inspectRepoProfileContext({
       schema: null,
       repoSignals,
       hasWebUsabilityConfig,
+      locale,
     });
   }
   let profileCheck = null;
@@ -216,5 +224,6 @@ export async function inspectRepoProfileContext({
     schema,
     repoSignals,
     hasWebUsabilityConfig,
+    locale,
   });
 }

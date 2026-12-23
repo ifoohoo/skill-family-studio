@@ -3,6 +3,7 @@
 // IDEA-0072 补充条款：仓外服务端冷读轮次账本（最多 3 轮全量冷读，第 4 轮起定点复核 verify_only）、
 // 同哈希幂等去重、大改熔断回退、跨模式混批拦截与 verify_only 硬核销校验。
 
+import '../i18n.mjs';
 import { lstat, mkdir, readFile, realpath } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import {

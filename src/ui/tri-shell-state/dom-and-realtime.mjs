@@ -18,6 +18,7 @@
 // @scenario S-027
 // UI 语义圆点/徽章 DOM 工厂、测试用例编号格式化、断线重连 SSE 客户端与跨标签页同步。
 
+import { t } from '../../i18n.mjs';
 const UI_DECORATIVE_EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u2600-\u26FF\u2700-\u27BF\uFE0Fⓘ✎]/gu;
 const STATUS_PREFIX_EMOJI_RE = /^\s*(?:[\u{1F7E0}-\u{1F7EB}\u26AA\u26AB\u2705\u2713\u2714\u2715\u2716\u2717\u2718\u274C\u23F3\u23F8\u26A0]\uFE0F?|\u{1F517}\uFE0F?|\u{1F6E1}\uFE0F?|\u{1F4DD}\uFE0F?|\u{1F512}\uFE0F?|\u{1F513}\uFE0F?)\s*/u;
 
@@ -135,7 +136,7 @@ export function appendLastEventIdParam(rawUrl, lastEventId) {
 export function createResilientEventSource(streamUrl, options = {}) {
   const EventSourceCtor = options.EventSourceCtor ?? (typeof EventSource !== 'undefined' ? EventSource : null);
   if (typeof EventSourceCtor !== 'function') {
-    throw new Error('当前运行环境缺少 EventSource 实现。');
+    throw new Error(t('common.current_run_env_missing_eventsource_implementation'));
   }
   const events = options.events && typeof options.events === 'object' ? options.events : {};
   const terminalSet = new Set(Array.isArray(options.terminalEvents) ? options.terminalEvents : ['turn_complete', 'done']);

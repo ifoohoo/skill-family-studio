@@ -10,6 +10,7 @@
 // @design design-studio-ui-architecture
 // 对话左侧真实项目文件树与 @引用浮层组件
 
+import { t } from '../../i18n.mjs';
 import { describeDocumentIdentity } from '../../human-semantic-summary.mjs';
 import { createDom } from './shared-dom.mjs';
 import {
@@ -34,7 +35,7 @@ export function renderMentionsListInPlace(doc, { dlg, refs, getTreeEntries }) {
     m => !q || (m.displayTitle || m.label || '').toLowerCase().includes(q) || m.relPath.toLowerCase().includes(q),
   ).slice(0, 12);
   if (filtered.length === 0) {
-    mentionsPopoverRef.append(mk('div', '当前目录未匹配到可引用的文件。', 'st-muted-xs'));
+    mentionsPopoverRef.append(mk('div', t('dialogue.current_dir_file'), 'st-muted-xs'));
     return;
   }
   for (const m of filtered) {
@@ -42,7 +43,7 @@ export function renderMentionsListInPlace(doc, { dlg, refs, getTreeEntries }) {
     const btn = mk('button', null, 'st-focus-adv-item');
     btn.type = 'button';
     btn.dataset.relPath = m.relPath;
-    btn.title = `${mTitle}\n路径：${m.relPath}`;
+    btn.title = t('dialogue.mtitle_n_path_m_relpath', { m_title: mTitle, rel_path: m.relPath });
     btn.append(mk('strong', mTitle, 'st-primary-title'));
     if (m.isColliding && m.disambigSuffix) {
       const disHint = mk('span', `（${m.disambigSuffix}）`, 'st-disambig-hint');
@@ -111,34 +112,34 @@ export function buildDialogueTreePane(doc, {
 
   const treeEntries = getTreeEntries();
   const treeHead = mk('div', null, 'st-focus-card-head');
-  const treeTitleEl = mk('strong', `项目文件 (${treeEntries.length})`);
+  const treeTitleEl = mk('strong', t('dialogue.project_file_treeentries_length', { length: treeEntries.length }));
   treeHead.append(
     treeTitleEl,
-    testBtn('刷新', 'dialogue-tree-refresh-btn', 'st-btn st-btn-xs', () => {
+    testBtn(t('dialogue.refresh'), 'dialogue-tree-refresh-btn', 'st-btn st-btn-xs', () => {
       delete dlg.treeByRepo[curRepoId];
       rerenderDialogue();
     }),
   );
   const treeSearch = mk('input', null, 'st-input');
   treeSearch.type = 'search';
-  treeSearch.placeholder = '过滤项目文件…';
+  treeSearch.placeholder = t('dialogue.filter_project_file');
   treeSearch.value = dlg.treeFilter || '';
   treeSearch.setAttribute('data-testid', 'dialogue-tree-filter');
   treeSearch.setAttribute('data-preserve-focus', 'dialogue-tree-filter');
 
   const treeListHost = mk('div', null, 'clean-tree-scroll');
   treeListHost.setAttribute('role', 'group');
-  treeListHost.setAttribute('aria-label', '项目文件树');
+  treeListHost.setAttribute('aria-label', t('dialogue.project_file_ui_1987'));
   treeListHost.setAttribute('data-preserve-scroll', 'dialogue-tree-scroll');
 
   const paintTreeList = () => {
     const currentEntries = getTreeEntries();
     const currentPreviewPath = dlg.selectedPathByRepo[curRepoId] || '';
-    treeTitleEl.textContent = `项目文件 (${currentEntries.length})`;
-    if (refs.toggleTreeBtn) refs.toggleTreeBtn.textContent = `项目文件 (${currentEntries.length})`;
+    treeTitleEl.textContent = t('dialogue.project_file_currententries_length', { length: currentEntries.length });
+    if (refs.toggleTreeBtn) refs.toggleTreeBtn.textContent = t('dialogue.project_file_currententries_length', { length: currentEntries.length });
     treeListHost.replaceChildren();
     if (dlg.treeLoadingByRepo[curRepoId] && currentEntries.length === 0) {
-      treeListHost.append(mk('div', '正在读取目录结构…', 'st-muted-xs'));
+      treeListHost.append(mk('div', t('dialogue.in_progress_read_dir'), 'st-muted-xs'));
       return;
     }
     const q = String(dlg.treeFilter || '').trim().toLowerCase();
@@ -150,7 +151,7 @@ export function buildDialogueTreePane(doc, {
         || String(e.kindLabel || '').toLowerCase().includes(q),
     );
     if (filtered.length === 0) {
-      treeListHost.append(mk('div', currentEntries.length === 0 ? '该目录暂无可展示文件或正在扫描。' : '没有匹配过滤词的文件。', 'st-muted-xs'));
+      treeListHost.append(mk('div', currentEntries.length === 0 ? t('dialogue.dir_none_file_in_progress_scan') : t('dialogue.no_filter_file'), 'st-muted-xs'));
       return;
     }
 
@@ -219,7 +220,7 @@ export function buildDialogueTreePane(doc, {
         fileBtn.dataset.overflowTooltip = fullHumanTitle;
         fileBtn.setAttribute('data-overflow-tooltip', fullHumanTitle);
       }
-      fileBtn.title = `${fullHumanTitle}\n路径：${rel}`;
+      fileBtn.title = t('dialogue.fullhumantitle_n_path_rel', { full_human_title: fullHumanTitle, rel: rel });
 
       const fileMain = mk('span', null, 'clean-tree-file-main');
       const titleSpan = mk('span', shortDisplayTitle, 'clean-tree-file-title st-primary-title');
@@ -275,10 +276,10 @@ export function buildDialogueTreePane(doc, {
 
       const citeBtn = mk('button', '@', 'st-btn st-btn-xs clean-tree-cite-btn');
       citeBtn.type = 'button';
-      citeBtn.setAttribute('aria-label', `将 @${f.relPath} 插入对话输入框`);
-      citeBtn.dataset.overflowTooltip = `引用 @${f.relPath}`;
-      citeBtn.setAttribute('data-overflow-tooltip', `引用 @${f.relPath}`);
-      citeBtn.title = `将 @${f.relPath} 插入对话输入框`;
+      citeBtn.setAttribute('aria-label', t('dialogue.f_relpath_dialogue_input', { rel_path: f.relPath }));
+      citeBtn.dataset.overflowTooltip = t('dialogue.f_relpath', { rel_path: f.relPath });
+      citeBtn.setAttribute('data-overflow-tooltip', t('dialogue.f_relpath', { rel_path: f.relPath }));
+      citeBtn.title = t('dialogue.f_relpath_dialogue_input', { rel_path: f.relPath });
       citeBtn.addEventListener('click', ev => {
         ev.stopPropagation();
         insertTokenIntoComposer(refs.composerTa, dlg, f.relPath);
@@ -300,30 +301,30 @@ export function buildDialogueTreePane(doc, {
       const topDir = segs.length > 1 ? segs[0] : '.';
       if (isUnconfigured) {
         return topDir === '.'
-          ? { key: 'dir:.', label: '根目录文件' }
+          ? { key: 'dir:.', label: t('dialogue.dir_file') }
           : { key: `dir:${topDir}`, label: `${topDir}/` };
       }
       if (topDir === 'artifacts') {
         const sub = String(segs[1] || '').toLowerCase();
         const subLabels = {
-          requirements: ['artifacts:requirement', '制品层：需求与目标'],
-          stories: ['artifacts:story', '制品层：用户故事'],
-          prd: ['artifacts:feature', '制品层：产品特性'],
-          features: ['artifacts:feature', '制品层：产品特性'],
-          design: ['artifacts:design', '制品层：架构与设计'],
-          specs: ['artifacts:spec', '制品层：实施规格'],
-          scenarios: ['artifacts:scenario', '制品层：业务场景'],
-          e2e: ['artifacts:test', '制品层：验证与测试'],
-          tests: ['artifacts:test', '制品层：验证与测试'],
-          reviews: ['artifacts:review', '制品层：审阅记录'],
+          requirements: ['artifacts:requirement', t('dialogue.artifact_requirement')],
+          stories: ['artifacts:story', t('dialogue.artifact_user_story')],
+          prd: ['artifacts:feature', t('dialogue.artifact_feature')],
+          features: ['artifacts:feature', t('dialogue.artifact_feature')],
+          design: ['artifacts:design', t('dialogue.artifact_design')],
+          specs: ['artifacts:spec', t('dialogue.artifact_spec')],
+          scenarios: ['artifacts:scenario', t('dialogue.artifact_scenario')],
+          e2e: ['artifacts:test', t('dialogue.artifact_verify_test')],
+          tests: ['artifacts:test', t('dialogue.artifact_verify_test')],
+          reviews: ['artifacts:review', t('dialogue.artifact_review_record')],
         };
         if (subLabels[sub]) return { key: subLabels[sub][0], label: subLabels[sub][1] };
-        return { key: 'artifacts:general', label: '制品层：图谱与基线' };
+        return { key: 'artifacts:general', label: t('dialogue.artifact_graph_baseline') };
       }
       if (['packages', 'skills', 'scripts', 'src', 'bin', 'test', 'tests'].includes(topDir)) {
-        return { key: 'code_and_skills', label: '源码与技能实现' };
+        return { key: 'code_and_skills', label: t('dialogue.source_skill_implementation') };
       }
-      return { key: 'business_docs', label: '业务样表与说明文件' };
+      return { key: 'business_docs', label: t('dialogue.description_file') };
     };
 
     const groupedMap = new Map();
@@ -410,8 +411,8 @@ export function buildDialogueTreePane(doc, {
         groupBtn.type = 'button';
         groupBtn.setAttribute('aria-expanded', groupExpanded ? 'true' : 'false');
         groupBtn.dataset.prefixGroup = seg.prefixTrimmed;
-        groupBtn.dataset.fullLabel = `${seg.prefixTrimmed}（共 ${seg.groupItems.length} 份文件）`;
-        groupBtn.setAttribute('data-full-label', `${seg.prefixTrimmed}（共 ${seg.groupItems.length} 份文件）`);
+        groupBtn.dataset.fullLabel = t('dialogue.seg_prefixtrimmed_total_seg_groupitems_length_file_suffix', { prefix_trimmed: seg.prefixTrimmed, length: seg.groupItems.length });
+        groupBtn.setAttribute('data-full-label', t('dialogue.seg_prefixtrimmed_total_seg_groupitems_length_file_suffix', { prefix_trimmed: seg.prefixTrimmed, length: seg.groupItems.length }));
         const groupCaret = mk('span', groupExpanded ? '▾' : '▸', 'clean-tree-prefix-caret');
         groupCaret.setAttribute('aria-hidden', 'true');
         const groupLabel = mk('span', `${seg.prefixTrimmed} (${seg.groupItems.length})`, 'clean-tree-prefix-label');

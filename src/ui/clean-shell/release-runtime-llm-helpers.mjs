@@ -3,10 +3,11 @@
 // @scenario S-030
 // @design design-studio-ui-architecture
 
+import { t } from '../../i18n.mjs';
 export function describeBlindEvalMissingReason(selectedRuntimeLlm) {
   return selectedRuntimeLlm === 'required'
-    ? '尚未完成独立盲测核验（依赖大模型工具须通过独立盲测）'
-    : '尚未完成独立盲测核验（非纯文档项目不可跳过）';
+    ? t('release.not_yet_done_blind_eval_verify_dependency_model_tool_passed_blind_eval')
+    : t('release.not_yet_done_blind_eval_verify_doc_project_skipped');
 }
 
 export function applyOptimisticRuntimeLlmToLifecycleProgress(lp, nextRuntimeLlm, { rawBlindEvalPassed = null } = {}) {
@@ -35,7 +36,7 @@ export function applyOptimisticRuntimeLlmToLifecycleProgress(lp, nextRuntimeLlm,
   const passed = Boolean(truth1Ok && truth2Ok && truth3BlindEvalOk && webUsabilityOk);
 
   const prevReasons = Array.isArray(lp.reworkReasons) ? lp.reworkReasons : [];
-  const filteredReasons = prevReasons.filter(r => !String(r || '').includes('独立盲测'));
+  const filteredReasons = prevReasons.filter(r => !String(r || '').includes(t('release.blind_eval')));
   if (!truth3BlindEvalOk && !isDeterministicScriptExempt) {
     filteredReasons.push(describeBlindEvalMissingReason(normalized));
   }

@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 // 窄屏伴随视图（IDE 侧栏嵌入模式：5 段式真实状态卡与演示编排遥控台）
 
+import { t, resolveServerMessage } from '../../i18n.mjs';
 import {
   buildBackendExtraTasks,
   buildBackendSessionsSeed,
@@ -48,15 +49,15 @@ import { isCleanReadOnlyConsumer } from './onboarding-shell-mode.mjs';
 
 function humanizeEmbedStatusCopy(raw) {
   return String(raw || '')
-    .replace(/待确认[（(]\s*pending_confirm\s*[）)]/gi, '待确认采纳')
-    .replace(/[（(]\s*pending_confirm\s*[）)]/gi, '（待确认采纳）')
-    .replace(/\bpending_confirm\b/gi, '待确认采纳');
+    .replace(/待确认[（(]\s*pending_confirm\s*[）)]/gi, t('dialogue.pending_confirm_accept'))
+    .replace(/[（(]\s*pending_confirm\s*[）)]/gi, t('dialogue.pending_confirm_accept_ui_1387'))
+    .replace(/\bpending_confirm\b/gi, t('dialogue.pending_confirm_accept'));
 }
 
 function formatEmbedSessionStatusLabel(rawStatus) {
   const st = String(rawStatus || '').trim().toLowerCase();
-  if (st === 'pending_confirm' || st === 'waiting_confirm') return '待确认采纳';
-  return '运行中';
+  if (st === 'pending_confirm' || st === 'waiting_confirm') return t('dialogue.pending_confirm_accept');
+  return t('dialogue.running_ui_1388');
 }
 
 export function renderSidebarRemoteStack(host) {
@@ -89,11 +90,11 @@ export function renderSidebarRemoteStack(host) {
     const roConsumer = isCleanReadOnlyConsumer();
     const lp = appActions.getEffectiveLifecycleProgress?.() || { macroStages: [] };
     const curRepo = state.repos.find(r => r.id === state.repoId) || null;
-    const activeName = curRepo ? (curRepo.displayName || curRepo.name) : '未选择本地项目';
+    const activeName = curRepo ? (curRepo.displayName || curRepo.name) : t('dialogue.unselected_local_project');
     const envData = state.env || state.envState || null;
-    const explicitEngineName = appActions.resolveEnvPillEngineText?.(envData) || '自动';
+    const explicitEngineName = appActions.resolveEnvPillEngineText?.(envData) || t('dialogue.auto');
     const curSecTier = nav?.securityTier === 'intranet' ? 'intranet' : 'public';
-    const tierLabel = curSecTier === 'intranet' ? '内网直连' : '公网自动脱敏';
+    const tierLabel = curSecTier === 'intranet' ? t('dialogue.intranet') : t('dialogue.public_auto_redact');
     const envWarn = roConsumer ? '' : (appActions.computeEnvRailWarning?.() || '');
     const isUnconfigured = state.snap?.configStatus === 'unconfigured';
 
@@ -104,7 +105,7 @@ export function renderSidebarRemoteStack(host) {
     const repoLbl = el('strong', activeName, 'st-embed-companion-repo');
     repoLbl.title = activeName;
     titleGrp.append(repoLbl);
-    const fsBtn = el('button', '打开完整工作台', 'st-btn st-btn-xs');
+    const fsBtn = el('button', t('dialogue.open_workbench'), 'st-btn st-btn-xs');
     fsBtn.type = 'button';
     fsBtn.setAttribute('data-testid', 'sidebar-open-fullscreen-btn');
     fsBtn.addEventListener('click', () => exitEmbedToWorkbench(roConsumer ? 'release' : null));
@@ -120,7 +121,7 @@ export function renderSidebarRemoteStack(host) {
       pill.type = 'button';
       pill.setAttribute('data-testid', `embed-macro-stage-${st.id}`);
       pill.setAttribute('data-stage-state', stState);
-      pill.title = `${st.label || MACRO_STAGE_SHORT_LABELS[st.id] || st.id}（点击进入完整工作台）`;
+      pill.title = t('dialogue.st_label_macro_stage_short_labels_st_id_st_id_enter_workbench', { label: st.label || MACRO_STAGE_SHORT_LABELS[st.id] || st.id });
       pill.append(el('span', `${st.symbol || appActions.railStatusSymbol?.(stState) || '○'} ${MACRO_STAGE_SHORT_LABELS[st.id] || st.label || st.id}`));
       pill.addEventListener('click', () => exitEmbedToWorkbench(roConsumer ? 'release' : (MACRO_STAGE_TO_CLEAN_TAB[st.id] || 'dialogue')));
       embedStrip.append(pill);
@@ -128,53 +129,53 @@ export function renderSidebarRemoteStack(host) {
     host.append(embedStrip);
 
     // 2. 下一步建议卡
-    let nextAdviceTitle = '继续在工作台推进当前阶段';
-    let nextAdviceDesc = '各阶段状态已实时同步，可在完整工作台展开细节审阅或测试。';
+    let nextAdviceTitle = t('dialogue.continue_workbench_current_stage');
+    let nextAdviceDesc = t('dialogue.stage_status_sync_workbench_expand_review_test');
     let nextAdviceTab = 'requirements';
-    let nextAdviceBtnLabel = '打开完整工作台';
+    let nextAdviceBtnLabel = t('dialogue.open_workbench');
     const firstRework = (lp.macroStages || []).find(s => s.status === 'rework');
     const firstPending = (lp.macroStages || []).find(s => s.status !== 'completed');
     if (roConsumer) {
-      nextAdviceTitle = '打开只读日常运行与核对视图';
-      nextAdviceDesc = '当前处于同事只读保护模式，可在完整工作台安全使用已发布工具或查阅交付就绪状态。';
+      nextAdviceTitle = t('dialogue.open_readonly_run_check_view');
+      nextAdviceDesc = t('dialogue.current_change_count_colleague_readonly_protect_workbench_security_published_tool_delivery_ready_status');
       nextAdviceTab = 'release';
-      nextAdviceBtnLabel = '打开只读工作台';
+      nextAdviceBtnLabel = t('dialogue.open_readonly_workbench');
     } else if (envWarn) {
-      nextAdviceTitle = '先完成执行引擎与环境配置';
+      nextAdviceTitle = t('dialogue.complete_engine_env_config');
       nextAdviceDesc = envWarn;
       nextAdviceTab = 'dialogue';
-      nextAdviceBtnLabel = '前往配置引擎';
+      nextAdviceBtnLabel = t('dialogue.go_config_engine');
     } else if (isUnconfigured) {
-      nextAdviceTitle = '初始化目录追溯配置';
-      nextAdviceDesc = '当前目录尚未建链，建议先梳理目标边界并生成追溯配置。';
+      nextAdviceTitle = t('dialogue.initialize_dir_trace_config');
+      nextAdviceDesc = t('dialogue.current_dir_not_yet_boundary_generate_trace_config');
       nextAdviceTab = 'dialogue';
-      nextAdviceBtnLabel = '前往构想与配置';
+      nextAdviceBtnLabel = t('dialogue.go_concept_config');
     } else if (firstRework) {
       nextAdviceTab = MACRO_STAGE_TO_CLEAN_TAB[firstRework.id] || 'tests';
-      nextAdviceTitle = humanizeEmbedStatusCopy(`处理待修正项：${firstRework.label || MACRO_STAGE_SHORT_LABELS[firstRework.id] || firstRework.id}`);
-      nextAdviceDesc = humanizeEmbedStatusCopy(firstRework.reason || (lp.reworkReasons && lp.reworkReasons[0]) || '当前阶段存在待重检或未解决条目。');
-      nextAdviceBtnLabel = '前往处理';
+      nextAdviceTitle = humanizeEmbedStatusCopy(t('dialogue.change_count_item_firstrework_label_macro_stage_short_labels_firstrework_id_firstrework_id', { label: firstRework.label || MACRO_STAGE_SHORT_LABELS[firstRework.id] || firstRework.id }));
+      nextAdviceDesc = humanizeEmbedStatusCopy(firstRework.reason || (lp.reworkReasons && lp.reworkReasons[0]) || t('dialogue.current_stage_item'));
+      nextAdviceBtnLabel = t('dialogue.go_change_count');
     } else if (firstPending) {
       nextAdviceTab = MACRO_STAGE_TO_CLEAN_TAB[firstPending.id] || 'requirements';
       const adviceByStage = {
-        clarify: ['确认四维业务目标与验收边界', '补全构想对话中的四项核心边界确认后进入设计。', '进入构想与对话'],
-        design: ['完成需求拆解与图文审阅', '逐篇审阅故事、需求与图谱并签收确认。', '进入需求清单'],
-        build: ['跟进开发任务与会话绑定', '查看真实执行计划树并与协作会话关联。', '进入开发与任务'],
-        verify: ['运行脚本测试与无小抄盲测', '跑通冒烟/全套脚本并完成盲测校验清零。', '前往测试与盲测'],
-        release: ['完成准出核验与交付准备', '确认全部门禁通过后生成分享包或发布。', '前往试用与发布'],
+        clarify: [t('dialogue.confirm_acceptance_boundary'), t('dialogue.concept_dialogue_item_boundary_confirm_enter_design'), t('dialogue.enter_concept_dialogue')],
+        design: [t('dialogue.complete_requirement_review'), t('dialogue.doc_count_review_story_requirement_graph_confirm'), t('dialogue.enter_requirement_list')],
+        build: [t('dialogue.develop_task_session'), t('dialogue.row_collab_session_anchor'), t('dialogue.enter_develop_task')],
+        verify: [t('dialogue.run_script_test_none_blind_eval'), t('dialogue.script_complete_blind_eval_verify'), t('dialogue.go_test_blind_eval')],
+        release: [t('dialogue.complete_verify_delivery_prepare'), t('dialogue.confirm_all_pass_generate_publish'), t('dialogue.go_trial_publish')],
       };
       const picked = adviceByStage[firstPending.id];
       if (picked) [nextAdviceTitle, nextAdviceDesc, nextAdviceBtnLabel] = picked;
     } else {
-      nextAdviceTitle = '全部阶段已就绪';
-      nextAdviceDesc = '构想、设计、开发、测试与发布门禁均已满足，可放心使用或打包分享。';
+      nextAdviceTitle = t('dialogue.all_stage_ready');
+      nextAdviceDesc = t('dialogue.concept_design_develop_test_publish');
       nextAdviceTab = 'release';
-      nextAdviceBtnLabel = '前往试用与发布';
+      nextAdviceBtnLabel = t('dialogue.go_trial_publish');
     }
     const nextCard = el('div', null, 'st-embed-companion-card');
     nextCard.setAttribute('data-testid', 'sidebar-next-step-card');
     const nextHead = el('div', null, 'st-repo-opt-head');
-    nextHead.append(el('strong', '下一步建议'), createStatusBadgeNode(document, firstRework ? '待修正' : (firstPending ? '推进中' : '已就绪'), firstRework ? 'amber' : (firstPending ? 'indigo' : 'emerald'), { withDot: true }));
+    nextHead.append(el('strong', t('dialogue.next')), createStatusBadgeNode(document, firstRework ? t('dialogue.text_ui_1424') : (firstPending ? t('dialogue.in_progress') : t('dialogue.ready_ui_1426')), firstRework ? 'amber' : (firstPending ? 'indigo' : 'emerald'), { withDot: true }));
     const nextBtn = el('button', nextAdviceBtnLabel, 'st-btn st-btn-primary st-btn-xs');
     nextBtn.type = 'button';
     nextBtn.setAttribute('data-testid', 'embed-next-step-btn');
@@ -191,34 +192,28 @@ export function renderSidebarRemoteStack(host) {
     tasksCard.setAttribute('data-testid', 'sidebar-micro-tasks');
     const tHead = el('div', null, 'st-repo-opt-head');
     tHead.append(
-      el('strong', '后台执行任务'),
-      el('span', `${activeSessions.length + activePlans.length} 项`, 'st-badge st-badge-zinc'),
+      el('strong', t('dialogue.background_row_task')),
+      el('span', t('dialogue.background_tasks_count', { count: activeSessions.length + activePlans.length }), 'st-badge st-badge-zinc'),
     );
     tasksCard.append(tHead);
     if (activeSessions.length === 0 && activePlans.length === 0) {
-      tasksCard.append(el('div', '当前无正在运行的后台执行任务；上方“下一步建议”是流程的下一步，不是后台任务。', 'st-muted-xs'));
+      tasksCard.append(el('div', t('dialogue.current_none_in_progress_run_background_row_task_next_flow_next_background_task'), 'st-muted-xs'));
     } else {
       for (const s of activeSessions.slice(0, 4)) {
         const r = el('div', null, 'list-row');
         if (s.sessionId) r.dataset.sessionId = s.sessionId;
-        const lbl = el('span', humanizeEmbedStatusCopy(s.displayTitle || s.name || '活跃智能体会话'), 'st-primary-title');
-        lbl.style.flex = '1 1 0%';
-        lbl.style.minWidth = '0';
-        lbl.style.overflow = 'hidden';
-        lbl.style.textOverflow = 'ellipsis';
-        lbl.style.whiteSpace = 'nowrap';
+        const sessionTitle = humanizeEmbedStatusCopy(s.displayTitle || s.name || t('dialogue.agent_session'));
+        const lbl = el('span', sessionTitle, 'st-primary-title st-embed-task-title');
+        lbl.title = sessionTitle;
         r.append(lbl, createStatusBadgeNode(document, formatEmbedSessionStatusLabel(s.status), 'indigo', { withDot: true }));
         tasksCard.append(r);
       }
       for (const p of activePlans.slice(0, 4)) {
         const r = el('div', null, 'list-row');
         if (p.planPath) r.dataset.planPath = p.planPath;
-        const lbl = el('span', p.displayTitle || p.title || '活跃执行计划', 'st-primary-title');
-        lbl.style.flex = '1 1 0%';
-        lbl.style.minWidth = '0';
-        lbl.style.overflow = 'hidden';
-        lbl.style.textOverflow = 'ellipsis';
-        lbl.style.whiteSpace = 'nowrap';
+        const planTitle = String(p.displayTitle || p.title || t('dialogue.row_ui_1430'));
+        const lbl = el('span', planTitle, 'st-primary-title st-embed-task-title');
+        lbl.title = planTitle;
         r.append(lbl, createStatusBadgeNode(document, `${p.percent ?? 0}%`, 'indigo', { withDot: true }));
         tasksCard.append(r);
       }
@@ -227,38 +222,38 @@ export function renderSidebarRemoteStack(host) {
 
     // 4. 待处理事项（仅真实告警/锁漂移/审阅驳回/未归属会话）
     const realBlockers = [];
-    if (envWarn) realBlockers.push({ label: '执行引擎或核心扩展待配置', tone: 'amber', severity: '阻断', actionLabel: '去配置', actionTab: 'dialogue' });
+    if (envWarn) realBlockers.push({ label: t('dialogue.engine_plugin_config'), tone: 'amber', severity: t('dialogue.text_ui_0925'), actionLabel: t('dialogue.config'), actionTab: 'dialogue' });
     const vlIssues = Number(state.snap?.versionLock?.issueCount || 0);
     if (state.snap?.versionLock?.status === 'stale' || vlIssues > 0) {
-      realBlockers.push({ label: `版本锁存在 ${vlIssues || 1} 处漂移待同步`, tone: 'amber', severity: '待办', actionLabel: '去同步', actionTab: 'requirements' });
+      realBlockers.push({ label: t('dialogue.version_lock_vlissues_1_change_count_pending_sync', { vl_issues: vlIssues || 1 }), tone: 'amber', severity: t('dialogue.todo'), actionLabel: t('dialogue.sync'), actionTab: 'requirements' });
     }
     for (const rawReason of lp.reworkReasons || []) {
       const reason = humanizeEmbedStatusCopy(rawReason);
       if (reason && !realBlockers.some(b => b.label === reason)) {
-        realBlockers.push({ label: reason, tone: 'rose', severity: '待修正', actionLabel: '去处理', actionTab: nextAdviceTab || 'tests' });
+        realBlockers.push({ label: reason, tone: 'rose', severity: t('dialogue.text_ui_1424'), actionLabel: t('dialogue.change_count_ui_1435'), actionTab: nextAdviceTab || 'tests' });
       }
     }
     const unboundRealCount = (state.realOrchestration?.sessions || []).filter(s => s.poolStatus === 'unbound_pool').length;
     if (unboundRealCount > 0) {
-      realBlockers.push({ label: `${unboundRealCount} 个探索会话待绑定到任务`, tone: 'indigo', severity: '建议', actionLabel: '去绑定', actionTab: 'orchestration' });
+      realBlockers.push({ label: t('dialogue.unboundrealcount_count_explore_session_task', { unbound_real_count: unboundRealCount }), tone: 'indigo', severity: t('dialogue.text_ui_1437'), actionLabel: t('dialogue.text_ui_1438'), actionTab: 'orchestration' });
     }
     const alertsCard = el('div', null, 'st-embed-companion-card');
     alertsCard.setAttribute('data-testid', 'sidebar-micro-fleet-alerts');
     const aHead = el('div', null, 'st-repo-opt-head');
     aHead.append(
-      el('strong', '待处理事项'),
-      createStatusBadgeNode(document, realBlockers.length > 0 ? `${realBlockers.length} 项待办` : '无阻塞', realBlockers.length > 0 ? 'amber' : 'emerald', { withDot: true }),
+      el('strong', t('dialogue.pending_item')),
+      createStatusBadgeNode(document, realBlockers.length > 0 ? t('dialogue.realblockers_length_item_todo', { length: realBlockers.length }) : t('dialogue.none_blocked'), realBlockers.length > 0 ? 'amber' : 'emerald', { withDot: true }),
     );
     alertsCard.append(aHead);
     if (realBlockers.length === 0) {
-      alertsCard.append(el('div', '当前无阻塞待办事项', 'st-muted-xs'));
+      alertsCard.append(el('div', t('dialogue.current_none_blocked_todo_item'), 'st-muted-xs'));
     } else {
       for (const blk of realBlockers.slice(0, 5)) {
         const r = el('div', null, 'list-row');
         const left = el('span', blk.label);
         left.style.flex = '1 1 auto';
         const right = el('span', null, 'st-graph-controls');
-        right.append(createStatusBadgeNode(document, blk.severity || '待办', blk.tone || 'amber', { withDot: false }));
+        right.append(createStatusBadgeNode(document, blk.severity || t('dialogue.todo'), blk.tone || 'amber', { withDot: false }));
         if (blk.actionLabel) {
           const actBtn = el('button', `${blk.actionLabel} ›`, 'st-btn st-btn-xs');
           actBtn.type = 'button';
@@ -278,7 +273,7 @@ export function renderSidebarRemoteStack(host) {
       footer.type = 'button';
       footer.setAttribute('data-testid', 'embed-companion-env-btn');
       footer.setAttribute('aria-keyshortcuts', 'Meta+Comma');
-      footer.setAttribute('aria-label', `执行引擎配置：${explicitEngineName} | ${tierLabel}`);
+      footer.setAttribute('aria-label', t('dialogue.engine_config_explicitenginename_tierlabel', { explicit_engine_name: explicitEngineName, tier_label: tierLabel }));
       const grp = el('span', null, 'st-focus-title-row');
       grp.append(createStatusDotNode(document, envWarn ? 'amber' : 'emerald'), el('span', `${explicitEngineName} | ${tierLabel}`));
       footer.append(grp, el('span', '›', 'st-embed-footer-chevron'));
@@ -325,7 +320,7 @@ export function renderSidebarRemoteStack(host) {
   const alertOuter = el('div', null, 'bezel-outer');
   const alertInner = el('div', null, 'bezel-inner');
   alertInner.setAttribute('data-testid', 'sidebar-micro-fleet-alerts');
-  alertInner.append(el('strong', '置顶会话异常与高水位告警'));
+  alertInner.append(el('strong', t('dialogue.session_error_alert')));
   for (const s of tf.sessions) {
     const wStat = computeTrueWindowStats(s.occupancyTokens, s.contextWindowTokens);
     const pct = wStat.trueWindowPercent ?? 0;
@@ -336,7 +331,7 @@ export function renderSidebarRemoteStack(host) {
     row.style.marginTop = '6px';
     row.append(el('span', `${s.name} (${s.status === 'error' ? '502' : wStat.displayPercentText})`));
     if (s.status === 'error') {
-      const rb = el('button', '502 单批重发', 'pill-btn primary');
+      const rb = el('button', t('dialogue.x_502_batch'), 'pill-btn primary');
       rb.type = 'button';
       rb.setAttribute('data-testid', `sidebar-retry-502-btn-${s.id}`);
       rb.addEventListener('click', async () => {
@@ -362,14 +357,14 @@ export function renderSidebarRemoteStack(host) {
           s.errorCode = null;
           appActions.renderTriView();
         } catch (err) {
-          showStudioToast(err?.message || '502 单批重发失败', { tone: 'warn' });
+          showStudioToast(resolveServerMessage(err, 'dialogue.x_502_batch_fail'), { tone: 'warn' });
         }
       });
       row.append(rb);
     } else if (isHandedOff) {
-      row.append(el('span', '已拆半派发', 'badge badge-neutral'));
+      row.append(el('span', t('dialogue.text_ui_1447'), 'badge badge-neutral'));
     } else if (pct > 35 && s.status !== 'handed_off') {
-      const sb = el('button', '按写集拆半重派 (2 子批次)', 'pill-btn primary');
+      const sb = el('button', t('dialogue.x_2_batch'), 'pill-btn primary');
       sb.type = 'button';
       sb.setAttribute('data-testid', `sidebar-split-half-btn-${s.id}`);
       sb.addEventListener('click', async () => {
@@ -400,7 +395,7 @@ export function renderSidebarRemoteStack(host) {
           ];
           appActions.renderTriView();
         } catch (err) {
-          showStudioToast(err?.message || '拆半重派持久化失败', { tone: 'warn' });
+          showStudioToast(resolveServerMessage(err, 'dialogue.fail'), { tone: 'warn' });
         }
       });
       row.append(sb);
@@ -415,7 +410,7 @@ export function renderSidebarRemoteStack(host) {
         chRow.setAttribute('data-testid', `sidebar-split-shard-${ch.id}`);
         chRow.append(
           el('span', ch.label),
-          el('span', ch.status === 'done' ? `已完成 | ${chStat.displayPercentText}` : `运行中 | ${chStat.displayPercentText}`, `badge ${ch.status === 'done' ? 'badge-green' : 'badge-neutral'}`),
+          el('span', ch.status === 'done' ? t('dialogue.completed_chstat_displaypercenttext', { display_percent_text: chStat.displayPercentText }) : t('dialogue.running_chstat_displaypercenttext', { display_percent_text: chStat.displayPercentText }), `badge ${ch.status === 'done' ? 'badge-green' : 'badge-neutral'}`),
         );
         alertInner.append(chRow);
       }
@@ -428,12 +423,12 @@ export function renderSidebarRemoteStack(host) {
   const taskOuter = el('div', null, 'bezel-outer');
   const taskInner = el('div', null, 'bezel-inner');
   taskInner.setAttribute('data-testid', 'sidebar-micro-tasks');
-  taskInner.append(el('strong', '当前里程碑门禁'));
-  for (const t of tf.tasks) {
+  taskInner.append(el('strong', t('dialogue.current_ui_1452')));
+  for (const task of tf.tasks) {
     const row = el('div', null, 'list-row');
     row.style.marginTop = '6px';
-    const isBlocked = t.gateRequired && blockers.releaseBlocked;
-    row.append(el('span', t.title), el('span', isBlocked ? '受阻待清零' : (t.status === 'done' ? '已通过' : '就绪'), `badge ${isBlocked ? 'badge-red' : 'badge-green'}`));
+    const isBlocked = task.gateRequired && blockers.releaseBlocked;
+    row.append(el('span', task.title), el('span', isBlocked ? t('dialogue.blocked') : (task.status === 'done' ? t('dialogue.approved') : t('dialogue.ready_ui_1454')), `badge ${isBlocked ? 'badge-red' : 'badge-green'}`));
     taskInner.append(row);
   }
   taskOuter.append(taskInner);
@@ -443,7 +438,7 @@ export function renderSidebarRemoteStack(host) {
   const castOuter = el('div', null, 'bezel-outer');
   const castInner = el('div', null, 'bezel-inner');
   castInner.setAttribute('data-testid', 'sidebar-micro-fullscreen-cast');
-  const fsBtn = el('button', '打开完整工作台', 'pill-btn primary');
+  const fsBtn = el('button', t('dialogue.open_workbench'), 'pill-btn primary');
   fsBtn.type = 'button';
   fsBtn.style.width = '100%';
   fsBtn.setAttribute('data-testid', 'sidebar-open-fullscreen-btn');

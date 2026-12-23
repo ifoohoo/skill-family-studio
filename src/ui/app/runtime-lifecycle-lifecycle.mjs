@@ -20,11 +20,13 @@
 // @design design-studio-ui-architecture
 // 全周期协同矩阵、引导向导工作台、执行抽屉与开发者页签调度。
 
+import { t, resolveServerMessage } from '../../i18n.mjs';
 import { preserveScrollAndFocus } from '../dom-preserve.mjs';
 import {
   mountExecutionDrawer,
   mountGuidedWorkbenchPanel,
 } from '../guided-workbench-ui.mjs';
+import { ALLOWED_DRAWER_ACTION_IDS } from '../guided-workbench/execution-drawer.mjs';
 import { mountLifecyclePanel } from '../lifecycle-ui.mjs';
 import { appActions, el, state } from './state-and-dom.mjs';
 import {
@@ -41,7 +43,7 @@ export async function renderLifecyclePanel({ forceRefresh = false } = {}) {
   if (!host) return;
   const mySeq = ++lifecycleLoadSeq;
   if (!state.lifecycleData) {
-    host.replaceChildren(el('p', '正在执行全生态只读机器探针（版本、Git Tag、Foundation 轨道、SHA-256 收据与里程碑核验）…', 'st-muted-xs'));
+    host.replaceChildren(el('p', t('common.in_progress_execute_ecosystem_readonly_probe_version_git_tag_foundation_track_sha_256_receipt_milestone'), 'st-muted-xs'));
   }
   if (forceRefresh || !state.lifecycleData) {
     try {
@@ -70,7 +72,7 @@ export async function renderLifecyclePanel({ forceRefresh = false } = {}) {
       }
     } catch (err) {
       if (mySeq !== lifecycleLoadSeq) return;
-      host.replaceChildren(el('p', `加载全周期协同探针失败：${err.message}`, 'st-muted-xs'));
+      host.replaceChildren(el('p', t('common.load_full_lifecycle_collab_probe_failed_err_message', { message: resolveServerMessage(err?.payload || err, '') }), 'st-muted-xs'));
       return;
     }
   }
@@ -100,20 +102,20 @@ export async function renderLifecyclePanel({ forceRefresh = false } = {}) {
         if (created?.ecosystem) {
           await appActions.applyEcosystemUpdate(created.ecosystem, created.addedRepoId);
         }
-        showStudioToast(`已通过模板向导创建项目「${created?.project?.projectName || created?.project?.projectId || ''}」`, { tone: 'emerald' });
+        showStudioToast(t('common.passed_template_wizard_create_project_created_project_projectname_created_project_projectid', { project_name: created?.project?.projectName || created?.project?.projectId || '' }), { tone: 'emerald' });
         if (created?.addedRepoId) appActions.switchTab('graph');
       },
       onStateChange: paint,
       onRefresh: async btn => {
-        if (btn) { btn.disabled = true; btn.textContent = '探针扫描中…'; }
+        if (btn) { btn.disabled = true; btn.textContent = t('common.probe_scan'); }
         await renderLifecyclePanel({ forceRefresh: true });
-        showStudioToast('已完成全周期只读机器探针重测', { tone: 'emerald' });
+        showStudioToast(t('common.done_full_lifecycle_readonly_probe'), { tone: 'emerald' });
       },
       onSelectRepo: async nextRepoId => {
         if (!nextRepoId) return;
         await appActions.selectRepo(nextRepoId, { skipRender: true });
         const hitRepo = state.repos.find(r => r.id === nextRepoId);
-        showStudioToast(`已切换当前仓库至「${hitRepo?.displayName || hitRepo?.name || nextRepoId}」，正在打开审阅与对齐视图`, { tone: 'emerald' });
+        showStudioToast(t('common.switched_current_repo_hitrepo_displayname_hitrepo_name_nextrepoid_in_progress_open_review_and_align_view', { display_name: hitRepo?.displayName || hitRepo?.name || nextRepoId }), { tone: 'emerald' });
         appActions.switchTab('review');
       },
       onOpenDoc: async (hostRepoId, docPath) => {
@@ -130,7 +132,7 @@ export async function renderLifecyclePanel({ forceRefresh = false } = {}) {
           state.reviewMode = 'reader';
           appActions.switchTab('review');
         } else {
-          showStudioToast(`提示：可在高阶工作区审阅目录中查阅 ${clean}`, { tone: 'emerald' });
+          showStudioToast(t('common.hint_workspace_review_dir_view_clean', { clean: clean }), { tone: 'emerald' });
           state.reviewMode = 'reader';
           appActions.switchTab('review');
         }
@@ -188,13 +190,20 @@ export function renderExecDrawer() {
 }
 
 export function openExecDrawer({ actionId = 'artifact_validate', idePrompt = '', sliceCode = null, colId = null } = {}) {
+  const requestedActionId = actionId === undefined || actionId === null || actionId === '' ? 'artifact_validate' : String(actionId);
+  const actionKnown = ALLOWED_DRAWER_ACTION_IDS.includes(requestedActionId);
+  const effectiveActionId = actionKnown ? requestedActionId : 'artifact_validate';
+  if (!actionKnown) {
+    showStudioToast(t('requirements.unknown_exec_action_fallback', { action_id: requestedActionId }), { tone: 'warn' });
+  }
+  state.execActionFallbackFrom = actionKnown ? null : requestedActionId;
   state.execDrawerOpen = true;
-  if (actionId && actionId !== state.execActionId && state.execStatus !== 'running') {
+  if (effectiveActionId && effectiveActionId !== state.execActionId && state.execStatus !== 'running') {
     state.execDeterministic = null;
     state.execIndependentReview = null;
     state.execLogs = [];
   }
-  if (actionId) state.execActionId = actionId;
+  if (effectiveActionId) state.execActionId = effectiveActionId;
   state.execSliceCode = sliceCode || null;
   state.execColId = colId || null;
   state.execIdePrompt = idePrompt || '';
@@ -222,12 +231,12 @@ async function renderWorkbenchPanel({ forceRefresh = false } = {}) {
         body: JSON.stringify({
           specs,
           projectId: curRepo?.name || state.repoId || 'my-project',
-          projectName: curRepo?.displayName || curRepo?.name || '我的研发项目',
+          projectName: curRepo?.displayName || curRepo?.name || t('common.project'),
         }),
       });
       state.wbProfileComposed = composed;
     } catch (err) {
-      state.wbProfileComposed = { error: err?.message || '组合画像失败' };
+      state.wbProfileComposed = { error: resolveServerMessage(err?.payload || err, 'common.group_profile_failed') };
     }
     paint();
   };
@@ -275,7 +284,7 @@ async function renderWorkbenchPanel({ forceRefresh = false } = {}) {
       paint();
     } catch (err) {
       if (mySeq !== workbenchLoadSeq) return;
-      showStudioToast(`加载引导向导数据失败：${err?.message || ''}`, { tone: 'warn' });
+      showStudioToast(t('common.load_guided_wizard_data_failed_err_message', { message: resolveServerMessage(err?.payload || err, '') }), { tone: 'warn' });
     }
   }
 }

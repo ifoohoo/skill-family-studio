@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 // 聚焦向导视图与后台双检流水线 SSE 交互逻辑。
 
+import { t, resolveServerMessage } from '../../i18n.mjs';
 import { openDailySkillpackExportModal } from '../daily-run-ui.mjs';
 import {
   createInitialFocusState,
@@ -57,11 +58,11 @@ async function handleSwitchSliceKind(nextKind) {
   if (!active) return;
   const res = switchSliceKindLossless(state.navState, active.sliceId, nextKind);
   if (!res.ok) {
-    showStudioToast(res.error || '切换形态失败', { tone: 'warn' });
+    showStudioToast(resolveServerMessage(res, 'common.switch_failed'), { tone: 'warn' });
     return;
   }
   await flushUiStateSave();
-  showStudioToast(`已无损切换为「${getArtifactKindLabel(nextKind)}」，原对话材料与锁定红线完整保留`, { tone: 'emerald' });
+  showStudioToast(t('common.lossless_switch_getartifactkindlabel_nextkind_dialogue_lock_redline_full_keep', { get_artifact_kind_label: getArtifactKindLabel(nextKind) }), { tone: 'emerald' });
   triFocusHooks.renderTriView?.();
 }
 
@@ -70,11 +71,11 @@ async function handleDiscardSliceDraft(sliceId) {
   const targetId = sliceId || state.navState.activeWizardSliceId;
   const res = discardSliceDraft(state.navState, targetId, state.baselineSlicesById);
   if (!res.ok) {
-    showStudioToast(res.error || '放弃草稿失败', { tone: 'warn' });
+    showStudioToast(resolveServerMessage(res, 'common.discard_draft_failed'), { tone: 'warn' });
     return;
   }
   await flushUiStateSave();
-  showStudioToast(`已重置「${res.slice?.displayName || targetId}」的未启用草稿，其余模块完好无损`, { tone: 'emerald' });
+  showStudioToast(t('common.reset_res_slice_displayname_targetid_disabled_draft_module_lossless', { display_name: res.slice?.displayName || targetId }), { tone: 'emerald' });
   triFocusHooks.renderTriView?.();
 }
 
@@ -103,14 +104,14 @@ async function handlePromoteSliceRelease(slice) {
     const ds = state.navState.wizardBySlice[item.sliceId];
     if (ds) {
       ds.needsReverify = true;
-      ds.reverifyReason = `上游「${slice.displayName}」已发布 ${nextVer}`;
+      ds.reverifyReason = t('common.upstream_slice_displayname_published_nextver', { display_name: slice.displayName, next_ver: nextVer });
     }
   }
   await flushUiStateSave();
   if (state.navState.dailyRunCursor?.batchProgress?.status === 'running') {
-    showStudioToast(`已正式启用 ${nextVer}！日常运行中正在跑批的任务仍锁定旧版本直到完成`, { tone: 'emerald' });
+    showStudioToast(t('common.official_enable_nextver_daily_running_in_progress_batch_run_task_lock_legacy_done', { next_ver: nextVer }), { tone: 'emerald' });
   } else {
-    showStudioToast(`已正式启用 ${nextVer}！随时可去「日常运行」干活`, { tone: 'emerald' });
+    showStudioToast(t('common.official_enable_nextver_daily_run_work', { next_ver: nextVer }), { tone: 'emerald' });
   }
   triFocusHooks.renderTriView?.();
 }
@@ -138,12 +139,12 @@ async function handleFocusChat({ message, sampleText }) {
       sampleText,
       hostId,
     });
-    const replyText = res.reply || res.assistantMessage || res.output || '已完成本轮试做。';
+    const replyText = res.reply || res.assistantMessage || res.output || t('common.done_current');
     const assistantTurn = { id: `a-${Date.now()}`, role: 'assistant', content: replyText, text: replyText, createdAt: new Date().toISOString() };
     state.focusChatMessages = [...state.focusChatMessages, assistantTurn];
     if (activeSlice) activeSlice.chatMessages = [...activeSlice.chatMessages, assistantTurn];
   } catch (err) {
-    state.focusError = err?.message || '试做对话失败';
+    state.focusError = resolveServerMessage(err?.payload || err, 'common.dialogue_failed');
     state.focusChatMessages = (state.focusChatMessages || []).filter(t => t.id !== userTurn.id);
     if (activeSlice) {
       activeSlice.chatMessages = (activeSlice.chatMessages || []).filter(t => t.id !== userTurn.id);
@@ -154,7 +155,7 @@ async function handleFocusChat({ message, sampleText }) {
     if (activeSlice && !String(activeSlice.chatInput || '').trim()) {
       activeSlice.chatInput = message;
     }
-    showStudioToast(`试做对话失败（已保留输入草稿）：${state.focusError}`, { tone: 'error' });
+    showStudioToast(t('common.dialogue_failed_keep_input_draft_state_focuserror', { focus_error: state.focusError }), { tone: 'error' });
   } finally {
     state.focusChatBusy = false;
     renderFocusView();
@@ -195,9 +196,9 @@ async function handleFocusDistill({ title }) {
     }
     if (fresh) await appActions.applyEcosystemUpdate(fresh.ecosystem);
     await flushUiStateSave();
-    showStudioToast('已把做法提炼成草稿与步骤流', { tone: 'emerald' });
+    showStudioToast(t('common.lock_unit_draft_step'), { tone: 'emerald' });
   } catch (err) {
-    state.focusError = err?.message || '提炼草稿失败';
+    state.focusError = resolveServerMessage(err?.payload || err, 'common.draft_failed');
   } finally {
     state.focusDistilling = false;
     renderFocusView();
@@ -210,13 +211,13 @@ async function handleFocusRunPipeline({ stageId, userDecision, sampleText }) {
   state.focusRunningStage = stageId;
   state.focusTechLogs = [];
   const initTheater = {
-    draft: { status: 'active', note: '正在整理内容…' },
-    deterministic: { status: 'pending', note: '等待格式核检' },
-    review: { status: 'pending', note: '等待独立审阅复核', reworking: false },
-    ready: { status: 'pending', note: '等待收齐凭证' },
+    draft: { status: 'active', note: t('common.in_progress_full_content') },
+    deterministic: { status: 'pending', note: t('common.cells') },
+    review: { status: 'pending', note: t('common.independent_review'), reworking: false },
+    ready: { status: 'pending', note: t('common.proof') },
   };
   state.focusTheater = initTheater;
-  state.focusLiveBroadcast = '正在启动后台受管制作与双检流水线…';
+  state.focusLiveBroadcast = t('common.in_progress_start_background_managed_double_check_pipeline');
   if (activeSlice) {
     activeSlice.runningStage = stageId;
     activeSlice.runStatus = 'running';
@@ -300,7 +301,8 @@ async function handleFocusRunPipeline({ stageId, userDecision, sampleText }) {
               const d = JSON.parse(ev.data || '{}');
               if (d.tiles) applyTheaterMilestoneEvent({ tiles: d.tiles, message: d.summary || d.message });
               if (d.status === 'failed' || d.ok === false) {
-                state.focusError = d.error || d.summary || '流水线检查未通过，请展开技术日志核对。';
+                const pipelineErrorPayload = { ...d, error: d.error || d.summary };
+                state.focusError = resolveServerMessage(pipelineErrorPayload, 'common.pipeline_check_failed_expand_log_check');
               } else {
                 if (d.decisionCard) {
                   state.focusDecisionCard = d.decisionCard;
@@ -327,7 +329,7 @@ async function handleFocusRunPipeline({ stageId, userDecision, sampleText }) {
                   }
                 }
                 if (typeof document !== 'undefined' && document.hidden && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-                  try { new Notification('Skill Family Studio', { body: d.summary || '当前流水线阶段已完成' }); } catch {}
+                  try { new Notification('Skill Family Studio', { body: d.summary || t('common.current_pipeline_stage_done') }); } catch {}
                 }
               }
             } catch {}
@@ -338,7 +340,7 @@ async function handleFocusRunPipeline({ stageId, userDecision, sampleText }) {
           },
         },
         onReconnecting: ({ attempt, maxRetries }) => {
-          state.focusTechLogs.push(`[重连 ${attempt}/${maxRetries}] 正在按断点续接流水线事件…`);
+          state.focusTechLogs.push(t('common.reconnect_attempt_maxretries_in_progress_breakpoint_pipeline_event', { attempt: attempt, max_retries: maxRetries }));
           if (state.focusTechLogExpanded) renderFocusView();
         },
         onExhausted: () => {
@@ -348,7 +350,7 @@ async function handleFocusRunPipeline({ stageId, userDecision, sampleText }) {
               activeSlice.runningStage = null;
               activeSlice.runStatus = 'interrupted';
             }
-            state.focusError = '流水线实时连接中断，已保留最近状态。';
+            state.focusError = t('common.pipeline_connect_interrupt_keep_recent_status');
           }
           state._focusSse = null;
           renderFocusView();
@@ -362,7 +364,7 @@ async function handleFocusRunPipeline({ stageId, userDecision, sampleText }) {
       activeSlice.runningStage = null;
       activeSlice.runStatus = 'idle';
     }
-    state.focusError = err?.message || '启动受管流水线失败';
+    state.focusError = resolveServerMessage(err?.payload || err, 'common.start_managed_pipeline_failed');
     renderFocusView();
   }
 }

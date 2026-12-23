@@ -34,13 +34,13 @@ if (pathname === '/api/studio/workbench/profiles/apply') {
           if (!mut.requireV1Csrf()) return;
           if (await mut.rejectIfConsumerLocked('应用项目画像与配置')) return;
           if (mut.body.hitlConfirmed !== true) {
-            sendJson(res, 400, { ok: false, error: '缺少人工显式确认（hitlConfirmed: true），已拒绝写入项目画像。', ...mut.issueNextCsrfFields() });
+            sendJson(res, 400, { ok: false, i18nKey: 'server.error.routes_post_workbench_misc_1', i18nParams: {  }, error: '缺少人工显式确认（hitlConfirmed: true），已拒绝写入项目画像。', ...mut.issueNextCsrfFields() });
             return;
           }
           const catalog = await ctx.getCatalog(false);
           const target = ctx.resolveWorkbenchRepo(catalog, mut.body.repo || mut.body.repoId);
           if (target.notFoundId) {
-            sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundId}`, ...mut.issueNextCsrfFields() });
+            sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundId }, error: `未找到指定的技能族仓库：${target.notFoundId}`, ...mut.issueNextCsrfFields() });
             return;
           }
           const storageRoot = ctx.resolveStorageRootForRecord(target.record, Boolean(mut.body.repo || mut.body.repoId));
@@ -88,18 +88,18 @@ if (pathname === '/api/studio/execution/run') {
           if (!mut.requireV1Csrf()) return;
           if (await mut.rejectIfConsumerLocked('启动受控工序执行')) return;
           if (mut.body.hitlConfirmed !== true) {
-            sendJson(res, 400, { ok: false, error: '缺少人工显式确认（hitlConfirmed: true），已拒绝启动受控工序执行。', ...mut.issueNextCsrfFields() });
+            sendJson(res, 400, { ok: false, i18nKey: 'server.error.routes_post_workbench_misc_2', i18nParams: {  }, error: '缺少人工显式确认（hitlConfirmed: true），已拒绝启动受控工序执行。', ...mut.issueNextCsrfFields() });
             return;
           }
           const actionId = cleanString(mut.body.actionId, 80);
           if (!actionId || !Object.hasOwn(ALLOWED_STAGE_ACTIONS, actionId)) {
-            sendJson(res, 400, { ok: false, error: `不支持的受控工序动作：${actionId || ''}`, ...mut.issueNextCsrfFields() });
+            sendJson(res, 400, { ok: false, i18nKey: 'server.error.routes_post_workbench_misc_3', i18nParams: { p1: actionId || '' }, error: `不支持的受控工序动作：${actionId || ''}`, ...mut.issueNextCsrfFields() });
             return;
           }
           const catalog = await ctx.getCatalog(false);
           const target = ctx.resolveWorkbenchRepo(catalog, mut.body.repo || mut.body.repoId);
           if (target.notFoundId) {
-            sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${target.notFoundId}`, ...mut.issueNextCsrfFields() });
+            sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundId }, error: `未找到指定的技能族仓库：${target.notFoundId}`, ...mut.issueNextCsrfFields() });
             return;
           }
           const storageRoot = ctx.resolveStorageRootForRecord(target.record, Boolean(mut.body.repo || mut.body.repoId));
@@ -152,6 +152,7 @@ if (pathname === '/api/studio/execution/run') {
                 reasons: sens.reasons,
                 maskedText: sens.maskedText,
                 sensitiveColumns: sens.sensitiveColumns,
+                ...(sens.i18nKey ? { i18nKey: sens.i18nKey, i18nParams: sens.i18nParams || {} } : (sens.message ? { i18nKey: 'server.error.dynamic_detail', i18nParams: { detail: sens.message } } : { i18nKey: 'server.error.public_sensitive_input_execution', i18nParams: {} })),
                 error: sens.message || '检测到未脱敏凭据或公网商密敏感信息，已拦截工序执行参数。',
                 ...mut.issueNextCsrfFields(),
               });
@@ -199,14 +200,14 @@ if (pathname === '/api/studio/annotations' || pathname === '/api/studio/decision
           if (reqRepo && embeddedRepo && reqRepo !== embeddedRepo) {
             sendJson(res, 400, {
               ok: false,
-              error: `请求体 repo (${reqRepo}) 与 target 内嵌仓库前缀 (${embeddedRepo}) 不一致。`,
+              i18nKey: 'server.error.routes_post_workbench_misc_4', i18nParams: { p1: reqRepo, p2: embeddedRepo }, error: `请求体 repo (${reqRepo}) 与 target 内嵌仓库前缀 (${embeddedRepo}) 不一致。`,
               ...mut.issueNextCsrfFields(),
             });
             return;
           }
           const checkRepo = embeddedRepo || reqRepo;
           if (checkRepo && !catalog.byId.has(checkRepo)) {
-            sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${checkRepo}`, ...mut.issueNextCsrfFields() });
+            sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: checkRepo }, error: `未找到指定的技能族仓库：${checkRepo}`, ...mut.issueNextCsrfFields() });
             return;
           }
           const [uiCur, extraSecrets] = await Promise.all([
@@ -359,7 +360,7 @@ if (pathname === '/api/studio/repos/register') {
           if (!mut.requireV1Csrf()) return;
           if (await mut.rejectIfConsumerLocked('添加受管本地项目')) return;
           if (ctx.readonlyLocked === true || !ctx.activeWritable) {
-            sendJson(res, 403, { ok: false, code: 'READONLY_MODE', error: '当前处于只读模式，禁止添加受管本地项目。', ...mut.issueNextCsrfFields() });
+            sendJson(res, 403, { ok: false, code: 'READONLY_MODE', i18nKey: 'server.error.routes_post_workbench_misc_5', i18nParams: {  }, error: '当前处于只读模式，禁止添加受管本地项目。', ...mut.issueNextCsrfFields() });
             return;
           }
           const saved = await ctx.enqueueWrite(async () => registerStudioRepo(ctx.activeRoot, {
@@ -399,7 +400,7 @@ if (pathname === '/api/studio/repos/unregister') {
           if (!mut.requireV1Csrf()) return;
           if (await mut.rejectIfConsumerLocked('移除受管本地项目')) return;
           if (ctx.readonlyLocked === true || !ctx.activeWritable) {
-            sendJson(res, 403, { ok: false, code: 'READONLY_MODE', error: '当前处于只读模式，禁止移除受管本地项目。', ...mut.issueNextCsrfFields() });
+            sendJson(res, 403, { ok: false, code: 'READONLY_MODE', i18nKey: 'server.error.routes_post_workbench_misc_6', i18nParams: {  }, error: '当前处于只读模式，禁止移除受管本地项目。', ...mut.issueNextCsrfFields() });
             return;
           }
           const curCatalog = await ctx.getCatalog(false);
@@ -437,7 +438,7 @@ if (pathname === '/api/studio/repos/meta') {
           if (!mut.requireV1Csrf()) return;
           if (await mut.rejectIfConsumerLocked('更新项目说明元数据')) return;
           if (ctx.readonlyLocked === true || !ctx.activeWritable) {
-            sendJson(res, 403, { ok: false, code: 'READONLY_MODE', error: '当前处于只读模式，禁止更新项目说明元数据。', ...mut.issueNextCsrfFields() });
+            sendJson(res, 403, { ok: false, code: 'READONLY_MODE', i18nKey: 'server.error.routes_post_workbench_misc_7', i18nParams: {  }, error: '当前处于只读模式，禁止更新项目说明元数据。', ...mut.issueNextCsrfFields() });
             return;
           }
           const curCatalog = await ctx.getCatalog(false);
@@ -473,7 +474,7 @@ if (pathname === '/api/studio/driver/run-demo') {
           if (!mut.requireV1Csrf()) return;
           if (await mut.rejectIfConsumerLocked('启动执行驱动演示进程')) return;
           if (mut.body.hitlConfirmed !== true) {
-            sendJson(res, 400, { ok: false, error: '缺少人工显式确认（hitlConfirmed: true），已拒绝启动执行驱动进程。', ...mut.issueNextCsrfFields() });
+            sendJson(res, 400, { ok: false, i18nKey: 'server.error.routes_post_workbench_misc_8', i18nParams: {  }, error: '缺少人工显式确认（hitlConfirmed: true），已拒绝启动执行驱动进程。', ...mut.issueNextCsrfFields() });
             return;
           }
           const mode = mut.body.mode === 'clean' ? 'clean' : 'fabricated';
@@ -494,7 +495,7 @@ if (pathname === '/api/studio/driver/run-trial') {
           if (!mut.requireV1Csrf()) return;
           if (await mut.rejectIfConsumerLocked('启动最小样例试跑沙箱')) return;
           if (mut.body.hitlConfirmed !== true) {
-            sendJson(res, 400, { ok: false, error: '缺少人工显式确认（hitlConfirmed: true），已拒绝启动最小样例试跑沙箱。', ...mut.issueNextCsrfFields() });
+            sendJson(res, 400, { ok: false, i18nKey: 'server.error.routes_post_workbench_misc_9', i18nParams: {  }, error: '缺少人工显式确认（hitlConfirmed: true），已拒绝启动最小样例试跑沙箱。', ...mut.issueNextCsrfFields() });
             return;
           }
           await ctx.assertReviewGateClear({ repoReal: ctx.activeRootReal, storageRoot: ctx.activeRootReal, actionLabel: '启动最小样例试跑沙箱' });
@@ -520,6 +521,7 @@ if (pathname === '/api/studio/driver/run-trial') {
                 reasons: sens.reasons,
                 maskedText: sens.maskedText,
                 sensitiveColumns: sens.sensitiveColumns,
+                ...(sens.i18nKey ? { i18nKey: sens.i18nKey, i18nParams: sens.i18nParams || {} } : (sens.message ? { i18nKey: 'server.error.dynamic_detail', i18nParams: { detail: sens.message } } : { i18nKey: 'server.error.public_sensitive_input_trial', i18nParams: {} })),
                 error: sens.message || '检测到未脱敏凭据或公网商密敏感信息，已拦截沙箱试跑请求。',
                 ...mut.issueNextCsrfFields(),
               });
@@ -548,7 +550,7 @@ if (pathname === '/api/studio/driver/run-trial') {
 
 if (pathname === '/api/studio/web-usability/run') {
   await (async () => {
-          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
           if (!mut.requireV1Csrf()) return;
           if (await mut.rejectIfConsumerLocked('运行 Web 体验盲测')) return;
           const target = await ctx.resolveTargetRepoFromRequest({
@@ -556,7 +558,7 @@ if (pathname === '/api/studio/web-usability/run') {
             fallbackPrimaryWhenOmitted: true,
           });
           if (target.notFoundRepo) {
-            sendJson(res, 404, { ok: false, code: 'REPO_NOT_FOUND', error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+            sendJson(res, 404, { ok: false, code: 'REPO_NOT_FOUND', i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
             return;
           }
           await ctx.assertReviewGateClear({ record: target.targetRecord, repoReal: target.targetRepoReal, storageRoot: target.storageRoot, actionLabel: '运行 Web 体验盲测' });
@@ -599,14 +601,14 @@ if (pathname === '/api/studio/web-usability/run') {
 
 if (pathname === '/api/studio/web-usability/dispose') {
   await (async () => {
-          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
           if (!mut.requireV1Csrf()) return;
           if (await mut.rejectIfConsumerLocked('处置 Web 体验盲测 P0 发现')) return;
           if (typeof mut.body.approverIsAuthor !== 'boolean') {
             sendJson(res, 400, {
               ok: false,
               errorCode: 'APPROVER_IS_AUTHOR_REQUIRED',
-              error: '必须显式传入布尔值 approverIsAuthor（true 或 false）。',
+              i18nKey: 'server.error.routes_post_workbench_misc_10', i18nParams: {  }, error: '必须显式传入布尔值 approverIsAuthor（true 或 false）。',
               ...mut.issueNextCsrfFields(),
             });
             return;
@@ -616,7 +618,7 @@ if (pathname === '/api/studio/web-usability/dispose') {
             fallbackPrimaryWhenOmitted: true,
           });
           if (target.notFoundRepo) {
-            sendJson(res, 404, { ok: false, code: 'REPO_NOT_FOUND', error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+            sendJson(res, 404, { ok: false, code: 'REPO_NOT_FOUND', i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
             return;
           }
           await ctx.assertReviewGateClear({ record: target.targetRecord, repoReal: target.targetRepoReal, storageRoot: target.storageRoot, actionLabel: '处置 Web 体验盲测 P0 发现' });
@@ -657,14 +659,14 @@ if (pathname === '/api/studio/web-usability/dispose') {
 
 if (pathname === '/api/studio/web-usability/skip') {
   await (async () => {
-          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
           if (!mut.requireV1Csrf()) return;
           if (await mut.rejectIfConsumerLocked('跳过 Web 体验盲测环境阻断')) return;
           if (typeof mut.body.approverIsAuthor !== 'boolean') {
             sendJson(res, 400, {
               ok: false,
               errorCode: 'APPROVER_IS_AUTHOR_REQUIRED',
-              error: '必须显式传入布尔值 approverIsAuthor（true 或 false）。',
+              i18nKey: 'server.error.routes_post_workbench_misc_10', i18nParams: {  }, error: '必须显式传入布尔值 approverIsAuthor（true 或 false）。',
               ...mut.issueNextCsrfFields(),
             });
             return;
@@ -674,7 +676,7 @@ if (pathname === '/api/studio/web-usability/skip') {
             fallbackPrimaryWhenOmitted: true,
           });
           if (target.notFoundRepo) {
-            sendJson(res, 404, { ok: false, code: 'REPO_NOT_FOUND', error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+            sendJson(res, 404, { ok: false, code: 'REPO_NOT_FOUND', i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
             return;
           }
           await ctx.assertReviewGateClear({ record: target.targetRecord, repoReal: target.targetRepoReal, storageRoot: target.storageRoot, actionLabel: '跳过 Web 体验盲测环境阻断' });
@@ -716,7 +718,7 @@ if (pathname === '/api/studio/wizard/scaffold') {
           if (!mut.requireV1Csrf()) return;
           if (await mut.rejectIfConsumerLocked('创建项目模板骨架')) return;
           if (mut.body.hitlConfirmed !== true) {
-            sendJson(res, 400, { ok: false, error: '缺少人工显式确认（hitlConfirmed: true），已拒绝创建项目骨架。', ...mut.issueNextCsrfFields() });
+            sendJson(res, 400, { ok: false, i18nKey: 'server.error.routes_post_workbench_misc_11', i18nParams: {  }, error: '缺少人工显式确认（hitlConfirmed: true），已拒绝创建项目骨架。', ...mut.issueNextCsrfFields() });
             return;
           }
           const created = await ctx.enqueueWrite(async () => executeStudioTemplateScaffold({

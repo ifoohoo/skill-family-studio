@@ -101,7 +101,7 @@ export async function handlePostDailyWorkbenchRoutes(ctx, mut, req, res, url, pa
       if (await mut.rejectIfConsumerLocked('确认接入外部会话上下文')) return;
       const reqHandoffId = cleanString(mut.body.handoffId || mut.body.id || '', 120);
       if (!reqHandoffId || !/^[A-Za-z0-9._-]+$/.test(reqHandoffId) || reqHandoffId.includes('..')) {
-        sendJson(res, 400, { ok: false, code: 'INVALID_HANDOFF_ID', error: '缺少有效的 handoffId。', ...mut.issueNextCsrfFields() });
+        sendJson(res, 400, { ok: false, code: 'INVALID_HANDOFF_ID', i18nKey: 'server.error.routes_post_daily_workbench_1', i18nParams: {  }, error: '缺少有效的 handoffId。', ...mut.issueNextCsrfFields() });
         return;
       }
       const incOut = await ctx.enqueueWrite(async () => {
@@ -113,12 +113,12 @@ export async function handlePostDailyWorkbenchRoutes(ctx, mut, req, res, url, pa
         try {
           const st = await lstat(handoffFile);
           if (st.isSymbolicLink()) {
-            throw Object.assign(new Error('接力上下文文件严禁为符号链接。'), { statusCode: 400, code: 'SYMLINK_FORBIDDEN' });
+            throw Object.assign(Object.assign(new Error('接力上下文文件严禁为符号链接。'), { i18nKey: 'server.error.routes_post_daily_workbench_2', i18nParams: {  } }), { statusCode: 400, code: 'SYMLINK_FORBIDDEN' });
           }
           bundle = JSON.parse(await readFile(handoffFile, 'utf8'));
         } catch (err) {
           if (err?.code === 'ENOENT') {
-            throw Object.assign(new Error(`未找到待接入的接力上下文：${reqHandoffId}`), {
+            throw Object.assign(Object.assign(new Error(`未找到待接入的接力上下文：${reqHandoffId}`), { i18nKey: 'server.error.routes_post_daily_workbench_3', i18nParams: { p1: reqHandoffId } }), {
               statusCode: 404,
               code: 'HANDOFF_NOT_FOUND',
             });
@@ -187,7 +187,7 @@ export async function handlePostDailyWorkbenchRoutes(ctx, mut, req, res, url, pa
       const catalog = reqRepoId ? await ctx.getCatalog(false).catch(() => null) : null;
       const targetRec = reqRepoId ? catalog?.byId?.get(reqRepoId) : null;
       if (reqRepoId && !targetRec) {
-        sendJson(res, 404, { ok: false, error: `未找到指定仓库：${reqRepoId}`, ...mut.issueNextCsrfFields() });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.repo_not_found', i18nParams: { repo: reqRepoId }, error: `未找到指定仓库：${reqRepoId}`, ...mut.issueNextCsrfFields() });
         return;
       }
       const targetWorkspaceRoot = targetRec?.realPath || ctx.activeRootReal;
@@ -217,7 +217,7 @@ export async function handlePostDailyWorkbenchRoutes(ctx, mut, req, res, url, pa
       const catalog = reqRepoId ? await ctx.getCatalog(false).catch(() => null) : null;
       const targetRec = reqRepoId ? catalog?.byId?.get(reqRepoId) : null;
       if (reqRepoId && !targetRec) {
-        sendJson(res, 404, { ok: false, error: `未找到指定仓库：${reqRepoId}`, ...mut.issueNextCsrfFields() });
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.repo_not_found', i18nParams: { repo: reqRepoId }, error: `未找到指定仓库：${reqRepoId}`, ...mut.issueNextCsrfFields() });
         return;
       }
       const targetWorkspaceRoot = targetRec?.realPath || ctx.activeRootReal;
@@ -329,7 +329,7 @@ export async function handlePostDailyWorkbenchRoutes(ctx, mut, req, res, url, pa
         sendJson(res, 400, {
           ok: false,
           code: 'INVALID_SIGNOFF_DECISION',
-          error: `无效的签字决定：${rawDecision || '(空)'}（仅允许 approved / rejected / rejected_refill）。`,
+          i18nKey: 'server.error.routes_post_daily_workbench_4', i18nParams: { p1: rawDecision || '(空)' }, error: `无效的签字决定：${rawDecision || '(空)'}（仅允许 approved / rejected / rejected_refill）。`,
           ...mut.issueNextCsrfFields(),
         });
         return;
@@ -472,7 +472,7 @@ export async function handlePostDailyWorkbenchRoutes(ctx, mut, req, res, url, pa
 
   if (pathname === '/api/studio/daily/return-sample' || pathname === '/api/studio/return-samples') {
     await (async () => {
-      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, error: '仅支持 POST 请求。' }); return; }
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (!mut.requireV1Csrf()) return;
       if (pathname === '/api/studio/return-samples' && await mut.rejectIfConsumerLocked('管理退回重审样本队列')) return;
       const explicitRepo = cleanString(mut.body.repo || mut.body.repoId || '', 240);
@@ -481,7 +481,7 @@ export async function handlePostDailyWorkbenchRoutes(ctx, mut, req, res, url, pa
         const cat = await ctx.getCatalog(false);
         const rec = cat?.byId?.get(explicitRepo) || null;
         if (!rec) {
-          sendJson(res, 404, { ok: false, error: `未找到指定的技能族仓库：${explicitRepo}`, ...mut.issueNextCsrfFields() });
+          sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: explicitRepo }, error: `未找到指定的技能族仓库：${explicitRepo}`, ...mut.issueNextCsrfFields() });
           return;
         }
         storageRoot = ctx.resolveStorageRootForRecord(rec, true);

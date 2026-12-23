@@ -4,6 +4,7 @@
 // @scenario S-014
 // @scenario S-027
 
+import { t, formatList, resolveServerMessage } from '../../i18n.mjs';
 /**
  * 需求切片 × 全周期工序二维看板与底层语义变更分流体检视图模块。
  */
@@ -31,7 +32,7 @@ export function renderSlicesBoardView(doc, state, opts = {}) {
   const wrap = mk('div', null, 'st-wb-section-stack');
   if (!board) {
     const loading = mk('div', null, 'st-card st-wb-panel-card');
-    loading.append(mk('p', '正在扫描模块拆分进度与变更影响…', 'st-muted-xs'));
+    loading.append(mk('p', t('requirements.in_progress_scan_module_progress_change_impact'), 'st-muted-xs'));
     wrap.append(loading);
     return wrap;
   }
@@ -48,15 +49,15 @@ export function renderSlicesBoardView(doc, state, opts = {}) {
   const tHead = mk('div', null, 'st-wb-card-head');
   const tLeft = mk('div', null, 'st-graph-controls');
   tLeft.append(
-    mk('h3', '语义变更分流体检', 'st-wb-h3'),
-    badge(`工作区变更 ${totalChanged} 项`, 'zinc'),
-    createStatusBadgeNode(doc, `纯润色免重审 ${cosmeticCount}`, cosmeticCount > 0 ? 'emerald' : 'zinc', { withDot: true }),
-    createStatusBadgeNode(doc, `实质变更待同步 ${substantiveTotal}`, substantiveTotal > 0 ? 'amber' : 'zinc', { withDot: true }),
+    mk('h3', t('requirements.change_triage'), 'st-wb-h3'),
+    badge(t('requirements.workspace_change_totalchanged_items', { total_changed: totalChanged }), 'zinc'),
+    createStatusBadgeNode(doc, t('requirements.polish_re_review_cosmeticcount', { cosmetic_count: cosmeticCount }), cosmeticCount > 0 ? 'emerald' : 'zinc', { withDot: true }),
+    createStatusBadgeNode(doc, t('requirements.change_pending_sync_substantivetotal', { substantive_total: substantiveTotal }), substantiveTotal > 0 ? 'amber' : 'zinc', { withDot: true }),
   );
   tHead.append(tLeft);
 
   if (Boolean(board.canOneClickRefresh) && typeof onOpenExecutionDrawer === 'function') {
-    const refreshBtn = mk('button', '润色免重审：一键刷锁', 'st-btn st-btn-emerald st-btn-xs');
+    const refreshBtn = mk('button', t('requirements.polish_re_review_lock'), 'st-btn st-btn-emerald st-btn-xs');
     refreshBtn.type = 'button';
     refreshBtn.id = 'st-wb-cosmetic-refresh-btn';
     refreshBtn.addEventListener('click', () => onOpenExecutionDrawer({
@@ -64,7 +65,7 @@ export function renderSlicesBoardView(doc, state, opts = {}) {
     }));
     tHead.append(refreshBtn);
   } else if (cosmeticCount > 0 && substantiveTotal > 0) {
-    tHead.append(badge('先完成实质语义/结构变更的下游同步与复审后再刷锁', 'amber'));
+    tHead.append(badge(t('requirements.done_change_downstream_sync_lock'), 'amber'));
   }
   triageCard.append(tHead);
 
@@ -97,7 +98,7 @@ export function renderSlicesBoardView(doc, state, opts = {}) {
         titleWrap.append(disHint);
       }
       row.append(
-        createStatusBadgeNode(doc, stripUiEmoji(f.statusBadge || (f.classification === 'cosmetic_prose' ? '纯润色免重审' : '待增量同步')), f.classification === 'cosmetic_prose' ? 'emerald' : 'amber', { withDot: true }),
+        createStatusBadgeNode(doc, stripUiEmoji(f.statusBadge || (f.classification === 'cosmetic_prose' ? t('requirements.polish_re_review') : t('requirements.sync'))), f.classification === 'cosmetic_prose' ? 'emerald' : 'amber', { withDot: true }),
         titleWrap,
         mk('span', whyWhat, 'st-muted-xs'),
       );
@@ -110,8 +111,8 @@ export function renderSlicesBoardView(doc, state, opts = {}) {
           title: humanizeDocumentBaseTitle(d.path || '', d.title || '') || d.code || d.uid || '',
         }));
       if (downItems.length > 0) {
-        const downLabel = downItems.map(d => d.title || d.code || d.uid).filter(Boolean).join('、');
-        const downBadge = badge(`波及下游：${downLabel}`, 'amber');
+        const downLabel = formatList(downItems.map(d => d.title || d.code || d.uid).filter(Boolean));
+        const downBadge = badge(t('requirements.downstream_downlabel', { down_label: downLabel }), 'amber');
         downBadge.dataset.downstreamCodes = downItems.map(d => d.code || d.uid).filter(Boolean).join(',');
         downBadge.title = downItems
           .map(d => formatEntityHoverTooltip({ title: d.title, id: d.code || d.uid, path: d.path }))
@@ -126,7 +127,7 @@ export function renderSlicesBoardView(doc, state, opts = {}) {
     });
     triageCard.append(fileList);
   } else {
-    triageCard.append(mk('p', triage.available ? '当前工作区无未提交变更，所有制品图谱处于静态同步基线。' : (triage.error || '暂无变更分流记录。'), 'st-muted-xs'));
+    triageCard.append(mk('p', triage.available ? t('requirements.current_workspace_none_submit_change_all_artifact_graph_places_sync_baseline') : (resolveServerMessage(triage, 'requirements.none_change_triage_record')), 'st-muted-xs'));
   }
 
   // 2. 二维看板（Tier 2 主角）：功能与需求切片 × 5 大全周期工序（符号优先 + >=80% 同态聚合横幅）
@@ -174,7 +175,7 @@ export function renderSlicesBoardView(doc, state, opts = {}) {
     }
   }
   const isUniformDominant = slices.length >= 2 && totalCells > 0 && (dominantCount / totalCells) >= 0.8;
-  let dominantHumanLabel = '规划中';
+  let dominantHumanLabel = t('requirements.text_ui_4304');
   if (dominantBucket && bucketLabelFreq.has(dominantBucket)) {
     let bestCnt = -1;
     for (const [lbl, cnt] of bucketLabelFreq.get(dominantBucket).entries()) {
@@ -191,9 +192,9 @@ export function renderSlicesBoardView(doc, state, opts = {}) {
   if (!isUniformDominant) {
     headRight.append(renderSliceGlyphLegend(mk));
   }
-  headRight.append(mk('span', '点击任意单元格在下方展开明细', 'st-muted-xs st-wb-slice-hint'));
+  headRight.append(mk('span', t('requirements.cell_expand'), 'st-muted-xs st-wb-slice-hint'));
   bHead.append(
-    mk('h3', `模块拆分进度与变更影响 (${slices.length} 项)`, 'st-wb-h3'),
+    mk('h3', t('requirements.module_progress_change_impact_slices_length_items', { length: slices.length }), 'st-wb-h3'),
     headRight,
   );
   tableCard.append(bHead);
@@ -201,14 +202,15 @@ export function renderSlicesBoardView(doc, state, opts = {}) {
   if (isUniformDominant) {
     const aggBanner = mk('div', null, 'st-wb-slice-agg-banner');
     aggBanner.setAttribute('data-testid', 'slices-uniform-state-banner');
-    const ratioNote = dominantCount < totalCells ? `（${dominantCount}/${totalCells} 格）` : '';
     aggBanner.append(
-      mk('span', `${slices.length} 个功能模块当前同处于「${dominantHumanLabel}」状态${ratioNote}`, 'st-wb-slice-agg-text'),
+      mk('span', dominantCount < totalCells
+        ? t('requirements.slices_uniform_banner_with_ratio', { count: slices.length, status: dominantHumanLabel, dominant: dominantCount, total: totalCells })
+        : t('requirements.slices_uniform_banner', { count: slices.length, status: dominantHumanLabel }), 'st-wb-slice-agg-text'),
       renderSliceGlyphLegend(mk),
     );
     const targetCandidate = firstSyncOrActionCell || fallbackFirstCell;
     if (targetCandidate && (typeof onOpenExecutionDrawer === 'function' || firstSyncOrActionCell)) {
-      const syncBtn = mk('button', '一键同步检查', 'st-btn st-btn-xs st-btn-ghost');
+      const syncBtn = mk('button', t('requirements.sync_check'), 'st-btn st-btn-xs st-btn-ghost');
       syncBtn.type = 'button';
       syncBtn.setAttribute('data-testid', 'slices-uniform-sync-check-btn');
       syncBtn.addEventListener('click', () => {
@@ -242,7 +244,7 @@ export function renderSlicesBoardView(doc, state, opts = {}) {
   const thead = mk('thead');
   const htr = mk('tr');
   htr.setAttribute('role', 'row');
-  htr.append(mk('th', '功能与需求切片'));
+  htr.append(mk('th', t('requirements.requirement_slice')));
   for (const col of cols) {
     htr.append(mk('th', col.label || col.title || col.id));
   }
@@ -253,7 +255,7 @@ export function renderSlicesBoardView(doc, state, opts = {}) {
 
   if (slices.length === 0) {
     const tr = mk('tr');
-    const td = mk('td', '当前仓库尚未发现需求或特性切片。可通过「构想与对话」逆推草稿或选择项目画像生成。', 'st-muted-xs');
+    const td = mk('td', t('requirements.current_repo_not_yet_requirement_feature_slice_pass_concept_dialogue_reverse_draft_select_project'), 'st-muted-xs');
     td.colSpan = cols.length + 1;
     tr.append(td);
     tbody.append(tr);
@@ -347,7 +349,7 @@ export function renderSlicesBoardView(doc, state, opts = {}) {
           btn.append(mk('span', cellMeta.shortLabel, 'st-slice-anomaly-label'));
         }
 
-        const hoverCta = mk('span', '明细', 'st-slice-hover-cta');
+        const hoverCta = mk('span', t('requirements.text_ui_4329'), 'st-slice-hover-cta');
         hoverCta.setAttribute('aria-hidden', 'true');
         btn.append(hoverCta);
 
@@ -413,7 +415,7 @@ export function renderSlicesBoardView(doc, state, opts = {}) {
   triageFold.setAttribute('data-testid', 'slices-triage-diagnostics-fold');
   triageFold.setAttribute('data-preserve-key', 'slices-triage-diagnostics-fold');
   triageFold.append(
-    mk('summary', `底层文件变更分流明细与复核 (${totalChanged} 项变更)`),
+    mk('summary', t('requirements.low_level_file_change_triage_review_totalchanged_items_change', { total_changed: totalChanged })),
     triageCard,
   );
   wrap.append(triageFold);

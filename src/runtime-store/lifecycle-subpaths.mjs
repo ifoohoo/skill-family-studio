@@ -10,8 +10,9 @@
 // 从 lifecycle-tree.mjs 拆出的子路径核对树构造纯函数（解耦切片待同步与追溯锁漂移）
 
 import { deriveVersionLockRailNodeState } from '../human-semantic-summary.mjs';
+import { projectA2Value } from '../i18n/a2-projection.mjs';
 
-export function buildLifecycleSubpathTrees({
+function buildLifecycleSubpathTreesCore({
   makeTreeNode,
   clarifyNormalized,
   clarifyStatus,
@@ -51,6 +52,7 @@ export function buildLifecycleSubpathTrees({
   threeTruthPassed,
   reworkReasons,
   hasActiveDraft,
+  locale = null,
 }) {
   const sliceNeedsSync = Number(slicesSummary?.needsSyncCount || 0) > 0;
   const sliceIncomplete = Number(slicesSummary?.incompleteCount || 0) > 0;
@@ -122,8 +124,13 @@ export function buildLifecycleSubpathTrees({
             lockStatus: repoInfo?.versionLockStatus ?? null,
             lockDrifted: hasLockDrift,
             issueCount: Number(repoInfo?.lockIssuesCount ?? repoInfo?.lockDrift ?? 0),
+            locale,
           });
-          return makeTreeNode('graph_version_lock', vl.label, vl.status, vl.reason);
+          return makeTreeNode('graph_version_lock', vl.label, vl.status, vl.reason, {
+            ...(vl.i18nKey ? { i18nKey: vl.i18nKey, i18nParams: vl.i18nParams || {} } : {}),
+            ...(vl.i18nKey ? { labelI18nKey: vl.i18nKey, labelI18nParams: vl.i18nParams || {} } : {}),
+            ...(vl.reasonI18nKey ? { reasonI18nKey: vl.reasonI18nKey, reasonI18nParams: vl.reasonI18nParams || {} } : {}),
+          });
         })(),
       ],
     },
@@ -304,4 +311,9 @@ export function buildLifecycleSubpathTrees({
       ],
     },
   };
+}
+
+export function buildLifecycleSubpathTrees(options = {}) {
+  const locale = options?.locale ?? null;
+  return projectA2Value(buildLifecycleSubpathTreesCore(options), locale);
 }
