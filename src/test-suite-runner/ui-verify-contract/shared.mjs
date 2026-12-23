@@ -158,3 +158,57 @@ export function canonicalBaselineHash(payload) {
 }
 
 export const NOT_APPLICABLE_VALUE = NOT_APPLICABLE;
+
+export const CORE_DESKTOP_ROUTES = [
+  'dialogue',
+  'requirements',
+  'graph',
+  'orchestration',
+  'tests',
+  'release',
+  'guide',
+];
+
+export const EXTENDED_DESKTOP_STATES = [
+  'lifecycle',
+  'dialogue-unconfigured',
+  'dialogue-tool-profiles',
+  'dialogue-tool-code-backfill',
+  'dialogue-tool-sop-reverse',
+  'dialogue-sheet-guard',
+  'dialogue-tool-handoff',
+  'requirements-slices',
+  'requirements-review',
+  'requirements-drawer-downstream',
+  'orchestration-runtime',
+  'tests-sample-trial',
+  'modal-template-wizard',
+  'drawer-ui-packs',
+  'popover-env-desktop',
+  'role-colleague-readonly',
+  'onboarding-first-run',
+  'preentry-missing-plugins',
+  'tests-profile',
+  'release-profile',
+  'release-unconfigured',
+  'role-colleague-profile',
+  'drawer-exec-stream',
+  'topbar-repo-switcher',
+  'topbar-overflow-menu',
+  'topbar-health-blocker',
+  'collab-rail-open',
+  'collab-rail-collapsed',
+  'mobile-chat-dock',
+  'mobile-chat-drawer',
+];
+
+export const COMPANION_ROUTES = [
+  'embed-companion',
+  'embed-env-popover',
+];
+
+export const VISUAL_SIGNOFF_STATES = [
+  ...CORE_DESKTOP_ROUTES,
+  ...EXTENDED_DESKTOP_STATES,
+  ...COMPANION_ROUTES,
+];

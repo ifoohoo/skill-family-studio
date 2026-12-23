@@ -3,7 +3,6 @@
 // @spec SPEC-STUDIO-UI-UX-CLOSED-LOOP-PHASE1B-20261223
 // 设计真源 4 个标记块解析与 viewportTier 断点动态派生。
 
-import { VISUAL_SIGNOFF_STATES } from '../../../../../scripts/visual-signoff-states.mjs';
 import {
   CAPACITY_ALLOWED_FIELDS,
   CAPACITY_REQUIRED_FIELDS,
@@ -12,6 +11,7 @@ import {
   PIXEL_LITERAL_RE,
   PROBE_STATUSES,
   PROBE_TIER_EXECUTOR_MAP,
+  VISUAL_SIGNOFF_STATES,
   digestCanonical,
   isNonEmptyString,
   isPlainObject,
