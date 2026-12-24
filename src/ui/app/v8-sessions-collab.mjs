@@ -104,7 +104,7 @@ export function isSidebarSessionPinned(sess) {
   if (!sess || typeof sess !== 'object') return false;
   const st = String(sess.status || sess.runStatus || '').toLowerCase();
   if (st === 'running' || st === 'queued' || st === 'pending_confirm' || st === 'waiting_confirm') return true;
-  if (Number(sess.pendingConfirmCount || 0) > 0 || Boolean(sess.hasPendingConfirm)) return true;
+  if (Number(sess.pendingConfirmCount || 0) > 0 || Number(sess.pendingTxnCount || 0) > 0 || Boolean(sess.hasPendingConfirm)) return true;
   const lastTurn = Array.isArray(sess.turns) && sess.turns.length > 0 ? sess.turns[sess.turns.length - 1] : null;
   if (lastTurn && (lastTurn.stopReason === 'permission_denied' || lastTurn.stopReason === 'running' || lastTurn.status === 'running')) return true;
   try {
@@ -135,7 +135,7 @@ export async function loadStudioSessionsForRepo(repoId, { force = false } = {}) 
   }
   state.studioSessionsLoadingByRepo[key] = true;
   try {
-    const res = await apiJson(`/api/studio/sessions?repo=${encodeURIComponent(key)}`, { cache: 'no-store' }).catch(() => null);
+    const res = await apiJson(`/api/studio/sessions?repo=${encodeURIComponent(key)}&summary=1`, { cache: 'no-store' }).catch(() => null);
     const list = Array.isArray(res?.sessions) ? res.sessions : [];
     state.studioSessionsByRepo[key] = list;
     state.studioSessionsLoadedAtByRepo = state.studioSessionsLoadedAtByRepo || {};
@@ -170,12 +170,19 @@ export async function openStudioSessionById(sessionObjOrId) {
     appActions.renderExecDrawer?.();
   }
   let fullSess = typeof sessionObjOrId === 'object' && sessionObjOrId ? sessionObjOrId : null;
-  const fetched = await apiJson(
-    `/api/studio/explore/session?repo=${encodeURIComponent(repoId)}&sessionId=${encodeURIComponent(sid)}`,
-    { cache: 'no-store' },
-  ).catch(() => null);
-  if (fetched?.session) fullSess = fetched.session;
-  else if (fetched?.sessionId) fullSess = fetched;
+  const alreadyHasLoadedTurns = Boolean(
+    fullSess && (Array.isArray(fullSess.turns) || Array.isArray(fullSess.messages)),
+  );
+  if (!alreadyHasLoadedTurns) {
+    const detail = await apiJson(
+      `/api/studio/sessions/${encodeURIComponent(sid)}?repo=${encodeURIComponent(repoId)}`,
+      { cache: 'no-store' },
+    ).catch(() => null);
+    const fetched = detail?.session || (detail && detail.ok !== false ? detail : null);
+    if (fetched && typeof fetched === 'object' && !Array.isArray(fetched)) {
+      fullSess = fullSess ? { ...fullSess, ...fetched } : fetched;
+    }
+  }
 
   const nextMeta = fullSess || { sessionId: sid };
   const hydratedTurns = fullSess ? hydrateSessionTurnsFromPayload(fullSess) : undefined;
@@ -195,6 +202,7 @@ export function isCompletedHistoricalSession(sess) {
   const turns = Array.isArray(sess.turns) ? sess.turns : [];
   if (turns.some(t => t && (t.isStreaming || t.status === 'running' || t.stopReason === 'running'))) return false;
   if (st === 'completed' || st === 'done' || st === 'succeeded') return true;
+  if (sess.hasCompletedAssistantTurn === true) return true;
   if (turns.length > 0 && turns.some(t => t && t.role === 'assistant' && !t.isStreaming)) return true;
   const messages = Array.isArray(sess.messages) ? sess.messages : [];
   return messages.some(m => m && m.role === 'assistant' && !m.isStreaming);
@@ -279,12 +287,24 @@ export async function openAnchorCollaborationSession(spec = {}) {
   dlg.userClearedDraftByRepo = dlg.userClearedDraftByRepo || {};
   if (targetSid) {
     delete dlg.userClearedDraftByRepo[repoId];
+    let hydratedSession = matchedSession;
+    const summaryHasNoTurns = !Array.isArray(hydratedSession?.turns) && !Array.isArray(hydratedSession?.messages);
+    if (summaryHasNoTurns) {
+      const detail = await apiJson(
+        `/api/studio/sessions/${encodeURIComponent(targetSid)}?repo=${encodeURIComponent(repoId)}`,
+        { cache: 'no-store' },
+      ).catch(() => null);
+      const fetched = detail?.session || (detail && detail.ok !== false ? detail : null);
+      if (fetched && typeof fetched === 'object' && !Array.isArray(fetched)) {
+        hydratedSession = { ...matchedSession, ...fetched };
+      }
+    }
     const nextMeta = {
-      ...matchedSession,
+      ...hydratedSession,
       ...(explicitToolProfile ? { toolProfile: explicitToolProfile } : {}),
     };
     activateSessionBucket(dlg, repoId, targetSid, {
-      turns: hydrateSessionTurnsFromPayload(matchedSession),
+      turns: hydrateSessionTurnsFromPayload(hydratedSession),
       meta: nextMeta,
     });
   } else {

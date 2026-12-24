@@ -13,11 +13,12 @@ import { assertSafePathWithinBase } from '../app-installer.mjs';
 import {
   ensureStudioRuntimeDirs,
   migrateLegacySessionClarifyDraftOnce,
+  readPendingConfirmStore,
   resolveStudioRuntimeLayout,
   writeAtomicWithFsync,
 } from '../runtime-store.mjs';
 import { maskSensitiveLiterals } from '../sheet-guard.mjs';
-import { registerAnchorSession, resolveAnchorSessionIndex } from '../task-session-binding.mjs';
+import { registerAnchorSession, resolveAnchorSessionIndex } from '../task-session-binding/anchor-index.mjs';
 import { getHostCapability, sanitizeSegment } from './environment.mjs';
 import { maskStructuredDeep, resolveSecurityContext } from './sandbox.mjs';
 import {
@@ -218,8 +219,123 @@ export async function getSessionRecord({ workspaceRoot = '.', homeDir = null, ru
   return loaded.session;
 }
 
+const SESSION_SUMMARY_FIELD_WHITELIST = Object.freeze([
+  'schemaVersion',
+  'sessionId',
+  'repoId',
+  'title',
+  'status',
+  'turnCount',
+  'hasCompletedAssistantTurn',
+  'createdAt',
+  'updatedAt',
+  'anchor',
+  'role',
+  'hostId',
+  'hostBound',
+  'modelId',
+  'modelFamily',
+  'sliceTrack',
+  'pendingTxnCount',
+  'hasColdReviewMeta',
+]);
+
+const sessionSummaryFileCache = new Map();
+
+export function clearSessionSummaryCacheForTests() {
+  sessionSummaryFileCache.clear();
+}
+
+function countDerivedTurnsFromMessages(messages) {
+  let count = 0;
+  let lastWasOpenUser = false;
+  for (const msg of Array.isArray(messages) ? messages : []) {
+    if (!msg || typeof msg !== 'object') continue;
+    if (msg.role === 'assistant') {
+      if (lastWasOpenUser) {
+        lastWasOpenUser = false;
+      } else {
+        count += 1;
+      }
+    } else {
+      count += 1;
+      lastWasOpenUser = true;
+    }
+  }
+  return count;
+}
+
+function deriveSessionSummaryFromRaw(raw, { safeSid, stat, pendingCountBySessionId }) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const turns = Array.isArray(src.turns) ? src.turns : [];
+  const messages = Array.isArray(src.messages) ? src.messages : [];
+  const rawRole = typeof src.role === 'string' ? src.role.trim().toLowerCase() : 'explore';
+  const role = VALID_SESSION_ROLES.has(rawRole) ? rawRole : 'explore';
+  const sliceTrack = typeof src.sliceTrack === 'string' && src.sliceTrack.trim()
+    ? src.sliceTrack.trim().slice(0, 64)
+    : null;
+  const anchor = normalizeSessionAnchor(src.anchor);
+  let hostId = typeof src.hostId === 'string' && src.hostId.trim() ? src.hostId.trim() : 'claude-code';
+  try {
+    hostId = normalizeExploreHostId(hostId, { allowAuto: false, allowDeepseekHarness: true });
+  } catch {
+    hostId = 'claude-code';
+  }
+  const hostSessionId = typeof src.hostSessionId === 'string' && src.hostSessionId.trim()
+    ? src.hostSessionId.trim()
+    : null;
+  const hostBound = Boolean(src.hostBound === true || hostSessionId || turns.length > 0 || messages.length > 0);
+  const fallbackIso = new Date(Number(stat?.mtimeMs) || Date.now()).toISOString();
+  const createdAt = typeof src.createdAt === 'string' && src.createdAt.trim() ? src.createdAt : fallbackIso;
+  const updatedAt = typeof src.updatedAt === 'string' && src.updatedAt.trim() ? src.updatedAt : fallbackIso;
+  const turnCount = turns.length > 0 ? turns.length : countDerivedTurnsFromMessages(messages);
+  const hasCompletedAssistantTurn = Boolean(
+    turns.some(t => t && (
+      (t.role === 'assistant' && !t.isStreaming)
+      || (typeof t.assistantText === 'string' && t.assistantText.trim() && t.stopReason !== 'running' && !t.isStreaming)
+    ))
+    || messages.some(m => m && m.role === 'assistant' && !m.isStreaming),
+  );
+  const running = Boolean(
+    (typeof src.status === 'string' && ['running', 'queued'].includes(src.status.trim().toLowerCase()))
+    || turns.some(t => t && (t.isStreaming || t.stopReason === 'running' || t.status === 'running')),
+  );
+  const rawPending = typeof src.pendingTxnCount === 'number'
+    ? src.pendingTxnCount
+    : (typeof src.pendingTxnCount === 'string' && src.pendingTxnCount.trim() ? Number(src.pendingTxnCount) : NaN);
+  const pendingTxnCount = Number.isFinite(rawPending) && rawPending >= 0
+    ? Math.floor(rawPending)
+    : Number(pendingCountBySessionId?.get?.(safeSid) || 0);
+  const rawStatus = typeof src.status === 'string' && src.status.trim() ? src.status.trim() : null;
+  const status = rawStatus
+    || (running
+      ? 'running'
+      : (hasCompletedAssistantTurn ? 'completed' : (pendingTxnCount > 0 ? 'pending_confirm' : 'idle')));
+  return {
+    schemaVersion: 2,
+    sessionId: safeSid,
+    repoId: typeof src.repoId === 'string' && src.repoId.trim() ? src.repoId.trim().slice(0, 160) : null,
+    title: typeof src.title === 'string' ? src.title.slice(0, 120) : '',
+    status,
+    turnCount,
+    hasCompletedAssistantTurn,
+    createdAt,
+    updatedAt,
+    anchor,
+    role,
+    hostId,
+    hostBound,
+    modelId: typeof src.modelId === 'string' && src.modelId.trim() ? src.modelId.trim().slice(0, 120) : null,
+    modelFamily: typeof src.modelFamily === 'string' && src.modelFamily.trim() ? src.modelFamily.trim().slice(0, 64) : null,
+    sliceTrack,
+    pendingTxnCount,
+    hasColdReviewMeta: Boolean(src.coldReviewMeta && typeof src.coldReviewMeta === 'object' && !Array.isArray(src.coldReviewMeta)),
+  };
+}
+
 /**
  * 列出当前工作区的 Studio 可续聊 Session（供左栏主列表与条目详情双视图同源查询，支持按 anchorUid / role / sliceTrack 过滤）。
+ * summary=true 时返回轻量摘要并剥离 turns/messages/fileDiffs/thoughtText 等重型正文，同时按文件 mtimeMs+size 缓存单条摘要。
  */
 export async function listSessionRecords({
   workspaceRoot = '.',
@@ -228,6 +344,7 @@ export async function listSessionRecords({
   anchorUid = null,
   role = null,
   sliceTrack = null,
+  summary = false,
 } = {}) {
   const layout = await resolveStudioRuntimeLayout({ workspaceRoot, homeDir, runtimeBaseDir });
   const anchorIndexRes = await resolveAnchorSessionIndex({
@@ -244,6 +361,21 @@ export async function listSessionRecords({
   const canonicalUid = anchorIndexRes?.canonicalAnchorUid || anchorUid || null;
   const normRole = typeof role === 'string' && role.trim() ? role.trim().toLowerCase() : null;
   const normTrack = typeof sliceTrack === 'string' && sliceTrack.trim() ? sliceTrack.trim() : null;
+  let pendingCountBySessionId = null;
+  if (summary) {
+    pendingCountBySessionId = new Map();
+    const pendingRes = await readPendingConfirmStore({
+      workspaceRoot: layout.rootReal,
+      homeDir,
+      runtimeBaseDir,
+    }).catch(() => ({ pendingItems: [] }));
+    for (const item of pendingRes?.pendingItems || []) {
+      if (!item || item.status !== 'pending_confirm') continue;
+      const sid = String(item.sessionId || '').trim();
+      if (!sid) continue;
+      pendingCountBySessionId.set(sid, (pendingCountBySessionId.get(sid) || 0) + 1);
+    }
+  }
 
   const sessions = [];
   for (const ent of entries) {
@@ -251,6 +383,40 @@ export async function listSessionRecords({
     const safeSid = sanitizeSegment(basename(ent.name, '.json'), '');
     if (!safeSid) continue;
     try {
+      if (summary) {
+        const filePath = join(layout.sessionsDir, ent.name);
+        const st = await lstat(filePath).catch(() => null);
+        if (!st || !st.isFile() || st.isSymbolicLink()) continue;
+        let summaryDoc = null;
+        const cached = sessionSummaryFileCache.get(filePath);
+        if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+          summaryDoc = cached.summary;
+        } else {
+          const parsed = JSON.parse(await readFile(filePath, 'utf8'));
+          summaryDoc = deriveSessionSummaryFromRaw(parsed, { safeSid, stat: st, pendingCountBySessionId });
+          sessionSummaryFileCache.set(filePath, {
+            mtimeMs: st.mtimeMs,
+            size: st.size,
+            summary: summaryDoc,
+          });
+        }
+        if (normRole && summaryDoc.role !== normRole) continue;
+        if (normTrack && summaryDoc.sliceTrack !== normTrack) continue;
+        if (anchorUid) {
+          const docUid = summaryDoc.anchor?.uid || null;
+          const matchesUid = Boolean(
+            docUid === anchorUid
+            || (canonicalUid && docUid === canonicalUid)
+            || (indexedSessionIds && indexedSessionIds.has(summaryDoc.sessionId)),
+          );
+          if (!matchesUid) continue;
+        }
+        // 保持字段白名单与轻量缓存对象不被浅层合并污染
+        const cleanSummary = {};
+        for (const key of SESSION_SUMMARY_FIELD_WHITELIST) cleanSummary[key] = summaryDoc[key] ?? null;
+        sessions.push(cleanSummary);
+        continue;
+      }
       const loaded = await loadSessionFromDisk(layout, safeSid, 'claude-code', { homeDir, runtimeBaseDir });
       if (!loaded.exists) continue;
       const doc = loaded.session;
@@ -282,6 +448,25 @@ export async function listSessionRecords({
     anchorPrimaryIndex: anchorIndexRes.anchorPrimaryIndex || {},
     canonicalAnchorUid: canonicalUid,
   };
+}
+
+export async function listSessionSummaries({
+  workspaceRoot = '.',
+  homeDir = null,
+  runtimeBaseDir = null,
+  anchorUid = null,
+  role = null,
+  sliceTrack = null,
+} = {}) {
+  return listSessionRecords({
+    workspaceRoot,
+    homeDir,
+    runtimeBaseDir,
+    anchorUid,
+    role,
+    sliceTrack,
+    summary: true,
+  });
 }
 
 /**

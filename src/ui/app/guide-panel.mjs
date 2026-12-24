@@ -18,14 +18,13 @@
 // @feature STU021
 // @feature STU022
 // @design design-studio-ui-architecture
-
 import { getLocale, t } from '../../i18n.mjs';
 import { bindGuideTocScrollSpy } from '../clean-shell/state-and-tree.mjs';
 import {
   buildReviewStatusFlowSvg,
   buildTriLayerLockSvg,
 } from '../diagram-svg.mjs';
-import { renderGuideQuickGlossaryCard, resolveGuideReturnTitle } from './guide-status-glossary.mjs';
+import { GUIDE_SECTION_TITLE_KEYS, renderGuideQuickGlossaryCard, resolveGuideReturnTitle } from './guide-status-glossary.mjs';
 import {
   CLEAN_TAB_LABELS,
   appActions,
@@ -34,7 +33,6 @@ import {
   state,
   wrapProseTable,
 } from './state-and-dom.mjs';
-
 function triggerGuideAction(actionId) {
   if (actionId === 'open-repo-switcher') {
     const pop = document.getElementById('st-repo-popover');
@@ -67,8 +65,12 @@ function triggerGuideAction(actionId) {
   else if (actionId === 'go-tab-fleet') { state.rtView = 'fleet'; appActions.switchTab('runtime'); }
   else if (actionId === 'go-tab-diag') { state.rtView = 'diag'; appActions.switchTab('runtime'); }
 }
-
-function renderGuideFallbackCard(visualSec) {
+function makeGuideHeading(key) {
+  const h = el('h2', t(key), '');
+  h.setAttribute('data-guide-title-key', key);
+  return h;
+}
+function renderGuideFallbackCard(visualSec, onTitleChange) {
   const card = el('div', null, 'st-reading-step');
   card.setAttribute('data-testid', 'guide-text-fallback-card');
   card.append(
@@ -88,21 +90,19 @@ function renderGuideFallbackCard(visualSec) {
   }
   card.append(grid);
   visualSec.replaceChildren(
-    el('h2', t('dialogue.action_flow'), ''),
+    makeGuideHeading(GUIDE_SECTION_TITLE_KEYS.visualFlow),
     card,
   );
+  onTitleChange?.(GUIDE_SECTION_TITLE_KEYS.visualFlow);
 }
-
 let guideVisualSeq = 0;
 let guideScrollSpy = null;
-
 function normalizeManualAssetSrc(rawPath) {
   const s = String(rawPath || '').trim().replace(/^\.\//, '');
   if (!s) return '';
   if (s.startsWith('/api/studio/manual-assets/')) return s;
   return `/api/studio/manual-assets/${s.replace(/^\/+/, '')}`;
 }
-
 function openGuideShotLightbox(src, title) {
   if (typeof document === 'undefined' || !src) return;
   document.getElementById('st-guide-shot-lightbox')?.remove();
@@ -129,9 +129,9 @@ function openGuideShotLightbox(src, title) {
   backdrop.append(frame);
   document.body.append(backdrop);
 }
-function mountGuideManualVisualSection(visualSec) {
+function mountGuideManualVisualSection(visualSec, onTitleChange) {
   const mySeq = ++guideVisualSeq;
-  renderGuideFallbackCard(visualSec);
+  renderGuideFallbackCard(visualSec, onTitleChange);
   if (typeof fetch !== 'function') return;
   void fetch('/api/studio/manual-assets/manual-manifest.json', {
     cache: 'no-store',
@@ -147,10 +147,10 @@ function mountGuideManualVisualSection(visualSec) {
         ? manifest.steps
         : (Array.isArray(manifest?.items) ? manifest.items : []);
       if (!steps.length) {
-        renderGuideFallbackCard(visualSec);
+        renderGuideFallbackCard(visualSec, onTitleChange);
         return;
       }
-      const hdr = el('h2', t('dialogue.action_step'), '');
+      const hdr = makeGuideHeading(GUIDE_SECTION_TITLE_KEYS.visualStep);
       const intro = el(
         'p',
         t('dialogue.action_dark_auto_privacy_protect_sensitive_sample'),
@@ -216,21 +216,22 @@ function mountGuideManualVisualSection(visualSec) {
         img.addEventListener('click', () => openGuideShotLightbox(imgSrc, step.title || t('dialogue.step_idx_1', { idx: idx + 1 })));
         img.addEventListener('error', () => {
           if (mySeq === guideVisualSeq && visualSec.isConnected !== false) {
-            renderGuideFallbackCard(visualSec);
+            renderGuideFallbackCard(visualSec, onTitleChange);
           }
         });
         card.append(img);
         grid.append(card);
       });
       if (renderedShots === 0) {
-        renderGuideFallbackCard(visualSec);
+        renderGuideFallbackCard(visualSec, onTitleChange);
         return;
       }
       visualSec.replaceChildren(hdr, intro, grid);
+      onTitleChange?.(GUIDE_SECTION_TITLE_KEYS.visualStep);
     })
     .catch(() => {
       if (mySeq === guideVisualSeq && visualSec.isConnected !== false) {
-        renderGuideFallbackCard(visualSec);
+        renderGuideFallbackCard(visualSec, onTitleChange);
       }
     });
 }
@@ -332,7 +333,7 @@ export function renderGuidePanel() {
       return rb;
     })(),
   );
-  guideHeader.append(h1, subP, el('h2', t('dialogue.workbench'), ''), obList, replayRow);
+  guideHeader.append(h1, subP, makeGuideHeading(GUIDE_SECTION_TITLE_KEYS.onboard), obList, replayRow);
   // F-09 + B-P0-1 + B-P1-6: 左侧单一真源目录 + 实时搜索框 + 右侧内容双栏手册布局
   const guideShell = el('div', null, 'st-guide-shell');
   const guideTocAside = el('aside', null, 'st-card st-guide-toc-aside');
@@ -363,15 +364,17 @@ export function renderGuidePanel() {
   const quickGlossaryCard = renderGuideQuickGlossaryCard(el, g.quickGlossary);
   if (quickGlossaryCard) sectionHost.append(quickGlossaryCard);
   // 二、图解操作步骤快览
+  const tocButtons = [];
+  const tocButtonBySection = new Map();
   const visualSec = el('section', null, 'st-card st-guide-section');
   visualSec.id = 'st-guide-manual-visual-host';
   visualSec.setAttribute('data-testid', 'guide-visual-steps-section');
-  mountGuideManualVisualSection(visualSec);
+  mountGuideManualVisualSection(visualSec, key => { const btn = tocButtonBySection.get(visualSec); if (btn) { btn.textContent = t(key); btn.dataset.titleKey = key; } });
   sectionHost.append(visualSec);
   // 三、这款工具解决什么问题
   const whyCard = el('div', null, 'st-card st-guide-section');
   whyCard.id = 'st-guide-sec-why';
-  whyCard.append(el('h2', t('dialogue.tool_ui_0451'), ''));
+  whyCard.append(makeGuideHeading(GUIDE_SECTION_TITLE_KEYS.why));
   for (const p of g.whyItExists || []) whyCard.append(elRich('p', p));
   sectionHost.append(whyCard);
   // 四、零门槛开启方式
@@ -379,7 +382,7 @@ export function renderGuidePanel() {
     const cs = g.conversationalStart;
     const csCard = el('div', null, 'st-card st-guide-section');
     csCard.id = 'st-guide-sec-start';
-    csCard.append(el('h2', t('dialogue.threshold_ui_0452'), ''), elRich('p', cs.intro));
+    csCard.append(makeGuideHeading(GUIDE_SECTION_TITLE_KEYS.conversationalStart), elRich('p', cs.intro));
     const tbl = el('table', null, 'st-prose-table');
     const th = el('thead');
     const htr = el('tr');
@@ -417,7 +420,7 @@ export function renderGuidePanel() {
   if (Array.isArray(g.roleRoutes) && g.roleRoutes.length > 0) {
     const rSec = el('div', null, 'st-card st-guide-section');
     rSec.id = 'st-guide-sec-roles';
-    rSec.append(el('h2', t('dialogue.role_select_action'), ''));
+    rSec.append(makeGuideHeading(GUIDE_SECTION_TITLE_KEYS.roles));
     for (const route of g.roleRoutes) {
       const rBox = el('div', null, 'st-reading-step');
       rBox.style.marginBottom = '12px';
@@ -457,7 +460,7 @@ export function renderGuidePanel() {
   if (Array.isArray(g.perPageAnatomy) && g.perPageAnatomy.length > 0) {
     const pCard = el('div', null, 'st-card st-guide-section');
     pCard.id = 'st-guide-sec-anatomy';
-    pCard.append(el('h2', t('dialogue.ui'), ''));
+    pCard.append(makeGuideHeading(GUIDE_SECTION_TITLE_KEYS.pages));
     const pGrid = el('div', null, 'st-mode-grid');
     for (const page of g.perPageAnatomy) {
       const box = el('div', null, 'st-reading-step');
@@ -491,7 +494,7 @@ export function renderGuidePanel() {
   // 七、状态流转图与防呆速查
   const diagCard = el('div', null, 'st-card st-guide-section');
   diagCard.id = 'st-guide-sec-diagrams';
-  diagCard.append(el('h2', t('dialogue.status'), ''));
+  diagCard.append(makeGuideHeading(GUIDE_SECTION_TITLE_KEYS.diagrams));
   diagCard.append(el('h3', t('dialogue.x_1_review_auto_manual'), ''));
   const svgWrap1 = el('div', null, 'st-guide-svg-wrap');
   svgWrap1.append(buildReviewStatusFlowSvg(document));
@@ -511,18 +514,15 @@ export function renderGuidePanel() {
   }
   tbl.append(thead, tbody);
   diagCard.append(wrapProseTable(tbl));
-
   if (g.alignmentGuide) {
     diagCard.append(el('h3', t('dialogue.x_2_requirement_design_code_test_check'), ''));
     const svgWrap2 = el('div', null, 'st-guide-svg-wrap');
     svgWrap2.append(buildTriLayerLockSvg(document));
     diagCard.append(svgWrap2);
-
     const engDet = el('details', null, 'st-details-box');
     engDet.setAttribute('data-testid', 'guide-eng-alignment-codes-fold');
     engDet.append(el('summary', t('dialogue.expand_developer_engineering_status_alert_review_skipped')));
     const engBody = el('div', null, 'st-details-body');
-
     const satTbl = el('table', null, 'st-prose-table st-guide-kv-table');
     const satHead = el('thead');
     const satHr = el('tr');
@@ -537,7 +537,6 @@ export function renderGuidePanel() {
       satBody.append(tr);
     }
     satTbl.append(satHead, satBody);
-
     const driftTbl = el('table', null, 'st-prose-table st-guide-kv-table');
     const dHead = el('thead');
     const dHr = el('tr');
@@ -577,12 +576,11 @@ export function renderGuidePanel() {
     diagCard.append(wrapProseTable(scTbl));
   }
   sectionHost.append(diagCard);
-
   // 八、高频疑问解答
   if (Array.isArray(g.faq) && g.faq.length > 0) {
     const fCard = el('div', null, 'st-card st-guide-section');
     fCard.id = 'st-guide-sec-faq';
-    fCard.append(el('h2', t('dialogue.eight'), ''));
+    fCard.append(makeGuideHeading(GUIDE_SECTION_TITLE_KEYS.faq));
     for (const f of g.faq) {
       const fBox = el('div', null, 'st-reading-step');
       fBox.style.marginBottom = '8px';
@@ -630,8 +628,6 @@ export function renderGuidePanel() {
     const h2 = sec.querySelector?.('h2');
     return Boolean(h2 && String(h2.textContent || '').trim());
   });
-  const tocButtons = [];
-  const tocButtonBySection = new Map();
   const scrollGuideSectionToTop = secEl => {
     if (!secEl) return;
     const escEl = document.getElementById('guideEscapeBar');
@@ -657,11 +653,14 @@ export function renderGuidePanel() {
     }
   };
   tocSections.forEach((sec, idx) => {
-    const lbl = (sec.querySelector('h2')?.textContent || '').trim();
+    const h2El = sec.querySelector('h2');
+    const lblKey = h2El?.getAttribute?.('data-guide-title-key') || '';
+    const lbl = (lblKey ? t(lblKey) : (h2El?.textContent || '')).trim();
     if (!lbl) return;
     const btn = el('button', lbl, `st-guide-toc-btn${idx === 0 ? ' is-active' : ''}`);
     btn.type = 'button';
     btn.dataset.targetId = sec.id || '';
+    btn.dataset.titleKey = lblKey;
     if (idx === 0) btn.setAttribute('aria-current', 'true');
     btn.addEventListener('click', () => {
       tocButtons.forEach(x => {

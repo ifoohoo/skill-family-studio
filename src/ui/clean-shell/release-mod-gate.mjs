@@ -206,7 +206,6 @@ export function computeReleaseGateContext({
     }
   }
   const aiReceiptDrift = Number((state?.snap || snap)?.independentReviewSummary?.driftedTargets || 0);
-  if (aiReceiptDrift > 0) gateMissingReasons.push(t('release.independent_ai_review_receipt_aireceiptdrift_items_drift_manual_review_release', { ai_receipt_drift: aiReceiptDrift }));
 
   const promoteBlockedByThreeTruth = Boolean(
     !gateTruth1Ok
@@ -215,7 +214,8 @@ export function computeReleaseGateContext({
     || !gateTruth3Ok
     || wuReleaseBlocked
     || (ttGate && ttGate.passed === false)
-    || gateMissingReasons.length > 0,
+    || gateMissingReasons.length > 0
+    || aiReceiptDrift > 0,
   );
   const promoteBlockedAny = promoteBlockedByTest || promoteBlockedByThreeTruth;
 

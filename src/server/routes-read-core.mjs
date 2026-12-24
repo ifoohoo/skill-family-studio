@@ -41,6 +41,7 @@ import {
   safeDecodeUri,
   sendJson,
 } from './http-security.mjs';
+import { getReadOnlyShortCacheForContext, withReadOnlyShortCache } from './read-only-short-cache.mjs';
 
 export async function handleReadCoreRoutes(ctx, req, res, url, pathname, reqMethod) {
 if (pathname === '/api/health') {
@@ -229,65 +230,49 @@ if (pathname === '/api/studio/pipeline/job') {
 
 if (pathname === '/api/studio/state') {
   await (async () => {
-        if (req.method !== 'GET') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {  }, error: '仅支持 GET 请求。' }); return; }
-        const force = url.searchParams.get('refresh') === '1';
-        const catalog = await ctx.getCatalog(force);
-        ctx.refreshRuntimeWatchers(catalog);
-        const fb = ctx.getLegacyFallback(catalog);
-        const reqRepoId = cleanString(url.searchParams.get('repo') ?? url.searchParams.get('repoId') ?? '', 240);
-        const targetRecord = (reqRepoId && catalog.byId.get(reqRepoId)) || (catalog.primaryRepoId && catalog.byId.get(catalog.primaryRepoId)) || null;
-        const repoEntry = targetRecord ? await ctx.getRepoEntry(targetRecord, force, { allowStaleOnTransientError: true }) : null;
-        const activeModule = cleanString(url.searchParams.get('module') || 'dialogue', 60) || 'dialogue';
-        const trackOverride = url.searchParams.get('track') || null;
-        const sliceIdOverride = url.searchParams.get('sliceId') || null;
-        const [store, lcSummary] = await Promise.all([
-          readStudioReviewStore(ctx.activeRoot, {
-            reviewsPath: ctx.reviewsPath,
-            homeDir: ctx.effectiveHomeDir,
-            runtimeBaseDir: ctx.runtimeBaseDir,
-            legacyFallbackRoot: fb.legacyFallbackRoot,
-            defaultPrimaryRepoId: fb.defaultPrimaryRepoId,
-          }),
-          loadLifecycleSummary({ root: ctx.activeRoot, catalog, repoId: targetRecord?.id || reqRepoId || null }),
-        ]);
-        const targetRepoPublic = targetRecord ? catalog.repos.find(r => r.id === targetRecord.id) : null;
-        const targetBundle = await ctx.computeTargetLifecycleBundle({
-          record: targetRecord,
-          repoReal: targetRecord?.realPath || ctx.activeRootReal,
-          storageRoot: ctx.resolveStorageRootForRecord(targetRecord, Boolean(reqRepoId)),
-          store,
-          catalog,
-          activeModule,
-          trackOverride,
-          sliceIdOverride,
-          allowAmbiguous: true,
-          forceRefresh: force,
-          repoEntry,
-        });
-        sendJson(res, 200, {
-          ok: true,
-          ...(repoEntry?.staleWhileWriting ? { staleWhileWriting: true } : {}),
-          writable: ctx.activeWritable, studioVersion: STUDIO_PACKAGE_VERSION,
-          rootDigest: ctx.activeRootDigest,
-          defaultTab: ctx.normalizedDefaultTab,
-          defaultRepo: ctx.defaultRepo,
-          updatedAt: store.updatedAt,
-          decisions: store.decisions,
-          annotations: store.annotations,
-          guide: { ...STUDIO_GUIDE_MODEL, manualSteps: STUDIO_FIVE_BEAT_MANUAL_STEPS },
-          ownsLifecycleMatrix: Boolean(targetRepoPublic?.ownsLifecycleMatrix ?? lcSummary?.ownedByCurrentRepo),
-          lifecycle: lcSummary,
-          lifecycleProgress: targetBundle.lifecycleProgress,
-          evalVaultCases: targetBundle.evalVaultCases,
-          evalVaultHumanOracleDigest: targetBundle.evalVaultHumanOracleDigest,
-          ecosystem: {
-            available: catalog.available,
-            count: catalog.count,
-            primaryRepoId: catalog.primaryRepoId,
-            repos: catalog.repos,
-          },
-        });
-        return;
+    if (req.method !== 'GET') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {  }, error: '仅支持 GET 请求。' }); return; }
+    const force = url.searchParams.get('refresh') === '1';
+    const catalog = await ctx.getCatalog(force);
+    ctx.refreshRuntimeWatchers(catalog);
+    const fb = ctx.getLegacyFallback(catalog);
+    const reqRepoId = cleanString(url.searchParams.get('repo') ?? url.searchParams.get('repoId') ?? '', 240);
+    const targetRecord = (reqRepoId && catalog.byId.get(reqRepoId)) || (catalog.primaryRepoId && catalog.byId.get(catalog.primaryRepoId)) || null;
+    const activeModule = cleanString(url.searchParams.get('module') || 'dialogue', 60) || 'dialogue';
+    const trackOverride = url.searchParams.get('track') || null;
+    const sliceIdOverride = url.searchParams.get('sliceId') || null;
+    const resolvedRepoReal = targetRecord?.realPath || ctx.activeRootReal;
+    const resolvedRepoId = targetRecord?.id || reqRepoId || catalog.primaryRepoId || 'workspace';
+    const cacheStatusHeader = status => { try { res.setHeader('X-Studio-Read-Cache', status); } catch {} };
+    const payload = await withReadOnlyShortCache({
+      cacheInstance: getReadOnlyShortCacheForContext(ctx),
+      writable: ctx.activeWritable,
+      route: '/api/studio/state', repoId: resolvedRepoId, module: activeModule, track: trackOverride || '', sliceId: sliceIdOverride || '',
+      repoReal: resolvedRepoReal, homeDir: ctx.effectiveHomeDir, runtimeBaseDir: ctx.runtimeBaseDir, reviewsPath: ctx.reviewsPath || null,
+      refresh: force, onCacheStatus: cacheStatusHeader,
+    }, async () => {
+      const lcSummaryPromise = loadLifecycleSummary({ root: ctx.activeRoot, catalog, repoId: targetRecord?.id || reqRepoId || null });
+      const [repoEntry, store] = await Promise.all([
+        targetRecord ? ctx.getRepoEntry(targetRecord, force, { allowStaleOnTransientError: true }) : Promise.resolve(null),
+        readStudioReviewStore(ctx.activeRoot, { reviewsPath: ctx.reviewsPath, homeDir: ctx.effectiveHomeDir, runtimeBaseDir: ctx.runtimeBaseDir, legacyFallbackRoot: fb.legacyFallbackRoot, defaultPrimaryRepoId: fb.defaultPrimaryRepoId }),
+      ]);
+      const targetRepoPublic = targetRecord ? catalog.repos.find(r => r.id === targetRecord.id) : null;
+      const [targetBundle, lcSummary] = await Promise.all([
+        ctx.computeTargetLifecycleBundle({ record: targetRecord, repoReal: resolvedRepoReal, storageRoot: ctx.resolveStorageRootForRecord(targetRecord, Boolean(reqRepoId)), store, catalog, activeModule, trackOverride, sliceIdOverride, allowAmbiguous: true, forceRefresh: force, repoEntry }),
+        lcSummaryPromise,
+      ]);
+      return {
+        ok: true, ...(repoEntry?.staleWhileWriting ? { staleWhileWriting: true } : {}),
+        writable: ctx.activeWritable, studioVersion: STUDIO_PACKAGE_VERSION, rootDigest: ctx.activeRootDigest,
+        defaultTab: ctx.normalizedDefaultTab, defaultRepo: ctx.defaultRepo, updatedAt: store.updatedAt, decisions: store.decisions, annotations: store.annotations,
+        guide: { ...STUDIO_GUIDE_MODEL, manualSteps: STUDIO_FIVE_BEAT_MANUAL_STEPS },
+        ownsLifecycleMatrix: Boolean(targetRepoPublic?.ownsLifecycleMatrix ?? lcSummary?.ownedByCurrentRepo),
+        lifecycle: lcSummary, lifecycleProgress: targetBundle.lifecycleProgress,
+        evalVaultCases: targetBundle.evalVaultCases, evalVaultHumanOracleDigest: targetBundle.evalVaultHumanOracleDigest,
+        ecosystem: { available: catalog.available, count: catalog.count, primaryRepoId: catalog.primaryRepoId, repos: catalog.repos },
+      };
+    });
+    sendJson(res, 200, payload);
+    return;
   })();
   return true;
 }
@@ -315,42 +300,42 @@ if (pathname === '/api/studio/repos') {
 
 if (pathname === '/api/studio/repo') {
   await (async () => {
-        if (req.method !== 'GET') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {  }, error: '仅支持 GET 请求。' }); return; }
-        const force = url.searchParams.get('refresh') === '1';
-        const catalog = await ctx.getCatalog(force);
-        const rawRepoParam = url.searchParams.get('repo') ?? url.searchParams.get('repoId');
-        const repoId = rawRepoParam !== null ? rawRepoParam.trim() : catalog.primaryRepoId;
-        const record = repoId ? catalog.byId.get(repoId) : null;
-        if (!record) {
-          sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: repoId || '' }, error: `未找到指定的技能族仓库：${repoId || ''}` });
-          return;
-        }
-        const activeModule = cleanString(url.searchParams.get('module') || 'dialogue', 60) || 'dialogue';
-        const trackOverride = url.searchParams.get('track') || null;
-        const sliceIdOverride = url.searchParams.get('sliceId') || null;
-        const entry = await ctx.getRepoEntry(record, force, { allowStaleOnTransientError: true });
-        const targetBundle = await ctx.computeTargetLifecycleBundle({
-          record,
-          repoReal: record.realPath,
-          storageRoot: ctx.resolveStorageRootForRecord(record, Boolean(rawRepoParam)),
-          catalog,
-          activeModule,
-          trackOverride,
-          sliceIdOverride,
-          allowAmbiguous: true,
-          forceRefresh: force,
-          repoEntry: entry,
-        });
-        const repoPublic = catalog.repos.find(r => r.id === record.id) || null;
-        sendJson(res, 200, {
-          ok: true, ...(entry.staleWhileWriting ? { staleWhileWriting: true } : {}), repo: repoPublic,
-          ownsLifecycleMatrix: Boolean(repoPublic?.ownsLifecycleMatrix),
-          snapshot: entry.publicSnapshot,
-          lifecycleProgress: targetBundle.lifecycleProgress,
-          evalVaultCases: targetBundle.evalVaultCases,
-          evalVaultHumanOracleDigest: targetBundle.evalVaultHumanOracleDigest,
-        });
-        return;
+    if (req.method !== 'GET') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {  }, error: '仅支持 GET 请求。' }); return; }
+    const force = url.searchParams.get('refresh') === '1';
+    const catalog = await ctx.getCatalog(force);
+    const rawRepoParam = url.searchParams.get('repo') ?? url.searchParams.get('repoId');
+    const repoId = rawRepoParam !== null ? rawRepoParam.trim() : catalog.primaryRepoId;
+    const record = repoId ? catalog.byId.get(repoId) : null;
+    if (!record) {
+      sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: repoId || '' }, error: `未找到指定的技能族仓库：${repoId || ''}` });
+      return;
+    }
+    const activeModule = cleanString(url.searchParams.get('module') || 'dialogue', 60) || 'dialogue';
+    const trackOverride = url.searchParams.get('track') || null;
+    const sliceIdOverride = url.searchParams.get('sliceId') || null;
+    const cacheStatusHeader = status => { try { res.setHeader('X-Studio-Read-Cache', status); } catch {} };
+    const payload = await withReadOnlyShortCache({
+      cacheInstance: getReadOnlyShortCacheForContext(ctx),
+      writable: ctx.activeWritable,
+      route: '/api/studio/repo', repoId: record.id, module: activeModule, track: trackOverride || '', sliceId: sliceIdOverride || '',
+      repoReal: record.realPath, homeDir: ctx.effectiveHomeDir, runtimeBaseDir: ctx.runtimeBaseDir, reviewsPath: ctx.reviewsPath || null,
+      refresh: force, onCacheStatus: cacheStatusHeader,
+    }, async () => {
+      const entry = await ctx.getRepoEntry(record, force, { allowStaleOnTransientError: true });
+      const targetBundle = await ctx.computeTargetLifecycleBundle({
+        record, repoReal: record.realPath, storageRoot: ctx.resolveStorageRootForRecord(record, Boolean(rawRepoParam)),
+        catalog, activeModule, trackOverride, sliceIdOverride, allowAmbiguous: true, forceRefresh: force, repoEntry: entry,
+      });
+      const repoPublic = catalog.repos.find(r => r.id === record.id) || null;
+      return {
+        ok: true, ...(entry.staleWhileWriting ? { staleWhileWriting: true } : {}), repo: repoPublic,
+        ownsLifecycleMatrix: Boolean(repoPublic?.ownsLifecycleMatrix), snapshot: entry.publicSnapshot,
+        lifecycleProgress: targetBundle.lifecycleProgress, evalVaultCases: targetBundle.evalVaultCases,
+        evalVaultHumanOracleDigest: targetBundle.evalVaultHumanOracleDigest,
+      };
+    });
+    sendJson(res, 200, payload);
+    return;
   })();
   return true;
 }
@@ -430,48 +415,42 @@ if (pathname === '/api/studio/repo/file') {
 
 if (pathname === '/api/studio/requirements') {
   await (async () => {
-        if (req.method !== 'GET') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {  }, error: '仅支持 GET 请求。' }); return; }
-        const catalog = await ctx.getCatalog(url.searchParams.get('refresh') === '1');
-        const rawRepoParam = url.searchParams.get('repo') ?? url.searchParams.get('repoId');
-        const repoId = rawRepoParam !== null ? rawRepoParam.trim() : catalog.primaryRepoId;
-        const record = repoId ? catalog.byId.get(repoId) : null;
-        if (!record) {
-          sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: rawRepoParam ?? '' }, error: `未找到指定的技能族仓库：${rawRepoParam ?? ''}` });
-          return;
-        }
-        const storageRoot = ctx.resolveStorageRootForRecord(record, Boolean(rawRepoParam));
-        const draftCtx = await ctx.resolveActiveDraftContext({
-          storageRoot,
-          requestedTrack: url.searchParams.get('track') || null,
-          requestedSliceId: url.searchParams.get('sliceId') || null,
-          allowAmbiguous: false,
-        });
-        const fb = ctx.getLegacyFallback(catalog);
-        const [entry, store] = await Promise.all([
-          ctx.getRepoEntry(record, url.searchParams.get('refresh') === '1'),
-          readStudioReviewStore(ctx.activeRoot, {
-            reviewsPath: ctx.reviewsPath,
-            homeDir: ctx.effectiveHomeDir,
-            runtimeBaseDir: ctx.runtimeBaseDir,
-            legacyFallbackRoot: fb.legacyFallbackRoot,
-            defaultPrimaryRepoId: fb.defaultPrimaryRepoId,
-          }),
-        ]);
-        const listRes = await listInteractiveRequirements({
-          repoRecord: record,
-          catalog,
-          runtimeDir: ctx.activeLayout.runtimeDir,
-          snapshot: entry.publicSnapshot,
-          reviewStore: store,
-          writable: ctx.activeWritable,
-          draftFilesOverlayDir: draftCtx.filesDir || null,
-        });
-        sendJson(res, 200, {
-          ...listRes,
-          track: draftCtx.track,
-          sliceId: draftCtx.sliceId,
-        });
-        return;
+    if (req.method !== 'GET') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {  }, error: '仅支持 GET 请求。' }); return; }
+    const force = url.searchParams.get('refresh') === '1';
+    const catalog = await ctx.getCatalog(force);
+    const rawRepoParam = url.searchParams.get('repo') ?? url.searchParams.get('repoId');
+    const repoId = rawRepoParam !== null ? rawRepoParam.trim() : catalog.primaryRepoId;
+    const record = repoId ? catalog.byId.get(repoId) : null;
+    if (!record) {
+      sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: rawRepoParam ?? '' }, error: `未找到指定的技能族仓库：${rawRepoParam ?? ''}` });
+      return;
+    }
+    const trackOverride = url.searchParams.get('track') || null;
+    const sliceIdOverride = url.searchParams.get('sliceId') || null;
+    const activeModule = cleanString(url.searchParams.get('module') || '', 60) || '';
+    const cacheStatusHeader = status => { try { res.setHeader('X-Studio-Read-Cache', status); } catch {} };
+    const payload = await withReadOnlyShortCache({
+      cacheInstance: getReadOnlyShortCacheForContext(ctx),
+      writable: ctx.activeWritable,
+      route: '/api/studio/requirements', repoId: record.id, module: activeModule, track: trackOverride || '', sliceId: sliceIdOverride || '',
+      repoReal: record.realPath, homeDir: ctx.effectiveHomeDir, runtimeBaseDir: ctx.runtimeBaseDir, reviewsPath: ctx.reviewsPath || null,
+      refresh: force, onCacheStatus: cacheStatusHeader,
+    }, async () => {
+      const storageRoot = ctx.resolveStorageRootForRecord(record, Boolean(rawRepoParam));
+      const fb = ctx.getLegacyFallback(catalog);
+      const [draftCtx, entry, store] = await Promise.all([
+        ctx.resolveActiveDraftContext({ storageRoot, requestedTrack: trackOverride, requestedSliceId: sliceIdOverride, allowAmbiguous: false }),
+        ctx.getRepoEntry(record, force),
+        readStudioReviewStore(ctx.activeRoot, { reviewsPath: ctx.reviewsPath, homeDir: ctx.effectiveHomeDir, runtimeBaseDir: ctx.runtimeBaseDir, legacyFallbackRoot: fb.legacyFallbackRoot, defaultPrimaryRepoId: fb.defaultPrimaryRepoId }),
+      ]);
+      const listRes = await listInteractiveRequirements({
+        repoRecord: record, catalog, runtimeDir: ctx.activeLayout.runtimeDir, snapshot: entry.publicSnapshot,
+        reviewStore: store, writable: ctx.activeWritable, draftFilesOverlayDir: draftCtx.filesDir || null,
+      });
+      return { ...listRes, track: draftCtx.track, sliceId: draftCtx.sliceId };
+    });
+    sendJson(res, 200, payload);
+    return;
   })();
   return true;
 }

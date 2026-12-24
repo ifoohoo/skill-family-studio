@@ -293,6 +293,11 @@ export function cleanChangeReasonText(rawReason = '', titleMap = null, locale = 
     })
     .replace(/\s*[\/、,，]\s*\b(?:STU\d+|AC\d+|TC-[A-Za-z0-9_-]+|REQ-[A-Za-z0-9_-]+|S-\d+|US-[A-Za-z0-9_-]+|SPEC-[A-Za-z0-9_-]+|E2E-[A-Za-z0-9_-]+|CHG-[A-Za-z0-9_-]+)(?:…|\.{2,})?\b(?:\s*[~～\-]\s*(?:STU\d+|AC\d+|TC-[A-Za-z0-9_-]+|S-\d+))?/gi, '')
     .replace(/\b(?:STU\d+|AC\d+|TC-[A-Za-z0-9_-]+|REQ-[A-Za-z0-9_-]+|S-\d+|US-[A-Za-z0-9_-]+|SPEC-[A-Za-z0-9_-]+|E2E-[A-Za-z0-9_-]+|CHG-[A-Za-z0-9_-]+)(?:…|\.{2,})?(?:\s*[~～\-]\s*(?:STU\d+|AC\d+|TC-[A-Za-z0-9_-]+|S-\d+))?\s*[\/、,，]?\s*/gi, '')
+    .replace(/(?:(?:packages|artifacts|\.\.\/\.runs|\.release-skill)\/[A-Za-z0-9_./*-]+|plans\/\*\.md|design-[a-z0-9-]+\.md)/gi, rawPath => {
+      if (/^plans\/\*\.md$/i.test(rawPath)) return t('semantics.spec_sem_identity');
+      if (/^design-[a-z0-9-]+\.md$/i.test(rawPath)) return t('semantics.design_sem_identity');
+      return classifyCapabilityModule(rawPath, locale);
+    })
     .replace(/§\d+\s*HANDOFF_NOTE/gi, t('semantics.handoff_note'))
     .replace(/\bJSON\s+ABI\b/gi, t('semantics.structured_invocation_protocol'))
     .replace(/\bABI\b/g, t('semantics.api_invocation_protocol'))

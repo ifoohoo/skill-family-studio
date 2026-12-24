@@ -486,6 +486,8 @@ export function mountCleanTestsModule(host, opts = {}) {
         reviewGateCount,
         canDispatch: canDispatchAuthor && !reviewGateBlocked,
         apiPost,
+        apiJson,
+        snap,
         onToast,
         onRefreshRepo,
         onOpenAnchorSession: opts.onOpenAnchorSession,

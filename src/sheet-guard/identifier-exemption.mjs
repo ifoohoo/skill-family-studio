@@ -21,7 +21,7 @@ export const IDENTIFIER_EXEMPTION_POLICY = Object.freeze({
     'pub', 'ssh', 'tls', 'ssl', 'gpg', 'enc', 'master', 'root', 'host',
     'user', 'client', 'session', 'hmac',
   ]),
-  maxArtifactIdLength: 80,
+  maxArtifactIdLength: 64,
   minDottedSegments: 2,
   maxDottedSegments: 5,
   wordEntropyMinLen: 12,
@@ -46,8 +46,9 @@ export const IDENTIFIER_EXEMPTION_POLICY = Object.freeze({
 
 const EXACT_SENSITIVE_SET = new Set(IDENTIFIER_EXEMPTION_POLICY.exactSensitiveWords);
 const COMPOUND_KEY_TOKENS = IDENTIFIER_EXEMPTION_POLICY.compoundKeyPrefixes.map(p => `${p}key`);
-const ARTIFACT_ID_KEY_NAME_RE = /^(?:id|code|uid|target|customid)$/i;
-const STRICT_ARTIFACT_ID_RE = /^(?:SPEC|REQ|DES|D-ARCH|US|FEAT|SCEN|TC|IDEA)-[A-Z0-9]{1,20}(?:-[A-Z0-9]{1,20}){0,6}$/;
+const ARTIFACT_ID_KEY_NAME_RE = /^(?:id|code|uid|target|customid|spec|req|des|design|e2e|us|prd|adr|dec|feat|scen|scn|task|idea|ver|chg|tc)$/i;
+const STRICT_ARTIFACT_ID_RE = /^(?:D-ARCH|SPEC|REQ|E2E|DES|US|PRD|ADR|DEC|FEAT|SCEN|SCN|TASK|TC|IDEA|VER|CHG)-[A-Z0-9]{1,20}(?:-[A-Z0-9]{1,20}){0,6}$/;
+const MAX_ARTIFACT_ID_LENGTH = 64;
 const EMBEDDED_CREDENTIAL_MARKER_RE = /(?:AKIA|ASIA)[0-9A-Z]{16}|(?:gh[pousr]_|github_pat_|glpat-|AIza|xox[baprs]-|npm_|pypi-|hf_|sk-)/i;
 const ARTIFACT_RIGHT_BOUNDARY_RE = /^[\r\n\s,;)\]}]$/;
 const SOURCE_RIGHT_BOUNDARY_RE = /^[\r\n\s(){}[\],;?]$/;
@@ -173,7 +174,7 @@ export function isExemptArtifactIdAssignment({ keyName, candidate, quote, nextCh
   const q = String(quote ?? '');
   const nc = String(nextChar ?? '');
   if (!ARTIFACT_ID_KEY_NAME_RE.test(trimmedKey)) return false;
-  if (!rawCandidate || rawCandidate.length > IDENTIFIER_EXEMPTION_POLICY.maxArtifactIdLength) return false;
+  if (!rawCandidate || rawCandidate.length > IDENTIFIER_EXEMPTION_POLICY.maxArtifactIdLength || rawCandidate.length > MAX_ARTIFACT_ID_LENGTH) return false;
   if (!STRICT_ARTIFACT_ID_RE.test(rawCandidate) || EMBEDDED_CREDENTIAL_MARKER_RE.test(rawCandidate)) return false;
   if (!q) {
     if (nc !== '' && !ARTIFACT_RIGHT_BOUNDARY_RE.test(nc)) return false;

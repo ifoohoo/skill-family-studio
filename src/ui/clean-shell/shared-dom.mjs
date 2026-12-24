@@ -11,6 +11,7 @@
 
 import { t } from '../../i18n.mjs';
 import { createStatusBadgeNode } from '../tri-shell-state.mjs';
+import { mountSanitizedMarkdown } from '../rich-content-sanitized-mount.mjs';
 
 export function isFrontendReviewDecisionStale(dec, itemMeta) {
   if (!dec || dec.status !== 'approved') return false;
@@ -190,6 +191,7 @@ export function renderReviewGateBlockerBanner(doc, reviewGate, { onGoReview = nu
   const countTxt = parts.join('；') || t('common.current_proposal_doc_not_yet_done_review_signoff');
   banner.append(
     mk('span', t('common.pre_review_gate_blocked_counttxt_done_review_signoff_enter_next', { count_txt: countTxt })),
+    renderReviewTallyStrip(doc, reviewGate),
   );
   if (typeof onGoReview === 'function') {
     banner.append(
@@ -199,11 +201,42 @@ export function renderReviewGateBlockerBanner(doc, reviewGate, { onGoReview = nu
   return banner;
 }
 
+export function renderReviewTallyStrip(doc, gate = {}) {
+  const { mk } = createDom(doc);
+  const strip = mk('div', null, 'st-review-tally');
+  strip.setAttribute('role', 'group');
+  strip.setAttribute('data-testid', 'review-tally-strip');
+  const counts = {
+    active: Number(gate?.activeTotal || 0),
+    baselineReference: Number(gate?.baselineTotal || 0) + Number(gate?.referenceTotal || 0),
+    humanPending: Number(gate?.humanPending ?? 0),
+    missingReceipt: Number(gate?.missingIndependentReceiptCount || 0),
+  };
+  strip.dataset.tallyActive = String(counts.active);
+  strip.dataset.tallyBaselineReference = String(counts.baselineReference);
+  strip.dataset.tallyHumanPending = String(counts.humanPending);
+  strip.dataset.tallyMissingReceipt = String(counts.missingReceipt);
+  const pills = [
+    ['active', t('shell.review_tally_active', { count: counts.active })],
+    ['baseline_reference', t('shell.review_tally_baseline_reference', { count: counts.baselineReference })],
+    ['human_pending', t('shell.review_tally_human_pending', { count: counts.humanPending })],
+    ['missing_receipt', t('shell.review_tally_missing_receipt', { count: counts.missingReceipt })],
+  ];
+  for (const [key, label] of pills) {
+    const pill = mk('span', label, `st-review-tally-pill is-${key}`);
+    pill.dataset.tallyKind = key;
+    strip.append(pill);
+  }
+  return strip;
+}
+
 export function renderStage2InlineSubTabs(doc, {
   activeTab = 'requirements',
   activeSubView = 'ledger',
   reviewDecided = 0,
   reviewTotal = 0,
+  reviewBaselineTotal = 0,
+  reviewReferenceTotal = 0,
   reviewHumanDecided = null,
   reviewHumanPending = null,
   reviewMissingIndependentReceiptCount = 0,
@@ -305,6 +338,16 @@ export function renderStage2InlineSubTabs(doc, {
     tabButtons.push({ btn, def });
   }
 
+  if (Number(reviewTotal) > 0 || Number(reviewBaselineTotal) > 0 || Number(reviewReferenceTotal) > 0 || Number(reviewHumanPending) > 0 || Number(reviewMissingIndependentReceiptCount) > 0) {
+    nav.__stage2ReviewTallyStrip = renderReviewTallyStrip(doc, {
+      activeTotal: Number(reviewTotal || 0),
+      baselineTotal: Number(reviewBaselineTotal || 0),
+      referenceTotal: Number(reviewReferenceTotal || 0),
+      humanPending: Number(reviewHumanPending ?? 0),
+      missingIndependentReceiptCount: Number(reviewMissingIndependentReceiptCount || 0),
+    });
+  }
+
   nav.addEventListener('keydown', ev => {
     if (ev?.key !== 'ArrowLeft' && ev?.key !== 'ArrowRight' && ev?.key !== 'Home' && ev?.key !== 'End') return;
     const visibleEntries = tabButtons.filter(
@@ -357,7 +400,7 @@ export function renderUserMessageBubble(doc, turn, text) {
   const isLong = rawText.length > 80 || rawText.split('\n').length > 4;
   const wrap = mk('div', null, 'st-user-msg-wrap');
   const body = mk('div', null, 'st-md-prose st-user-msg-body');
-  body.textContent = rawText;
+  mountSanitizedMarkdown(body, rawText, { doc });
   const syncCollapsed = () => {
     const collapsed = isLong && !Boolean(turn?._userBubbleExpanded);
     if (body.classList?.toggle) body.classList.toggle('is-collapsed', collapsed);

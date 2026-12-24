@@ -252,12 +252,17 @@ export function getRealPublishedTools() {
   return out;
 }
 
+export const DEFAULT_SIDEBAR_PREF = 'auto';
+
 export function getSidebarPref() {
   try {
     const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('studio.sidebar.pref') : null;
     if (raw === 'expanded' || raw === 'collapsed' || raw === 'auto') return raw;
+    if (typeof localStorage !== 'undefined' && raw === null && typeof localStorage.setItem === 'function') {
+      localStorage.setItem('studio.sidebar.pref', DEFAULT_SIDEBAR_PREF);
+    }
   } catch {}
-  return 'auto';
+  return DEFAULT_SIDEBAR_PREF;
 }
 
 export function setSidebarPref(nextPref) {

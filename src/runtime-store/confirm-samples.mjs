@@ -269,6 +269,11 @@ function hashBytesForPrune(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
+export function computePrunePreviewDigest({ repoId = null, rootDigest = null, staleTxnIds = [] } = {}) {
+  const sortedIds = (Array.isArray(staleTxnIds) ? staleTxnIds : []).map(id => String(id ?? '').trim()).filter(Boolean).sort();
+  return createHash('sha256').update(`v1:${String(repoId ?? '')}:${String(rootDigest ?? '')}:${sortedIds.join(',')}`, 'utf8').digest('hex');
+}
+
 async function readTxnRecordForPendingLayout(layout, txnId) {
   const safeTxnId = String(txnId || '').replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '');
   if (!safeTxnId) return null;
@@ -544,11 +549,7 @@ async function evaluateStalePendingItem(item, layout, txnCache) {
  * 受控清理预览：仅依赖仓外 runtimeDir 运行期记录与实时磁盘判定，绝不动受审仓工作区文件。
  * 任一变更文件仍匹配 postSha256 或任一删除文件仍未恢复存在即视为活跃未确认事务，严禁清理。
  */
-export async function analyzeStalePendingTransactions({
-  workspaceRoot = '.',
-  homeDir = null,
-  runtimeBaseDir = null,
-} = {}) {
+export async function analyzeStalePendingTransactions({ workspaceRoot = '.', homeDir = null, runtimeBaseDir = null, repoId = null, rootDigest = null } = {}) {
   const layout = await resolveStudioRuntimeLayout({ workspaceRoot, homeDir, runtimeBaseDir });
   const cur = await readPendingConfirmStore({ workspaceRoot: layout.rootReal, homeDir, runtimeBaseDir });
   const txnCache = new Map();
@@ -564,25 +565,20 @@ export async function analyzeStalePendingTransactions({
   const staleTxnIds = stale.map(e => e.txnId);
   const activeTxnIds = active.map(e => e.txnId);
   const unverifiableTxnIds = unverifiable.map(e => e.txnId);
+  const effectiveRootDigest = rootDigest || layout.rootDigest;
+  const previewDigest = computePrunePreviewDigest({ repoId, rootDigest: effectiveRootDigest, staleTxnIds });
   return {
-    ok: true, dryRun: true, mode: 'preview',
-    stale, staleTxnIds, staleCount: stale.length,
-    active, activeTxnIds, activeCount: active.length,
+    ok: true, dryRun: true, mode: 'preview', previewDigest, repoId: repoId ?? null, rootDigest: effectiveRootDigest,
+    stale, staleTxnIds, staleCount: stale.length, active, activeTxnIds, activeCount: active.length,
     unverifiable, unverifiableTxnIds, unverifiableCount: unverifiable.length,
-    pendingConfirmCount: cur.pendingConfirmCount,
-    superseded: stale, supersededCount: stale.length,
+    pendingConfirmCount: cur.pendingConfirmCount, superseded: stale, supersededCount: stale.length,
   };
 }
 
 /**
- * 受控清理执行：服务端重新计算活跃判定并忽略客户端任何预览 ID 列表，仅清理仓外 runtimeDir 运行期记录。
+ * 受控清理执行：服务端在写锁内实时重算陈旧集合与 previewDigest，忽略客户端事务 ID 列表，仅清理仓外 runtimeDir 运行期记录。
  */
-export async function pruneStalePendingTransactions({
-  workspaceRoot = '.',
-  homeDir = null,
-  runtimeBaseDir = null,
-  repoReal = null,
-} = {}) {
+export async function pruneStalePendingTransactions({ workspaceRoot = '.', homeDir = null, runtimeBaseDir = null, repoReal = null, repoId = null, rootDigest = null, previewDigest = null } = {}) {
   const layout = await resolveStudioRuntimeLayout({ workspaceRoot, homeDir, runtimeBaseDir });
   return await enqueueForRoot(layout.rootDigest, async () => {
     await ensureStudioRuntimeDirs(layout);
@@ -598,8 +594,7 @@ export async function pruneStalePendingTransactions({
       if (!item || item.status !== 'pending_confirm') { nextItems.push(item); continue; }
       const ev = await evaluateStalePendingItem(item, layout, txnCache);
       if (!ev.stale) {
-        if (ev.active) skippedActiveTxnIds.push(ev.txnId);
-        else skippedUnverifiableTxnIds.push(ev.txnId);
+        if (ev.active) skippedActiveTxnIds.push(ev.txnId); else skippedUnverifiableTxnIds.push(ev.txnId);
         nextItems.push(item);
         continue;
       }
@@ -607,14 +602,24 @@ export async function pruneStalePendingTransactions({
       const recInfo = txnCache.get(ev.txnId);
       if (recInfo?.dir) staleDirs.push(recInfo.dir);
     }
+    const effectiveRootDigest = rootDigest || layout.rootDigest;
+    const currentPreviewDigest = computePrunePreviewDigest({ repoId, rootDigest: effectiveRootDigest, staleTxnIds: prunedTxnIds });
+    const expectedPreviewDigest = typeof previewDigest === 'string' ? previewDigest.trim() : '';
+    const rejectInLock = (statusCode, code, error, extra = {}) => ({
+      ok: false, statusCode, code, dryRun: false, mode: 'apply', previewDigest: currentPreviewDigest, ...extra,
+      error, prunedTxnIds: [], prunedCount: 0, deletedTxnDirs: [],
+      skippedActiveTxnIds, rejectedActiveTxnIds: skippedActiveTxnIds, skippedUnverifiableTxnIds,
+      pendingConfirmCount: cur.pendingConfirmCount, at: nowIso,
+    });
+    if (!expectedPreviewDigest) {
+      return rejectInLock(400, 'MISSING_PREVIEW_DIGEST', '缺少预览摘要 previewDigest，已拒绝清理历史待办事务。');
+    }
+    if (currentPreviewDigest !== expectedPreviewDigest) {
+      return rejectInLock(409, 'PREVIEW_DIGEST_MISMATCH', '预览摘要与当前可清理陈旧事务集合不一致，已拒绝清理，请重新预览后再确认。', { currentPreviewDigest, expectedPreviewDigest });
+    }
     const deletedTxnDirs = [];
     if (prunedTxnIds.length > 0) {
-      const nextStore = {
-        schemaVersion: PENDING_CONFIRM_SCHEMA_VERSION,
-        rootDigest: layout.rootDigest,
-        updatedAt: nowIso,
-        items: nextItems,
-      };
+      const nextStore = { schemaVersion: PENDING_CONFIRM_SCHEMA_VERSION, rootDigest: layout.rootDigest, updatedAt: nowIso, items: nextItems };
       await writeAtomicWithFsync(cur.filePath, `${JSON.stringify(nextStore, null, 2)}\n`, { baseDir: layout.safeBaseBoundary });
       const txnRoot = layout.txnDir || join(layout.runtimeDir, 'txn');
       const repoRealNorm = repoReal ? String(repoReal) : '';
@@ -627,24 +632,19 @@ export async function pruneStalePendingTransactions({
           }
           const st = await lstat(safeDir);
           if (st.isSymbolicLink()) continue;
-          if (st.isDirectory()) {
-            await rm(safeDir, { recursive: true, force: true });
-            deletedTxnDirs.push(safeDir);
-          }
+          if (st.isDirectory()) { await rm(safeDir, { recursive: true, force: true }); deletedTxnDirs.push(safeDir); }
         } catch {}
       }
     }
     const pendingItems = nextItems.filter(i => i && i.status === 'pending_confirm');
     return {
-      ok: true, dryRun: false, mode: 'apply',
+      ok: true, dryRun: false, mode: 'apply', previewDigest: currentPreviewDigest,
       prunedTxnIds, prunedCount: prunedTxnIds.length, deletedTxnDirs,
-      skippedActiveTxnIds, rejectedActiveTxnIds: skippedActiveTxnIds,
-      skippedUnverifiableTxnIds,
+      skippedActiveTxnIds, rejectedActiveTxnIds: skippedActiveTxnIds, skippedUnverifiableTxnIds,
       pendingConfirmCount: pendingItems.length, pendingItems, at: nowIso,
     };
   }, { rootReal: layout.rootReal, owner: 'pending-confirm:prune-stale' });
 }
-
 // ─── L4 多条 #RET 退回样本队列（兼容派生 returnedSampleTodo） ───
 
 export async function listReturnSamples({

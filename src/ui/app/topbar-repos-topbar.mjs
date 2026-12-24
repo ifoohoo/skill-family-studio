@@ -37,10 +37,8 @@ import {
 } from './state-and-dom.mjs';
 import { renderTopbarReviewRunPill } from './review-run-banner.mjs';
 import { syncConsumerZeroDomGuard } from './onboarding-shell-mode.mjs';
-
 const REVIEW_SUMMARY_KEYS = Object.freeze({ base: 'shell.review_approved_base', changes: 'shell.review_approved_changes', unresolved: 'shell.review_approved_unresolved', changesUnresolved: 'shell.review_approved_changes_unresolved',
   baseBaseline: 'shell.review_approved_base_with_baseline', changesBaseline: 'shell.review_approved_changes_with_baseline', unresolvedBaseline: 'shell.review_approved_unresolved_with_baseline', fullBaseline: 'shell.review_approved_full_with_baseline' });
-
 function syncTopbarRepoCreateImportButtons() {
   if (typeof document === 'undefined') return;
   const roConsumer = Boolean(appActions.isCleanReadOnlyConsumer?.());
@@ -56,7 +54,6 @@ function syncTopbarRepoCreateImportButtons() {
     addBtn.title = state.writable ? t('shell.open_import_local_project_dir') : t('shell.current_change_count_readonly_forbid_import_local_project');
   }
 }
-
 function mapExplicitEngineCliName(rawHostId) {
   const clean = String(rawHostId || '').trim().toLowerCase();
   if (!clean || clean === 'auto') return '';
@@ -67,7 +64,6 @@ function mapExplicitEngineCliName(rawHostId) {
   if (clean.includes('antigravity') || clean === 'agy') return 'Antigravity';
   return String(rawHostId);
 }
-
 export function resolveEnvPillEngineText(envData) {
   if (!envData) return t('shell.detecting');
   const pre = envData.preEntryReadiness || null;
@@ -83,7 +79,6 @@ export function resolveEnvPillEngineText(envData) {
   const firstReadyCli = readyCliHosts[0] || null;
   const firstReadyCliId = firstReadyCli ? (firstReadyCli.hostId || firstReadyCli.id) : null;
   const activeId = (effective && effective !== 'auto') ? effective : firstReadyCliId;
-
   if (preferred === 'auto') {
     if (activeId) {
       return t('shell.auto_mapexplicitenginecliname_activeid', { map_explicit_engine_cli_name: mapExplicitEngineCliName(activeId) || activeId });
@@ -97,7 +92,6 @@ export function resolveEnvPillEngineText(envData) {
   }
   return explicitLabel || (activeId ? mapExplicitEngineCliName(activeId) : t('shell.cli_not_detected'));
 }
-
 export function renderEnvPill() {
   const pillBtn = typeof document !== 'undefined' ? document.getElementById('studioEnvPillBtn') : null;
   if (!pillBtn) return;
@@ -119,10 +113,8 @@ export function renderEnvPill() {
     : (writableBool
       ? (isCopyWritable ? t('shell.original_folder_keep_readonly_no_change_confirm_write_original_file') : t('shell.text_topbar_repos_topbar'))
       : t('shell.readonly'));
-
   pillBtn.style.position = '';
   pillBtn.replaceChildren();
-
   const srProj = el('span', `${activeName} | `, 'st-sr-only');
   const railIconWrap = el('span', null, 'st-rail-icon st-env-rail-icon');
   railIconWrap.setAttribute('aria-hidden', 'true');
@@ -151,7 +143,6 @@ export function renderEnvPill() {
   railIconWrap.append(railSvg);
   const railShortLbl = el('span', t('shell.engine'), 'st-rail-short-label');
   railShortLbl.setAttribute('aria-hidden', 'true');
-
   // P1-4: 展开态把「执行引擎：名称 + 切换引擎 ▾」放在顶行，把「副本可写 / 公网自动脱敏」只读状态徽章清晰分置到底行解耦
   const topRow = el('span', null, 'st-env-pill-top');
   const titleEl = el('span', null, 'st-env-pill-title');
@@ -162,19 +153,15 @@ export function renderEnvPill() {
   const switchSeg = el('span', t('shell.switch_engine'), 'st-env-pill-seg is-switch');
   actionsEl.append(switchSeg);
   topRow.append(titleEl, actionsEl);
-
   const curSecTier = state.navState?.securityTier === 'intranet' ? 'intranet' : 'public';
   const tierLabel = curSecTier === 'intranet' ? t('shell.intranet') : t('shell.public_auto_redact');
   const tierSeg = el('span', tierLabel, `st-env-pill-seg is-tier is-${curSecTier}`);
   tierSeg.setAttribute('data-testid', 'env-pill-tier-badge');
   tierSeg.title = curSecTier === 'intranet' ? t('shell.data_stays_intranet_model') : t('shell.outbound_public_auto_detect_redact');
-
   const rwSeg = el('span', rwLabel, 'st-env-pill-seg is-rw');
   rwSeg.title = fullRwTitle;
-
   const bottomRow = el('span', null, 'st-env-pill-bottom');
   bottomRow.append(rwSeg, tierSeg);
-
   pillBtn.append(srProj, railDot, railIconWrap, railShortLbl, topRow, bottomRow);
   pillBtn.setAttribute('aria-label', t('shell.activename_engine_explicitenginename_switch_engine_rwlabel_tierlabel', { active_name: activeName, explicit_engine_name: explicitEngineName, rw_label: rwLabel, tier_label: tierLabel }));
   pillBtn.title = t('shell.activename_engine_explicitenginename_tierlabel_fullrwtitle', { active_name: activeName, explicit_engine_name: explicitEngineName, tier_label: tierLabel, full_rw_title: fullRwTitle });
@@ -190,7 +177,6 @@ export function renderEnvPill() {
   pillBtn.classList?.toggle?.('is-healthy', hasHealthy);
   pillBtn.dataset.envHealth = warnMsg ? 'warning' : (hasHealthy ? 'healthy' : 'unknown');
 }
-
 export function renderTopContextBars() {
   if (typeof document !== 'undefined') syncConsumerZeroDomGuard(document);
   syncTopbarRepoCreateImportButtons();
@@ -260,7 +246,6 @@ export function renderTopContextBars() {
   }
   if (typeof document !== 'undefined') syncConsumerZeroDomGuard(document);
 }
-
 export function deriveCleanStandaloneRepoRoleLabel(profileCtx = null) {
   return deriveCanonicalProfileRoleLabel(profileCtx, t('shell.text_topbar_repos_topbar_2'), getLocale());
 }
@@ -481,22 +466,30 @@ export function collectTopbarHealthIssues(curRepo) {
   const authFailed = Boolean(envData?.authError || envData?.authExpired || authStatus === 401);
   const quotaExhausted = Boolean(envData?.quotaExhausted || envData?.rateLimited);
   const noCli = Boolean(envData?.preEntryReadiness?.hasAvailableCli === false);
-  if (authFailed || quotaExhausted || noCli || envWarn) {
-    const title = authFailed
-      ? t('shell.engine_401')
-      : (quotaExhausted
-        ? t('shell.current_engine')
-        : (noCli ? t('shell.undetected_engine') : t('shell.engine_error_alert')));
-    const detail = String(envData?.authError || envWarn || t('shell.go_engine_check_connect_switch_engine'));
+  const runtimeFreshness = state.runtimeFreshness || envData?.runtimeFreshness || null;
+  const runtimeStale = Boolean(runtimeFreshness?.stale);
+  const changedCount = Number(runtimeFreshness?.changedCount || 0);
+  const engineFailure = Boolean(authFailed || quotaExhausted || noCli || envWarn);
+  if (engineFailure || runtimeStale) {
+    const engineTitle = authFailed ? t('shell.engine_401') : (quotaExhausted ? t('shell.current_engine') : (noCli ? t('shell.undetected_engine') : t('shell.engine_error_alert')));
+    const engineDetail = String(envData?.authError || envWarn || t('shell.go_engine_check_connect_switch_engine'));
+    const restartAction = Boolean(runtimeStale && !engineFailure);
     issues.push({
-      id: 'engine',
-      priority: 1,
-      severity: (authFailed || quotaExhausted || noCli) ? 'blocker' : 'warn',
-      title,
-      detail,
-      ctaLabel: t('shell.switch_engine_topbar_repos_topbar'),
+      id: 'engine', priority: 1, severity: (authFailed || quotaExhausted || noCli) ? 'blocker' : 'warn',
+      title: restartAction ? t('shell.source_updated_count_please_restart', { changed_cnt: changedCount }) : engineTitle,
+      detail: restartAction ? t('shell.workbench_source_update_changedcnt_count_file_changes_security_graceful_restart_load', { changed_cnt: changedCount }) : engineDetail,
+      ctaLabel: restartAction ? t('shell.restart') : t('shell.switch_engine_topbar_repos_topbar'),
+      restartAction,
       onJump: () => {
         closeTopbarHealthPopover();
+        if (restartAction) {
+          if (typeof appActions.requestRuntimeRestart === 'function') { void appActions.requestRuntimeRestart(); return; }
+          const rb = document.getElementById('topbarRuntimeRestartBtn');
+          if (rb && !rb.hidden) { rb.click(); return; }
+          const sb = document.getElementById('topbarRuntimeStaleBadge');
+          if (sb && !sb.hidden) { sb.click(); return; }
+          appActions.toggleEnvPopover?.(); return;
+        }
         if (!state.envPopoverOpen) appActions.toggleEnvPopover?.();
       },
     });
@@ -732,9 +725,10 @@ export function renderTopbarHealthLight() {
       el('div', issue.title, 'st-topbar-health-item-title'),
       el('div', issue.detail),
     );
-    const jumpBtn = el('button', issue.ctaLabel, 'st-btn st-btn-xs');
+    const jumpBtn = el('button', issue.ctaLabel, `st-btn st-btn-xs${issue.restartAction ? ' st-runtime-restart-btn' : ''}`);
     jumpBtn.type = 'button';
     jumpBtn.setAttribute('data-testid', `topbar-health-jump-${issue.id}`);
+    if (issue.restartAction) { jumpBtn.id = 'topbar-health-restart-btn'; jumpBtn.setAttribute('data-restart-action', '1'); }
     jumpBtn.addEventListener('click', () => issue.onJump());
     row.append(copy, jumpBtn);
     list.append(row);

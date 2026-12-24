@@ -108,6 +108,8 @@ export function mountEnvironmentPopover(host, opts = {}) {
     onSwitchSecurityTier = null,
     onCreateBlankSkill = null,
     isReadOnlyConsumer = false,
+    runtimeFreshness = null,
+    onRequestRestart = null,
     onReplayOnboarding = null,
     onOpenSetupInstaller = null,
   } = opts;
@@ -130,6 +132,24 @@ export function mountEnvironmentPopover(host, opts = {}) {
   const scrollHint = mk('div', t('wizard_env.all_settings_switch_immediate_active_none_save'), 'st-muted-xs');
   scrollHint.setAttribute('data-testid', 'env-popover-scroll-hint');
   host.append(scrollHint);
+
+  const effectiveFreshness = runtimeFreshness || envState?.runtimeFreshness || null;
+  if (!isReadOnlyConsumer && effectiveFreshness?.stale) {
+    const staleSec = mk('div', null, 'st-env-section st-env-runtime-stale-section');
+    staleSec.setAttribute('data-testid', 'env-popover-runtime-stale-section');
+    staleSec.append(
+      mk('div', t('wizard_env.runtime_stale_title', { changed_cnt: Number(effectiveFreshness.changedCount || 0) }), 'st-env-sec-title'),
+      mk('div', t('wizard_env.runtime_stale_hint'), 'st-muted-xs'),
+    );
+    const restartBtn = mk('button', t('wizard_env.runtime_stale_restart'), 'st-btn st-btn-xs st-runtime-restart-btn');
+    restartBtn.type = 'button';
+    restartBtn.setAttribute('data-testid', 'env-popover-runtime-restart-btn');
+    restartBtn.addEventListener('click', () => {
+      if (typeof onRequestRestart === 'function') void onRequestRestart();
+    });
+    staleSec.append(restartBtn);
+    host.append(staleSec);
+  }
 
   const canMutateEnv = !isReadOnlyConsumer && (envState?.writable ?? writable) !== false && !Boolean(envState?.readonlyLocked);
   // 区块一：数据隐私保护档位

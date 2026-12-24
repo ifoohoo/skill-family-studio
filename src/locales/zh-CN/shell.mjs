@@ -354,6 +354,10 @@ export default Object.freeze({
   "shell.review_approved_full_with_baseline": "审阅：已通过 {approved}/{total} | 需改 {changes} | 待解决 {unresolved} 条 | 基线 {baselineTotal}",
   "shell.review_full_detail": "审阅进度：本轮已通过 {approved} | 审阅中 {reviewing} | 未解决批注 {unresolved} | 需修改 {changes} | 暂缓 {deferred} / 本轮共 {total} 项",
   "shell.review_full_detail_with_baseline": "审阅进度：本轮已通过 {approved} | 审阅中 {reviewing} | 未解决批注 {unresolved} | 需修改 {changes} | 暂缓 {deferred} / 本轮共 {total} 项（另有已锁码历史基线 {baselineTotal} 篇、测试/契约参考 {referenceTotal} 篇）",
+  "shell.review_tally_active": "本轮活跃 {count}",
+  "shell.review_tally_baseline_reference": "历史基线与参考 {count}",
+  "shell.review_tally_human_pending": "待人工签收 {count}",
+  "shell.review_tally_missing_receipt": "缺独立冷读收据 {count}",
   "shell.error_register_repo_failed": "接入本地项目失败，请检查路径后重试。",
   "shell.error_unregister_repo_failed": "从工作台移出项目失败。",
   "shell.error_save_repo_meta_failed": "保存项目说明失败。"

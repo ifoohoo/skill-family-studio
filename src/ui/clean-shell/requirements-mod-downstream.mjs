@@ -61,6 +61,8 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
     remountRequirementsIfActive,
   } = ctx;
   const { mk, badge, testBtn } = createDom(doc);
+  const previewBusy = Boolean(rq.downstreamPreviewBusy);
+  const submitBusy = Boolean(rq.downstreamSubmitBusy);
   const artMeta = payload?.artifactMeta || null;
   const creatable = (artMeta?.creatableTypes || []).filter(c => c.type !== 'requirement');
   const existingByType = artMeta?.existingArtifactsByType || {};
@@ -467,9 +469,9 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
   const actRow = mk('div', null, 'st-wb-action-bar');
   actRow.append(
     testBtn(
-      t('requirements.preview_id_link'),
+      previewBusy ? t('requirements.preview_running') : t('requirements.preview_id_link'),
       'downstream-preview-btn',
-      'st-btn',
+      previewBusy ? 'st-btn is-loading' : 'st-btn',
       async () => {
         if (!form.title?.trim()) {
           rq.downstreamError = t('requirements.artifact_title_ui_2730');
@@ -477,6 +479,7 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
           return;
         }
         if (typeof apiPost !== 'function') return;
+        rq.downstreamPreviewBusy = true;
         rq.downstreamBusy = true;
         rq.downstreamError = null;
         remountRequirementsIfActive();
@@ -488,16 +491,17 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
         } catch (err) {
           rq.downstreamError = resolveServerMessage(err, 'requirements.link_preview_failed');
         } finally {
-          rq.downstreamBusy = false;
+          rq.downstreamPreviewBusy = false;
+          rq.downstreamBusy = Boolean(rq.downstreamSubmitBusy);
           remountRequirementsIfActive();
         }
       },
-      rq.downstreamBusy,
+      previewBusy || submitBusy,
     ),
     testBtn(
-      rq.downstreamBusy ? t('requirements.text_ui_2732') : t('requirements.confirm_link'),
+      submitBusy ? t('requirements.text_ui_2732') : t('requirements.confirm_link'),
       'downstream-submit-btn',
-      'st-btn st-btn-emerald',
+      submitBusy ? 'st-btn st-btn-emerald is-loading' : 'st-btn st-btn-emerald',
       async () => {
         if (!form.title?.trim()) {
           rq.downstreamError = t('requirements.artifact_title_ui_2730');
@@ -505,6 +509,7 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
           return;
         }
         if (typeof apiPost !== 'function') return;
+        rq.downstreamSubmitBusy = true;
         rq.downstreamBusy = true;
         rq.downstreamError = null;
         remountRequirementsIfActive();
@@ -547,6 +552,8 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
               }
             }
             rq.downstreamPreview = null;
+            rq.downstreamPreviewBusy = false;
+            rq.downstreamSubmitBusy = false;
             rq.downstreamBusy = false;
             setActiveStage2Drawer(rq, null);
             if (optimisticArtifact.id) mergeOptimisticArtifactIntoPayload(rq.dataByRepo?.[curRepoId], optimisticArtifact);
@@ -567,11 +574,13 @@ export function renderStage2DownstreamCreateCard(doc, ctx) {
           rq.downstreamError = resolveServerMessage(err, 'requirements.downstream_artifact_failed');
           onToast?.(rq.downstreamError, { tone: 'warn' });
         } finally {
+          rq.downstreamPreviewBusy = false;
+          rq.downstreamSubmitBusy = false;
           rq.downstreamBusy = false;
           remountRequirementsIfActive();
         }
       },
-      !writable || rq.downstreamBusy,
+      !writable || submitBusy || previewBusy,
     ),
     testBtn(t('requirements.collapse'), 'downstream-cancel-btn', 'st-btn', () => {
       setActiveStage2Drawer(rq, null);
@@ -676,7 +685,7 @@ export function renderReqDecomposeInlinePanel(doc, req, reqHumanTitle, ctx) {
   const genRow = mk('div', null, 'st-graph-controls');
   genRow.append(
     testBtn(
-      busy ? t('requirements.generate') : t('requirements.requirement_ui_2743'),
+      busy ? t('requirements.generate') : t('requirements.prefill_downstream_drafts_count', { count: draftState.includeTypes.length }),
       'req-decompose-template-btn',
       'st-btn st-btn-xs',
       () => { void runDecomposePreview('template'); },

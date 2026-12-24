@@ -444,5 +444,10 @@ export default Object.freeze({
   "wizard_env.git_init_sync": "同步初始化",
   "wizard_env.git_init_skip": "暂不初始化",
   "wizard_env.template_wizard_load_failed": "加载模板向导失败：{message}",
-  "wizard_env.unknown_error": "未知错误"
+  "wizard_env.unknown_error": "未知错误",
+
+  "wizard_env.runtime_stale_confirm": "确认平滑重启当前工作台以加载最新代码？重启期间会短暂重连。",
+  "wizard_env.runtime_stale_hint": "检测到工作台服务端源码较启动时已更新，建议立即平滑重启加载最新版本。",
+  "wizard_env.runtime_stale_restart": "平滑重启加载新版",
+  "wizard_env.runtime_stale_title": "服务端源码已更新（{changed_cnt} 处变化）"
 });

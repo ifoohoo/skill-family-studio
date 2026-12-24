@@ -761,3 +761,12 @@ export async function readEvaluatedRemoteTestReceipt({
     discoveredPythonFiles,
   });
 }
+
+export {
+  LOCAL_RECEIPT_MAX_BYTES,
+  LOCAL_RECEIPT_RUNS_TOP_RE,
+  classifyCandidateRelPath,
+  listLocalReceiptCandidates,
+  readLocalReceiptCandidate,
+  sniffLocalReceiptContent,
+} from './local-receipt-candidates.mjs';

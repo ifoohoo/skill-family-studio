@@ -279,11 +279,155 @@ function isCompletedCachedSession(sess) {
   const turns = Array.isArray(sess.turns) ? sess.turns : [];
   if (turns.some(t => t && (t.isStreaming || t.status === 'running' || t.stopReason === 'running'))) return false;
   if (st === 'completed' || st === 'done' || st === 'succeeded') return true;
+  if (sess.hasCompletedAssistantTurn === true) return true;
   if (turns.some(t => t && t.role === 'assistant' && !t.isStreaming)) return true;
   return Array.isArray(sess.messages) && sess.messages.some(m => m && m.role === 'assistant' && !m.isStreaming);
 }
 
-function renderDevLaunchEntryCard(doc, { mk, testBtn, target, curRepoId, writable, onOpenAnchorSession, onToast, state, cleanState, remount }) {
+function resolveSpecSwitcherTargets({ snap, orchData, state, curRepoId }) {
+  const approvedStatuses = new Set(['approved', 'verified', 'done', 'accepted']);
+  const excludedStatuses = new Set(['draft', 'planned', 'deprecated', 'abandoned', 'rework']);
+  const byUid = new Map();
+  const addSpec = (raw) => {
+    if (!raw) return;
+    const code = String(raw.code || raw.specId || raw.id || '').trim();
+    const uidRaw = String(raw.uid || '').trim();
+    const uid = uidRaw.startsWith('spec:') ? uidRaw : `spec:${code || uidRaw}`;
+    if (!uid || uid === 'spec:') return;
+    const status = String(raw.status || raw.specStatus || '').trim().toLowerCase();
+    if (excludedStatuses.has(status)) return;
+    const title = String(raw.title || raw.specTitle || code || uid).trim();
+    const relPath = String(raw.path || raw.specPath || '').replace(/\\/g, '/');
+    const prev = byUid.get(uid);
+    if (!prev) {
+      byUid.set(uid, {
+        kind: 'spec',
+        uid,
+        code,
+        path: relPath,
+        title,
+        status,
+        taskIds: [],
+        explicitApproved: approvedStatuses.has(status),
+      });
+    } else {
+      if (!prev.title && title) prev.title = title;
+      if (!prev.path && relPath) prev.path = relPath;
+      if (approvedStatuses.has(status)) prev.explicitApproved = true;
+      if (!prev.code && code) prev.code = code;
+    }
+  };
+  const nodes = Array.isArray(snap?.nodes) ? snap.nodes : [];
+  for (const n of nodes) {
+    if (!n || n.type !== 'spec' || n.isMachineContract) continue;
+    addSpec({ uid: n.uid, code: n.code || n.id, title: n.title, status: n.status, path: n.path });
+  }
+  const milestones = Array.isArray(orchData?.milestones) ? orchData.milestones : [];
+  const tasks = Array.isArray(orchData?.tasks) ? orchData.tasks : [];
+  for (const ms of milestones) {
+    if (!ms || !ms.specUid) continue;
+    addSpec({ uid: ms.specUid, code: ms.specId, title: ms.specTitle || ms.title, status: ms.specStatus, path: ms.specPath });
+  }
+  for (const task of tasks) {
+    if (!task || !task.specUid) continue;
+    addSpec({ uid: task.specUid, code: task.specId, title: task.specTitle || task.title, status: task.specStatus, path: task.specPath });
+    const rec = byUid.get(task.specUid);
+    if (rec && task.taskId && !rec.taskIds.includes(task.taskId)) rec.taskIds.push(task.taskId);
+  }
+  const reviewItems = Array.isArray(snap?.reviewItems) ? snap.reviewItems : [];
+  const decisions = state?.decisions && typeof state.decisions === 'object' ? state.decisions : {};
+  const annotations = Array.isArray(state?.annotations) ? state.annotations : [];
+  const prefix = curRepoId ? `repo:${curRepoId}:` : '';
+  const out = [];
+  for (const spec of byUid.values()) {
+    const baseName = spec.path ? spec.path.split('/').pop() : '';
+    const item = reviewItems.find(it => {
+      if (!it || it.isMachineContract || it.reviewScope === 'reference' || it.isTestSpec) return false;
+      const p = String(it.path || it.relPath || '').replace(/\\/g, '/');
+      const t = String(it.target || it.uid || '').trim();
+      return (spec.path && p === spec.path) || (baseName && p.endsWith(`/${baseName}`))
+        || t === spec.uid || t === spec.code || (spec.code && String(it.id || '') === spec.code);
+    });
+    let approved = false;
+    if (item) {
+      const rawTarget = String(item.target || item.uid || '').trim();
+      const dec = decisions[prefix && rawTarget && !rawTarget.startsWith('repo:') ? `${prefix}${rawTarget}` : rawTarget]
+        || decisions[rawTarget]
+        || decisions[spec.uid]
+        || (prefix ? decisions[`${prefix}${spec.uid}`] : null)
+        || null;
+      approved = String(dec?.status || '').trim().toLowerCase() === 'approved';
+    } else {
+      const directDec = decisions[spec.uid] || (prefix ? decisions[`${prefix}${spec.uid}`] : null) || null;
+      approved = String(directDec?.status || '').trim().toLowerCase() === 'approved' || spec.explicitApproved === true;
+    }
+    if (approved && annotations.some(a => a && !a.resolved && String(a.target || '') === String(item?.target || spec.uid))) {
+      approved = false;
+    }
+    out.push({
+      kind: 'spec',
+      uid: spec.uid,
+      code: spec.code || spec.uid.replace(/^spec:/, ''),
+      path: spec.path,
+      title: spec.title,
+      blocked: !approved,
+      taskIds: spec.taskIds,
+    });
+  }
+  out.sort((a, b) => (a.blocked ? 1 : 0) - (b.blocked ? 1 : 0) || a.uid.localeCompare(b.uid));
+  return out;
+}
+
+function launchTargetSession({ target, curRepoId, state, cleanState, onOpenAnchorSession, onToast, writable, remount }) {
+  if (!writable || typeof onOpenAnchorSession !== 'function') {
+    if (!writable) onToast?.(t('requirements.current_places_readonly_mode_readonly_session'), { tone: 'warn' });
+    return;
+  }
+  if (target.blocked) {
+    onToast?.(t('orchestration.spec_launch_blocked'), { tone: 'warn' });
+    return;
+  }
+  const prompt = (target.kind === 'spec'
+    ? t('orchestration.launch_dev_spec_prompt', { title: target.title, code: target.code })
+    : t('orchestration.launch_dev_requirement_prompt', { title: target.title, code: target.code })) + (target.path ? t('orchestration.dev_session_prompt_path', { path: target.path }) : '');
+  const anchor = {
+    kind: target.kind === 'requirement' ? 'requirement' : 'artifact',
+    uid: target.uid,
+    code: target.code,
+    path: target.path,
+    title: target.title,
+  };
+  const launchSpec = {
+    anchor,
+    anchorUid: target.uid,
+    dispatchTier: 'exec',
+    toolProfile: 'code_and_test',
+    role: 'build',
+    title: target.kind === 'spec'
+      ? t('requirements.develop_execute_itemhumantitle', { item_human_title: target.title })
+      : t('requirements.develop_execute_reqhumantitle', { req_human_title: target.title }),
+    repoId: curRepoId,
+    prompt,
+    autoSend: false,
+  };
+  const cachedSessions = Array.isArray(state?.studioSessionsByRepo?.[curRepoId]) ? state.studioSessionsByRepo[curRepoId] : [];
+  const completedHistory = cachedSessions.filter(s => s && String(s.anchor?.uid || '') === target.uid && isCompletedCachedSession(s));
+  if (completedHistory.length > 0) {
+    cleanState.dialogue.anchorWaveChoice = {
+      repoId: curRepoId,
+      anchorUid: target.uid,
+      anchor,
+      sessions: completedHistory,
+      selectedSessionId: completedHistory[0]?.sessionId || null,
+      spec: launchSpec,
+    };
+    remount?.();
+    return;
+  }
+  void onOpenAnchorSession(launchSpec);
+}
+
+function renderDevLaunchEntryCard(doc, { mk, testBtn, badge, target, specTargets = [], selectedSpecUid = null, curRepoId, writable, onOpenAnchorSession, onToast, state, cleanState, remount, orchState }) {
   if (!target) return null;
   const card = mk('section', null, 'st-card st-wb-panel-card st-dev-launch-entry-card');
   card.setAttribute('data-testid', 'orch-dev-launch-entry-card');
@@ -295,51 +439,65 @@ function renderDevLaunchEntryCard(doc, { mk, testBtn, target, curRepoId, writabl
   );
   card.append(head);
   card.append(mk('div', target.title, 'st-strong-sm'));
+  if (Array.isArray(specTargets) && specTargets.length > 0) {
+    const switcher = mk('div', null, 'st-wb-subcard st-focus-stack');
+    switcher.setAttribute('data-testid', 'orch-spec-switcher');
+    switcher.append(mk('div', t('orchestration.spec_switcher_title'), 'sidebar-section-lbl'));
+    for (const spec of specTargets) {
+      const specKey = spec.code || String(spec.uid || '').replace(/^spec:/, '') || 'spec';
+      const row = mk('div', null, 'st-focus-title-row st-orch-spec-row');
+      row.setAttribute('data-testid', `orch-spec-option-${specKey}`);
+      row.setAttribute('data-spec-uid', spec.uid);
+      row.setAttribute('data-spec-blocked', spec.blocked ? '1' : '0');
+      const isSelected = selectedSpecUid ? selectedSpecUid === spec.uid : (spec.uid === target.uid);
+      row.append(
+        mk('strong', spec.title || spec.code || spec.uid, 'st-strong-sm'),
+        badge(
+          spec.blocked ? t('orchestration.spec_review_blocked') : t('orchestration.spec_approved'),
+          spec.blocked ? 'amber' : 'emerald',
+          { withDot: true },
+        ),
+      );
+      if (spec.blocked) {
+        row.append(mk('span', t('orchestration.spec_launch_blocked'), 'st-muted-xs'));
+        row.append(testBtn(t('orchestration.spec_select'), `orch-spec-select-${specKey}`, 'st-btn st-btn-xs', () => {}, true));
+      } else {
+        row.append(testBtn(
+          isSelected ? t('orchestration.spec_selected') : t('orchestration.spec_select'),
+          `orch-spec-select-${specKey}`,
+          `st-btn st-btn-xs${isSelected ? ' is-active' : ''}`,
+          () => {
+            if (orchState) {
+              if (!orchState.selectedSpecUidByRepo || typeof orchState.selectedSpecUidByRepo !== 'object') orchState.selectedSpecUidByRepo = {};
+              orchState.selectedSpecUidByRepo[curRepoId] = spec.uid;
+            }
+            remount?.();
+          },
+        ));
+        row.append(testBtn(
+          t('orchestration.spec_launch_session'),
+          `orch-spec-launch-${specKey}`,
+          'st-btn st-btn-xs',
+          () => launchTargetSession({ target: spec, curRepoId, state, cleanState, onOpenAnchorSession, onToast, writable, remount }),
+          !writable,
+        ));
+      }
+      switcher.append(row);
+    }
+    card.append(switcher);
+  }
   const pathLine = target.path ? t('orchestration.dev_session_prompt_path', { path: target.path }) : '';
   card.append(mk('div', t('orchestration.launch_dev_session_hint', { target_type: targetTypeLabel, target_title: target.title }), 'st-muted-xs'));
+  if (target.blocked) {
+    card.append(mk('div', t('orchestration.spec_launch_blocked'), 'st-notice-banner is-warn'));
+    return card;
+  }
   const btn = testBtn(t('orchestration.launch_dev_session'), 'orch-launch-dev-session-btn', 'st-btn st-btn-primary st-btn-sm', () => {
     if (!writable || typeof onOpenAnchorSession !== 'function') {
       if (!writable) onToast?.(t('requirements.current_places_readonly_mode_readonly_session'), { tone: 'warn' });
       return;
     }
-    const prompt = (target.kind === 'spec'
-      ? t('orchestration.launch_dev_spec_prompt', { title: target.title, code: target.code })
-      : t('orchestration.launch_dev_requirement_prompt', { title: target.title, code: target.code })) + pathLine;
-    const anchor = {
-      kind: target.kind === 'requirement' ? 'requirement' : 'artifact',
-      uid: target.uid,
-      code: target.code,
-      path: target.path,
-      title: target.title,
-    };
-    const launchSpec = {
-      anchor,
-      anchorUid: target.uid,
-      dispatchTier: 'exec',
-      toolProfile: 'code_and_test',
-      role: 'build',
-      title: target.kind === 'spec'
-        ? t('requirements.develop_execute_itemhumantitle', { item_human_title: target.title })
-        : t('requirements.develop_execute_reqhumantitle', { req_human_title: target.title }),
-      repoId: curRepoId,
-      prompt,
-      autoSend: false,
-    };
-    const cachedSessions = Array.isArray(state?.studioSessionsByRepo?.[curRepoId]) ? state.studioSessionsByRepo[curRepoId] : [];
-    const completedHistory = cachedSessions.filter(s => s && String(s.anchor?.uid || '') === target.uid && isCompletedCachedSession(s));
-    if (completedHistory.length > 0) {
-      cleanState.dialogue.anchorWaveChoice = {
-        repoId: curRepoId,
-        anchorUid: target.uid,
-        anchor,
-        sessions: completedHistory,
-        selectedSessionId: completedHistory[0]?.sessionId || null,
-        spec: launchSpec,
-      };
-      remount?.();
-      return;
-    }
-    void onOpenAnchorSession(launchSpec);
+    launchTargetSession({ target, curRepoId, state, cleanState, onOpenAnchorSession, onToast, writable, remount });
   }, !writable);
   btn.setAttribute('data-dispatch', 'exec');
   card.append(btn);
@@ -526,10 +684,17 @@ export function mountCleanOrchestrationModule(host, opts = {}) {
     primaryCanvas.append(subNav);
 
     if (!reviewGate.blocked && orchState.subView !== 'runtime') {
-      const devTarget = resolveDevLaunchTarget(snap, cleanState, curRepoId);
+      const specTargets = resolveSpecSwitcherTargets({ snap, orchData, state, curRepoId });
+      const selectedSpecUid = (orchState.selectedSpecUidByRepo && orchState.selectedSpecUidByRepo[curRepoId])
+        || (specTargets.find(sp => !sp.blocked)?.uid || specTargets[0]?.uid || null);
+      const selectedSpec = specTargets.find(sp => sp.uid === selectedSpecUid) || null;
+      const devTarget = selectedSpec
+        ? { ...selectedSpec, kind: 'spec' }
+        : resolveDevLaunchTarget(snap, cleanState, curRepoId);
+      const badge = (text, tone = 'zinc') => mk('span', text, `st-badge st-badge-${tone}`);
       const devEntryCard = renderDevLaunchEntryCard(doc, {
-        mk, testBtn, target: devTarget, curRepoId, writable, onOpenAnchorSession, onToast,
-        state, cleanState, remount: remountOrchestrationIfActive,
+        mk, testBtn, badge, target: devTarget, specTargets, selectedSpecUid, curRepoId, writable, onOpenAnchorSession, onToast,
+        state, cleanState, remount: remountOrchestrationIfActive, orchState,
       });
       if (devEntryCard) primaryCanvas.append(devEntryCard);
       const waveChoicePanel = renderAnchorWaveChoicePanel(doc, {

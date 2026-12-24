@@ -99,6 +99,7 @@ export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
     let shouldIssueNextCsrfOnError = false;
     let diagMethod = '';
     let diagPathname = '';
+    let cacheMutationSeen = false;
     try {
       const url = new URL(req.url ?? '/', 'http://127.0.0.1');
       attachResponseLocale(res, resolveRequestLocale(req, url));
@@ -115,6 +116,7 @@ export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
       diagMethod = reqMethod;
       diagPathname = sanitizeDiagnosticText(pathname);
       const isMutationMethod = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(reqMethod);
+      if (isMutationMethod) cacheMutationSeen = true;
       const isApiPath = pathname.startsWith('/api/');
 
       if (isApiPath && !isSafeFetchSite(req, { isMutation: isMutationMethod || pathname === '/api/studio/driver/csrf' })) {
@@ -350,6 +352,10 @@ export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
         error: safeErrMsg,
         ...extraCsrf,
       });
+    } finally {
+      if (cacheMutationSeen) {
+        try { ctx.readOnlyShortCache?.bumpGeneration?.(); } catch {}
+      }
     }
   };
 }

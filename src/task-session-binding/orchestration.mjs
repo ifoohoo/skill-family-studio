@@ -18,23 +18,21 @@ import {
   normalizeCanonicalHostId,
   normalizeRelativeWritePath,
 } from './constants-and-metrics.mjs';
+import { listSessionSummaries } from '../stage-pipeline/session-registry-store.mjs';
 import { buildWorkspaceArtifactTitleMap, deriveBusinessTaskTree } from './task-tree.mjs';
 import {
   doesSessionMatchExplicitTaskId,
   readTaskBindingsStore,
   scoreSessionToTask,
 } from './store-and-scoring.mjs';
-
 function normalizeIncomingSessions(rawSessions, workspaceRootReal, store) {
   const normalized = [];
   const seenIds = new Set();
-
   const appendNormalizedSession = (raw) => {
     if (!raw || typeof raw !== 'object' || (!raw.sessionId && !raw.id)) return;
     const sessionId = String(raw.sessionId || raw.id);
     if (seenIds.has(sessionId)) return;
     seenIds.add(sessionId);
-
     const modelId = String(raw.modelId || raw.model || 'unknown');
     const overrideTier = store.modelTierOverrides?.[sessionId] || null;
     const modelTier = inferModelTier(modelId, overrideTier || raw.modelTier);
@@ -49,7 +47,6 @@ function normalizeIncomingSessions(rawSessions, workspaceRootReal, store) {
       modelId,
       hostId: raw.hostId || raw.host,
     });
-
     const retriedInfo = store.retriedBatches?.[sessionId] || null;
     let status = String(raw.status || 'completed').trim().toLowerCase();
     if (status === 'failed') status = 'error';
@@ -64,21 +61,26 @@ function normalizeIncomingSessions(rawSessions, workspaceRootReal, store) {
           retryable: raw.lastHttpError.retryable !== false,
         }
       : null;
-
     if (retriedInfo) {
       status = retriedInfo.status || 'running';
       lastHttpError = null;
     }
-
     const splitGroup = store.splitHalfGroups?.[sessionId] || null;
     if (splitGroup) {
       status = 'handed_off';
     }
-
     const writePaths = Array.isArray(raw.writePaths)
       ? [...new Set(raw.writePaths.map(p => normalizeRelativeWritePath(p, workspaceRootReal)).filter(Boolean))]
       : [];
-
+    const rawAnchor = raw.anchor && typeof raw.anchor === 'object' && !Array.isArray(raw.anchor)
+      ? {
+          kind: String(raw.anchor.kind || 'artifact').trim().toLowerCase() || 'artifact',
+          uid: String(raw.anchor.uid ?? raw.anchor.id ?? '').trim(),
+        }
+      : null;
+    const explicitAnchorUid = (typeof raw.anchorUid === 'string' && raw.anchorUid.trim())
+      ? raw.anchorUid.trim().slice(0, 260)
+      : (rawAnchor?.uid || '').slice(0, 260);
     normalized.push({
       sessionId,
       parentSessionId: raw.parentSessionId ?? raw.parentId ?? null,
@@ -97,6 +99,11 @@ function normalizeIncomingSessions(rawSessions, workspaceRootReal, store) {
       lastHttpError,
       boundTaskIds: [],
       poolStatus: 'unbound_pool',
+      anchor: rawAnchor && rawAnchor.uid ? rawAnchor : null,
+      explicitAnchorUid,
+      resolvedAnchorUid: explicitAnchorUid || null,
+      isLocalStudioSession: Boolean(raw._localStudioSession || raw.isLocalStudioSession),
+      candidateTaskIds: [],
       // 保留元数据供双向绑定评分，但最终输出只保留规范字段
       _rawTaskId: raw.taskId || null,
       _rawTaskIds: Array.isArray(raw.taskIds) ? raw.taskIds : [],
@@ -107,7 +114,6 @@ function normalizeIncomingSessions(rawSessions, workspaceRootReal, store) {
       _startedAt: raw.startedAt || null,
       _updatedAt: raw.updatedAt || null,
     });
-
     if (splitGroup && Array.isArray(splitGroup.childSessions)) {
       for (const ch of splitGroup.childSessions) {
         if (seenIds.has(ch.sessionId)) continue;
@@ -148,11 +154,9 @@ function normalizeIncomingSessions(rawSessions, workspaceRootReal, store) {
       }
     }
   };
-
   for (const raw of rawSessions || []) {
     appendNormalizedSession(raw);
   }
-
   // 重载页面时若宿主原始轨迹未含交互态拆半/重发批次，按持久化快照补齐以保证状态不丢失
   for (const [parentId, sg] of Object.entries(store.splitHalfGroups || {})) {
     if (seenIds.has(parentId) || !sg || typeof sg !== 'object') continue;
@@ -174,7 +178,6 @@ function normalizeIncomingSessions(rawSessions, workspaceRootReal, store) {
       updatedAt: sg.splitAt || null,
     });
   }
-
   for (const [retriedId, rb] of Object.entries(store.retriedBatches || {})) {
     if (seenIds.has(retriedId) || !rb || typeof rb !== 'object' || !rb.sessionSnapshot) continue;
     const snap = rb.sessionSnapshot;
@@ -194,10 +197,8 @@ function normalizeIncomingSessions(rawSessions, workspaceRootReal, store) {
       updatedAt: rb.retriedAt || null,
     });
   }
-
   return normalized;
 }
-
 function collectRawSessionsFromFleet(fleetResult) {
   const flat = [];
   for (const fam of fleetResult?.families || []) {
@@ -220,7 +221,6 @@ function collectRawSessionsFromFleet(fleetResult) {
   }
   return flat;
 }
-
 function filterRawSessionsForWorkspace(rawFleetSessions, rootReal, tasks) {
   if (!Array.isArray(rawFleetSessions) || rawFleetSessions.length === 0) return [];
   const rootBase = basename(rootReal);
@@ -247,12 +247,10 @@ function filterRawSessionsForWorkspace(rawFleetSessions, rootReal, tasks) {
   }
   return [];
 }
-
 function evaluateMilestoneBlockers(milestones, tasks, sessionsById, store) {
   const releasedSet = new Set(store.releasedMilestoneIds || []);
   const completedSplitTaskSet = new Set(store.completedSplitTaskIds || []);
   const milestoneMap = new Map(milestones.map(m => [m.milestoneId, m]));
-
   for (const t of tasks) {
     if (releasedSet.has(t.milestoneId)) {
       t.status = 'done';
@@ -260,14 +258,12 @@ function evaluateMilestoneBlockers(milestones, tasks, sessionsById, store) {
       t.status = t.gateName ? 'waiting_gate' : 'done';
     }
   }
-
   for (const ms of milestones) {
     const msTasks = tasks.filter(t => t.milestoneId === ms.milestoneId);
     const boundSessIds = new Set();
     for (const t of msTasks) {
       for (const sid of t.boundSessionIds) boundSessIds.add(sid);
     }
-
     const blockers = [];
     for (const sid of boundSessIds) {
       const sess = sessionsById.get(sid);
@@ -285,7 +281,6 @@ function evaluateMilestoneBlockers(milestones, tasks, sessionsById, store) {
         blockers.push(`拆半子批次 ${sid} 仍在运行中`);
       }
     }
-
     // 同步检查是否由 splitHalfGroups 产生的子批次仍在运行
     for (const [parentId, sg] of Object.entries(store.splitHalfGroups || {})) {
       const parentSess = sessionsById.get(parentId);
@@ -297,7 +292,6 @@ function evaluateMilestoneBlockers(milestones, tasks, sessionsById, store) {
         if (!blockers.includes(msg)) blockers.push(msg);
       }
     }
-
     if (blockers.length > 0) {
       ms.status = 'blocked';
     } else if (releasedSet.has(ms.milestoneId)) {
@@ -312,7 +306,6 @@ function evaluateMilestoneBlockers(milestones, tasks, sessionsById, store) {
       ms.status = 'in_progress';
     }
   }
-
   // 下游依赖传递阻断（例如 M3 未放行/受阻前，依赖 M3 的 M4 保持 blocked）
   for (let i = 0; i < milestones.length; i += 1) {
     const ms = milestones[i];
@@ -336,7 +329,6 @@ function evaluateMilestoneBlockers(milestones, tasks, sessionsById, store) {
     }
   }
 }
-
 /**
  * 聚合生成严格符合 task-session-bindings@1 Schema 的任务-会话双向编排视图。
  */
@@ -365,7 +357,6 @@ export async function buildTaskSessionOrchestration({
     handoffDocs,
     handoffBundle,
   });
-
   let rawSessions = Array.isArray(sessionsSeed) ? sessionsSeed : null;
   if (!rawSessions) {
     const fleet = fleetPayload && Array.isArray(fleetPayload.families)
@@ -383,14 +374,133 @@ export async function buildTaskSessionOrchestration({
       derived.tasks,
     );
   }
-
-  const sessions = normalizeIncomingSessions(rawSessions, layout.rootReal, store);
+  let localSessionSummaries = [];
+  let localAnchorIndex = {};
+  try {
+    const localRes = await listSessionSummaries({
+      workspaceRoot: layout.rootReal,
+      homeDir,
+      runtimeBaseDir,
+    });
+    localSessionSummaries = Array.isArray(localRes?.sessions) ? localRes.sessions : [];
+    localAnchorIndex = localRes?.anchorPrimaryIndex && typeof localRes.anchorPrimaryIndex === 'object'
+      ? localRes.anchorPrimaryIndex
+      : {};
+  } catch {}
+  const localRawSessions = localSessionSummaries.map(summary => ({
+    sessionId: summary.sessionId,
+    title: summary.title || '',
+    status: summary.status || 'completed',
+    role: summary.role || 'explore',
+    hostId: summary.hostId || 'claude-code',
+    modelId: summary.modelId || 'unknown',
+    modelFamily: summary.modelFamily || null,
+    anchor: summary.anchor || null,
+    createdAt: summary.createdAt || null,
+    updatedAt: summary.updatedAt || null,
+    writePaths: Array.isArray(summary.writePaths) ? summary.writePaths : [],
+    name: summary.title || summary.sessionId,
+    duty: summary.title || summary.sessionId,
+    _localStudioSession: true,
+  }));
+  const mergedRawSessions = [...localRawSessions, ...(rawSessions || [])];
+  const sessions = normalizeIncomingSessions(mergedRawSessions, layout.rootReal, store);
   const sessionsById = new Map(sessions.map(s => [s.sessionId, s]));
   const tasksById = new Map(derived.tasks.map(t => [t.taskId, t]));
   const archivedSet = new Set(store.archivedSessionIds || []);
   const bindings = [];
   const bindingKeySet = new Set();
-
+  // 合并本地注册表 anchorPrimaryIndex 与持久化索引，解析会话规范锚点 UID（含合并别名）
+  const anchorIndex = {
+    ...(store.anchorPrimaryIndex && typeof store.anchorPrimaryIndex === 'object' ? store.anchorPrimaryIndex : {}),
+    ...localAnchorIndex,
+  };
+  const indexedUidBySessionId = new Map();
+  for (const [uid, entry] of Object.entries(anchorIndex)) {
+    if (!entry || typeof entry !== 'object') continue;
+    for (const sid of Array.isArray(entry.sessionIds) ? entry.sessionIds : []) {
+      indexedUidBySessionId.set(String(sid), uid);
+    }
+    if (entry.primarySessionId) indexedUidBySessionId.set(String(entry.primarySessionId), uid);
+  }
+  for (const sess of sessions) {
+    let uid = sess.explicitAnchorUid || '';
+    const indexedUid = indexedUidBySessionId.get(sess.sessionId) || '';
+    if (!uid && indexedUid) uid = indexedUid;
+    if (uid && !anchorIndex[uid]) {
+      for (const [canonicalUid, entry] of Object.entries(anchorIndex)) {
+        if (entry && Array.isArray(entry.aliases) && entry.aliases.includes(uid)) {
+          uid = canonicalUid;
+          break;
+        }
+      }
+    }
+    sess.resolvedAnchorUid = uid || null;
+  }
+  const REQ_ID_RE = /\bREQ-[A-Z0-9]+(?:-[A-Z0-9]+)*\b/gi;
+  const extractReqIds = values => {
+    const found = new Set();
+    for (const val of values) {
+      const text = String(val ?? '');
+      if (!text) continue;
+      for (const m of text.matchAll(REQ_ID_RE)) {
+        const id = m[0].toUpperCase();
+        if (id) found.add(id);
+      }
+    }
+    return [...found];
+  };
+  const taskReqIdSet = task => new Set([
+    ...(Array.isArray(task.relatedRequirements) ? task.relatedRequirements.map(r => String(r).toUpperCase()) : []),
+    ...extractReqIds([task.taskId, task.title, task.specId, task.specUid, task.changeReason]),
+  ]);
+  const sessionReqIds = sess => extractReqIds([
+    sess.explicitAnchorUid,
+    sess.resolvedAnchorUid,
+    sess.anchor?.uid,
+    sess._prompt,
+    sess._duty,
+    sess._name,
+    ...(sess._rawTags || []),
+    ...(sess._rawTaskIds || []),
+    sess._rawTaskId,
+  ]);
+  const collectWriteSetMatches = sess => {
+    const sPaths = [...new Set((sess.writePaths || []).map(p => normalizeRelativeWritePath(p, layout.rootReal)).filter(Boolean))];
+    if (sPaths.length === 0) return [];
+    return derived.tasks.filter(task => {
+      const tPaths = [...new Set((task.expectedWritePaths || []).map(p => normalizeRelativeWritePath(p, layout.rootReal)).filter(Boolean))];
+      if (tPaths.length === 0) return false;
+      return sPaths.some(sp => {
+        if (tPaths.includes(sp)) return true;
+        return tPaths.some(tp => {
+          if (tp.endsWith('/**')) return sp.startsWith(tp.slice(0, -2));
+          if (tp.endsWith('/*')) return sp.startsWith(tp.slice(0, -1));
+          if (!/\.[a-z0-9]{1,8}$/i.test(tp)) {
+            const cleanDir = tp.replace(/\/+$/, '');
+            return Boolean(cleanDir) && sp.startsWith(`${cleanDir}/`);
+          }
+          return false;
+        });
+      });
+    });
+  };
+  const collectReqMatches = sess => {
+    const reqIds = sessionReqIds(sess);
+    if (reqIds.length === 0) return [];
+    return derived.tasks.filter(task => {
+      const tReqs = taskReqIdSet(task);
+      for (const rid of reqIds) {
+        if (tReqs.has(rid)) return true;
+      }
+      return false;
+    });
+  };
+  const assignCandidates = (sess, taskList) => {
+    const ids = [...new Set((taskList || []).map(t => t.taskId).filter(Boolean))];
+    if (ids.length === 0) return;
+    sess.candidateTaskIds = [...new Set([...(sess.candidateTaskIds || []), ...ids])];
+  };
   const addBinding = ({ taskId, sessionId, bindingSource, score, matchedSignals, pinnedAt = null }) => {
     const task = tasksById.get(taskId);
     const sess = sessionsById.get(sessionId);
@@ -398,7 +508,6 @@ export async function buildTaskSessionOrchestration({
     const key = `${taskId}::${sessionId}`;
     if (bindingKeySet.has(key)) return;
     bindingKeySet.add(key);
-
     bindings.push({
       bindingId: `bind:${taskId}:${sessionId}`,
       taskId,
@@ -411,7 +520,6 @@ export async function buildTaskSessionOrchestration({
     if (!task.boundSessionIds.includes(sessionId)) task.boundSessionIds.push(sessionId);
     if (!sess.boundTaskIds.includes(taskId)) sess.boundTaskIds.push(taskId);
   };
-
   // 1. 注入 taskOvernightPolicies
   for (const t of derived.tasks) {
     const pol = store.taskOvernightPolicies?.[t.taskId] || null;
@@ -453,9 +561,107 @@ export async function buildTaskSessionOrchestration({
     }
   }
 
-  // 4. 三维自动加权匹配（taskId +100 / write_set +60 / time_window +30；显式匹配或 >= 50 绑定）
+  // 4. 自动归属：本地 Studio 会话严格按 anchor.uid > REQ-* 唯一 > 写集唯一；外部编队保持原三维评分
   for (const sess of sessions) {
     if (archivedSet.has(sess.sessionId)) continue;
+    const useStrictPriority = Boolean(sess.isLocalStudioSession || sess.explicitAnchorUid || sess.resolvedAnchorUid);
+    if (useStrictPriority) {
+      const anchorUid = sess.resolvedAnchorUid || sess.explicitAnchorUid || '';
+      if (anchorUid) {
+        const exactById = derived.tasks.filter(t => t.taskId === anchorUid);
+        if (exactById.length === 1) {
+          addBinding({
+            taskId: exactById[0].taskId,
+            sessionId: sess.sessionId,
+            bindingSource: 'anchor_exact',
+            score: 100,
+            matchedSignals: ['anchor_uid', 'task_id'],
+          });
+          continue;
+        }
+        if (exactById.length > 1) {
+          assignCandidates(sess, exactById);
+          continue;
+        }
+        const specTasks = derived.tasks.filter(t => t.specUid === anchorUid);
+        if (specTasks.length === 1) {
+          addBinding({
+            taskId: specTasks[0].taskId,
+            sessionId: sess.sessionId,
+            bindingSource: 'anchor_exact',
+            score: 100,
+            matchedSignals: ['anchor_uid', 'spec_uid'],
+          });
+          continue;
+        }
+        if (specTasks.length > 1) {
+          assignCandidates(sess, specTasks);
+          continue;
+        }
+        // 显式 anchor.uid 未精确命中任何规格任务时，绝不降级按 REQ/写集自动绑定，仅作候选提示
+        assignCandidates(sess, collectReqMatches(sess));
+        assignCandidates(sess, collectWriteSetMatches(sess));
+        continue;
+      }
+      // 无显式 anchor：按关联需求 REQ-* 唯一命中 > 写集路径唯一命中
+      const reqMatches = collectReqMatches(sess);
+      if (reqMatches.length === 1) {
+        addBinding({
+          taskId: reqMatches[0].taskId,
+          sessionId: sess.sessionId,
+          bindingSource: 'req_unique',
+          score: 90,
+          matchedSignals: ['requirement', 'req_id'],
+        });
+        continue;
+      }
+      if (reqMatches.length > 1) {
+        assignCandidates(sess, reqMatches);
+        continue;
+      }
+      const writeMatches = collectWriteSetMatches(sess);
+      if (writeMatches.length === 1) {
+        addBinding({
+          taskId: writeMatches[0].taskId,
+          sessionId: sess.sessionId,
+          bindingSource: 'write_set_unique',
+          score: 80,
+          matchedSignals: ['write_set'],
+        });
+        continue;
+      }
+      if (writeMatches.length > 1) {
+        assignCandidates(sess, writeMatches);
+        continue;
+      }
+      // 无锚点且无唯一信号：若无显式 taskId 命中则保持游离池
+      if (!sess.isLocalStudioSession) {
+        const scoreView = {
+          taskId: sess._rawTaskId,
+          taskIds: sess._rawTaskIds,
+          tags: sess._rawTags,
+          prompt: sess._prompt,
+          duty: sess._duty,
+          name: sess._name,
+          writePaths: sess.writePaths,
+          startedAt: sess._startedAt,
+          updatedAt: sess._updatedAt,
+        };
+        for (const task of derived.tasks) {
+          const res = scoreSessionToTask(scoreView, task, layout.rootReal);
+          if (res.explicitTaskIdMatch) {
+            addBinding({
+              taskId: task.taskId,
+              sessionId: sess.sessionId,
+              bindingSource: 'explicit_task_id',
+              score: res.score,
+              matchedSignals: res.matchedSignals,
+            });
+          }
+        }
+      }
+      continue;
+    }
     const scoreView = {
       taskId: sess._rawTaskId,
       taskIds: sess._rawTaskIds,
@@ -572,6 +778,9 @@ export async function buildTaskSessionOrchestration({
       lastHttpError: sess.lastHttpError,
       boundTaskIds: sess.boundTaskIds,
       poolStatus: sess.poolStatus,
+      anchor: sess.anchor || null,
+      candidateTaskIds: [...new Set(sess.candidateTaskIds || [])],
+      isLocalStudioSession: Boolean(sess.isLocalStudioSession),
     };
   });
 

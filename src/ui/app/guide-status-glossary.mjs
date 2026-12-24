@@ -5,6 +5,17 @@
 // 手册页精确来路标题解析与顶部高频状态词典速查卡（数据来自 guide-content 单一事实源）
 
 import { t } from '../../i18n.mjs';
+export const GUIDE_SECTION_TITLE_KEYS = Object.freeze({
+  onboard: 'dialogue.workbench',
+  visualFlow: 'dialogue.action_flow',
+  visualStep: 'dialogue.action_step',
+  why: 'dialogue.tool_ui_0451',
+  conversationalStart: 'dialogue.threshold_ui_0452',
+  roles: 'dialogue.role_select_action',
+  pages: 'dialogue.ui',
+  diagrams: 'dialogue.status',
+  faq: 'dialogue.eight',
+});
 const REQUIREMENTS_SUBVIEW_LABELS = Object.freeze({
   get ledger() { return t('dialogue.requirement_list_ui_0487'); },
   get review() { return t('dialogue.doc_count_doc_review'); },

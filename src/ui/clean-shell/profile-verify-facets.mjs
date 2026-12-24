@@ -21,7 +21,6 @@ function labelForGateStatus(status) {
   if (status === 'declared_external') return t('tests.verify');
   return t('tests.done');
 }
-
 function resolveRemoteReceiptState(remoteSummary) {
   if (!remoteSummary) return 'none';
   if (remoteSummary.status === 'failed' || Number(remoteSummary.failed || 0) > 0) return 'failed';
@@ -29,7 +28,6 @@ function resolveRemoteReceiptState(remoteSummary) {
   if (remoteSummary.status === 'passed' && Number(remoteSummary.failed || 0) === 0) return 'pending';
   return 'none';
 }
-
 function buildRemoteReceiptFiveChecks(remoteSummary) {
   const hasReceipt = Boolean(remoteSummary);
   const passedZeroFail = Boolean(
@@ -88,7 +86,6 @@ function buildRemoteReceiptFiveChecks(remoteSummary) {
     },
   ];
 }
-
 function appendPocRoleGuideCard({ mk, card, profileContext, isReadOnlyConsumer }) {
   if (profileContext?.hasSkillFamilyPack !== false || isReadOnlyConsumer) return;
   const fold = mk('details', null, 'st-page-diagnostics-fold');
@@ -102,7 +99,6 @@ function appendPocRoleGuideCard({ mk, card, profileContext, isReadOnlyConsumer }
   fold.append(body);
   card.append(fold);
 }
-
 export function renderProfileExitGatesCard({
   mk,
   badge,
@@ -129,14 +125,12 @@ export function renderProfileExitGatesCard({
     ),
   );
   card.append(head);
-
   const gates = Array.isArray(profileExitGates?.gates) ? profileExitGates.gates : [];
   if (gates.length === 0) {
     card.append(mk('div', t('tests.current_profile_claim_blocked_gate_in_progress_sync_config_status'), 'st-muted-xs'));
     appendPocRoleGuideCard({ mk, card, profileContext, isReadOnlyConsumer });
     return card;
   }
-
   const list = mk('div', null, 'real-repo-case-list');
   for (const g of gates) {
     const row = mk('div', null, 'list-row');
@@ -155,7 +149,6 @@ export function renderProfileExitGatesCard({
     if (subParts.length > 0) {
       left.append(mk('div', subParts.join(' | '), 'st-muted-xs'));
     }
-
     const right = mk('div', null, 'st-focus-title-row st-case-row-right');
     right.append(badge(labelForGateStatus(g.status), toneForGateStatus(g.status), { withDot: true }));
     if (g.actionId && typeof onOpenExecutionDrawer === 'function') {
@@ -178,7 +171,6 @@ export function renderProfileExitGatesCard({
   appendPocRoleGuideCard({ mk, card, profileContext, isReadOnlyConsumer });
   return card;
 }
-
 export function renderProfileConfigInvalidCard({ mk, badge, testBtn, profileContext, onOpenExecutionDrawer }) {
   const card = mk('section', null, 'st-card st-wb-panel-card');
   card.setAttribute('data-testid', 'profile-config-invalid-card');
@@ -208,6 +200,30 @@ export function renderProfileConfigInvalidCard({ mk, badge, testBtn, profileCont
   return card;
 }
 
+function detectJunitMissingFileAttr(rawXml) {
+  const raw = String(rawXml || '');
+  const tags = raw.match(/<testcase\b[^>]*>/gi) || [];
+  if (tags.length === 0) return false;
+  return tags.some(tag => !/\bfile\s*=\s*(?:"[^"]+"|'[^']+')/i.test(tag));
+}
+
+function resolveCurrentHeadSha(statusPayload, snap = null) {
+  const candidates = [
+    statusPayload?.remoteGitState?.headSha,
+    statusPayload?.remoteGitState?.gitHead,
+    statusPayload?.headSha,
+    statusPayload?.gitHead,
+    snap?.headSha,
+    snap?.gitHead,
+    snap?.git?.headSha,
+  ];
+  for (const val of candidates) {
+    const clean = String(val ?? '').trim();
+    if (clean) return clean;
+  }
+  return '';
+}
+
 export function renderRemoteReceiptImportCard({
   mk,
   badge,
@@ -221,6 +237,8 @@ export function renderRemoteReceiptImportCard({
   reviewGateCount = 0,
   canDispatch = false,
   apiPost,
+  apiJson = null,
+  snap = null,
   onToast,
   onRefreshRepo,
   onOpenAnchorSession = null,
@@ -230,6 +248,79 @@ export function renderRemoteReceiptImportCard({
   const remoteSummary = statusPayload?.remoteReceipt || null;
   const card = mk('section', null, 'st-card st-wb-panel-card');
   card.setAttribute('data-testid', 'tests-remote-receipt-card');
+  if (!tsState.remoteImportCandidatesByRepo || typeof tsState.remoteImportCandidatesByRepo !== 'object') {
+    tsState.remoteImportCandidatesByRepo = {};
+  }
+  if (!tsState.remoteImportCandidatesLoadedByRepo || typeof tsState.remoteImportCandidatesLoadedByRepo !== 'object') {
+    tsState.remoteImportCandidatesLoadedByRepo = {};
+  }
+  if (!tsState.remoteImportCandidatesLoadingByRepo || typeof tsState.remoteImportCandidatesLoadingByRepo !== 'object') {
+    tsState.remoteImportCandidatesLoadingByRepo = {};
+  }
+  const fetchCandidatesJson = typeof apiJson === 'function'
+    ? apiJson
+    : (typeof fetch === 'function'
+        ? (url, init) => fetch(url, init).then(r => r.json())
+        : null);
+  const loadRemoteCandidates = (force = false) => {
+    if (!curRepoId || typeof fetchCandidatesJson !== 'function') return;
+    if (!force && (tsState.remoteImportCandidatesLoadedByRepo[curRepoId] || tsState.remoteImportCandidatesLoadingByRepo[curRepoId])) return;
+    tsState.remoteImportCandidatesLoadingByRepo[curRepoId] = true;
+    void fetchCandidatesJson(
+      `/api/studio/tests/local-receipt-candidates?repo=${encodeURIComponent(curRepoId)}`,
+      { headers: { 'X-Studio-Request': '1' }, cache: 'no-store' },
+    )
+      .then(res => {
+        const list = Array.isArray(res?.candidates)
+          ? res.candidates
+          : (Array.isArray(res?.items) ? res.items : []);
+        tsState.remoteImportCandidatesByRepo[curRepoId] = list;
+        tsState.remoteImportCandidatesLoadedByRepo[curRepoId] = true;
+      })
+      .catch(() => {
+        tsState.remoteImportCandidatesByRepo[curRepoId] = [];
+        tsState.remoteImportCandidatesLoadedByRepo[curRepoId] = true;
+      })
+      .finally(() => {
+        tsState.remoteImportCandidatesLoadingByRepo[curRepoId] = false;
+        remountTestsIfActive?.();
+      });
+  };
+  const currentHeadSha = resolveCurrentHeadSha(statusPayload, snap);
+  const remoteCandidates = Array.isArray(tsState.remoteImportCandidatesByRepo[curRepoId])
+    ? tsState.remoteImportCandidatesByRepo[curRepoId]
+    : [];
+  const candidatesLoading = Boolean(tsState.remoteImportCandidatesLoadingByRepo[curRepoId]);
+
+  const submitRemoteImport = async ({ content = null, candidateRelPath = null } = {}) => {
+    if (typeof apiPost !== 'function') return;
+    if (tsState.remoteImportBusy) return;
+    tsState.remoteImportBusy = true;
+    tsState.remoteImportError = null;
+    remountTestsIfActive?.();
+    try {
+      const body = {
+        repo: curRepoId,
+        format: tsState.remoteImportFormat || 'junit_xml',
+        originHost: tsState.remoteImportHost || '',
+        commitSha: tsState.remoteImportCommitSha || '',
+        command: recommendedCmd,
+      };
+      if (candidateRelPath) body.candidateRelPath = candidateRelPath;
+      else body.content = content;
+      await apiPost('/api/studio/tests/import-receipt', body);
+      tsState.remoteImportOpen = false;
+      tsState.remoteImportPayload = '';
+      onToast?.(t('tests.saved_remote_tests_receipt_independent_isolated_impact_local_signature'), { tone: 'emerald' });
+      fetchTestsStatus?.(true);
+      await onRefreshRepo?.();
+    } catch (err) {
+      tsState.remoteImportError = resolveServerMessage(err, 'tests.remote_receipt_import_failed');
+    } finally {
+      tsState.remoteImportBusy = false;
+      remountTestsIfActive?.();
+    }
+  };
 
   const head = mk('div', null, 'st-focus-card-head');
   const headLeft = mk('div', null, 'st-graph-controls');
@@ -267,6 +358,7 @@ export function renderRemoteReceiptImportCard({
     () => {
       tsState.remoteImportOpen = !tsState.remoteImportOpen;
       tsState.remoteImportError = null;
+      if (tsState.remoteImportOpen) loadRemoteCandidates(false);
       remountTestsIfActive();
     },
     importLocked,
@@ -435,8 +527,58 @@ export function renderRemoteReceiptImportCard({
   }
 
   if (tsState.remoteImportOpen && !importLocked) {
+    if (!tsState.remoteImportCandidatesLoadedByRepo[curRepoId] && !tsState.remoteImportCandidatesLoadingByRepo[curRepoId]) {
+      loadRemoteCandidates(false);
+    }
     const formBox = mk('div', null, 'st-wb-subcard st-focus-stack');
     formBox.setAttribute('data-testid', 'tests-remote-import-form');
+
+    const layerBox = mk('div', null, 'st-notice-banner is-info st-focus-stack');
+    layerBox.setAttribute('data-testid', 'remote-import-layer-distinction');
+    layerBox.append(
+      mk('div', t('tests.remote.layer_tdd_reference'), 'st-muted-xs'),
+      mk('div', t('tests.remote.layer_delivery_gate'), 'st-muted-xs'),
+    );
+    formBox.append(layerBox);
+
+    const candidateBox = mk('div', null, 'st-wb-subcard st-focus-stack');
+    candidateBox.setAttribute('data-testid', 'remote-import-candidates-box');
+    candidateBox.append(mk('div', t('tests.remote.candidates_title'), 'sidebar-section-lbl'));
+    if (candidatesLoading) {
+      candidateBox.append(mk('div', t('tests.remote.candidates_loading'), 'st-muted-xs'));
+    } else if (remoteCandidates.length === 0) {
+      candidateBox.append(mk('div', t('tests.remote.candidates_empty'), 'st-muted-xs'));
+    } else {
+      remoteCandidates.forEach((cand, idx) => {
+        const cRow = mk('div', null, 'st-focus-title-row');
+        cRow.setAttribute('data-testid', `remote-import-candidate-row-${idx}`);
+        cRow.setAttribute('data-candidate-rel-path', String(cand?.relPath || ''));
+        const cInfo = mk(
+          'span',
+          t('tests.remote.candidate_meta', {
+            rel_path: String(cand?.relPath || ''),
+            format: String(cand?.format || ''),
+            size: Number(cand?.sizeBytes || 0),
+          }),
+          'st-muted-xs st-tabular',
+        );
+        const cBtn = testBtn(
+          t('tests.remote.import_candidate_directly'),
+          `remote-import-candidate-btn-${idx}`,
+          'st-btn st-btn-xs',
+          () => {
+            const rel = String(cand?.relPath || '').trim();
+            if (!rel || tsState.remoteImportBusy) return;
+            tsState.remoteImportFormat = cand?.format === 'sft_json' ? 'sft_json' : 'junit_xml';
+            void submitRemoteImport({ candidateRelPath: rel });
+          },
+          Boolean(tsState.remoteImportBusy),
+        );
+        cRow.append(cInfo, cBtn);
+        candidateBox.append(cRow);
+      });
+    }
+    formBox.append(candidateBox);
 
     const localGit = statusPayload?.remoteGitState || null;
     if (localGit?.isGitRepo) {
@@ -463,7 +605,22 @@ export function renderRemoteReceiptImportCard({
     shaInp.placeholder = t('tests.input_40_sha_local_head');
     shaInp.setAttribute('data-testid', 'remote-import-sha-input');
     shaInp.addEventListener('input', () => { tsState.remoteImportCommitSha = shaInp.value; });
-    shaLbl.append(shaInp);
+    const fillHeadBtn = testBtn(
+      t('tests.remote.fill_current_commit'),
+      'remote-import-fill-head-btn',
+      'st-btn st-btn-xs',
+      () => {
+        if (!currentHeadSha) {
+          onToast?.(t('tests.remote.current_commit_unavailable'), { tone: 'warn' });
+          return;
+        }
+        tsState.remoteImportCommitSha = currentHeadSha;
+        remountTestsIfActive?.();
+      },
+      !currentHeadSha || Boolean(tsState.remoteImportBusy),
+    );
+    fillHeadBtn.title = t('tests.remote.fill_current_commit_hint');
+    shaLbl.append(shaInp, fillHeadBtn);
     rowMeta.append(hostLbl, shaLbl);
 
     const fmtLbl = mk('label', null, 'st-field');
@@ -537,6 +694,13 @@ export function renderRemoteReceiptImportCard({
     rawTa.addEventListener('input', () => { tsState.remoteImportPayload = rawTa.value; });
     rawLbl.append(rawTa);
 
+    const hasMissingFileAttr = (tsState.remoteImportFormat || 'junit_xml') === 'junit_xml'
+      && detectJunitMissingFileAttr(tsState.remoteImportPayload || '');
+    if (hasMissingFileAttr) {
+      const xmlWarn = mk('div', t('tests.remote.junit_missing_file_attr_warning'), 'st-notice-banner is-warn');
+      xmlWarn.setAttribute('data-testid', 'remote-import-xml-file-warning');
+      formBox.append(xmlWarn);
+    }
     if (tsState.remoteImportError) {
       formBox.append(mk('div', tsState.remoteImportError, 'st-notice-banner is-warn'));
     }
@@ -553,30 +717,12 @@ export function renderRemoteReceiptImportCard({
             remountTestsIfActive();
             return;
           }
-          if (typeof apiPost !== 'function') return;
-          tsState.remoteImportBusy = true;
-          tsState.remoteImportError = null;
-          remountTestsIfActive();
-          try {
-            await apiPost('/api/studio/tests/import-receipt', {
-              repo: curRepoId,
-              format: tsState.remoteImportFormat || 'junit_xml',
-              originHost: tsState.remoteImportHost || '',
-              commitSha: tsState.remoteImportCommitSha || '',
-              command: recommendedCmd,
-              content: tsState.remoteImportPayload,
-            });
-            tsState.remoteImportOpen = false;
-            tsState.remoteImportPayload = '';
-            onToast?.(t('tests.saved_remote_tests_receipt_independent_isolated_impact_local_signature'), { tone: 'emerald' });
-            fetchTestsStatus?.(true);
-            await onRefreshRepo?.();
-          } catch (err) {
-            tsState.remoteImportError = resolveServerMessage(err, 'tests.remote_receipt_import_failed');
-          } finally {
-            tsState.remoteImportBusy = false;
+          if (hasMissingFileAttr) {
+            tsState.remoteImportError = t('tests.remote.junit_missing_file_attr_warning');
             remountTestsIfActive();
+            return;
           }
+          await submitRemoteImport({ content: tsState.remoteImportPayload });
         },
         importLocked || Boolean(tsState.remoteImportBusy),
       ),

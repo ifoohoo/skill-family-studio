@@ -5,6 +5,7 @@
 // G5 测试收据摘要受控同步与 G6 常驻工作台串行平滑重启 POST 路由
 
 import { refreshRepoVersionLockIfPresent } from '../requirements-manager/mutations.mjs';
+import { readUiState } from '../runtime-store.mjs';
 import { getRepoLiveTestStatus, createThreeTrackReviewAssignment, recordThreeTrackReview } from '../test-suite-runner.mjs';
 import {
   createBaselineFinalSignoff,
@@ -362,6 +363,19 @@ export async function handlePostErgonomicsRoutes(ctx, mut, req, res, url, pathna
   if (pathname === '/api/studio/runtime/restart') {
     if (reqMethod !== 'POST') {
       sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' });
+      return true;
+    }
+    const uiRoleRes = await readUiState({
+      workspaceRoot: ctx.activeRootReal,
+      homeDir: ctx.effectiveHomeDir,
+      runtimeBaseDir: ctx.runtimeBaseDir,
+    }).catch(() => null);
+    const uiRoleState = uiRoleRes?.state || {};
+    const isReadOnlyConsumerRole = uiRoleState.consumerLockMode === 'locked_consumer'
+      || uiRoleState.entryRole === 'colleague'
+      || uiRoleState.previewRole === 'colleague';
+    if (isReadOnlyConsumerRole) {
+      sendJson(res, 403, { ok: false, code: 'CONSUMER_LOCKED_READONLY', error: '当前为只读消费或同事视角，禁止平滑重启工作台。' });
       return true;
     }
     if (await mut.rejectIfConsumerLocked('平滑重启工作台')) return true;

@@ -276,7 +276,7 @@ export function renderDialogueSessionTopbar(doc, {
       dlg.historyPopoverOpen = !dlg.historyPopoverOpen;
       if (dlg.historyPopoverOpen && typeof apiJson === 'function') {
         try {
-          const res = await apiJson(`/api/studio/sessions?repo=${encodeURIComponent(curRepoId)}&limit=20`);
+          const res = await apiJson(`/api/studio/sessions?repo=${encodeURIComponent(curRepoId)}&limit=20&summary=1`);
           const items = Array.isArray(res?.sessions) ? res.sessions : (Array.isArray(res?.items) ? res.items : []);
           state.studioSessionsByRepo = state.studioSessionsByRepo || {};
           state.studioSessionsByRepo[curRepoId] = items;

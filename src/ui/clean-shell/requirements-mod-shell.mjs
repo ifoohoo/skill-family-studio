@@ -303,6 +303,8 @@ export function renderRequirementsModuleHost(host, opts = {}, { remountRequireme
       activeSubView: rq.subView || 'ledger',
       reviewDecided: revDecided,
       reviewTotal: revGate.activeTotal || 0,
+      reviewBaselineTotal: revGate.baselineTotal || 0,
+      reviewReferenceTotal: revGate.referenceTotal || 0,
       reviewHumanDecided: revGate.humanDecided ?? 0,
       reviewHumanPending: revGate.humanPending ?? 0,
       reviewMissingIndependentReceiptCount: revGate.missingIndependentReceiptCount || 0,
@@ -320,9 +322,11 @@ export function renderRequirementsModuleHost(host, opts = {}, { remountRequireme
         opts.onSubViewChange?.(svKey);
       },
     });
+    const inlineSubTabsTally = inlineSubTabs?.__stage2ReviewTallyStrip || null;
     const s1Header = mk('div', null, `st-stage2-s1-header${stripEl ? '' : ' is-subtabs-only'}`);
     if (stripEl) s1Header.append(stripEl);
     s1Header.append(inlineSubTabs);
+    if (inlineSubTabsTally) s1Header.append(inlineSubTabsTally);
     wrap.append(s1Header);
 
     const primaryCanvas = mk('div', null, 'st-wb-section-stack st-page-primary-canvas');

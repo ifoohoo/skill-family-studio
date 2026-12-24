@@ -221,7 +221,11 @@ export function setupRuntimeFreshnessMonitor() {
     const h = await apiJson('/api/health').catch(() => null);
     const rf = h?.runtimeFreshness || null;
     latestFreshness = rf;
+    state.runtimeFreshness = rf;
     const isColleague = appActions.isCleanReadOnlyConsumer?.();
+    if (!isColleague && typeof appActions.renderTopbarHealthLight === 'function') {
+      appActions.renderTopbarHealthLight();
+    }
     const showRestart = Boolean(rf?.stale && rf?.canRestart && !isColleague);
     const showStaleBadge = Boolean(rf?.stale && !rf?.canRestart && !isColleague);
     if (restartBtn) {

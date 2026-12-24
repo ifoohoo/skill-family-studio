@@ -17,6 +17,7 @@ import {
   areModuleExitAssertionsAllPassed,
   computeActiveReviewGateState,
   createDom,
+  isFrontendReviewDecisionStale,
   renderCanonicalPageSummaryStrip,
 } from './shared-dom.mjs';
 import { ensureCleanShellState } from './state-and-tree.mjs';
@@ -156,19 +157,20 @@ export function renderRequirementLedgerToolbarActions(doc, {
   const actions = mk('div', null, 'st-graph-controls st-req-ledger-toolbar-actions');
   const activeState = state || opts?.state || {};
   const hideNaturalChange = activeState.uiPersona === 'colleague' || Boolean(activeState.consumerLocked);
+  const toggleCreateForm = () => {
+    rq.createFormOpen = !rq.createFormOpen;
+    rq.createError = null;
+    rq.createReadOnlyHandoff = null;
+    if (!rq.createFormOpen) rq.createFormPrefilled = false;
+    remountRequirementsIfActive();
+  };
+  const createTopBtn = testBtn(null, 'req-create-open-btn', 'st-btn st-btn-xs', toggleCreateForm, hideNaturalChange);
+  const createTopLabel = mk('span', rq.createFormOpen ? t('requirements.collapse_add') : t('requirements.add_requirement'));
+  createTopLabel.setAttribute('data-testid', 'req-toolbar-create-btn');
+  createTopLabel.addEventListener('click', ev => { ev?.stopPropagation?.(); if (hideNaturalChange) return; toggleCreateForm(); });
+  createTopBtn.append(createTopLabel);
   actions.append(
-    testBtn(
-      rq.createFormOpen ? t('requirements.collapse_add') : t('requirements.add_requirement'),
-      'req-toolbar-create-btn',
-      'st-btn st-btn-xs',
-      () => {
-        rq.createFormOpen = !rq.createFormOpen;
-        rq.createError = null;
-        rq.createReadOnlyHandoff = null;
-        remountRequirementsIfActive();
-      },
-      !writable,
-    ),
+    createTopBtn,
     testBtn(t('requirements.refresh'), 'req-toolbar-refresh-btn', 'st-btn st-btn-xs', () => {
       delete rq.dataByRepo[curRepoId];
       triggerLoadRequirements(true);
@@ -268,35 +270,54 @@ export function renderRequirementsSummaryStrip(doc, {
   if (rq.subView === 'review') {
     const revGate = computeActiveReviewGateState(state, snap, curRepoId);
     const allReviewed2 = !revGate.blocked && (revGate.activeTotal > 0 || revGate.baselineTotal > 0);
+    const activeHuman = (Array.isArray(snap?.reviewItems) ? snap.reviewItems : []).filter(
+      it => it && !it.isMachineContract && it.reviewScope !== 'baseline' && it.reviewScope !== 'reference' && !it.isTestSpec,
+    );
+    const prefix = curRepoId ? `repo:${curRepoId}:` : '';
+    const flatAnns = Array.isArray(state?.annotations)
+      ? state.annotations
+      : Object.values(state?.annotations || {}).flat();
+    let remainingPending = 0;
+    for (const it of activeHuman) {
+      const rawTarget = String(it.target || it.uid || '').trim();
+      const qk = prefix && rawTarget && !rawTarget.startsWith('repo:') ? `${prefix}${rawTarget}` : rawTarget;
+      const dec = state?.decisions?.[qk] || state?.decisions?.[rawTarget] || null;
+      let exp = dec?.status || 'pending';
+      if (isFrontendReviewDecisionStale(dec, it)) exp = 'pending';
+      if (exp !== 'approved' && exp !== 'deferred') {
+        remainingPending += 1;
+        continue;
+      }
+      const hasOpenAnn = flatAnns.some(a => a && !a.resolved && (a.target === qk || a.target === rawTarget));
+      if (hasOpenAnn) remainingPending += 1;
+    }
+    let primaryAction = null;
+    if (allReviewed2 && typeof opts.onOpenTab === 'function') {
+      primaryAction = {
+        label: t('requirements.go_develop_task_ui_2909'),
+        testId: 'req-review-go-build-btn',
+        onClick: () => opts.onOpenTab('orchestration'),
+      };
+    } else if (remainingPending > 0) {
+      primaryAction = {
+        label: t('requirements.skip_to_docs_pending_review_remaining_revgate_blockingcount_docs', { blocking_count: remainingPending }),
+        testId: 'req-review-next-pending-btn',
+        onClick: () => {
+          opts.onJumpNextPendingReview?.();
+        },
+      };
+    }
     renderCanonicalPageSummaryStrip(doc, {
       pageId: 'requirements',
       statusTone: allReviewed2 ? 'emerald' : 'indigo',
       exitAssertionsPassed: allReviewed2 && areModuleExitAssertionsAllPassed(state, snap, opts, 'requirements', false),
       conclusionText: '',
       secondaryActions: [],
-      primaryAction: allReviewed2 && typeof opts.onOpenTab === 'function'
-        ? {
-            label: t('requirements.go_develop_task_ui_2909'),
-            testId: 'req-review-go-build-btn',
-            onClick: () => opts.onOpenTab('orchestration'),
-          }
-        : {
-            label: revGate.blockingCount > 0 ? t('requirements.skip_to_docs_pending_review_remaining_revgate_blockingcount_docs', { blocking_count: revGate.blockingCount }) : t('requirements.skip_to_docs_pending_review'),
-            testId: 'req-review-next-pending-btn',
-            onClick: () => {
-              opts.onJumpNextPendingReview?.();
-            },
-          },
+      primaryAction,
     });
     return null;
   }
 
-  const toggleCreateOpen = () => {
-    rq.createFormOpen = !rq.createFormOpen;
-    rq.createError = null;
-    rq.createReadOnlyHandoff = null;
-    remountRequirementsIfActive();
-  };
   const refreshLedger = () => {
     delete rq.dataByRepo[curRepoId];
     triggerLoadRequirements(true);
@@ -320,17 +341,9 @@ export function renderRequirementsSummaryStrip(doc, {
     conclusionText: isUnconfRepo
       ? t('requirements.conclusionbase_current_dir_not_yet_traceability_config_add_requirement_write_isolated_ledger', { conclusion_base: conclusionBase })
       : `${conclusionBase}。`,
-    secondaryActions: isUnconfRepo
-      ? [
-          { label: rq.createFormOpen ? t('requirements.collapse_add') : t('requirements.add_requirement'), testId: 'req-create-open-btn', onClick: toggleCreateOpen },
-          { label: t('requirements.refresh'), testId: 'req-refresh-btn', onClick: refreshLedger },
-        ]
-      : [
-          ...(!hideNaturalChangePrimary
-            ? [{ label: rq.createFormOpen ? t('requirements.collapse_add') : t('requirements.add_requirement'), testId: 'req-create-open-btn', onClick: toggleCreateOpen }]
-            : []),
-          { label: t('requirements.refresh'), testId: 'req-refresh-btn', onClick: refreshLedger },
-        ],
+    secondaryActions: [
+      { label: t('requirements.refresh'), testId: 'req-refresh-btn', onClick: refreshLedger },
+    ],
     primaryAction: isUnconfRepo
       ? {
           label: t('requirements.initialize_project_trace_config'),

@@ -92,6 +92,8 @@ export async function mountDocumentReader(container, item, options = {}) {
 
   const readerLayout = el('div', null, 'st-reader-layout');
   const mainCol = el('div', null, 'st-reader-main');
+  mainCol.tabIndex = 0;
+  mainCol.setAttribute('aria-label', t('requirements.markdown_reading_copy'));
 
   let bodyDivRef = null;
   const dockApi = buildReaderDock({
@@ -147,7 +149,7 @@ export async function mountDocumentReader(container, item, options = {}) {
   jumpDockBtn.addEventListener('click', () => dockCol.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   jumpDockBar.append(el('span', t('requirements.in_progress_read_mode'), 'st-muted-xs'), jumpDockBtn);
 
-  const proseWrap = el('article', null, 'st-prose-container');
+  const proseWrap = el('article', null, 'st-prose-container st-md-body');
   proseWrap.append(el('p', t('requirements.in_progress_load_artifact_body'), 'st-muted-xs'));
 
   mainCol.append(jumpDockBar, proseWrap);

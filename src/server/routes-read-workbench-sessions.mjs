@@ -18,10 +18,13 @@ import {
   readUiState,
 } from '../runtime-store.mjs';
 import { buildTaskSessionOrchestration } from '../task-session-binding.mjs';
+import { listLocalReceiptCandidates } from '../test-suite-runner/local-receipt-candidates.mjs';
 import { collectSessionFleet } from '../session-fleet.mjs';
 import { subscribeExecutionJob } from '../guided-workbench.mjs';
 import { listExploreMentions } from '../stage-pipeline.mjs';
+import { listSessionSummaries } from '../stage-pipeline/session-registry-store.mjs';
 import {
+  isSafeLoopbackHost,
   isSafeLoopbackOrigin,
   loadHandoffCollectorOptional,
   maskDeepStringsWithSecrets,
@@ -227,6 +230,73 @@ export async function handleReadWorkbenchSessionRoutes(ctx, req, res, url, pathn
     return true;
   }
 
+  if (pathname === '/api/studio/tests/local-receipt-candidates') {
+    await (async () => {
+      if (reqMethod !== 'GET') {
+        sendJson(res, 405, { ok: false, code: 'METHOD_GET_ONLY', error: '仅支持 GET 请求。' });
+        return;
+      }
+      const expectedPort = ctx.server.address()?.port ?? (Number.isInteger(ctx.port) && ctx.port > 0 ? ctx.port : null);
+      if (!isSafeLoopbackHost(req)) {
+        sendJson(res, 403, { ok: false, code: 'LOOPBACK_HOST_REQUIRED', error: '已拒绝非本地回环 Host 请求。' });
+        return;
+      }
+      if (!isSafeLoopbackOrigin(req, expectedPort)) {
+        sendJson(res, 403, { ok: false, code: 'LOOPBACK_ORIGIN_REQUIRED', error: '已拒绝非同端口本地回环 Origin 来源的请求。' });
+        return;
+      }
+      if (String(req.headers['x-studio-request'] ?? '').trim() !== '1') {
+        sendJson(res, 403, { ok: false, code: 'X_STUDIO_REQUEST_REQUIRED', error: '候选列表接口必须携带 X-Studio-Request: 1。' });
+        return;
+      }
+      const uiStateCheck = await readUiState({
+        workspaceRoot: ctx.activeRootReal,
+        homeDir: ctx.effectiveHomeDir,
+        runtimeBaseDir: ctx.runtimeBaseDir,
+      }).catch(() => null);
+      const uiStateNow = uiStateCheck?.state || {};
+      const lockedReadonly = uiStateNow.consumerLockMode === 'locked_consumer'
+        || uiStateNow.entryRole === 'colleague'
+        || uiStateNow.previewRole === 'colleague';
+      if (lockedReadonly) {
+        sendJson(res, 403, { ok: false, code: 'CONSUMER_LOCKED_READONLY', candidates: [], items: [], error: '当前为只读消费视角，禁止读取候选收据。' });
+        return;
+      }
+      const paramKeys = [...url.searchParams.keys()];
+      const allowedKeys = new Set(['repo', 'repoId']);
+      const repoParamRaw = url.searchParams.get('repoId') ?? url.searchParams.get('repo');
+      const repoParam = String(repoParamRaw || '').trim();
+      const repoBoth = url.searchParams.has('repo') && url.searchParams.has('repoId')
+        ? String(url.searchParams.get('repo') || '').trim() === String(url.searchParams.get('repoId') || '').trim()
+        : true;
+      if (
+        paramKeys.some(k => !allowedKeys.has(k))
+        || !repoBoth
+        || !repoParam
+        || repoParam.length > 240
+        || repoParam.startsWith('/')
+        || /[\\\u0000\r\n]|\.\./.test(repoParam)
+      ) {
+        sendJson(res, 400, { ok: false, code: 'INVALID_REPO_ID', candidates: [], items: [], error: '候选列表仅接受受管仓库编号参数，不接受任意路径。' });
+        return;
+      }
+      const catalog = await ctx.getCatalog(false).catch(() => null);
+      const record = catalog?.byId?.get(repoParam) || null;
+      if (!record) {
+        sendJson(res, 404, { ok: false, code: 'REPO_NOT_FOUND', candidates: [], items: [], error: '未找到指定的受管仓库。' });
+        return;
+      }
+      try {
+        const candidates = await listLocalReceiptCandidates({ repoReal: record.realPath });
+        sendJson(res, 200, { ok: true, repoId: record.id || repoParam, candidates, items: candidates });
+      } catch {
+        sendJson(res, 500, { ok: false, code: 'CANDIDATE_SCAN_FAILED', candidates: [], items: [], error: '候选收据扫描失败。' });
+      }
+      return;
+    })();
+    return true;
+  }
+
   if (pathname === '/api/studio/tasks/orchestration') {
     await (async () => {
       if (req.method !== 'GET') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {  }, error: '仅支持 GET 请求。' }); return; }
@@ -360,13 +430,17 @@ export async function handleReadWorkbenchSessionRoutes(ctx, req, res, url, pathn
         runtimeBaseDir: ctx.runtimeBaseDir,
       }).catch(() => ({ pendingConfirmCount: 0, pendingItems: [] }));
       const extraSecrets = await ctx.getExtraSecrets().catch(() => []);
-      const listedSessions = typeof ctx.sessionRegistry?.listSessions === 'function'
-        ? await ctx.sessionRegistry.listSessions({
+      const listedSessions = typeof ctx.sessionRegistry?.listSessionSummaries === 'function'
+        ? await ctx.sessionRegistry.listSessionSummaries({
             workspaceRoot: target.storageRoot || ctx.activeRootReal,
             homeDir: ctx.effectiveHomeDir,
             runtimeBaseDir: ctx.runtimeBaseDir,
           }).catch(() => ({ sessions: [] }))
-        : { sessions: [] };
+        : await listSessionSummaries({
+            workspaceRoot: target.storageRoot || ctx.activeRootReal,
+            homeDir: ctx.effectiveHomeDir,
+            runtimeBaseDir: ctx.runtimeBaseDir,
+          }).catch(() => ({ sessions: [] }));
       const sessionTitleById = new Map();
       for (const sess of listedSessions?.sessions || []) {
         const rawTitle = String(sess?.title || sess?.anchor?.title || '').trim().slice(0, 120);
@@ -448,14 +522,20 @@ export async function handleReadWorkbenchSessionRoutes(ctx, req, res, url, pathn
         return;
       }
       const extraSecrets = await ctx.getExtraSecrets();
-      const listed = await ctx.sessionRegistry.listSessions({
+      const summaryMode = url.searchParams.get('summary') === '1' || url.searchParams.get('summary') === 'true';
+      const filters = {
         workspaceRoot: target.storageRoot || ctx.activeRootReal,
         homeDir: ctx.effectiveHomeDir,
         runtimeBaseDir: ctx.runtimeBaseDir,
         anchorUid: cleanString(url.searchParams.get('anchorUid') || '', 260) || null,
         role: cleanString(url.searchParams.get('role') || '', 40) || null,
         sliceTrack: cleanString(url.searchParams.get('sliceTrack') || '', 64) || null,
-      });
+      };
+      const listed = summaryMode
+        ? (typeof ctx.sessionRegistry?.listSessionSummaries === 'function'
+            ? await ctx.sessionRegistry.listSessionSummaries(filters)
+            : await listSessionSummaries(filters))
+        : await ctx.sessionRegistry.listSessions(filters);
       sendJson(res, 200, maskDeepStringsWithSecrets(listed, extraSecrets, 'intranet_private'));
       return;
     })();

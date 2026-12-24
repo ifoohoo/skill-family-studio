@@ -89,7 +89,6 @@ export default Object.freeze({
   "requirements.refresh_board": "刷新拆分看板",
   "requirements.go_develop_task_ui_2909": "前往 ③ 开发与任务 ›",
   "requirements.skip_to_docs_pending_review_remaining_revgate_blockingcount_docs": "跳至下一篇待审 (剩余 {blocking_count} 篇) →",
-  "requirements.skip_to_docs_pending_review": "跳至下一篇待审 →",
   "requirements.approved_see_next_pending": "已通过，看下一篇待审 →",
   "requirements.all_approved_see_next": "已全部通过，查看下一篇 →",
   "requirements.current_total_counts_total_items_requirement_scope_counts_retained_items_verified_satisfied_counts": "当前共收录 {total} 条需求（纳入范围 {retained} 条，其中已验证满足 {verified} 条 | 暂缓或合并 {deferred} 条）",

@@ -77,7 +77,7 @@ export function renderGraphPanel() {
   }
   if (!state.snap) { host.append(el('p', t('graph.in_progress_load_repo_artifact_graph'), 'st-muted-xs')); return; }
   const split = el('div', null, `st-graph-split${state.fullscreenGraph ? ' is-fullscreen' : ''}`);
-  const leftCard = el('div', null, 'st-card');
+  const leftCard = el('div', null, 'st-card st-graph-canvas-wrap');
   const toolbar = el('div', null, 'st-graph-toolbar');
   const syncArchifyDefaultDoc = fig => {
     state.archifySelectedNode = null;
@@ -477,7 +477,7 @@ export function renderGraphPanel() {
     applyArchifyZoom();
     leftCard.append(stage);
   } else {
-    const viewport = el('div', null, 'st-graph-viewport');
+    const viewport = el('div', null, 'st-graph-viewport st-graph-svg-stage');
     viewport.id = 'st-graph-viewport';
     const SVG_NS = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(SVG_NS, 'svg');
@@ -737,9 +737,9 @@ export function renderGraphPanel() {
   appActions.mountDocumentReader(rightCard, activeItem, { inGraphInspector: true });
 
   if (!state.fullscreenGraph) {
-    let savedPct = 55;
+    let savedPct = 66;
     try {
-      const rawPct = Number(typeof localStorage !== 'undefined' ? localStorage.getItem('studio.graph.splitPct') : 55);
+      const rawPct = Number(typeof localStorage !== 'undefined' ? localStorage.getItem('studio.graph.splitPct') : 66);
       if (Number.isFinite(rawPct) && rawPct >= 34 && rawPct <= 66) savedPct = rawPct;
     } catch {}
     split.classList.add('has-resizer');
@@ -783,7 +783,7 @@ export function renderGraphPanel() {
     resizer.addEventListener('keydown', ev => {
       if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') {
         ev.preventDefault();
-        const cur = Number.parseFloat(split.style.getPropertyValue('--graph-left-pct')) || 55;
+        const cur = Number.parseFloat(split.style.getPropertyValue('--graph-left-pct')) || 66;
         applySplitPct(cur + (ev.key === 'ArrowRight' ? 3 : -3));
       }
     });

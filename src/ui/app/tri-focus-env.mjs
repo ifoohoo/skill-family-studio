@@ -146,6 +146,19 @@ function renderEnvPopover() {
     onCreateBlankSkill: handleCreateBlankSkill,
     onCopyText: copyTextToClipboard,
     isReadOnlyConsumer: appActions.isCleanReadOnlyConsumer(),
+    runtimeFreshness: state.runtimeFreshness || null,
+    onRequestRestart: async () => {
+      const ok = typeof window !== 'undefined' && typeof window.confirm === 'function'
+        ? window.confirm(t('wizard_env.runtime_stale_confirm'))
+        : true;
+      if (!ok) return;
+      try {
+        await apiJsonWithSilentCsrf('/api/studio/runtime/restart', { confirm: true });
+        showStudioToast(t('shell.in_progress_restart'), { tone: 'indigo' });
+      } catch (err) {
+        showStudioToast(resolveServerMessage(err?.payload || err, 'shell.restart_workbench_failed'), { tone: 'warn' });
+      }
+    },
     onReplayOnboarding: () => { void appActions.startReplayOnboarding(); },
     onOpenSetupInstaller: () => {
       closeEnvPopover();

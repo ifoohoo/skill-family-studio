@@ -12,8 +12,127 @@ import {
 import {
   extractExplicitListPath,
   extractInlineWritePaths,
+  normalizeRelativeWritePath,
   normalizeTaskStatus,
 } from './constants-and-metrics.mjs';
+
+const DEPRECATED_SPEC_STATUSES = new Set(['deprecated', 'abandoned', 'archived', 'dropped', 'obsolete', 'retired']);
+
+export function parseSpecFrontmatter(rawMarkdown) {
+  const raw = String(rawMarkdown ?? '');
+  const out = { id: '', title: '', status: '', relatedRequirements: [] };
+  const fmMatch = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(raw);
+  if (!fmMatch) return out;
+  let listKey = null;
+  for (const line of fmMatch[1].split(/\r?\n/)) {
+    const item = /^\s*-\s+(.+?)\s*$/.exec(line);
+    if (listKey && item) {
+      if (listKey === 'related_requirements') {
+        const v = item[1].replace(/^["']|["']$/g, '').trim();
+        if (v) out.relatedRequirements.push(v);
+      }
+      continue;
+    }
+    const kv = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(line);
+    if (!kv) { listKey = null; continue; }
+    const key = kv[1].trim();
+    const val = kv[2].trim().replace(/^["']|["']$/g, '');
+    listKey = null;
+    if (key === 'id') out.id = val;
+    else if (key === 'title') out.title = val;
+    else if (key === 'status') out.status = val.toLowerCase();
+    else if (key === 'related_requirements') {
+      if (val.startsWith('[') && val.endsWith(']')) {
+        for (const tok of val.slice(1, -1).split(/[,\s]+/)) {
+          const t = tok.replace(/["']/g, '').trim();
+          if (t) out.relatedRequirements.push(t);
+        }
+      } else if (val) {
+        out.relatedRequirements.push(val);
+      } else {
+        listKey = 'related_requirements';
+      }
+    }
+  }
+  out.relatedRequirements = [...new Set(out.relatedRequirements)];
+  return out;
+}
+
+export function isDeprecatedSpecStatus(status) {
+  return DEPRECATED_SPEC_STATUSES.has(String(status || '').trim().toLowerCase());
+}
+
+function cleanWriteSetToken(rawTok) {
+  const clean = String(rawTok ?? '')
+    .trim()
+    .replace(/^["'`]+|["'`]+$/g, '')
+    .replace(/[。；;，,]+$/g, '')
+    .trim();
+  if (!clean || clean.includes(' ') || clean.includes('，')) return '';
+  if (/^(?:add|modify|delete|none|pending)$/i.test(clean)) return '';
+  if (clean.includes('@') || /^https?:/i.test(clean)) return '';
+  if (!clean.includes('/') && !/\.[a-z0-9]{1,8}$/i.test(clean)) return '';
+  const norm = normalizeRelativeWritePath(clean);
+  return norm && norm !== '.' ? norm : '';
+}
+
+export function collectWriteSetPathsFromValue(rawValue) {
+  const src = String(rawValue ?? '');
+  const out = [];
+  const backticks = [...src.matchAll(/`([^`\n]+)`/g)].map(m => m[1]);
+  if (backticks.length > 0) {
+    for (const bt of backticks) {
+      const p = cleanWriteSetToken(bt);
+      if (p) out.push(p);
+    }
+    return [...new Set(out)];
+  }
+  for (const seg of src.split(/[、,，;；\s]+/)) {
+    const p = cleanWriteSetToken(seg);
+    if (p) out.push(p);
+  }
+  return [...new Set(out)];
+}
+
+/**
+ * 仅从显式 `写集:` / `write:` 标引行或规范写集小节提取写集路径，严禁吞入正文任意反引号路径。
+ */
+export function extractExplicitWriteSetPaths(rawText) {
+  const lines = String(rawText ?? '').split(/\r?\n/);
+  const out = [];
+  let inSection = false;
+  let inFence = false;
+  const pushPaths = value => {
+    for (const p of collectWriteSetPathsFromValue(value)) {
+      if (p && !out.includes(p)) out.push(p);
+    }
+  };
+  for (const line of lines) {
+    if (/^\s*```/.test(line)) { inFence = !inFence; continue; }
+    if (inFence) {
+      if (inSection) pushPaths(line);
+      continue;
+    }
+    if (/^\s*#{1,6}\s+(?:\*{0,2})?(?:写集|write\s*set|write\s*paths?)(?:\*{0,2})?\s*$/i.test(line)) {
+      inSection = true;
+      continue;
+    }
+    if (inSection && /^\s*#{1,6}\s+/.test(line)) {
+      inSection = false;
+      continue;
+    }
+    const inline = /^\s*[-*]?\s*(?:\*{0,2})?(?:写集|write(?:Paths)?|write_paths|write\s*set)(?:\*{0,2})?\s*[:：]\s*(.*)$/i.exec(line);
+    if (inline) {
+      pushPaths(inline[1]);
+      continue;
+    }
+    if (inSection) {
+      const bullet = /^\s*[-*]\s+(.+)$/.exec(line);
+      if (bullet) pushPaths(bullet[1]);
+    }
+  }
+  return out;
+}
 
 function parsePlanHeaderStateHints(lines) {
   const topBlock = lines.slice(0, 25).join('\n');
@@ -153,7 +272,7 @@ export function finalizeTaskSemanticFields(task, titleMap = null) {
   return task;
 }
 
-export function parseMarkdownPlanDoc(rawMarkdown, sourceKind = 'execution_plan', { docPath = '', titleMap = null } = {}) {
+export function parseMarkdownPlanDoc(rawMarkdown, sourceKind = 'execution_plan', { docPath = '', titleMap = null, specContext = null } = {}) {
   const lines = String(rawMarkdown ?? '').split(/\r?\n/);
   const rawDocTitle = extractMarkdownDocTitle(lines);
   const docHumanTitle = humanizeDocumentBaseTitle(docPath, rawDocTitle);
@@ -162,6 +281,32 @@ export function parseMarkdownPlanDoc(rawMarkdown, sourceKind = 'execution_plan',
   const tasks = [];
   const seenTaskIds = new Set();
   const completionRecords = new Map();
+  const specMeta = specContext && typeof specContext === 'object' && String(specContext.specId || '').trim()
+    ? {
+        specId: String(specContext.specId).trim(),
+        specUid: `spec:${String(specContext.specId).trim()}`,
+        specTitle: String(specContext.specTitle || specContext.specId || '').trim(),
+        specPath: String(specContext.specRelPath || specContext.specPath || '').trim(),
+        specStatus: String(specContext.specStatus || '').trim().toLowerCase(),
+        relatedRequirements: Array.isArray(specContext.relatedRequirements) ? [...new Set(specContext.relatedRequirements.map(String).filter(Boolean))] : [],
+      }
+    : null;
+  const specMilestone = specMeta
+    ? {
+        milestoneId: `SPEC:${specMeta.specId}`,
+        title: specMeta.specTitle || specMeta.specId,
+        orderIndex: 0,
+        status: 'todo',
+        gateName: null,
+        specId: specMeta.specId,
+        specUid: specMeta.specUid,
+        specTitle: specMeta.specTitle,
+        specPath: specMeta.specPath,
+        specStatus: specMeta.specStatus,
+        relatedRequirements: [...specMeta.relatedRequirements],
+      }
+    : null;
+  if (specMilestone) milestones.push(specMilestone);
 
   let currentMilestone = null;
   let milestoneCounter = 0;
@@ -241,8 +386,9 @@ export function parseMarkdownPlanDoc(rawMarkdown, sourceKind = 'execution_plan',
       currentNumberedPhase = null;
       currentNumberedTask = null;
       if (!currentMilestone) {
-        currentMilestone = ensureMilestone(docHumanTitle || '实施变更阶段');
+        currentMilestone = specMilestone || ensureMilestone(docHumanTitle || '实施变更阶段');
       }
+      if (specMeta) currentMilestone = specMilestone;
       const rawId = chgHeading[1].trim();
       const rawRest = String(chgHeading[2] || '').replace(/`/g, '').replace(/^[—\-:：\s]+/, '').trim();
       const cleanedRest = stripLeadingMachineIdPrefix(rawRest) || rawRest;
@@ -260,7 +406,7 @@ export function parseMarkdownPlanDoc(rawMarkdown, sourceKind = 'execution_plan',
         sourceKind,
         dependsOnTaskIds: [],
         gateName: currentMilestone.gateName || null,
-        expectedWritePaths: extractInlineWritePaths(chgHeading[2] || ''),
+        expectedWritePaths: specMeta ? [] : extractInlineWritePaths(chgHeading[2] || ''),
         boundSessionIds: [],
         overnightPolicy: null,
       };
@@ -288,6 +434,9 @@ export function parseMarkdownPlanDoc(rawMarkdown, sourceKind = 'execution_plan',
       inCarriedIntoList = false;
       currentNumberedPhase = null;
       currentNumberedTask = null;
+      if (specMeta) {
+        continue;
+      }
       if (hd[1] === '##') h2Index += 1;
       const rawTitle = hd[2].trim();
       const gateFound = extractHeadingGate(rawTitle);
@@ -394,6 +543,12 @@ export function parseMarkdownPlanDoc(rawMarkdown, sourceKind = 'execution_plan',
         inSpecTargetList = false;
         continue;
       }
+      const writeSetM = /^\s*[-*]?\s*(?:\*{0,2})?(?:写集|write(?:Paths)?|write_paths|write\s*set)(?:\*{0,2})?\s*[:：]\s*(.*)$/i.exec(line);
+      if (writeSetM) {
+        inSpecTargetList = false;
+        pushUniqueWritePaths(currentSpecTask.expectedWritePaths, collectWriteSetPathsFromValue(writeSetM[1]));
+        continue;
+      }
       const reasonM = /^\s*[-*]\s+(?:\*{0,2})(?:reason|why|原因|变更原因|改动原因)(?:\*{0,2})\s*[:：]\s*(.+)$/i.exec(line);
       if (reasonM) {
         inSpecTargetList = false;
@@ -432,8 +587,9 @@ export function parseMarkdownPlanDoc(rawMarkdown, sourceKind = 'execution_plan',
       currentSpecTask = null;
       currentNumberedTask = null;
       if (!currentMilestone) {
-        currentMilestone = ensureMilestone(sourceKind === 'handoff_md' ? '接力续跑待办' : '核心执行阶段');
+        currentMilestone = specMilestone || ensureMilestone(sourceKind === 'handoff_md' ? '接力续跑待办' : '核心执行阶段');
       }
+      if (specMeta) currentMilestone = specMilestone;
       taskSeq += 1;
       const meta = extractTaskMetadataFromLine(cb[2], currentMilestone.milestoneId, taskSeq);
       const status = normalizeTaskStatus(null, cb[1]);
@@ -527,7 +683,7 @@ export function parseMarkdownPlanDoc(rawMarkdown, sourceKind = 'execution_plan',
     pushUniqueWritePaths(mergedRecPaths, rec.destinationPaths);
     pushUniqueWritePaths(mergedRecPaths, rec.carriedIntoPaths);
     if (!targetTask) {
-      const recMs = ensureMilestone(docHumanTitle || '历史变更归档');
+      const recMs = specMilestone || ensureMilestone(docHumanTitle || '历史变更归档');
       const synthTitle = summarizePathsByCapability(mergedRecPaths, { verb: '完成' })
         || (docHumanTitle ? `${docHumanTitle}变更归档` : '历史变更归档项');
       targetTask = {
@@ -553,6 +709,38 @@ export function parseMarkdownPlanDoc(rawMarkdown, sourceKind = 'execution_plan',
     pushUniqueWritePaths(targetTask.expectedWritePaths, rec.carriedIntoPaths);
   }
 
+  if (specMeta && specMilestone && tasks.length === 0) {
+    const fallbackPaths = extractExplicitWriteSetPaths(rawMarkdown);
+    const fallbackTitle = specMeta.specTitle || specMeta.specId || docHumanTitle || '规格实施任务';
+    tasks.push({
+      taskId: `spec:${specMeta.specId}`,
+      milestoneId: specMilestone.milestoneId,
+      parentTaskId: null,
+      title: fallbackTitle,
+      displayTitle: fallbackTitle,
+      changeReason: '',
+      changeSummary: '',
+      status: 'todo',
+      sourceKind: 'spec_fallback',
+      dependsOnTaskIds: [],
+      gateName: null,
+      expectedWritePaths: fallbackPaths,
+      boundSessionIds: [],
+      overnightPolicy: null,
+    });
+  }
+  if (specMeta && specMilestone) {
+    for (const t of tasks) {
+      t.milestoneId = specMilestone.milestoneId;
+      t.specId = specMeta.specId;
+      t.specUid = specMeta.specUid;
+      t.specTitle = specMeta.specTitle;
+      t.specPath = specMeta.specPath;
+      t.specStatus = specMeta.specStatus;
+      t.relatedRequirements = [...specMeta.relatedRequirements];
+    }
+    specMilestone.status = tasks.every(t => t.status === 'done') ? 'done' : (tasks.some(t => t.status === 'in_progress') ? 'in_progress' : 'todo');
+  }
   for (const t of tasks) {
     finalizeTaskSemanticFields(t, titleMap);
   }

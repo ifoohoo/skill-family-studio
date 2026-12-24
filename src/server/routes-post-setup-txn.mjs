@@ -15,6 +15,7 @@ import { buildSetupInstallPlan } from '../setup-installer.mjs';
 import { probeHostsIsolated } from '../setup-advisor.mjs';
 import {
   applyDecisionMutation,
+  cleanString,
   qualifyRepoTargetId,
   readStudioReviewStore,
   splitQualifiedTargetId,
@@ -22,8 +23,10 @@ import {
 } from '../review-state.mjs';
 import {
   analyzeSupersededPendingConfirms,
+  computePathDigest,
   confirmPendingTransaction,
   pruneSupersededPendingConfirms,
+  readUiState,
 } from '../runtime-store.mjs';
 import {
   analyzeStalePendingTransactions,
@@ -311,7 +314,27 @@ export async function handlePostSetupTxnRoutes(ctx, mut, req, res, url, pathname
   if (pathname === '/api/studio/txns/prune-stale') {
     await (async () => {
       if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
-      if (await mut.rejectIfConsumerLocked('清理仓外运行期历史待办事务')) return;
+      // ① 服务端权威角色校验：locked_consumer 与 colleague 一律先行返回 403（零清理、零探测）
+      const uiRoleRes = await readUiState({
+        workspaceRoot: ctx.activeRootReal,
+        homeDir: ctx.effectiveHomeDir,
+        runtimeBaseDir: ctx.runtimeBaseDir,
+      }).catch(() => null);
+      const uiRoleState = uiRoleRes?.state || {};
+      const isReadOnlyConsumerRole = uiRoleState.consumerLockMode === 'locked_consumer'
+        || uiRoleState.entryRole === 'colleague'
+        || uiRoleState.previewRole === 'colleague';
+      if (isReadOnlyConsumerRole) {
+        sendJson(res, 403, {
+          ok: false,
+          code: 'CONSUMER_LOCKED_READONLY',
+          i18nKey: 'server.error.prune_stale_readonly_role', i18nParams: {  },
+          error: '当前为只读消费或同事视角，禁止清理仓外运行期历史待办事务。',
+        });
+        return;
+      }
+      // ② 一次性 CSRF 校验
+      if (!mut.requireV1Csrf()) return;
       const dryRun = mut.body?.dryRun;
       if (dryRun !== true && dryRun !== false) {
         sendJson(res, 400, {
@@ -323,7 +346,6 @@ export async function handlePostSetupTxnRoutes(ctx, mut, req, res, url, pathname
         });
         return;
       }
-      if (dryRun === false && !mut.requireV1Csrf()) return;
       const target = await ctx.resolveTargetRepoFromRequest({
         queryRepo: url.searchParams.get('repo') ?? url.searchParams.get('repoId'),
         bodyRepo: mut.body.repo ?? mut.body.repoId,
@@ -333,11 +355,22 @@ export async function handlePostSetupTxnRoutes(ctx, mut, req, res, url, pathname
         return;
       }
       const storageRoot = target.storageRoot || ctx.activeRootReal;
+      const repoRecord = target.targetRecord
+        || (target.catalog?.primaryRepoId ? target.catalog.byId?.get(target.catalog.primaryRepoId) : null)
+        || null;
+      const repoId = repoRecord?.id
+        || target.catalog?.primaryRepoId
+        || cleanString(url.searchParams.get('repo') ?? url.searchParams.get('repoId') ?? mut.body.repo ?? mut.body.repoId ?? '', 240)
+        || null;
+      const repoRealPath = repoRecord?.realPath || target.targetRepoReal || ctx.activeRootReal;
+      const rootDigest = computePathDigest(repoRealPath);
       if (dryRun === true) {
         const previewRes = await analyzeStalePendingTransactions({
           workspaceRoot: storageRoot,
           homeDir: ctx.effectiveHomeDir,
           runtimeBaseDir: ctx.runtimeBaseDir,
+          repoId,
+          rootDigest,
         });
         sendJson(res, 200, { ...previewRes, ...mut.issueNextCsrfFields() });
         return;
@@ -352,6 +385,18 @@ export async function handlePostSetupTxnRoutes(ctx, mut, req, res, url, pathname
         });
         return;
       }
+      // ③ 执行阶段要求必传 previewDigest；严禁接受客户端事务 ID 列表
+      const previewDigest = typeof mut.body?.previewDigest === 'string' ? mut.body.previewDigest.trim() : '';
+      if (!previewDigest) {
+        sendJson(res, 400, {
+          ok: false,
+          code: 'MISSING_PREVIEW_DIGEST',
+          i18nKey: 'server.error.prune_stale_missing_preview_digest', i18nParams: {  },
+          error: '缺少预览摘要 previewDigest，请先重新预览后再执行清理。',
+          ...mut.issueNextCsrfFields(),
+        });
+        return;
+      }
       const pruneRes = await defaultWriteLeaseManager.withWriteLease(
         { rootReal: storageRoot, owner: 'txns:prune-stale' },
         () => pruneStalePendingTransactions({
@@ -359,8 +404,26 @@ export async function handlePostSetupTxnRoutes(ctx, mut, req, res, url, pathname
           homeDir: ctx.effectiveHomeDir,
           runtimeBaseDir: ctx.runtimeBaseDir,
           repoReal: target.targetRepoReal || target.storageRoot || ctx.activeRootReal,
+          repoId,
+          rootDigest,
+          previewDigest,
         }),
       );
+      if (!pruneRes.ok) {
+        const status = Number.isInteger(pruneRes.statusCode) ? pruneRes.statusCode : 409;
+        const { statusCode: _dropStatus, ...bodyOut } = pruneRes;
+        const outBody = { ...bodyOut, ...mut.issueNextCsrfFields() };
+        if (pruneRes.code === 'PREVIEW_DIGEST_MISMATCH') {
+          sendJson(res, status, { ...outBody, i18nKey: 'server.error.prune_stale_preview_digest_mismatch', i18nParams: {  } });
+          return;
+        }
+        if (pruneRes.code === 'MISSING_PREVIEW_DIGEST') {
+          sendJson(res, status, { ...outBody, i18nKey: 'server.error.prune_stale_missing_preview_digest', i18nParams: {  } });
+          return;
+        }
+        sendJson(res, status, outBody);
+        return;
+      }
       if (pruneRes.prunedCount > 0) {
         ctx.repoCache.clear();
         ctx.lifecycleCache.clear();

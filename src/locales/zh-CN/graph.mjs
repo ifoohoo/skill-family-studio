@@ -123,5 +123,6 @@ export default Object.freeze({
   "graph.conclusion_topology_gap": "「{repo}」依赖图谱共包含 {nodes} 个制品节点、制品关联 {edges} 条（仅统计制品上下游直接关联），发现 {isolated} 个无上下游连线的孤立节点（{lock}）；请先拆解并补齐追溯边。",
   "graph.diagnostics_fold_summary_isolated": "图谱拓扑基线与版本锁核对明细（{nodes} 节点 / 含追溯边总计 {edges} 条 / {isolated} 孤立）",
   "graph.diagnostics_fold_summary": "图谱拓扑基线与版本锁核对明细（{nodes} 节点 / 含追溯边总计 {edges} 条）",
+  "graph.refreshing": "刷新中…",
   "graph.diagnostics_summary": "节点 {nodes} | 含追溯边总计 {edges} 条 | 孤立节点 {isolated} | Archify 架构图 {archify} 张 | 版本锁状态：{lock}"
 });

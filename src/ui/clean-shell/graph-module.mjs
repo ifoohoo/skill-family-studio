@@ -70,6 +70,25 @@ export function mountCleanGraphModule(host, opts = {}) {
       mountCleanGraphModule(host, nextOpts);
     }
   };
+  const runGraphRefresh = async () => {
+    if (graphState.refreshBusy || typeof onRefreshRepo !== 'function') return;
+    graphState.refreshBusy = true;
+    remountGraphIfActive();
+    try {
+      await onRefreshRepo();
+    } finally {
+      graphState.refreshBusy = false;
+      remountGraphIfActive();
+    }
+  };
+  const refreshActionDef = () => ({
+    label: graphState.refreshBusy ? t('graph.refreshing') : t('graph.refresh_graph'),
+    testId: 'clean-graph-refresh-btn',
+    className: graphState.refreshBusy ? 'st-btn st-btn-xs is-loading' : 'st-btn st-btn-xs',
+    accentClass: graphState.refreshBusy ? 'is-loading' : '',
+    disabled: Boolean(graphState.refreshBusy),
+    onClick: () => { void runGraphRefresh(); },
+  });
 
   preserveScrollAndFocus(host, () => {
     opts.onBeforeReplace?.();
@@ -84,6 +103,8 @@ export function mountCleanGraphModule(host, opts = {}) {
         activeSubView: cleanState?.requirements?.subView || 'ledger',
         reviewDecided: revDecided,
         reviewTotal: revGate.activeTotal || 0,
+        reviewBaselineTotal: revGate.baselineTotal || 0,
+        reviewReferenceTotal: revGate.referenceTotal || 0,
         reviewHumanDecided: revGate.humanDecided ?? 0,
         reviewHumanPending: revGate.humanPending ?? 0,
         reviewMissingIndependentReceiptCount: revGate.missingIndependentReceiptCount || 0,
@@ -94,9 +115,11 @@ export function mountCleanGraphModule(host, opts = {}) {
           if (svKey && cleanState?.requirements) cleanState.requirements.subView = svKey;
         },
       });
+      const inlineSubTabsTally = inlineSubTabs?.__stage2ReviewTallyStrip || null;
       const s1Header = mk('div', null, 'st-stage2-s1-header');
       if (stripEl) s1Header.append(stripEl);
       s1Header.append(inlineSubTabs);
+      if (inlineSubTabsTally) s1Header.append(inlineSubTabsTally);
       wrap.append(s1Header);
     };
 
@@ -277,7 +300,7 @@ export function mountCleanGraphModule(host, opts = {}) {
         exitAssertionsPassed: false,
         conclusionText: t('graph.project_trace_config_current_dir_not_yet_register_structured_requirement_design_node_go_requirement_list_add'),
         secondaryActions: [
-          { label: t('graph.refresh_graph'), testId: 'clean-graph-refresh-btn', onClick: () => { void onRefreshRepo?.(); } },
+          refreshActionDef(),
         ],
         primaryAction: {
           label: t('graph.go_requirement_list'),
@@ -364,7 +387,7 @@ export function mountCleanGraphModule(host, opts = {}) {
         ? t('graph.conclusion_topology_gap', { repo: curRepoName, nodes: nodeCount, edges: canonicalEdgeCount, isolated: isolatedCount, lock: lockLabel })
         : t('graph.curreponame_dependency_graph_total_nodecount_items_artifact_node_canonicaledgecount_items_downstream_link_locklabel', { cur_repo_name: curRepoName, node_count: nodeCount, canonical_edge_count: canonicalEdgeCount, lock_label: lockLabel }),
       secondaryActions: typeof onStartGuidedReview === 'function'
-        ? [{ label: t('graph.refresh_graph'), testId: 'clean-graph-refresh-btn', onClick: () => { void onRefreshRepo?.(); } }]
+        ? [refreshActionDef()]
         : [],
       primaryAction: typeof onStartGuidedReview === 'function'
         ? {
@@ -372,11 +395,7 @@ export function mountCleanGraphModule(host, opts = {}) {
             testId: 'clean-graph-guided-review-btn',
             onClick: () => onStartGuidedReview(),
           }
-        : {
-            label: t('graph.refresh_graph'),
-            testId: 'clean-graph-refresh-btn',
-            onClick: () => { void onRefreshRepo?.(); },
-          },
+        : refreshActionDef(),
     }));
 
     if (hasTopologyGap) {

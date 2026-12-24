@@ -295,7 +295,7 @@ export function buildReaderTopBars({
   approveNextBtn.setAttribute('data-advance-mode', approveMode);
   approveNextBtn.disabled = !state.writable;
 
-  rightBtns.append(reworkEntryBtn, returnToAuthorBtn, approveNextBtn);
+  if (!options.inGraphInspector) rightBtns.append(reworkEntryBtn, returnToAuthorBtn, approveNextBtn);
   actionBar.append(leftInfo, rightBtns);
   container.append(actionBar);
 

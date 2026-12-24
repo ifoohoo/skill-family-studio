@@ -527,5 +527,12 @@ export default Object.freeze({
   "orchestration.x_40_context_round": "达 40% 上下文预警轮次",
   "orchestration.x_40_threshold_formatbppercent_ratiobp": "达 40% 膨胀阈值：{format_bp_percent}",
   "orchestration.x_502_batch": "502 单批重发",
-  "orchestration.x_502_batch_retry": "502 单批重发 (待重试)"
+  "orchestration.x_502_batch_retry": "502 单批重发 (待重试)",
+  "orchestration.spec_approved": "已过审可启动",
+  "orchestration.spec_launch_blocked": "阶段②审阅未清已阻断，禁止启动代码与测试会话",
+  "orchestration.spec_launch_session": "拉起或续接开发会话",
+  "orchestration.spec_review_blocked": "阶段②审阅未清阻断",
+  "orchestration.spec_select": "选择该规格",
+  "orchestration.spec_selected": "当前目标规格",
+  "orchestration.spec_switcher_title": "已审阅规格切换"
 });

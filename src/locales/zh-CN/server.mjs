@@ -437,5 +437,8 @@ export default Object.freeze({
   "server.a2.p1078": "未检出版本声明文件", "server.a2.p1079": "非独立 Git 仓库", "server.a2.p1080": "git describe --tags --abbrev=0（当前仓库无本地 Tag）",
   "server.a2.p1081": "Foundation 自身权威源仓 (", "server.a2.p1082": "未声明 Foundation 三包依赖或 profile 钉扎", "server.a2.p1083": "package.json / profile.json（无 Foundation 依赖项）",
   "server.a2.p1084": "旧版 ", "server.a2.p1085": " 钉扎漂移", "server.a2.p1086": "已锁定 Foundation ",
-  "server.a2.p1087": "独立 -site 站 ("
+  "server.a2.p1087": "独立 -site 站 (",
+  "server.error.prune_stale_readonly_role": "当前为只读消费或同事视角，禁止清理仓外运行期历史待办事务。",
+  "server.error.prune_stale_missing_preview_digest": "缺少预览摘要 previewDigest，请先重新预览后再执行清理。",
+  "server.error.prune_stale_preview_digest_mismatch": "预览摘要已失效，待清理集合或仓库状态已变化，请重新预览后再确认。"
 });

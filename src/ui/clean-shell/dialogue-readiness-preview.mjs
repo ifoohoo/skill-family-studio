@@ -87,7 +87,7 @@ export function renderPreEntryReadinessCard(doc, { state, dlg, opts, apiPost, on
   } else if (isAuthOrQuotaWarn) {
     titleWrap.append(badge(t('dialogue.environment_error'), 'amber', { withDot: true }));
   } else if (isSingleCli) {
-    titleWrap.append(badge(t('dialogue.ready_1_count_agent_formatstudiohostlabel_availableclihosts_0_hostid_availableclihosts_0_id', { format_studio_host_label: formatStudioHostLabel(availableCliHosts[0]?.hostId || availableCliHosts[0]?.id) }), 'indigo', { withDot: true }));
+    titleWrap.append(badge(t('dialogue.ready_1_count_agent_formatstudiohostlabel_availableclihosts_0_hostid_availableclihosts_0_id', { format_studio_host_label: formatStudioHostLabel(availableCliHosts[0]?.hostId || availableCliHosts[0]?.id) }), 'emerald', { withDot: true }));
   } else {
     titleWrap.append(badge(t('dialogue.agent_ready_availableclihosts_length_count', { length: availableCliHosts.length }), 'emerald', { withDot: true }));
   }

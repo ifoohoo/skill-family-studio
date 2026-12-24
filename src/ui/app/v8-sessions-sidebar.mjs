@@ -339,6 +339,12 @@ export function renderV8Sidebar() {
     const pinnedSessions = sessionsList.filter(isSidebarSessionPinned);
     const recentSessions = sessionsList.filter(s => !isSidebarSessionPinned(s));
 
+    const bareUuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const stripBareUuid = (value, sid = '') => {
+      const text = String(value || '').trim();
+      if (!text || bareUuidRe.test(text) || (sid && text === sid)) return '';
+      return text.replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, ' ').replace(/\s{2,}/g, ' ').trim();
+    };
     const appendSessionRow = (sess, containerEl) => {
       const sid = String(sess.sessionId || '');
       const isAct = Boolean(activeSid && sid === activeSid);
@@ -346,11 +352,11 @@ export function renderV8Sidebar() {
       const roleMeta = formatSidebarSessionRoleBadge(sess.role);
       const hostLabel = formatSidebarSessionHostBadge(sess.hostId);
       const anchorUid = sess.anchor?.uid ? String(sess.anchor.uid) : '';
-      const rawAnchorTitle = sess.anchor?.title
-        || (anchorUid ? humanizeDocumentBaseTitle(sess.anchor?.path || '', anchorUid) : '');
+      const rawAnchorTitle = stripBareUuid(sess.anchor?.title, sid)
+        || (anchorUid ? stripBareUuid(humanizeDocumentBaseTitle(sess.anchor?.path || '', anchorUid), sid) : '');
       const firstPromptSeed = String(sess.firstUserPrompt || sess.lastUserPrompt || sess.preview || '').replace(/\s+/g, ' ').trim();
       const firstPromptShort = firstPromptSeed ? (firstPromptSeed.length > 14 ? `${firstPromptSeed.slice(0, 14)}…` : firstPromptSeed) : '';
-      const rawTitle = String(sess.title || '').trim();
+      const rawTitle = stripBareUuid(sess.title, sid);
       const isGenericTitle = !rawTitle || /^(项目构想|新构想会话|协作会话|构想)$/.test(rawTitle);
       const displayTitle = sanitizeSidebarLabel(
         (!isGenericTitle ? rawTitle : '')
@@ -385,9 +391,17 @@ export function renderV8Sidebar() {
         : 'emerald';
       const sessionTitleEl = el('span', displayTitle, 'sidebar-session-title');
       sessionTitleEl.title = fullHoverTitle;
+      const sessionStatusTone = String(sess.status || sess.runStatus || '').toLowerCase() === 'running'
+        ? 'indigo'
+        : (pinned ? 'amber' : 'emerald');
+      const sessionStatusLabel = sessionStatusTone === 'indigo'
+        ? t('dialogue.running')
+        : (sessionStatusTone === 'amber' ? t('dialogue.pending_confirm') : t('dialogue.ready'));
+      const sessionStatusPill = el('span', sessionStatusLabel, `st-badge st-badge-${sessionStatusTone} st-sidebar-session-pill`);
       topLine.append(
         createStatusDotNode(document, dotTone),
         sessionTitleEl,
+        sessionStatusPill,
       );
 
       const metaLine = el('div', null, 'st-sidebar-session-meta');

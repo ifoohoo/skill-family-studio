@@ -411,5 +411,17 @@ export default Object.freeze({
   "tests.approvals.live_mode_bootstrap": "bootstrap 首次冷启动建基线模式",
   "tests.approvals.live_mode_incremental": "增量基线模式",
   "tests.approvals.live_mode_line": "当前模式：{mode}",
-  "tests.approvals.live_exemptions_count": "合法豁免 {total} 条（触发 {triggered} / 未触发 {unused}）"
+  "tests.approvals.live_exemptions_count": "合法豁免 {total} 条（触发 {triggered} / 未触发 {unused}）",
+
+  "tests.remote.candidate_meta": "{rel_path} | {format} | {size} 字节",
+  "tests.remote.candidates_empty": "仓内白名单目录暂无可导入测试收据候选",
+  "tests.remote.candidates_loading": "正在扫描仓内白名单目录中的测试收据候选…",
+  "tests.remote.candidates_title": "仓内测试收据候选（白名单安全直导）",
+  "tests.remote.current_commit_unavailable": "未读取到当前提交 SHA，请等待仓库状态同步后再试。",
+  "tests.remote.fill_current_commit": "填入当前提交（当前 HEAD）",
+  "tests.remote.fill_current_commit_hint": "从当前仓库快照读取真实 HEAD 并填入，避免留空提交。",
+  "tests.remote.import_candidate_directly": "一键安全直导",
+  "tests.remote.junit_missing_file_attr_warning": "检测到 JUnit XML 的 testcase 节点缺少 file= 属性：该收据仅作 TDD 参考记录，服务端全量脚本覆盖硬校验将判定不通过，正式交付终态全量门禁不会放行。",
+  "tests.remote.layer_delivery_gate": "交付终态全量门禁：须满足五重间接证据硬校验（零失败、提交一致、工作树干净、全量脚本覆盖、源码指纹未漂移），任何客户端提示均不替代服务端强校验。",
+  "tests.remote.layer_tdd_reference": "TDD 参考记录：局部聚焦或迭代过程中的收据仅供 TDD 参考，不等同于交付终态全量门禁。"
 });

@@ -30,7 +30,7 @@ import {
   humanizeDocumentBaseTitle,
 } from '../../human-semantic-summary.mjs';
 import { ensureCleanShellState } from '../clean-shell-modules-ui.mjs';
-import { computeActiveReviewGateState } from '../clean-shell/shared-dom.mjs';
+import { computeActiveReviewGateState, renderReviewTallyStrip } from '../clean-shell/shared-dom.mjs';
 import { renderColdReviewLauncherPanel } from '../clean-shell/dialogue-review-and-compact.mjs';
 import {
   createIndependentReviewPill,
@@ -254,6 +254,8 @@ export function renderReviewPanel() {
   searchInp.placeholder = t('requirements.search_id_title_summary');
   searchInp.value = state.reviewQuery;
   sidebar.append(searchInp);
+  const reviewGateTally = computeActiveReviewGateState(state, state.snap, state.repoId);
+  sidebar.append(renderReviewTallyStrip(document, reviewGateTally));
 
   const hasScopedBaseline = Number(prog.baselineTotal || 0) > 0 || Number(prog.referenceTotal || 0) > 0;
   if (hasScopedBaseline && !state.reviewScopeFilterByRepo) state.reviewScopeFilterByRepo = {};

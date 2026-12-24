@@ -5,7 +5,7 @@
 
 import { existsSync } from 'node:fs';
 import { lstat, readdir, readFile } from 'node:fs/promises';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { humanizeDocumentBaseTitle } from '../human-semantic-summary.mjs';
 import { resolveStudioRuntimeLayout } from '../runtime-store.mjs';
 import {
@@ -18,7 +18,9 @@ import {
 import {
   extractMarkdownDocTitle,
   finalizeTaskSemanticFields,
+  isDeprecatedSpecStatus,
   parseMarkdownPlanDoc,
+  parseSpecFrontmatter,
 } from './plan-parser.mjs';
 
 async function readSafeWorkspaceDocs(workspaceRoot) {
@@ -248,10 +250,37 @@ export async function deriveBusinessTaskTree({
     usedAutoMsIds.add(id);
     return id;
   };
+  const usedSpecIds = new Set();
   for (const doc of fsDocs.planDocs) {
+    const docPathStr = String(doc.path || '').replace(/\\/g, '/');
+    const isSpecDoc = /(?:^|\/)artifacts\/specs\/SPEC-[^/]+\.md$/i.test(docPathStr)
+      || (basename(docPathStr).toUpperCase().startsWith('SPEC-') && basename(docPathStr).toLowerCase().endsWith('.md'));
+    let specContext = null;
+    if (isSpecDoc) {
+      const rawSpec = String(doc.content || '');
+      const fm = parseSpecFrontmatter(rawSpec);
+      if (isDeprecatedSpecStatus(fm.status)) continue;
+      const fileStem = basename(docPathStr, '.md');
+      const specId = (fm.id || fileStem || '').trim();
+      if (!specId) continue;
+      if (usedSpecIds.has(specId)) continue;
+      usedSpecIds.add(specId);
+      const specTitle = (fm.title || extractMarkdownDocTitle(rawSpec.split(/\r?\n/)) || fileStem || specId).trim();
+      const specRelPath = docPathStr && docPathStr.startsWith('/')
+        ? relative(layout.rootReal, docPathStr).split('\\').join('/')
+        : docPathStr;
+      specContext = {
+        specId,
+        specTitle,
+        specStatus: fm.status || '',
+        specRelPath,
+        relatedRequirements: fm.relatedRequirements,
+      };
+    }
     const parsed = parseMarkdownPlanDoc(doc.content || '', 'execution_plan', {
       docPath: doc.path || '',
       titleMap: artifactTitleMap,
+      specContext,
     });
     const msIdMap = new Map();
     for (const ms of parsed.milestones) {

@@ -262,7 +262,6 @@ export default Object.freeze({
   "release.imported_local_rework_order_right_rail_progress_synced_pending_fix": "已导入退回单，右栏进度已标黄待修",
   "release.in_progress_check_release_config_privacy_leak_guard_gate": "正在检查发布署名配置与隐私防泄漏门禁…",
   "release.in_use": "使用中",
-  "release.independent_ai_review_receipt_aireceiptdrift_items_drift_manual_review_release": "独立 AI 审阅收据仍有 {ai_receipt_drift} 项漂移，需人工复核后再发布",
   "release.init_local_repo_none_first_commit": "已初始化本地仓库（还没有首次提交）",
   "release.input_material_completed_structured_segment_parse": "输入材料已完成结构化分段解析。",
   "release.input_this_git_commit_message_feat_studio_done_process": "输入本次 Git 提交说明（例：feat(studio): 完成全生命周期自举流程）",

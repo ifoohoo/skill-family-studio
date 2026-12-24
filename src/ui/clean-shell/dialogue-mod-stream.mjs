@@ -649,6 +649,7 @@ export function renderDialogueStreamSection(doc, {
     if (pruneState.error) pruneBox.append(mk('div', pruneState.error, 'st-wb-inline-error'));
     if (pruneState.done) pruneBox.append(mk('div', t('dialogue.prune_superseded_done', { count: pruneState.done.count }), 'st-muted-xs'));
     if (preview) {
+      const previewDigest = typeof preview.previewDigest === 'string' ? preview.previewDigest.trim() : '';
       const supersededList = Array.isArray(preview.stale)
         ? preview.stale
         : (Array.isArray(preview.superseded) ? preview.superseded : []);
@@ -682,6 +683,7 @@ export function renderDialogueStreamSection(doc, {
           'st-btn st-btn-xs st-btn-emerald',
           async () => {
             if (typeof apiPost !== 'function' || !writable || !pruneState.confirmed || pruneState.applying) return;
+            if (!previewDigest) return;
             dlg.pruneSupersededState = { ...pruneState, preview, applying: true, error: null, done: null };
             rerenderDialogue?.();
             try {
@@ -689,6 +691,7 @@ export function renderDialogueStreamSection(doc, {
                 repo: curRepoId,
                 dryRun: false,
                 hitlConfirmed: true,
+                previewDigest,
               });
               const prunedCount = Number(res?.prunedCount) || 0;
               dlg.pruneSupersededState = { preview: null, loading: false, applying: false, confirmed: false, error: null, done: { count: prunedCount } };
@@ -698,12 +701,12 @@ export function renderDialogueStreamSection(doc, {
               rerenderDialogue?.();
             } catch (err) {
               const msg = resolveServerMessage(err, 'dialogue.prune_superseded_failed');
-              dlg.pruneSupersededState = { ...pruneState, preview, applying: false, error: msg };
+              dlg.pruneSupersededState = { ...pruneState, preview: null, confirmed: false, applying: false, error: msg };
               onToast?.(msg, { tone: 'warn' });
               rerenderDialogue?.();
             }
           },
-          !writable || !pruneState.confirmed || Boolean(pruneState.applying),
+          !writable || !pruneState.confirmed || Boolean(pruneState.applying) || !previewDigest,
         );
         applyPruneBtn.setAttribute('data-dispatch', 'exec');
         pruneBox.append(applyPruneBtn);

@@ -20,6 +20,7 @@ import {
   discoverRepoTestFilesDetailed,
   saveRemoteTestReceipt,
 } from '../test-suite-runner.mjs';
+import { readLocalReceiptCandidate } from '../test-suite-runner/local-receipt-candidates.mjs';
 import { maskDeepStringsWithSecrets, resolveEffectiveEndpointTier, sendJson } from './http-security.mjs';
 
 export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname, reqMethod) {
@@ -77,26 +78,68 @@ export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname
   if (pathname === '/api/studio/tests/import-receipt') {
     await (async () => {
       if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
+      const uiRoleRes = await readUiState({
+        workspaceRoot: ctx.activeRootReal,
+        homeDir: ctx.effectiveHomeDir,
+        runtimeBaseDir: ctx.runtimeBaseDir,
+      }).catch(() => null);
+      const uiRoleState = uiRoleRes?.state || {};
+      const isReadOnlyConsumerRole = uiRoleState.consumerLockMode === 'locked_consumer'
+        || uiRoleState.entryRole === 'colleague'
+        || uiRoleState.previewRole === 'colleague';
+      if (isReadOnlyConsumerRole) {
+        sendJson(res, 403, { ok: false, code: 'CONSUMER_LOCKED_READONLY', error: '当前为只读消费或同事视角，禁止导入远端测试收据。' });
+        return;
+      }
       if (!mut.requireV1Csrf()) return;
       if (await mut.rejectIfConsumerLocked('导入远端测试收据')) return;
       if (ctx.readonlyLocked || !ctx.activeWritable) {
         sendJson(res, 403, { ok: false, code: 'READONLY_LOCKED', i18nKey: 'server.error.routes_post_pipeline_1', i18nParams: {  }, error: '当前处于只读模式，禁止导入远端测试收据。' });
         return;
       }
+      const hasCandidateRel = typeof mut.body.candidateRelPath === 'string' && mut.body.candidateRelPath.trim() !== '';
+      const hasContent = typeof mut.body.content === 'string' && mut.body.content.trim() !== '';
+      if (hasCandidateRel === hasContent) {
+        sendJson(res, 400, { ok: false, code: 'CANDIDATE_CONTENT_MUTUALLY_EXCLUSIVE', error: 'candidateRelPath 与 content 必须且只能提供一个。', ...mut.issueNextCsrfFields() });
+        return;
+      }
       const { record } = await mut.resolveExplicitRepoRecord();
       if (!record) return;
       const detailed = await discoverRepoTestFilesDetailed(record.realPath).catch(() => []);
       const discoveredPythonFiles = detailed.filter(d => d.runtimeKind === 'python').map(d => d.path);
-      const remoteReceipt = await ctx.enqueueWrite(async () => saveRemoteTestReceipt({
+      let receiptFormat = mut.body.format || 'junit_xml';
+      let receiptContent = mut.body.content || '';
+      if (hasCandidateRel) {
+        try {
+          const candidate = await readLocalReceiptCandidate({
+            repoReal: record.realPath,
+            candidateRelPath: mut.body.candidateRelPath,
+          });
+          receiptFormat = candidate.format;
+          receiptContent = candidate.content;
+        } catch (err) {
+          const status = Number.isInteger(err?.statusCode) ? err.statusCode : 400;
+          sendJson(res, status, {
+            ok: false,
+            code: err?.code || 'CANDIDATE_PATH_FORBIDDEN',
+            error: '候选收据读取被安全门禁拒绝。',
+            ...mut.issueNextCsrfFields(),
+          });
+          return;
+        }
+      }
+      const rawRemoteReceipt = await ctx.enqueueWrite(async () => saveRemoteTestReceipt({
         repoReal: record.realPath,
         runtimeDir: ctx.activeLayout.runtimeDir,
-        format: mut.body.format || 'junit_xml',
-        content: mut.body.content || '',
+        format: receiptFormat,
+        content: receiptContent,
         originHost: mut.body.originHost || '',
         commitSha: mut.body.commitSha || '',
         command: mut.body.command || '',
         discoveredPythonFiles,
       }), { rootReal: record.realPath });
+      const extraSecrets = await ctx.getExtraSecrets().catch(() => []);
+      const remoteReceipt = maskDeepStringsWithSecrets(rawRemoteReceipt, extraSecrets, 'intranet_private');
       ctx.repoCache.delete(record.id);
       ctx.lifecycleCache.clear();
       ctx.broadcast('runtime-change', {

@@ -41,7 +41,7 @@ export const CLIENT_IDENTIFIER_EXEMPTION_POLICY = Object.freeze({
   exactSensitiveWords: Object.freeze(['pat', 'sig', 'dsn', 'ak', 'sk', 'pk', 'iv', 'pin', 'otp', 'key', 'pass', 'auth', 'cred', 'salt', 'seed', 'cert']),
   substrSensitiveRoots: Object.freeze(['token', 'secret', 'passwd', 'password', 'pwd', 'jwt', 'totp', 'csrf', 'credential', 'cookie', 'bearer', 'private', 'webhook', 'access', 'client', 'session', 'nonce', 'oauth', 'refresh', 'encrypt', 'signing', 'signature', 'hmac', 'digest', 'cipher', 'mnemonic', 'passphrase']),
   compoundKeyPrefixes: Object.freeze(['api', 'app', 'auth', 'pass', 'secret', 'access', 'signing', 'priv', 'pub', 'ssh', 'tls', 'ssl', 'gpg', 'enc', 'master', 'root', 'host', 'user', 'client', 'session', 'hmac']),
-  maxArtifactIdLength: 80, minDottedSegments: 2, maxDottedSegments: 5,
+  maxArtifactIdLength: 64, minDottedSegments: 2, maxDottedSegments: 5,
   wordEntropyMinLen: 12, wordEntropyThreshold: 3.7,
   shortMemberEntropyMinLen: 10, shortMemberEntropyThreshold: 3.6, shortMemberMaxUpperLen: 12,
   segmentEntropyMinLen: 16, segmentEntropyThreshold: 4.3,
@@ -52,8 +52,9 @@ export const CLIENT_IDENTIFIER_EXEMPTION_POLICY = Object.freeze({
 
 const CLIENT_EXACT_SENSITIVE_SET = new Set(CLIENT_IDENTIFIER_EXEMPTION_POLICY.exactSensitiveWords);
 const CLIENT_COMPOUND_KEY_TOKENS = CLIENT_IDENTIFIER_EXEMPTION_POLICY.compoundKeyPrefixes.map(p => `${p}key`);
-const CLIENT_ARTIFACT_ID_KEY_RE = /^(?:id|code|uid|target|customid)$/i;
-const CLIENT_STRICT_ARTIFACT_ID_RE = /^(?:SPEC|REQ|DES|D-ARCH|US|FEAT|SCEN|TC|IDEA)-[A-Z0-9]{1,20}(?:-[A-Z0-9]{1,20}){0,6}$/;
+const CLIENT_ARTIFACT_ID_KEY_RE = /^(?:id|code|uid|target|customid|spec|req|des|design|e2e|us|prd|adr|dec|feat|scen|scn|task|idea|ver|chg|tc)$/i;
+const CLIENT_STRICT_ARTIFACT_ID_RE = /^(?:D-ARCH|SPEC|REQ|E2E|DES|US|PRD|ADR|DEC|FEAT|SCEN|SCN|TASK|TC|IDEA|VER|CHG)-[A-Z0-9]{1,20}(?:-[A-Z0-9]{1,20}){0,6}$/;
+const CLIENT_MAX_ARTIFACT_ID_LENGTH = 64;
 const CLIENT_EMBEDDED_CRED_RE = /(?:AKIA|ASIA)[0-9A-Z]{16}|(?:gh[pousr]_|github_pat_|glpat-|AIza|xox[baprs]-|npm_|pypi-|hf_|sk-)/i;
 const CLIENT_ARTIFACT_RIGHT_RE = /^[\r\n\s,;)\]}]$/;
 const CLIENT_SOURCE_RIGHT_RE = /^[\r\n\s(){}[\],;?]$/;
@@ -216,7 +217,7 @@ export function isClientExemptArtifactIdAssignment({ keyName, candidate, quote, 
   const q = String(quote ?? '');
   const nc = String(nextChar ?? '');
   if (!CLIENT_ARTIFACT_ID_KEY_RE.test(trimmedKey)) return false;
-  if (!rawCandidate || rawCandidate.length > CLIENT_IDENTIFIER_EXEMPTION_POLICY.maxArtifactIdLength) return false;
+  if (!rawCandidate || rawCandidate.length > CLIENT_IDENTIFIER_EXEMPTION_POLICY.maxArtifactIdLength || rawCandidate.length > CLIENT_MAX_ARTIFACT_ID_LENGTH) return false;
   if (!CLIENT_STRICT_ARTIFACT_ID_RE.test(rawCandidate) || CLIENT_EMBEDDED_CRED_RE.test(rawCandidate)) return false;
   if (!q) {
     if (nc !== '' && !CLIENT_ARTIFACT_RIGHT_RE.test(nc)) return false;

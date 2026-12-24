@@ -174,6 +174,7 @@ export function renderRequirementsInboxPanel(doc, {
             customId: '',
           };
           rq.createFormOpen = true;
+          rq.createFormPrefilled = true;
           rq.dedupResult = null;
           rq.createError = null;
           rq.createReadOnlyHandoff = null;
@@ -261,7 +262,6 @@ export function renderRequirementsCreateForm(doc, {
     catSeg.append(cb);
   }
   catRow.append(catSeg);
-  formCard.append(catRow);
 
   const mkField = (labelTxt, testId, val, multiline = false, ph = '') => {
     const box = mk('label', null, 'st-field');
@@ -295,6 +295,7 @@ export function renderRequirementsCreateForm(doc, {
   const allowedStatuses = Array.isArray(reqMeta?.allowedStatuses) && reqMeta.allowedStatuses.length > 0
     ? reqMeta.allowedStatuses
     : ['planned', 'active', 'accepted', 'verified', 'done', 'deprecated'];
+  const hadExplicitStatus = Boolean(String(rq.draftForm.status || '').trim());
   const effectiveStatus = rq.draftForm.status && allowedStatuses.includes(rq.draftForm.status)
     ? rq.draftForm.status
     : (reqMeta?.defaultStatus && allowedStatuses.includes(reqMeta.defaultStatus)
@@ -325,11 +326,19 @@ export function renderRequirementsCreateForm(doc, {
   fCustomId.inp.addEventListener('input', () => { rq.draftForm.customId = fCustomId.inp.value; });
   metaRow.append(statusBox, fCustomId.box);
 
-  const rowTopFields = mk('div', null, 'grid-2');
-  rowTopFields.append(fTitle.box, fQ.box);
-  const rowAreaFields = mk('div', null, 'grid-2');
-  rowAreaFields.append(fQuote.box, fOut.box);
-  formCard.append(metaRow, rowTopFields, rowAreaFields, fCtx.box);
+  formCard.append(fTitle.box, fQuote.box);
+  const moreDetails = mk('details', null, 'st-details-box st-req-more-fields');
+  moreDetails.setAttribute('data-testid', 'req-form-more-details');
+  moreDetails.setAttribute('data-preserve-key', 'req-form-more-details');
+  moreDetails.open = Boolean(
+    rq.createFormPrefilled
+    || hadExplicitStatus
+    || String(rq.draftForm.pendingQuestions || '').trim()
+    || String(rq.draftForm.context || '').trim()
+    || String(rq.draftForm.outcome || '').trim()
+    || String(rq.draftForm.customId || '').trim(),
+  );
+  moreDetails.append(mk('summary', t('requirements.more_fields_fold')), catRow, fQ.box, fCtx.box, fOut.box, metaRow);
 
   if (reqMeta?.nextAutoId || reqMeta?.idPattern) {
     const ruleDet = mk('details', null, 'st-page-diagnostics-fold');
@@ -348,8 +357,9 @@ export function renderRequirementsCreateForm(doc, {
         : t('requirements.req_id_next', { next: reqMeta?.nextAutoId || t('requirements.req_id_auto_assign') })), 'st-muted-xs st-tabular'),
     );
     ruleDet.append(rBody);
-    formCard.append(ruleDet);
+    moreDetails.append(ruleDet);
   }
+  formCard.append(moreDetails);
 
   const hasCheckedDedup = Boolean(rq.dedupResult);
   const actBar = mk('div', null, 'st-wb-action-bar');
@@ -448,6 +458,7 @@ export function renderRequirementsCreateForm(doc, {
             rq.createFormOpen = false;
             rq.highlightedReqId = createdId;
             rq.draftForm = { title: '', quote: '', context: '', outcome: '', pendingQuestions: '', category: 'business', status: '', customId: '' };
+            rq.createFormPrefilled = false;
             rq.dedupResult = null;
             if (wantContinueDownstream) {
               // 乐观合并新需求并 await 水合最新清单，确保下游抽屉打开时新 REQ-xxx 立即可见且已勾选
