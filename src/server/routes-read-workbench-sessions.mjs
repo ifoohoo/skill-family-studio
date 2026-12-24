@@ -127,6 +127,17 @@ export async function handleReadWorkbenchSessionRoutes(ctx, req, res, url, pathn
             extraSecrets,
           })
         : await ctx.readUnifiedClarifyStateForRoot({ storageRoot, sessionId });
+      if (sessOut && sessOut.ok !== false && sessOut.sessionId && typeof ctx.sessionRegistry?.getSession === 'function') {
+        const fullSessionDoc = await ctx.sessionRegistry.getSession({
+          workspaceRoot: storageRoot,
+          homeDir: ctx.effectiveHomeDir,
+          runtimeBaseDir: ctx.runtimeBaseDir,
+          sessionId: sessOut.sessionId,
+        }).catch(() => null);
+        if (fullSessionDoc?.coldReviewMeta) {
+          sessOut.coldReviewMeta = fullSessionDoc.coldReviewMeta;
+        }
+      }
       sendJson(res, 200, maskDeepStringsWithSecrets(sessOut, extraSecrets, 'intranet_private'));
       return;
     })();
@@ -381,6 +392,46 @@ export async function handleReadWorkbenchSessionRoutes(ctx, req, res, url, pathn
         pendingConfirmCount: pendingRes.pendingConfirmCount,
         pendingConfirmItems,
       });
+      return;
+    })();
+    return true;
+  }
+
+  if (reqMethod === 'GET' && pathname.startsWith('/api/studio/sessions/')) {
+    await (async () => {
+      const rawSid = pathname.slice('/api/studio/sessions/'.length);
+      let sessionId = '';
+      try { sessionId = decodeURIComponent(rawSid); } catch { sessionId = ''; }
+      if (!sessionId || sessionId.includes('/') || sessionId.includes('\\') || sessionId.includes('..')) {
+        sendJson(res, 404, { ok: false, code: 'SESSION_NOT_FOUND', i18nKey: 'server.error.session_not_found', i18nParams: { session: rawSid }, error: `未找到指定的会话：${rawSid}` });
+        return;
+      }
+      const target = await ctx.resolveTargetRepoFromRequest({
+        queryRepo: url.searchParams.get('repo') ?? url.searchParams.get('repoId'),
+      });
+      if (target.notFoundRepo) {
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定的技能族仓库：${target.notFoundRepo}` });
+        return;
+      }
+      try {
+        const sessionDoc = await ctx.sessionRegistry.getSession({
+          workspaceRoot: target.storageRoot || ctx.activeRootReal,
+          homeDir: ctx.effectiveHomeDir,
+          runtimeBaseDir: ctx.runtimeBaseDir,
+          sessionId,
+        });
+        const extraSecrets = await ctx.getExtraSecrets();
+        const payload = maskDeepStringsWithSecrets({ ok: true, session: sessionDoc, ...sessionDoc }, extraSecrets, 'intranet_private');
+        sendJson(res, 200, payload);
+      } catch (err) {
+        const status = Number.isInteger(err?.statusCode) ? err.statusCode : 404;
+        sendJson(res, status, {
+          ok: false,
+          code: err?.code || 'SESSION_NOT_FOUND',
+          i18nKey: err?.i18nKey || 'server.error.session_not_found', i18nParams: err?.i18nParams || { session: sessionId },
+          error: err?.message || `未找到指定的会话：${sessionId}`,
+        });
+      }
       return;
     })();
     return true;

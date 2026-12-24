@@ -425,5 +425,11 @@ export default Object.freeze({
   "dialogue.requirement_dialogue": "需求梳理对话",
   "dialogue.collab_session_anchortitlelabel": "协作会话 | {anchor_title_label}",
   "dialogue.project_file_gettreeentries_length": "项目文件 ({get_tree_entries})",
-  "dialogue.keep_original_status": "保持原状态"
+  "dialogue.keep_original_status": "保持原状态",
+  "dialogue.stage2_empty_quick_prompt_with_summary": "项目「{project_name}」画像为「{profile_label}」，阶段①已有摘要「{stage1_summary}」。先帮我把这些内容拆成第一批可追溯需求，并标出验收边界。",
+  "dialogue.stage2_empty_quick_prompt_without_summary": "项目「{project_name}」画像为「{profile_label}」，当前还没有需求条目。先帮我梳理第一批可追踪需求与验收边界。",
+  "dialogue.stage2_empty_quick_prompt_priority_with_summary": "结合项目「{project_name}」（{profile_label}）和阶段①摘要「{stage1_summary}」，哪些需求应该优先落地、哪些边界最容易被漏掉？",
+  "dialogue.stage2_empty_quick_prompt_priority_without_summary": "项目「{project_name}」（{profile_label}）目前是 0 条需求，帮我按优先级列出首批需求并标出容易遗漏的边界。",
+  "dialogue.stage2_empty_profile_skill_family": "技能族工程",
+  "dialogue.stage2_empty_profile_general_engineering": "通用工程"
 });

@@ -475,19 +475,21 @@ export function mountCleanOrchestrationModule(host, opts = {}) {
       : (unboundCount > 0 ? t('orchestration.current_repo_session_unboundcount_items', { unbound_count: unboundCount }) : '');
 
     // Tier 1: 统一内联副标题与标签栏操作
+    const reviewGate = computeActiveReviewGateState(state, snap, curRepoId);
     wrap.append(renderCanonicalPageSummaryStrip(doc, {
       pageId: 'orchestration',
-      statusTone: orchState.subView === 'runtime' ? 'indigo' : (tasksCount > 0 ? 'emerald' : 'zinc'),
+      statusTone: reviewGate.blocked ? 'amber' : (orchState.subView === 'runtime' ? 'indigo' : (tasksCount > 0 ? 'emerald' : 'zinc')),
       exitAssertionsPassed: orchState.subView !== 'runtime' && areModuleExitAssertionsAllPassed(state, snap, opts, 'orchestration', false),
-      conclusionText: orchState.subView === 'runtime'
-        ? t('orchestration.current_in_progress_view_cross_repo_execute_raw_session_log_run_lock_debug_status_task_topology')
-        : t('orchestration.taskscount_items_develop_spec_task_sessionscount_items_link_task_session_orchsessbreakdown_task_session', { tasks_count: tasksCount, sessions_count: sessionsCount, orch_sess_breakdown: orchSessBreakdown }),
+      conclusionText: reviewGate.blocked
+        ? t('orchestration.review_gate_blocked_summary_strip', { count: reviewGate.blockingCount || reviewGate.unresolvedAnnotations || reviewGate.activeTotal || 1 })
+        : (orchState.subView === 'runtime'
+          ? t('orchestration.current_in_progress_view_cross_repo_execute_raw_session_log_run_lock_debug_status_task_topology')
+          : t('orchestration.taskscount_items_develop_spec_task_sessionscount_items_link_task_session_orchsessbreakdown_task_session', { tasks_count: tasksCount, sessions_count: sessionsCount, orch_sess_breakdown: orchSessBreakdown })),
       primaryAction: null,
     }));
 
     // Tier 2: 主工作区
     const primaryCanvas = mk('div', null, 'st-wb-section-stack st-page-primary-canvas');
-    const reviewGate = computeActiveReviewGateState(state, snap, curRepoId);
     if (reviewGate.blocked) {
       const gateBanner = renderReviewGateBlockerBanner(doc, reviewGate, {
         onGoReview: () => {
@@ -495,7 +497,17 @@ export function mountCleanOrchestrationModule(host, opts = {}) {
           onOpenTab?.('requirements');
         },
       });
-      if (gateBanner) primaryCanvas.append(gateBanner);
+      if (gateBanner) {
+        gateBanner.setAttribute('data-orch-review-gate-blocker', '1');
+        const gateDistinction = mk('div', null, 'st-orch-gate-distinction');
+        gateDistinction.setAttribute('data-testid', 'orch-review-gate-history-distinction');
+        gateDistinction.append(
+          mk('strong', t('orchestration.review_gate_blocked_current_round')),
+          mk('span', t('orchestration.review_gate_blocked_history_hint', { count: reviewGate.blockingCount || reviewGate.unresolvedAnnotations || 0 })),
+        );
+        gateBanner.append(gateDistinction);
+        primaryCanvas.append(gateBanner);
+      }
     }
 
     const subNav = mk('div', null, 'st-card st-clean-subnav');
@@ -570,6 +582,7 @@ export function mountCleanOrchestrationModule(host, opts = {}) {
       state.navState,
       state.realOrchestration,
       {
+        reviewGateBlocked: Boolean(reviewGate.blocked),
         onCreateTasksFromRequirements: () => {
           if (reviewGate.blocked) {
             onToast?.(t('orchestration.pre_review_gate_blocked_round_reviewgate_blockingcount_reviewgate_unresolvedannotations_items_done_review_go_phase', { blocking_count: reviewGate.blockingCount || reviewGate.unresolvedAnnotations }), { tone: 'warn' });

@@ -8,8 +8,8 @@ import { t, formatList, resolveServerMessage } from '../../i18n.mjs';
 import { formatHumanStatus } from '../../human-semantic-summary.mjs';
 import { createDom } from './shared-dom.mjs';
 import { ensureCleanShellState, extractErrorCodeAndStatus } from './state-and-tree.mjs';
+import { extractArtifactDraftFences } from './artifact-draft-fence.mjs';
 
-const DRAFT_FENCE_RE = /```studio-artifact-draft[ \t]*\r?\n([\s\S]*?)```/gi;
 const PLAN_RESTRICTED_RE = /计划阶段.{0,12}(?:命令|工具|写|执行)?受限|由于当前计划阶段|permission_denied|只读模式下工具权限受限|无法在只读计划模式下/i;
 const lastPreviewDetByTurn = new WeakMap();
 
@@ -123,12 +123,7 @@ function formatDownstreamItemName(item) {
 export function extractInlineArtifactDraftFromText(text) {
   const raw = String(text ?? '');
   if (!raw.includes('studio-artifact-draft')) return null;
-  const matches = [];
-  DRAFT_FENCE_RE.lastIndex = 0;
-  let m;
-  while ((m = DRAFT_FENCE_RE.exec(raw)) !== null) {
-    matches.push(m[1]);
-  }
+  const matches = extractArtifactDraftFences(raw);
   if (matches.length === 0) return null;
   try {
     const parsed = JSON.parse(String(matches[matches.length - 1] ?? '').trim());
@@ -233,8 +228,18 @@ export function buildFallbackDraftFromPrompt(userPrompt = '') {
   };
 }
 
+export function isPlanRestrictionEligibleTurn(turn) {
+  if (!turn) return false;
+  const profile = String(turn.toolProfile || '').trim().toLowerCase();
+  const tier = String(turn.dispatchTier || '').trim().toLowerCase();
+  if (profile === 'readonly' || tier === 'think') return true;
+  if (!profile && !tier) return true;
+  return false;
+}
+
 export function isPlanRestrictionReply(turn) {
   if (!turn || turn.role !== 'assistant' || turn.isStreaming || turn._recoveryDismissed) return false;
+  if (!isPlanRestrictionEligibleTurn(turn)) return false;
   if (turn.stopReason === 'permission_denied') return true;
   if (turn.artifactDraft && Array.isArray(turn.artifactDraft.artifacts) && turn.artifactDraft.artifacts.length > 0) return false;
   return PLAN_RESTRICTED_RE.test(String(turn.text || ''));

@@ -10,7 +10,9 @@ import {
   getSessionRecord,
   listSessionRecords,
   loadSessionFromDisk,
+  normalizeColdReviewMetaForStore,
   saveSessionToDisk,
+  withSessionLock,
 } from './session-registry-store.mjs';
 import {
   abortActiveRun,
@@ -101,6 +103,30 @@ export class WorkspaceSessionRegistry {
       defaultOnTurnFinalized: this.#onTurnFinalized,
       options,
     });
+
+    // 冷读 review 会话首轮一次性不可变冻结服务端磁盘独立计算的 targetSnapshots；后续轮次与客户端均禁止覆盖。
+    if (options?.coldReviewMeta && meta.turnIndex === 0) {
+      const incomingMeta = normalizeColdReviewMetaForStore(options.coldReviewMeta);
+      if (incomingMeta) {
+        await withSessionLock(
+          this.#sessionInitChains,
+          `${meta.layout.rootDigest}:${meta.safeSessionId}`,
+          async () => {
+            const loaded = await loadSessionFromDisk(meta.layout, meta.safeSessionId, meta.resolvedHostId, {
+              homeDir: meta.homeDir,
+              runtimeBaseDir: meta.runtimeBaseDir,
+            });
+            const existingMeta = loaded.session?.coldReviewMeta;
+            if (existingMeta && Array.isArray(existingMeta.targetSnapshots) && existingMeta.targetSnapshots.length > 0) {
+              meta.persistedSession = loaded.session;
+              return;
+            }
+            loaded.session.coldReviewMeta = incomingMeta;
+            meta.persistedSession = await saveSessionToDisk(meta.layout, loaded.session);
+          },
+        );
+      }
+    }
 
     run.completionPromise = new Promise(resolveRun => {
       setImmediate(() => {

@@ -85,6 +85,84 @@ export async function snapshotReviewTargetHashes(repoReal, targetPaths = []) {
   return snapshots;
 }
 
+function normalizeSnapshotEntries(list) {
+  return (Array.isArray(list) ? list : []).map(s => {
+    if (!s || typeof s !== 'object' || Array.isArray(s)) return null;
+    const relRaw = typeof s.relPath === 'string' ? s.relPath : (typeof s.path === 'string' ? s.path : '');
+    const relPath = relRaw.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+    const sha256 = typeof s.sha256 === 'string' ? s.sha256.trim().toLowerCase() : '';
+    if (!relPath || !/^[0-9a-f]{64}$/.test(sha256)) return null;
+    const bytesNum = Number(s.bytes);
+    return { relPath, sha256, bytes: Number.isInteger(bytesNum) && bytesNum >= 0 ? bytesNum : null };
+  }).filter(Boolean);
+}
+
+export function targetSnapshotsStrictEqual(left, right) {
+  const a = normalizeSnapshotEntries(left);
+  const b = normalizeSnapshotEntries(right);
+  if (a.length !== b.length || a.length === 0) return false;
+  const sortKey = s => `${s.relPath}\u0000${s.sha256}\u0000${s.bytes === null ? '' : String(s.bytes)}`;
+  const aSorted = a.map(sortKey).sort();
+  const bSorted = b.map(sortKey).sort();
+  return aSorted.every((key, idx) => key === bSorted[idx]);
+}
+
+export function validateBoundColdReviewSession({
+  session,
+  reviewerHostId = null,
+  reviewerModelId = null,
+} = {}) {
+  if (!session || typeof session !== 'object' || Array.isArray(session)) {
+    throw makeArchiveErr(404, 'SESSION_NOT_FOUND', '未找到指定的审阅会话。');
+  }
+  if (String(session.role || '').trim().toLowerCase() !== 'review') {
+    throw makeArchiveErr(409, 'REVIEW_SESSION_NOT_REVIEW_ROLE', '归档绑定的会话不是只读审阅（review）角色，已拒止归档。');
+  }
+  const turns = Array.isArray(session.turns) ? session.turns : [];
+  if (turns.length === 0) {
+    throw makeArchiveErr(409, 'REVIEW_SESSION_NOT_READONLY', '审阅会话没有任何只读轮次记录，已拒止归档。');
+  }
+  for (const turn of turns) {
+    if (!turn || typeof turn !== 'object') {
+      throw makeArchiveErr(409, 'REVIEW_SESSION_NOT_READONLY', '审阅会话包含无效轮次记录，已拒止归档。');
+    }
+    const profile = typeof turn.toolProfile === 'string' ? turn.toolProfile.trim().toLowerCase() : '';
+    if (profile !== 'readonly') {
+      throw makeArchiveErr(409, 'REVIEW_SESSION_NOT_READONLY', '审阅会话存在非只读轮次，已拒止归档。');
+    }
+    if (turn.txnId) {
+      throw makeArchiveErr(409, 'REVIEW_SESSION_WRITE_TXN_FORBIDDEN', '审阅会话存在写事务 txnId，已拒止归档。');
+    }
+    if (Array.isArray(turn.changes) && turn.changes.length > 0) {
+      throw makeArchiveErr(409, 'REVIEW_SESSION_NOT_READONLY', '审阅会话存在写盘变更记录，已拒止归档。');
+    }
+  }
+  const frozenTargets = normalizeSnapshotEntries(session.coldReviewMeta?.targetSnapshots);
+  if (frozenTargets.length === 0) {
+    throw makeArchiveErr(400, 'MISSING_TARGET_SNAPSHOTS', '审阅会话缺少服务端冻结的目标快照（coldReviewMeta.targetSnapshots），已 fail-closed 拒止归档。');
+  }
+  const lastTurn = turns[turns.length - 1];
+  const reversedTurns = [...turns].reverse();
+  const sessionHost = session.hostId || lastTurn?.hostId || reversedTurns.find(t => t?.hostId)?.hostId || null;
+  const requestedHost = typeof reviewerHostId === 'string' && reviewerHostId.trim() && reviewerHostId.trim().toLowerCase() !== 'unknown'
+    ? reviewerHostId.trim()
+    : null;
+  if (requestedHost && sessionHost && requestedHost !== sessionHost) {
+    throw makeArchiveErr(409, 'REVIEW_MODEL_IDENTITY_MISMATCH', '归档请求声明的审阅模型宿主与会话真实模型身份不一致，已拒止归档。');
+  }
+  const sessionModel = session.modelId || lastTurn?.modelId || reversedTurns.find(t => t?.modelId)?.modelId || null;
+  const requestedModel = typeof reviewerModelId === 'string' && reviewerModelId.trim() ? reviewerModelId.trim() : null;
+  if (requestedModel && sessionModel && requestedModel !== sessionModel) {
+    throw makeArchiveErr(409, 'REVIEW_MODEL_IDENTITY_MISMATCH', '归档请求声明的审阅模型与会话真实模型身份不一致，已拒止归档。');
+  }
+  return {
+    hostId: sessionHost || requestedHost || reviewerHostId || 'unknown',
+    modelId: sessionModel || requestedModel || null,
+    targetSnapshots: frozenTargets,
+    reviewMode: session.coldReviewMeta?.reviewMode === 'verify_only' ? 'verify_only' : 'full_cold_read',
+  };
+}
+
 export function extractStudioReviewReceiptBlock(assistantText) {
   const src = String(assistantText || '');
   const matches = [...src.matchAll(/```studio-review-receipt\s*\n([\s\S]*?)```/gi)];
@@ -154,6 +232,8 @@ export async function archiveIndependentReviewReceipt({
   externalAuthorAttestation = null,
   runtimeBaseDir = null,
   homeDir = null,
+  sessionId = null,
+  boundSession = null,
 } = {}) {
   if (hitlConfirmed !== true) {
     throw makeArchiveErr(400, 'HITL_CONFIRMATION_REQUIRED', '归档独立审阅收据必须经人工显式确认（hitlConfirmed: true）。');
@@ -161,6 +241,22 @@ export async function archiveIndependentReviewReceipt({
   const cleanSlug = String(slug || '').trim().toLowerCase();
   if (!SLUG_RE.test(cleanSlug)) {
     throw makeArchiveErr(400, 'INVALID_REVIEW_SLUG', '审阅收据标识（slug）必须为小写英文、数字或连字符。');
+  }
+  if (boundSession) {
+    const clientSnapshots = Array.isArray(targetSnapshots) ? targetSnapshots : [];
+    const boundReview = validateBoundColdReviewSession({
+      session: boundSession,
+      reviewerHostId,
+      reviewerModelId,
+    });
+    if (clientSnapshots.length > 0 && !targetSnapshotsStrictEqual(clientSnapshots, boundReview.targetSnapshots)) {
+      throw makeArchiveErr(409, 'TARGET_SNAPSHOTS_MISMATCH', '客户端提交的 targetSnapshots 与服务端冻结快照不一致，已拒止归档。');
+    }
+    targetSnapshots = boundReview.targetSnapshots;
+    reviewerHostId = boundReview.hostId;
+    reviewerModelId = boundReview.modelId;
+    sessionReadOnlyVerified = true;
+    sessionZeroWriteVerified = true;
   }
   if (!sessionReadOnlyVerified || !sessionZeroWriteVerified) {
     throw makeArchiveErr(409, 'REVIEW_SESSION_NOT_READONLY', '仅允许从已核验零写盘的只读思考审阅会话归档正式收据。');

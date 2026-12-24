@@ -44,6 +44,7 @@ import {
 } from './api-and-feedback.mjs';
 import { renderStage2ReviewRunLiveStrip } from './review-run-banner.mjs';
 import {
+  findNextPendingHumanItem,
   focusColdReviewPanel,
   jumpToRepoAndItem,
   resolveCompanionItem,
@@ -278,9 +279,20 @@ export function buildReaderTopBars({
   returnToAuthorBtn.title = t('requirements.items_annotation_change_reason_docs_changes_requested_enter_rework_list');
   returnToAuthorBtn.disabled = !state.writable;
 
-  const approveNextBtn = el('button', t('requirements.pass_items'), 'st-btn st-btn-xs st-btn-emerald');
+  const globalPendingInfo = findNextPendingHumanItem(null);
+  const hasAnyPendingHumanDoc = Boolean(globalPendingInfo.item);
+  const nextPendingInfo = findNextPendingHumanItem(item.uid);
+  const approvedHasNextPending = eff === 'approved'
+    && Boolean(nextPendingInfo.item && nextPendingInfo.item.uid !== item.uid);
+  const allApproved = !hasAnyPendingHumanDoc && (globalPendingInfo.allCompleted || eff === 'approved');
+  const approveMode = allApproved ? 'all-approved' : (approvedHasNextPending ? 'next-pending' : 'approve');
+  const approveLabel = allApproved
+    ? t('requirements.all_approved_see_next')
+    : (approvedHasNextPending ? t('requirements.approved_see_next_pending') : t('requirements.pass_items'));
+  const approveNextBtn = el('button', approveLabel, approveMode === 'approve' ? 'st-btn st-btn-xs st-btn-emerald' : 'st-btn st-btn-xs');
   approveNextBtn.type = 'button';
   approveNextBtn.setAttribute('data-testid', 'reader-approve-next-btn');
+  approveNextBtn.setAttribute('data-advance-mode', approveMode);
   approveNextBtn.disabled = !state.writable;
 
   rightBtns.append(reworkEntryBtn, returnToAuthorBtn, approveNextBtn);

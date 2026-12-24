@@ -38,6 +38,25 @@ export const GATE_CODE_ROOT_FILES = Object.freeze([
   'scripts/visual-signoff-states.mjs',
 ]);
 
+export const STUDIO_SUT_ENTRY = 'packages/skill-family-studio/bin/skill-family-studio.mjs';
+export const GATE_EXTERNAL_CLI_ALLOWLIST = Object.freeze(['git']);
+export const GATE_EXTERNAL_PKG_ALLOWLIST = Object.freeze([
+  'playwright',
+  'pngjs',
+  'pixelmatch',
+  'axe-core',
+  'skill-family-harness-node',
+  'skill-family-usability',
+]);
+export const GATE_SUT_LAUNCHER_REL_PATH = 'scripts/visual-signoff-fixtures.mjs';
+export const GATE_SFT_RUNNER_REL_PATH = 'scripts/run-visual-signoff.mjs';
+
+// R4：skill-family-usability@0.1.2 精确版本、锁文件 integrity 与固定协议身份指纹。
+export const USABILITY_EXACT_VERSION = '0.1.2';
+export const USABILITY_LOCKFILE_INTEGRITY = 'sha512-MJpDpFY0x35oIavhvjnu/0m5TOum3xir+IcrS5oGxlCrKEjU9zSNUXUX5SHBFiN2dN+Oe6NLKsbtkqiod9PKkg==';
+export const USABILITY_SKILL_SHA256 = '56067ef87c28477c79189e324798c4ef2e2367e721a4bae12aeb227de7671330';
+export const USABILITY_PROMPT_TEMPLATE_SHA256 = '09ba5de67e8866e8ea732f952e95a9d410d67f982e72c042b1d4ae2a7da9e95b';
+
 export const GATE_PACKAGE_SCRIPT_KEYS = Object.freeze(['check', 'test:visual-signoff']);
 
 export const APPROVAL_STUB_FIELDS = Object.freeze([

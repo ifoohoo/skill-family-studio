@@ -588,9 +588,27 @@ export function renderReqDecomposeInlinePanel(doc, req, reqHumanTitle, ctx) {
   const reqId = req.id || req.reqId || '';
   const creatableSet = new Set((payload?.artifactMeta?.creatableTypes || []).map(c => c.type));
   const designItems = payload?.artifactMeta?.existingArtifactsByType?.design || [];
+  const profileCtx = ctx.profileContext
+    || ctx.snap?.profileContext
+    || ctx.state?.snap?.profileContext
+    || payload?.profileContext
+    || ctx.state?.profileContext
+    || state?.snap?.profileContext
+    || null;
+  const enabledTypes = Array.isArray(profileCtx?.enabledTypes) ? profileCtx.enabledTypes : null;
+  const disabledTypes = new Set(Array.isArray(profileCtx?.disabledTypes) ? profileCtx.disabledTypes : []);
+  const specEnabledByProfile = enabledTypes && enabledTypes.length > 0
+    ? enabledTypes.includes('spec')
+    : (creatableSet.size === 0 || creatableSet.has('spec'));
+  const specAvailable = !disabledTypes.has('spec') && specEnabledByProfile;
+  const decomposeTypeOptions = specAvailable && !DECOMPOSE_TYPES.some(([k]) => k === 'spec')
+    ? [...DECOMPOSE_TYPES, ['spec', t('requirements.spec')]]
+    : [...DECOMPOSE_TYPES];
 
   const draftState = rq.decomposeDraftByReqId[reqId] || (rq.decomposeDraftByReqId[reqId] = {
-    includeTypes: DECOMPOSE_TYPES.map(([k]) => k).filter(k => creatableSet.size === 0 || creatableSet.has(k)),
+    includeTypes: decomposeTypeOptions
+      .map(([k]) => k)
+      .filter(k => (k === 'spec' ? specAvailable : (creatableSet.size === 0 || creatableSet.has(k)))),
     initialStatus: 'active',
     linkDesignId: designItems[0]?.id || '',
     preview: null,
@@ -612,8 +630,10 @@ export function renderReqDecomposeInlinePanel(doc, req, reqHumanTitle, ctx) {
   panel.append(head);
 
   const cfgRow = mk('div', null, 'st-graph-controls');
-  for (const [tKey, tLabel] of DECOMPOSE_TYPES) {
-    if (creatableSet.size > 0 && !creatableSet.has(tKey)) continue;
+  for (const [tKey, tLabel] of decomposeTypeOptions) {
+    if (tKey === 'spec') {
+      if (!specAvailable) continue;
+    } else if (creatableSet.size > 0 && !creatableSet.has(tKey)) continue;
     const lbl = mk('label', null, 'st-checkbox-pill');
     const cb = mk('input');
     cb.type = 'checkbox';
@@ -687,7 +707,9 @@ export function renderReqDecomposeInlinePanel(doc, req, reqHumanTitle, ctx) {
       cb.type = 'checkbox';
       cb.checked = Boolean(draftState.selected[idx]);
       cb.addEventListener('change', () => { draftState.selected[idx] = cb.checked; remountRequirementsIfActive(); });
-      const labelTxt = DECOMPOSE_TYPES.find(([k]) => k === art.type)?.[1] || art.type;
+      const labelTxt = decomposeTypeOptions.find(([k]) => k === art.type)?.[1]
+        || DECOMPOSE_TYPES.find(([k]) => k === art.type)?.[1]
+        || art.type;
       const kindSpan = mk('span', labelTxt, 'st-badge st-badge-zinc');
       const inp = mk('input', null, 'st-input st-draft-title-input');
       inp.value = art.title || '';

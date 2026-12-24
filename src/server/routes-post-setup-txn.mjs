@@ -9,7 +9,7 @@
  * 引导安装与智能体修订事务确认/回退 POST 路由处理。
  */
 
-import { readTransactionRecord } from '../execution-txn-manager.mjs';
+import { defaultWriteLeaseManager, readTransactionRecord } from '../execution-txn-manager.mjs';
 import { discardTransactionAndCleanup } from '../execution-txn-manager/txn-cli.mjs';
 import { buildSetupInstallPlan } from '../setup-installer.mjs';
 import { probeHostsIsolated } from '../setup-advisor.mjs';
@@ -25,6 +25,10 @@ import {
   confirmPendingTransaction,
   pruneSupersededPendingConfirms,
 } from '../runtime-store.mjs';
+import {
+  analyzeStalePendingTransactions,
+  pruneStalePendingTransactions,
+} from '../runtime-store/confirm-samples.mjs';
 import { refreshRepoVersionLockIfPresent } from '../requirements-manager/mutations.mjs';
 import { maskDeepStringsWithSecrets, sendJson } from './http-security.mjs';
 
@@ -299,6 +303,70 @@ export async function handlePostSetupTxnRoutes(ctx, mut, req, res, url, pathname
         ...(discardRes.ok ? {} : { error: discardRes.message }),
         ...mut.issueNextCsrfFields(),
       });
+      return;
+    })();
+    return true;
+  }
+
+  if (pathname === '/api/studio/txns/prune-stale') {
+    await (async () => {
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
+      if (await mut.rejectIfConsumerLocked('清理仓外运行期历史待办事务')) return;
+      const dryRun = mut.body?.dryRun;
+      if (dryRun !== true && dryRun !== false) {
+        sendJson(res, 400, {
+          ok: false,
+          code: 'DRY_RUN_REQUIRED',
+          i18nKey: 'server.error.routes_post_setup_txn_5', i18nParams: {  },
+          error: '清理历史待办必须显式声明 dryRun: true（预览）或 dryRun: false（执行）。',
+          ...mut.issueNextCsrfFields(),
+        });
+        return;
+      }
+      if (dryRun === false && !mut.requireV1Csrf()) return;
+      const target = await ctx.resolveTargetRepoFromRequest({
+        queryRepo: url.searchParams.get('repo') ?? url.searchParams.get('repoId'),
+        bodyRepo: mut.body.repo ?? mut.body.repoId,
+      });
+      if (target.notFoundRepo) {
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+        return;
+      }
+      const storageRoot = target.storageRoot || ctx.activeRootReal;
+      if (dryRun === true) {
+        const previewRes = await analyzeStalePendingTransactions({
+          workspaceRoot: storageRoot,
+          homeDir: ctx.effectiveHomeDir,
+          runtimeBaseDir: ctx.runtimeBaseDir,
+        });
+        sendJson(res, 200, { ...previewRes, ...mut.issueNextCsrfFields() });
+        return;
+      }
+      if (mut.body?.hitlConfirmed !== true) {
+        sendJson(res, 400, {
+          ok: false,
+          code: 'HITL_CONFIRM_REQUIRED',
+          i18nKey: 'server.error.routes_post_setup_txn_6', i18nParams: {  },
+          error: '缺少人工显式确认（hitlConfirmed: true），已拒绝清理历史待办事务。',
+          ...mut.issueNextCsrfFields(),
+        });
+        return;
+      }
+      const pruneRes = await defaultWriteLeaseManager.withWriteLease(
+        { rootReal: storageRoot, owner: 'txns:prune-stale' },
+        () => pruneStalePendingTransactions({
+          workspaceRoot: storageRoot,
+          homeDir: ctx.effectiveHomeDir,
+          runtimeBaseDir: ctx.runtimeBaseDir,
+          repoReal: target.targetRepoReal || target.storageRoot || ctx.activeRootReal,
+        }),
+      );
+      if (pruneRes.prunedCount > 0) {
+        ctx.repoCache.clear();
+        ctx.lifecycleCache.clear();
+        ctx.broadcast('runtime-change', { action: 'txns-prune-stale', prunedTxnIds: pruneRes.prunedTxnIds, at: new Date().toISOString() });
+      }
+      sendJson(res, 200, { ...pruneRes, ...mut.issueNextCsrfFields() });
       return;
     })();
     return true;

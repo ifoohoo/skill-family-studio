@@ -28,7 +28,6 @@ import {
   normalizeSessionSlotId, reconcileStartedSessionBucket, routeStreamPayloadToBucket, setSessionDraftText, shouldTriggerChatSendKeydown,
 } from './dialogue-mod-composer-keys.mjs';
 export { captureBoundRedactionSendExtra };
-
 export function resolveClarifyScopeKey(dlg, curRepoId) {
   const sid = String(dlg?.activeSessionByRepo?.[curRepoId] ?? dlg?.activeSessionId ?? '').trim();
   if (sid) return `session:${sid}`;
@@ -242,15 +241,16 @@ export function renderDialogueComposerAndClarify(doc, {
             anchor: sendExtra.anchor || activeMeta.anchor || undefined,
             title: resolvedTitle,
             reviewTargets: Array.isArray(sendExtra.reviewTargets) ? sendExtra.reviewTargets : undefined,
+            ...(Array.isArray(sendExtra.coldReviewTargetPaths) && sendExtra.coldReviewTargetPaths.length > 0 ? { coldReviewTargetPaths: sendExtra.coldReviewTargetPaths } : {}),
             prompt: promptToDispatch,
             message: promptToDispatch,
           })
         : { ok: true, localEcho: true };
       if (started?.sessionId) {
         targetSid = started.sessionId;
+        dlg.locallyStartedSessionIds = dlg.locallyStartedSessionIds || {}; dlg.locallyStartedSessionIds[targetSid] = true;
         liveBucket = reconcileStartedSessionBucket(dlg, curRepoId, sidAtStart, targetSid);
-        assistantTurn.runId = started.runId || assistantTurn.runId || null;
-        liveBucket.activeRunId = started.runId || null;
+        assistantTurn.runId = started.runId || assistantTurn.runId || null; liveBucket.activeRunId = started.runId || null;
         liveBucket.meta = {
           ...activeMeta, sessionId: targetSid, hostId: started.hostId || resolvedSendHost || activeHostId,
           ...(started.modelId || resolvedSendModel ? { modelId: started.modelId || resolvedSendModel } : {}),

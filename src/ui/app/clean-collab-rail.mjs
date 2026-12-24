@@ -7,7 +7,9 @@
 
 import { t, resolveServerMessage } from '../../i18n.mjs';
 import { ensureCleanShellState } from '../clean-shell-modules-ui.mjs';
-import { hasValidSelectedRepo } from '../clean-shell/shared-dom.mjs';
+import { deriveStage2EmptyQuickPrompts } from '../clean-shell/requirements-mod-shell.mjs';
+export { deriveStage2EmptyQuickPrompts };
+import { hasValidSelectedRepo, renderUserMessageBubble } from '../clean-shell/shared-dom.mjs';
 import {
   captureBoundRedactionSendExtra,
   ensureSessionBucket,
@@ -18,7 +20,11 @@ import {
   setSessionDraftText,
   shouldTriggerChatSendKeydown,
 } from '../clean-shell/dialogue-mod-composer-keys.mjs';
-import { extractInlineArtifactDraftFromText } from '../clean-shell/dialogue-mod-draft-card.mjs';
+import { extractInlineArtifactDraftFromText, renderDialogueArtifactDraftCard } from '../clean-shell/dialogue-mod-draft-card.mjs';
+import { renderTxnDiffCard } from '../clean-shell/dialogue-mod-session-topbar.mjs';
+import { consumePermissionDeniedEvent, continuePermissionRailStream, renderPermissionInterruptedCard } from '../clean-shell/dialogue-mod-permission.mjs';
+import { mergeThoughtDisplay, splitThinkContent } from '../clean-shell/dialogue-think-splitter.mjs';
+import { stripArtifactDraftFences } from '../clean-shell/artifact-draft-fence.mjs';
 import { resolveBoundModelForTier } from '../clean-shell/dialogue-review-and-compact.mjs';
 import { inspectClientChatSensitivity } from '../clean-shell/sensitivity-guard.mjs';
 import { extractErrorCodeAndStatus, formatStudioHostLabel } from '../clean-shell/state-and-tree.mjs';
@@ -264,6 +270,9 @@ async function sendCollabMessage(dlg, curRepoId, rawPrompt, sendExtra = {}, { fr
               } catch {}
             });
           },
+          permission_denied(ev) {
+            route(() => consumePermissionDeniedEvent(assistantTurn, ev));
+          },
           turn_complete(ev) {
             const res = route(b => {
               try {
@@ -272,6 +281,7 @@ async function sendCollabMessage(dlg, curRepoId, rawPrompt, sendExtra = {}, { fr
                 if (Array.isArray(d.changes)) assistantTurn.changes = d.changes;
                 if (d.stopReason) assistantTurn.stopReason = d.stopReason;
                 if (d.artifactDraft) assistantTurn.artifactDraft = d.artifactDraft;
+                if (Array.isArray(d.permissionDenials)) assistantTurn.permissionDenials = d.permissionDenials;
                 if (typeof d.assistantText === 'string' && d.assistantText.trim()) {
                   const cur = String(assistantTurn.text || '').trim();
                   const nxt = d.assistantText.trim();
@@ -329,7 +339,7 @@ async function sendCollabMessage(dlg, curRepoId, rawPrompt, sendExtra = {}, { fr
   }
 }
 
-function buildWaterfallStream(turns, rendererMap, scrollKey, activeClean, onPickQuickPrompt) {
+function buildWaterfallStream(turns, rendererMap, scrollKey, activeClean, onPickQuickPrompt, cardCtx = null, quickPromptItems = null) {
   const stream = el('div', null, 'st-collab-rail-stream');
   stream.tabIndex = 0;
   stream.setAttribute('data-testid', scrollKey);
@@ -338,9 +348,17 @@ function buildWaterfallStream(turns, rendererMap, scrollKey, activeClean, onPick
     const empty = el('div', null, 'st-collab-empty');
     empty.append(el('span', t('dialogue.collab_rail_current_stage_hint', { stage: STAGE_ANCHOR_LABELS[activeClean] || t('dialogue.collab_rail_stage_fallback') })));
     const chips = el('div', null, 'st-collab-quick-chips');
-    for (const q of (STAGE_QUICK_PROMPTS[activeClean] || STAGE_QUICK_PROMPTS.requirements)) {
-      const chip = el('button', q, 'st-btn st-btn-xs');
+    const promptItems = Array.isArray(quickPromptItems) && quickPromptItems.length > 0
+      ? quickPromptItems
+      : (STAGE_QUICK_PROMPTS[activeClean] || STAGE_QUICK_PROMPTS.requirements);
+    for (const q of promptItems) {
+      const promptText = typeof q === 'string' ? q : String(q?.prompt || '');
+      const chip = el('button', promptText, 'st-btn st-btn-xs');
       chip.type = 'button';
+      if (q && typeof q === 'object' && q.autoSend === false) {
+        chip.setAttribute('data-auto-send', 'false');
+        chip.setAttribute('data-dispatch', 'think');
+      }
       chip.addEventListener('click', () => onPickQuickPrompt(q));
       chips.append(chip);
     }
@@ -355,18 +373,97 @@ function buildWaterfallStream(turns, rendererMap, scrollKey, activeClean, onPick
     if (turn.role !== 'user') {
       head.append(createStatusBadgeNode(document, turn.isStreaming ? t('dialogue.text_ui_0158') : (turn.aborted ? t('dialogue.stop') : t('dialogue.completed')), turn.isStreaming ? 'indigo' : 'zinc'));
     }
+    let displayText = String(turn.text || '');
+    let inlineThought = '';
+    let preparedText = displayText;
+    if (turn.role !== 'user') {
+      if (!turn.isStreaming && (preparedText.includes('```studio-artifact-draft') || preparedText.includes('```studio-tail'))) {
+        preparedText = stripArtifactDraftFences(preparedText, {
+          fenceNames: ['studio-artifact-draft', 'studio-tail'],
+          collapseNewlines: true,
+          trim: true,
+        });
+      }
+      const split = splitThinkContent(preparedText, { streaming: Boolean(turn.isStreaming) });
+      displayText = split.visibleText;
+      inlineThought = split.thoughtText;
+    }
+    const thoughtDisplay = mergeThoughtDisplay({
+      existingThought: turn.thought,
+      inlineThought,
+      placeholder: Boolean(turn.thoughtIsPlaceholder),
+    });
+    if (thoughtDisplay || (turn.role === 'assistant' && turn.isStreaming)) {
+      const thDet = el('details', null, 'clean-thought-fold');
+      thDet.setAttribute('data-preserve-key', `thought:${turn.id}`);
+      if (turn.isStreaming) thDet.open = true;
+      const elapsed = turn.isStreaming && turn.startedAt
+        ? Math.max(0.3, (Date.now() - turn.startedAt) / 1000).toFixed(1)
+        : (turn.thoughtSeconds || '0.4');
+      const thSum = el('summary', turn.isStreaming
+        ? t('dialogue.elapsed_elapsedsec_s', { elapsed_sec: elapsed })
+        : t('dialogue.elapsedsec_s', { elapsed_sec: elapsed }));
+      const thBody = el('div', thoughtDisplay || t('dialogue.in_progress_connect_engine_generate_summary'), 'st-muted-xs');
+      thBody.setAttribute('data-clean-thought-body', turn.id);
+      thDet.append(thSum, thBody);
+      card.append(thDet);
+    }
     const body = el('div', null, 'st-md-prose');
     if (turn.role === 'user') {
-      body.textContent = turn.text || '';
+      card.append(head, renderUserMessageBubble(document, turn, turn.text || ''));
     } else {
       let renderer = rendererMap.get(turn.id);
       if (!renderer || renderer.container !== body) {
         renderer = new StreamingBlockRenderer(body, { doc: document, turnId: turn.id, scrollContainer: stream, uiPacks: state.v8?.uiPacks || {}, onEnablePack: id => appActions.handleInstallOrEnablePack?.(id) });
         rendererMap.set(turn.id, renderer);
       }
-      renderer.update(String(turn.text || ''), { isFinal: !turn.isStreaming });
+      renderer.update(displayText, { isFinal: !turn.isStreaming });
+      card.append(head, body);
     }
-    card.append(head, body);
+    if (turn.role === 'assistant' && !turn.isStreaming && cardCtx) {
+      const rawText = String(turn.text || '');
+      if (!turn.artifactDraft && rawText) {
+        const parsed = extractInlineArtifactDraftFromText(rawText);
+        if (parsed) turn.artifactDraft = parsed;
+      }
+      if (turn.artifactDraft) {
+        const draftCard = renderDialogueArtifactDraftCard(document, {
+          state: cardCtx.state, turn, dlg: cardCtx.dlg, curRepoId: cardCtx.curRepoId,
+          writable: cardCtx.writable, apiPost: cardCtx.apiPost, onToast: cardCtx.onToast,
+          opts: cardCtx.opts, rerenderDialogue: cardCtx.rerender,
+        });
+        if (draftCard) card.append(draftCard);
+      }
+      const changes = Array.isArray(turn.changes) && turn.changes.length > 0
+        ? turn.changes
+        : (Array.isArray(turn.fileDiffs) ? turn.fileDiffs : []);
+      if (changes.length > 0 && turn.txnStatus !== 'no_changes') {
+        const diffEl = renderTxnDiffCard(document, {
+          dlg: cardCtx.dlg, opts: cardCtx.opts, curRepoId: cardCtx.curRepoId,
+          writable: cardCtx.writable, apiJson: cardCtx.apiJson, apiPost: cardCtx.apiPost,
+          onToast: cardCtx.onToast, rerenderDialogue: cardCtx.rerender,
+        }, turn.txnId, changes, {
+          confirmed: turn.txnStatus === 'confirmed',
+          discarded: turn.txnStatus === 'discarded',
+          txnStatus: turn.txnStatus,
+          stopReason: turn.stopReason || null,
+          aborted: Boolean(turn.aborted),
+          ...(Array.isArray(turn.restoredDerivedFiles) && turn.restoredDerivedFiles.length > 0 ? { restoredDerivedFiles: turn.restoredDerivedFiles } : {}),
+        });
+        if (diffEl) card.append(diffEl);
+      }
+      const authCard = renderPermissionInterruptedCard(document, {
+        state: cardCtx.state, turn, dlg: cardCtx.dlg, curRepoId: cardCtx.curRepoId,
+        writable: cardCtx.writable, apiPost: cardCtx.apiPost, onToast: cardCtx.onToast,
+        activeHostId: cardCtx.activeHostId, rerender: cardCtx.rerender,
+        onContinued: async (cont, { continueProfile }) => continuePermissionRailStream({
+          dlg: cardCtx.dlg, curRepoId: cardCtx.curRepoId, cont, continueProfile, originTurn: turn,
+          getRenderers: cardCtx.getRenderers, rerender: cardCtx.rerender,
+          onSessionsRefresh: cardCtx.onSessionsRefresh,
+        }),
+      });
+      if (authCard) card.append(authCard);
+    }
     stream.append(card);
   }
   return stream;
@@ -502,6 +599,19 @@ export function renderCleanCollabRail() {
 
   const activeSid = dlg.activeSessionByRepo?.[curRepoId] ?? dlg.activeSessionId ?? null;
   const activeBucket = ensureSessionBucket(dlg, curRepoId, activeSid);
+  const quickPromptItems = (activeClean === 'requirements'
+    ? deriveStage2EmptyQuickPrompts({ state, dlg, repoId: curRepoId })
+    : null) || STAGE_QUICK_PROMPTS[activeClean] || STAGE_QUICK_PROMPTS.requirements;
+  const pickQuickPrompt = item => {
+    const promptText = typeof item === 'string' ? item : String(item?.prompt || '');
+    if (!promptText) return;
+    const autoSend = typeof item === 'string' ? true : Boolean(item?.autoSend);
+    if (autoSend) { void sendCollabMessage(dlg, curRepoId, promptText); return; }
+    setSessionDraftText(dlg, curRepoId, activeSid, promptText);
+    syncDraftAcrossInputs(promptText);
+    renderCleanCollabRail();
+    document.querySelector?.('[data-testid="collab-rail-input"], [data-testid="mobile-chat-drawer-input"]')?.focus?.({ preventScroll: true });
+  };
   const activeMeta = dlg.activeSessionMetaByRepo?.[curRepoId] || activeBucket.meta || {};
   const sessionTitle = String(activeMeta.title || t('dialogue.current_project_collaboration_dialogue')).trim();
   const anchorTitle = String(activeMeta.anchor?.title || STAGE_ANCHOR_LABELS[activeClean] || t('dialogue.stage_collab')).trim();
@@ -515,6 +625,15 @@ export function renderCleanCollabRail() {
   const isCollapsed = persistedCollapsed || autoCollapsedGraph;
   const customW = readCollabWidthPref();
   bindCollabRailResizeRerender();
+  const railCardCtx = {
+    state, dlg, curRepoId, writable: state.writable !== false,
+    apiJson, apiPost: apiJsonWithSilentCsrf, onToast: showStudioToast,
+    activeHostId: state.env?.preferredHostId || 'auto',
+    rerender: () => renderCleanCollabRail(),
+    getRenderers: () => [railRenderers, drawerRenderers],
+    onSessionsRefresh: rid => { void appActions.loadStudioSessionsForRepo?.(rid, { force: true }); },
+    opts: { snap: state.snap, onOpenExecutionDrawer: spec => appActions.openExecDrawer?.(spec) },
+  };
 
   if (dlg.pendingAnchorDispatch && dlg.pendingAnchorDispatch.repoId === curRepoId) {
     const p = dlg.pendingAnchorDispatch; dlg.pendingAnchorDispatch = null;
@@ -596,7 +715,7 @@ export function renderCleanCollabRail() {
     rail.append(
       resizer,
       head,
-      buildWaterfallStream(activeBucket.turns, railRenderers, 'collab-rail-stream', activeClean, q => void sendCollabMessage(dlg, curRepoId, q)),
+      buildWaterfallStream(activeBucket.turns, railRenderers, 'collab-rail-stream', activeClean, pickQuickPrompt, railCardCtx, quickPromptItems),
       buildComposerFooter(dlg, curRepoId, activeSid, activeBucket, { inputTestId: 'collab-rail-input', sendBtnTestId: 'collab-rail-send-btn' }),
     );
   }, { doc: document });
@@ -660,7 +779,7 @@ export function renderCleanCollabRail() {
     drawer.append(
       grabber,
       dHead,
-      buildWaterfallStream(activeBucket.turns, drawerRenderers, 'mobile-chat-drawer-stream', activeClean, q => void sendCollabMessage(dlg, curRepoId, q)),
+      buildWaterfallStream(activeBucket.turns, drawerRenderers, 'mobile-chat-drawer-stream', activeClean, pickQuickPrompt, railCardCtx, quickPromptItems),
       buildComposerFooter(dlg, curRepoId, activeSid, activeBucket, { inputTestId: 'mobile-chat-drawer-input', sendBtnTestId: 'mobile-chat-drawer-send-btn' }),
     );
   }, { doc: document });

@@ -579,6 +579,7 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
       apiPost,
       onToast,
       onEnableUiPack,
+      onOpenExecutionDrawer: opts.onOpenExecutionDrawer,
       rerenderDialogue,
     });
     centerPane.append(streamEl);

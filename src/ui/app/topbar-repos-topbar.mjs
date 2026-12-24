@@ -636,8 +636,7 @@ export function collectTopbarHealthIssues(curRepo) {
   return issues;
 }
 
-export function closeTopbarHealthPopover() {
-  state.healthPopoverOpen = false;
+export function closeTopbarHealthPopover() { state.healthPopoverOpen = false;
   if (typeof document === 'undefined') return;
   const pop = document.getElementById('st-topbar-health-popover');
   const btn = document.getElementById('st-topbar-health-btn');
@@ -672,13 +671,14 @@ export function renderTopbarHealthLight() {
   btn.classList.toggle('is-ready', healthState === 'ready');
   btn.classList.toggle('is-warn', healthState === 'warn');
   btn.classList.toggle('is-blocker', healthState === 'blocker');
+  btn.classList.toggle('is-guide-muted', state.cleanTab === 'guide');
   btn.setAttribute('aria-expanded', String(Boolean(state.healthPopoverOpen)));
 
   const dot = el('span', null, 'st-topbar-health-dot');
   dot.setAttribute('aria-hidden', 'true');
-  const shortLabel = isSyncing
+  const shortLabel = isSyncing || !topIssue
     ? ''
-    : (!topIssue ? '' : (issues.length > 1 ? `${topIssue.title} +${issues.length - 1}` : topIssue.title));
+    : (issues.length > 1 ? t('shell.health_pending_multiple_short', { count: issues.length, title: topIssue.title }) : topIssue.title);
   if (shortLabel) {
     btn.replaceChildren(dot, el('span', shortLabel));
   } else {

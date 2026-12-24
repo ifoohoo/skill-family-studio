@@ -324,6 +324,7 @@ export default Object.freeze({
   "shell.stage2_missing_independent_receipts_only": "阶段② 尚缺 {missing_indep} 份异构独立审阅收据",
   "shell.human_confirmed_round_missing_independent": "已人工确认 {approved}/{total} | 尚缺 {missing_indep} 份异构独立审阅收据，补齐后方可推进开发与发布。",
   "shell.project_health_none_alert": "项目健康状态正常（无阻断与告警）",
+  "shell.health_pending_multiple_short": "待处理 {count} 项（{title}）",
   "shell.shortlabel_project_health_total_issues_length_item": "{short_label}。项目健康状态（共 {length} 项）",
   "shell.health_check_and_pending_alert_issues_length": "健康检查与待处理告警 ({length})",
   "shell.project_health": "项目健康状态",

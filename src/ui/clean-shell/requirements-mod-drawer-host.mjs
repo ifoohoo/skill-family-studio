@@ -196,6 +196,13 @@ export function mountStage2DualModeDrawer(doc, {
   const dBody = mk('div', null, 'st-stage2-drawer-body');
   dBody.append(drawerCard);
   drawerShell.append(dBody);
+  if (drawerKind === 'create' && typeof drawerCard.querySelector === 'function') {
+    const directFooter = drawerCard.querySelector('.st-wb-action-bar');
+    if (directFooter && directFooter.parentNode === drawerCard) {
+      directFooter.setAttribute?.('data-stage2-drawer-footer', '1');
+      drawerShell.append(directFooter);
+    }
+  }
 
   splitWrap.append(leftPane, backdrop, drawerShell);
   primaryCanvas.append(splitWrap);

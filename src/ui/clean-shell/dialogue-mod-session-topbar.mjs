@@ -26,6 +26,70 @@ import {
   writeDialogueTreePref,
 } from './state-and-tree.mjs';
 
+function createPlusLineIcon(doc) {
+  const wrap = doc.createElement('span');
+  wrap.className = 'st-btn-plus-icon';
+  wrap.setAttribute('data-icon', 'plus');
+  wrap.setAttribute('aria-hidden', 'true');
+  if (typeof doc.createElementNS === 'function') {
+    const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.6');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    const path = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', 'M8 3v10M3 8h10');
+    svg.append(path);
+    wrap.append(svg);
+  } else {
+    wrap.textContent = '+';
+  }
+  return wrap;
+}
+
+export function startNewBlankDialogue({
+  dlg,
+  curRepoId,
+  curRepoName,
+  writable = true,
+  rerenderDialogue,
+} = {}) {
+  if (!dlg || !curRepoId || writable === false) return false;
+  const prevSid = dlg.activeSessionId || dlg.activeSessionByRepo?.[curRepoId] || '';
+  if (prevSid && dlg.streamingActive) {
+    dlg.streamingBySessionId = dlg.streamingBySessionId || {};
+    dlg.streamingBySessionId[prevSid] = true;
+  }
+  dlg.streamSeq = (Number(dlg.streamSeq) || 0) + 1;
+  dlg.hydrateReqSeq = (Number(dlg.hydrateReqSeq) || 0) + 1;
+  dlg.userClearedDraftByRepo = dlg.userClearedDraftByRepo || {};
+  dlg.userClearedDraftByRepo[curRepoId] = true;
+  if (dlg.historyBannerDismissedByRepo) delete dlg.historyBannerDismissedByRepo[curRepoId];
+  try { dlg._hydrateAbortByRepo?.[curRepoId]?.abort?.(); } catch {}
+  if (dlg._hydrateAbortByRepo) delete dlg._hydrateAbortByRepo[curRepoId];
+  if (dlg.eventSource) {
+    try { dlg.eventSource.close(); } catch {}
+    dlg.eventSource = null;
+  }
+  dlg.streamingActive = false;
+  dlg.activeRunId = null;
+  dlg.turnsByRepo = dlg.turnsByRepo || {};
+  dlg.turnsByRepo[curRepoId] = [];
+  dlg.activeSessionId = null;
+  dlg.activeSessionByRepo = dlg.activeSessionByRepo || {};
+  dlg.activeSessionByRepo[curRepoId] = null;
+  dlg.activeSessionMetaByRepo = dlg.activeSessionMetaByRepo || {};
+  dlg.activeSessionMetaByRepo[curRepoId] = { sessionId: null, title: curRepoName, role: 'clarify' };
+  dlg.execProfileByRepo = dlg.execProfileByRepo || {};
+  dlg.execProfileByRepo[curRepoId] = 'doc_edit';
+  dlg.pendingExecPrefill = null;
+  dlg.historyPopoverOpen = false;
+  rerenderDialogue?.();
+  return true;
+}
+
 export function renderDialogueSessionTopbar(doc, {
   state,
   dlg,
@@ -238,8 +302,9 @@ export function renderDialogueSessionTopbar(doc, {
       return rawId === activeRetCode;
     }) || null
     : null;
+  let resolveRetBtn = null;
   if (matchingOpenRet && writable && typeof apiPost === 'function') {
-    const resolveRetBtn = testBtn(t('dialogue.sync_change_count'), 'session-resolve-return-sample-btn', 'st-btn st-btn-emerald st-btn-xs', async () => {
+    resolveRetBtn = testBtn(t('dialogue.sync_change_count'), 'session-resolve-return-sample-btn', 'st-btn st-btn-emerald st-btn-xs', async () => {
       try {
         const res = await apiPost('/api/studio/return-samples', {
           action: 'resolve',
@@ -257,34 +322,15 @@ export function renderDialogueSessionTopbar(doc, {
         onToast?.(resolveServerMessage(err, 'dialogue.update_rework_item_status_failed'), { tone: 'warn' });
       }
     }, Boolean(dlg.streamingActive));
-    chatHeadRight.append(resolveRetBtn);
   }
-  const newDialogueBtn = testBtn(t('dialogue.create_dialogue'), 'dialogue-clear-turns-btn', 'st-btn st-btn-xs', () => {
-    if (!writable) return;
-    const prevSid = dlg.activeSessionId || dlg.activeSessionByRepo[curRepoId] || '';
-    if (prevSid && dlg.streamingActive) {
-      dlg.streamingBySessionId = dlg.streamingBySessionId || {};
-      dlg.streamingBySessionId[prevSid] = true;
-    }
-    dlg.streamSeq = (Number(dlg.streamSeq) || 0) + 1;
-    dlg.hydrateReqSeq = (Number(dlg.hydrateReqSeq) || 0) + 1;
-    dlg.userClearedDraftByRepo = dlg.userClearedDraftByRepo || {};
-    dlg.userClearedDraftByRepo[curRepoId] = true;
-    try { dlg._hydrateAbortByRepo?.[curRepoId]?.abort?.(); } catch {}
-    if (dlg._hydrateAbortByRepo) delete dlg._hydrateAbortByRepo[curRepoId];
-    if (dlg.eventSource) { try { dlg.eventSource.close(); } catch {} dlg.eventSource = null; }
-    dlg.streamingActive = false;
-    dlg.activeRunId = null;
-    dlg.turnsByRepo[curRepoId] = [];
-    dlg.activeSessionId = null;
-    dlg.activeSessionByRepo[curRepoId] = null;
-    dlg.activeSessionMetaByRepo[curRepoId] = { sessionId: null, title: curRepoName, role: 'clarify' };
-    dlg.execProfileByRepo = dlg.execProfileByRepo || {};
-    dlg.execProfileByRepo[curRepoId] = 'doc_edit';
-    dlg.pendingExecPrefill = null;
-    dlg.historyPopoverOpen = false;
-    rerenderDialogue();
+  const newDialogueBtn = testBtn('', 'dialogue-clear-turns-btn', 'st-btn st-btn-xs st-new-dialogue-btn', () => {
+    startNewBlankDialogue({ dlg, curRepoId, curRepoName, writable, rerenderDialogue });
   }, !writable);
+  newDialogueBtn.setAttribute('data-dialogue-action', 'new-blank');
+  newDialogueBtn.append(
+    createPlusLineIcon(doc),
+    mk('span', t('dialogue.create_dialogue'), 'st-new-dialogue-btn-label'),
+  );
   if (!writable) {
     newDialogueBtn.title = t('dialogue.current_readonly_create_dialogue');
   }
@@ -303,15 +349,16 @@ export function renderDialogueSessionTopbar(doc, {
     onToast,
     rerenderDialogue,
   });
-  chatHeadRight.append(
+  const secondaryToolbar = mk('div', null, 'st-graph-controls st-session-toolbar-secondary');
+  secondaryToolbar.append(
     toggleTreeBtnRef,
     historyBtn,
     ...extraSessionBtns,
+    ...(resolveRetBtn ? [resolveRetBtn] : []),
     forkHostBtn,
-    newDialogueBtn,
   );
   if (isUnconfigured && autoCollapseUnconfOnChat) {
-    chatHeadRight.append(
+    secondaryToolbar.append(
       testBtn(t('dialogue.tool'), 'dialogue-expand-unconf-tools-btn', 'st-btn st-btn-xs', () => {
         dlg.unconfGuideUserExpanded = true;
         rerenderDialogue();
@@ -319,7 +366,7 @@ export function renderDialogueSessionTopbar(doc, {
     );
   }
   if (!activePreviewPath) {
-    chatHeadRight.append(
+    secondaryToolbar.append(
       testBtn(
         Boolean(dlg.previewManualOpen) ? t('dialogue.collapse_ui_1831') : t('dialogue.expand'),
         'dialogue-toggle-preview-btn',
@@ -331,6 +378,8 @@ export function renderDialogueSessionTopbar(doc, {
       ),
     );
   }
+  chatHeadRight.className = 'st-graph-controls st-session-toolbar';
+  chatHeadRight.append(newDialogueBtn, secondaryToolbar);
   chatHead.append(chatHeadLeft, chatHeadRight);
 
   let historyPanel = null;
@@ -524,6 +573,10 @@ export function renderTxnDiffCard(doc, {
     ...(Array.isArray(extraMeta.restoredDerivedFiles) ? extraMeta.restoredDerivedFiles : []),
     ...(Array.isArray(txnRec?.restoredDerivedFiles) ? txnRec.restoredDerivedFiles : []),
   ].map(String).filter(Boolean))];
+  const hasVersionLockRestored = restoredDerivedList.some(p => {
+    const norm = String(p || '').replace(/\\/g, '/').replace(/^\.\//, '');
+    return norm === 'artifacts/traceability-version-lock.json' || norm.endsWith('/artifacts/traceability-version-lock.json');
+  });
   if (restoredDerivedList.length > 0) {
     const derivedNotice = mk('div', null, 'st-notice-banner is-info');
     derivedNotice.setAttribute('data-testid', 'txn-restored-derived-notice');
@@ -681,6 +734,28 @@ export function renderTxnDiffCard(doc, {
       }, !writable || isBusy),
     );
     diffCard.append(dActs);
+  }
+  const abandonedStatuses = new Set(['discarded', 'aborted', 'rolled_back']);
+  const txnAbandoned = abandonedStatuses.has(recStatus)
+    || abandonedStatuses.has(String(extraMeta.txnStatus || '').toLowerCase())
+    || Boolean(extraMeta.discarded);
+  if (hasVersionLockRestored && !txnAbandoned && !isDiscarded) {
+    const lockHint = mk('div', null, 'st-notice-banner is-info st-txn-version-lock-hint');
+    lockHint.setAttribute('data-testid', 'txn-version-lock-refresh-hint');
+    lockHint.append(mk('span', t('dialogue.txn_version_lock_refresh_hint')));
+    const openLockBtn = testBtn(
+      t('dialogue.txn_open_version_lock_refresh_btn'),
+      'txn-open-version-lock-refresh-btn',
+      'st-btn st-btn-xs',
+      () => {
+        const openDrawer = typeof opts?.onOpenExecutionDrawer === 'function'
+          ? opts.onOpenExecutionDrawer
+          : (typeof opts?.openExecDrawer === 'function' ? opts.openExecDrawer : null);
+        if (openDrawer) openDrawer({ actionId: 'version_lock_refresh' });
+      },
+    );
+    lockHint.append(openLockBtn);
+    diffCard.append(lockHint);
   }
   return diffCard;
 }

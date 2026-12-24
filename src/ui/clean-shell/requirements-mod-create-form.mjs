@@ -24,6 +24,189 @@ import { setActiveStage2Drawer } from './requirements-mod-drawer-host.mjs';
 import { ensureSilentCsrfToken } from '../app/api-and-feedback.mjs';
 import { state as appState } from '../app/state-and-dom.mjs';
 
+export function renderRequirementsInboxPanel(doc, {
+  state,
+  rq,
+  curRepoId,
+  writable,
+  apiJson,
+  onToast,
+  remountRequirementsIfActive,
+}) {
+  const isLockedOrColleague = Boolean(
+    state?.isReadOnlyConsumer
+    || state?.repoAccessRole === 'colleague'
+    || state?.navState?.entryRole === 'colleague'
+    || state?.navState?.previewRole === 'colleague'
+    || state?.navState?.consumerLockMode === 'locked_consumer',
+  );
+  if (isLockedOrColleague) return null;
+  const { mk, badge, testBtn } = createDom(doc);
+  rq.inboxByRepo = rq.inboxByRepo || {};
+  rq.inboxLoadingByRepo = rq.inboxLoadingByRepo || {};
+  rq.inboxFilterByRepo = rq.inboxFilterByRepo || {};
+  rq.inboxErrorByRepo = rq.inboxErrorByRepo || {};
+  rq.inboxPanelOpenByRepo = rq.inboxPanelOpenByRepo || {};
+  const fold = mk('details', null, 'st-card st-wb-subcard st-req-inbox-panel');
+  fold.setAttribute('data-testid', 'req-inbox-panel');
+  fold.setAttribute('data-preserve-key', 'req-inbox-panel');
+  const summaryEl = mk('summary', (rq.inboxByRepo[curRepoId]
+    ? t('requirements.inbox_panel_title_count', { count: Array.isArray(rq.inboxByRepo[curRepoId].items) ? rq.inboxByRepo[curRepoId].items.length : 0 })
+    : t('requirements.inbox_panel_title')));
+  fold.append(summaryEl);
+  const body = mk('div', null, 'st-focus-stack');
+  const loadInbox = () => {
+    if (rq.inboxLoadingByRepo[curRepoId] || rq.inboxByRepo[curRepoId]) return;
+    if (typeof apiJson !== 'function') return;
+    rq.inboxLoadingByRepo[curRepoId] = true;
+    rq.inboxErrorByRepo[curRepoId] = null;
+    Promise.resolve(apiJson(`/api/studio/inbox/list?repo=${encodeURIComponent(curRepoId)}`))
+      .then(res => {
+        if (!res || res.ok === false) throw new Error(res?.error || 'inbox_load_failed');
+        rq.inboxByRepo[curRepoId] = {
+          items: Array.isArray(res.items) ? res.items : [],
+          missing: res.missing === true,
+        };
+        rq.inboxErrorByRepo[curRepoId] = null;
+      })
+      .catch(err => {
+        rq.inboxErrorByRepo[curRepoId] = resolveServerMessage(err, 'requirements.inbox_load_failed');
+      })
+      .finally(() => {
+        rq.inboxLoadingByRepo[curRepoId] = false;
+        if (fold.open) buildBodyContent();
+        remountRequirementsIfActive?.();
+      });
+  };
+  const buildBodyContent = () => {
+    const inboxState = rq.inboxByRepo[curRepoId] || null;
+    summaryEl.textContent = inboxState
+      ? t('requirements.inbox_panel_title_count', { count: Array.isArray(inboxState.items) ? inboxState.items.length : 0 })
+      : t('requirements.inbox_panel_title');
+    body.replaceChildren();
+    body.append(mk('div', t('requirements.inbox_panel_hint'), 'st-muted-xs'));
+    const filterRow = mk('div', null, 'st-graph-controls');
+    filterRow.append(mk('span', t('requirements.inbox_filter_label'), 'st-muted-xs'));
+    const filterSel = mk('select', null, 'st-select');
+    filterSel.setAttribute('data-testid', 'req-inbox-filter');
+    for (const [val, label] of [
+      ['captured', t('requirements.inbox_filter_captured')],
+      ['all', t('requirements.inbox_filter_all')],
+    ]) {
+      const opt = mk('option', label);
+      opt.value = val;
+      if ((rq.inboxFilterByRepo[curRepoId] || 'captured') === val) opt.selected = true;
+      filterSel.append(opt);
+    }
+    filterSel.value = rq.inboxFilterByRepo[curRepoId] || 'captured';
+    filterSel.addEventListener('change', () => {
+      rq.inboxFilterByRepo[curRepoId] = filterSel.value;
+      buildBodyContent();
+      remountRequirementsIfActive?.();
+    });
+    filterRow.append(filterSel);
+    body.append(filterRow);
+    if (rq.inboxLoadingByRepo[curRepoId]) {
+      body.append(mk('div', t('requirements.inbox_loading'), 'st-muted-xs'));
+      return;
+    }
+    if (rq.inboxErrorByRepo[curRepoId]) {
+      body.append(mk('div', rq.inboxErrorByRepo[curRepoId], 'st-wb-inline-error'));
+      return;
+    }
+    if (!inboxState) return;
+    if (inboxState.missing) {
+      body.append(mk('div', t('requirements.inbox_missing'), 'st-muted-xs'));
+      return;
+    }
+    const filter = rq.inboxFilterByRepo[curRepoId] || 'captured';
+    const itemsAll = Array.isArray(inboxState.items) ? inboxState.items : [];
+    const items = filter === 'all'
+      ? itemsAll
+      : itemsAll.filter(it => String(it?.status || 'captured') === filter);
+    if (items.length === 0) {
+      body.append(mk('div', t('requirements.inbox_empty_filtered'), 'st-muted-xs'));
+      return;
+    }
+    const listBox = mk('div', null, 'st-focus-stack');
+    listBox.setAttribute('data-testid', 'req-inbox-list');
+    for (const item of items) {
+      const itemId = String(item?.id || '');
+      const itemBox = mk('div', null, 'st-wb-subcard st-focus-stack');
+      itemBox.setAttribute('data-testid', `req-inbox-item-${itemId || 'unknown'}`);
+      const head = mk('div', null, 'st-focus-card-head');
+      const statusVal = String(item?.status || 'captured');
+      const statusLabel = statusVal === 'captured'
+        ? t('requirements.inbox_status_captured')
+        : (statusVal === 'promoted'
+          ? t('requirements.inbox_status_promoted')
+          : t('requirements.inbox_status_other', { status: statusVal }));
+      const rawTitle = String(item?.title || itemId || '');
+      const titleText = rawTitle.length > 240 ? `${rawTitle.slice(0, 240)}…` : rawTitle;
+      head.append(
+        mk('strong', titleText, 'st-primary-title'),
+        badge(statusLabel, statusVal === 'captured' ? 'amber' : 'zinc'),
+      );
+      itemBox.append(head);
+      if (item?.summary) {
+        const rawSummary = String(item.summary);
+        const summaryText = rawSummary.length > 600 ? `${rawSummary.slice(0, 600)}…` : rawSummary;
+        itemBox.append(mk('div', summaryText, 'st-muted-xs'));
+      }
+      const metaRow = mk('div', null, 'st-graph-controls');
+      if (item?.source) metaRow.append(mk('span', t('requirements.inbox_source_label', { source: String(item.source).slice(0, 120) }), 'st-muted-xs'));
+      if (item?.capturedAt) metaRow.append(mk('span', t('requirements.inbox_captured_at_label', { captured_at: String(item.capturedAt).slice(0, 64) }), 'st-muted-xs'));
+      metaRow.append(testBtn(
+        t('requirements.inbox_prefill_btn'),
+        `req-inbox-prefill-btn-${itemId}`,
+        'st-btn st-btn-xs',
+        () => {
+          if (!writable) return;
+          rq.draftForm = {
+            ...(rq.draftForm || {}),
+            title: String(item?.title || itemId || '').slice(0, 120),
+            quote: String(item?.summary || item?.title || '').slice(0, 2000),
+            context: String(item?.summary || item?.title || '').slice(0, 2000),
+            outcome: '',
+            pendingQuestions: '',
+            category: 'business',
+            status: '',
+            customId: '',
+          };
+          rq.createFormOpen = true;
+          rq.dedupResult = null;
+          rq.createError = null;
+          rq.createReadOnlyHandoff = null;
+          setActiveStage2Drawer(rq, null);
+          onToast?.(t('requirements.inbox_prefill_done'), { tone: 'emerald' });
+          remountRequirementsIfActive?.();
+        },
+        !writable,
+      ));
+      itemBox.append(metaRow);
+      listBox.append(itemBox);
+    }
+    body.append(listBox);
+  };
+  fold.addEventListener('toggle', () => {
+    rq.inboxPanelOpenByRepo[curRepoId] = Boolean(fold.open);
+    if (fold.open) {
+      loadInbox();
+      buildBodyContent();
+      remountRequirementsIfActive?.();
+    } else {
+      body.replaceChildren();
+    }
+  });
+  if (rq.inboxPanelOpenByRepo[curRepoId]) {
+    fold.open = true;
+    loadInbox();
+    buildBodyContent();
+  }
+  fold.append(body);
+  return fold;
+}
+
 export function renderRequirementsCreateForm(doc, {
   rq,
   payload = null,

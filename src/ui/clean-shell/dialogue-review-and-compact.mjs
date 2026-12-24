@@ -447,6 +447,7 @@ export function renderColdReviewLauncherPanel(doc, {
           role: 'review',
           title: sessionTitle,
           reviewTargets: targetPaths,
+          coldReviewTargetPaths: targetPaths,
         });
       } catch (err) {
         onToast?.(resolveServerMessage(err, 'dialogue.start_cold_read_independent_review_failed'), { tone: 'warn' });
@@ -499,7 +500,28 @@ export function renderReviewReceiptArchiveCard(doc, {
   card.setAttribute('data-testid', 'review-receipt-archive-card');
   const verdict = String(receipt.verdict || 'REVISE').toUpperCase();
   const tone = verdict === 'PASS' ? 'emerald' : (verdict === 'FAIL' ? 'rose' : 'amber');
-  const pendingMeta = dlg.coldReviewMetaBySessionId?.[turn.serverSessionId || dlg.activeSessionId || '']
+  const sessionIdForCard = String(
+    turn.serverSessionId
+    || dlg.activeSessionId
+    || dlg.activeSessionByRepo?.[curRepoId]
+    || activeMeta?.sessionId
+    || '',
+  ).trim();
+  const metaForCold = activeMeta?.coldReviewMeta
+    ? activeMeta
+    : (dlg.activeSessionMetaByRepo?.[curRepoId]?.coldReviewMeta ? dlg.activeSessionMetaByRepo[curRepoId] : null);
+  const activeColdMeta = metaForCold?.coldReviewMeta && Array.isArray(metaForCold.coldReviewMeta.targetSnapshots)
+    ? {
+        repoId: curRepoId,
+        targetSnapshots: metaForCold.coldReviewMeta.targetSnapshots,
+        reviewMode: metaForCold.coldReviewMeta.reviewMode || 'full_cold_read',
+        reviewerHostId: metaForCold?.hostId || null,
+        reviewerModelId: metaForCold?.modelId || null,
+        slug: null,
+      }
+    : null;
+  const pendingMeta = dlg.coldReviewMetaBySessionId?.[sessionIdForCard]
+    || activeColdMeta
     || (dlg.pendingColdReviewMeta?.repoId === curRepoId ? dlg.pendingColdReviewMeta : null);
   const targetSnaps = Array.isArray(pendingMeta?.targetSnapshots) ? pendingMeta.targetSnapshots : [];
   const elig = targetSnaps.length > 0
@@ -510,7 +532,7 @@ export function renderReviewReceiptArchiveCard(doc, {
   const reviewerLineage = resolveReviewerModelLineage(reviewerHostId, reviewerModelId);
 
   const head = mk('div', null, 'st-focus-card-head');
-  const modeSuffix = pendingMeta?.reviewMode === 'verify_only' ? t('dialogue.x_4_round_review') : '';
+  const modeSuffix = (pendingMeta?.reviewMode || activeMeta?.coldReviewMeta?.reviewMode) === 'verify_only' ? t('dialogue.x_4_round_review') : '';
   head.append(
     mk('strong', t('dialogue.structured_review_conclusion_receipt_modesuffix', { mode_suffix: modeSuffix })),
     badge(verdict, tone, { withDot: true }),
@@ -575,7 +597,8 @@ export function renderReviewReceiptArchiveCard(doc, {
         const res = await apiPost('/api/studio/reviews/archive-receipt', {
           repo: curRepoId,
           slug: slugToUse,
-          targetSnapshots: targetSnaps,
+          ...(sessionIdForCard ? { sessionId: sessionIdForCard } : {}),
+          ...(targetSnaps.length > 0 ? { targetSnapshots: targetSnaps } : {}),
           reviewerHostId,
           reviewerModelId,
           sessionReadOnlyVerified: turn.dispatchTier !== 'exec',

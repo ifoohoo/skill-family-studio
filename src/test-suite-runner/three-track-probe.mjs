@@ -7,24 +7,49 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
-import { lstat, mkdir, readdir, readFile, realpath } from 'node:fs/promises';
-import { dirname, join, relative, resolve } from 'node:path';
+import { mkdir, readFile, realpath } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 import { writeFileAtomic } from 'skill-family-harness-node';
-import { computePathDigest } from '../runtime-store.mjs';
-import { isInsideBase, readJsonSafeNoFollow } from './shared.mjs';
+import {
+  DEFAULT_VISUAL_CRITIQUE_SELECTION_POLICY,
+  VISUAL_CRITIQUE_KIND,
+  VISUAL_CRITIQUE_PACKAGE_NAME,
+  VISUAL_CRITIQUE_SCHEMA_VERSION,
+  VISUAL_CRITIQUE_SKILL_ID,
+  buildVisualCritiqueMethodIdentity,
+  canonicalJson,
+  evaluateCritiqueGate,
+  resolveVisualCritiqueSkillPath,
+  selectCritiqueFrames,
+  sha256Prefixed,
+} from 'skill-family-usability';
+import { computePathDigest, readJsonSafeNoFollow } from './shared.mjs';
 import { visualFrameManifestDigest } from './visual-signoff-diagnostics.mjs';
-import { projectA2Value } from '../i18n/a2-projection.mjs';
-import { readUiVerifyApprovalsSummary, computeVerifyInputsDigest, VISUAL_VERIFY_INPUTS_REL_PATH } from './ui-verify-contract.mjs';
+import {
+  DESIGN_DOC_REL_PATH,
+  USABILITY_EXACT_VERSION,
+  USABILITY_PROMPT_TEMPLATE_SHA256,
+  USABILITY_SKILL_SHA256,
+  VISUAL_VERIFY_INPUTS_REL_PATH,
+  computeVerifyInputsDigest,
+  parseDesignUiArchitectureContract,
+  readUiVerifyApprovalsSummary,
+} from './ui-verify-contract.mjs';
 import {
   inspectVisualSignoffEvidence,
+  computeUiSourceContentDigest,
+  hasExplicitWebVerifyContract,
+  isStudioSelfUiRepo,
+  readBaselineFrameHashesSync,
   readVisualEvidenceJson,
+  scanPngFilesDigest,
+  toCritiqueSelectionFrames,
   VISUAL_SIGNOFF_LATEST_ATTEMPT_REL,
   VISUAL_SIGNOFF_STABLE_DIAGNOSTICS_REL,
   VISUAL_SIGNOFF_STABLE_RECEIPT_REL,
 } from './visual-signoff-evidence.mjs';
 
-const UI_SOURCE_EXT_RE = /\.(?:mjs|js|ts|jsx|tsx|css|html)$/i;
-const SKIP_SCAN_DIRS = new Set(['node_modules', '.git', '.runs', 'dist', 'build', 'coverage']);
+export { computeUiSourceContentDigest, hasExplicitWebVerifyContract, scanPngFilesDigest };
 
 export const STUDIO_UI_SOURCE_PATHS = Object.freeze([
   'packages/skill-family-studio/src/ui',
@@ -35,22 +60,19 @@ export const STUDIO_UI_SOURCE_PATHS = Object.freeze([
   'packages/skill-family-studio/src/human-semantic-summary',
 ]);
 
-const STUDIO_EXTRA_UI_SOURCE_PATHS = Object.freeze([
-  'src/i18n.mjs',
-  'src/i18n',
-  'src/locales',
-  'src/human-semantic-summary.mjs',
-  'src/human-semantic-summary',
-]);
-
 // 设计（design-studio-ui-architecture §四 / design-studio-v0130-ui-principles 门禁 3）强制：
-// track2 必须走独立认知盲测技能 skill-family-usability-blindwalk，track3 必须走 ui-ux-pro-max 视觉审校。
+// track2 必须走独立认知盲测技能 skill-family-usability-blindwalk，track3 必须走
+// skill-family-usability-visual-critique（skill-family-usability@0.1.2）视觉秩序独立评审。
 export const THREE_TRACK_ALLOWED_HOST_IDS = new Set(['kimi-code', 'antigravity']);
 const THREE_TRACK_DEFAULT_HOST_ID = 'kimi-code';
 
 export const THREE_TRACK_REVIEW_SKILLS = Object.freeze({
   track2: Object.freeze({ id: 'skill-family-usability-blindwalk' }),
-  track3: Object.freeze({ id: 'ui-ux-pro-max' }),
+  track3: Object.freeze({
+    id: 'skill-family-usability-visual-critique',
+    packageName: VISUAL_CRITIQUE_PACKAGE_NAME,
+    exactVersion: USABILITY_EXACT_VERSION,
+  }),
 });
 
 function resolveInstalledSkillPath(skillId) {
@@ -59,83 +81,243 @@ function resolveInstalledSkillPath(skillId) {
   return join(skillsRoot, skillId, 'SKILL.md');
 }
 
+function resolveTrackSkillDocPath(track, skill) {
+  if (track === 'track3') {
+    try {
+      return resolveVisualCritiqueSkillPath();
+    } catch {}
+  }
+  return resolveInstalledSkillPath(skill.id);
+}
+
 export async function resolveInstalledSkillMeta(track) {
   const skill = THREE_TRACK_REVIEW_SKILLS[track];
   if (!skill) return null;
+  const extra = skill.packageName
+    ? { packageName: skill.packageName, exactVersion: skill.exactVersion }
+    : {};
   try {
-    const bytes = await readFile(resolveInstalledSkillPath(skill.id));
-    return { id: skill.id, sha256: createHash('sha256').update(bytes).digest('hex') };
+    const bytes = await readFile(resolveTrackSkillDocPath(track, skill));
+    return { id: skill.id, sha256: createHash('sha256').update(bytes).digest('hex'), ...extra };
   } catch {
-    return { id: skill.id, sha256: null };
+    return { id: skill.id, sha256: track === 'track3' ? USABILITY_SKILL_SHA256 : null, ...extra };
   }
 }
 
-async function isRegularContainedFile(baseReal, absPath) {
-  try {
-    const st = await lstat(absPath);
-    if (st.isSymbolicLink() || !st.isFile()) return false;
-    const realTarget = await realpath(absPath);
-    return isInsideBase(baseReal, realTarget);
-  } catch {
-    return false;
-  }
+function isLegacyUiUxProMaxReceipt(receipt) {
+  if (!receipt || typeof receipt !== 'object') return false;
+  const skillId = receipt.methodIdentity?.skillId ?? receipt.skillId ?? receipt.reviewSkill?.id ?? null;
+  if (skillId === 'ui-ux-pro-max') return true;
+  return typeof receipt.kind === 'string' && /ui-ux-pro-max/i.test(receipt.kind);
 }
 
-async function readContainedPackageScripts(baseReal, pkgAbsPath) {
-  if (!await isRegularContainedFile(baseReal, pkgAbsPath)) return null;
-  try {
-    const parsed = JSON.parse(await readFile(pkgAbsPath, 'utf8'));
-    return parsed?.scripts && typeof parsed.scripts === 'object' ? parsed.scripts : null;
-  } catch {
-    return null;
-  }
+function sortedCanonicalList(list) {
+  try { return list.map(item => canonicalJson(item)).sort(); } catch { return null; }
 }
 
-async function isStudioSelfUiRepo(baseReal) {
-  const pkgAbsPath = join(baseReal, 'package.json');
-  if (!await isRegularContainedFile(baseReal, pkgAbsPath)) return false;
-  try {
-    const parsed = JSON.parse(await readFile(pkgAbsPath, 'utf8'));
-    return typeof parsed?.name === 'string' && parsed.name.endsWith('studio-workspace');
-  } catch {
-    return false;
+export function verifyVisualCritiqueReceipt({
+  receipt,
+  signoffShots = null,
+  currentUiSourceDigest = null,
+  baselineHashes = null,
+  capacityContract = null,
+  exemptions = [],
+  requireZeroCarryover = false,
+} = {}) {
+  const failures = [];
+  const legacyStale = isLegacyUiUxProMaxReceipt(receipt);
+  if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) {
+    return { ok: false, stale: false, legacyStale: false, failures: ['critique_receipt_not_object'] };
   }
-}
+  if (legacyStale) failures.push('legacy_ui_ux_pro_max_receipt_stale');
+  if (receipt.kind !== VISUAL_CRITIQUE_KIND) failures.push('critique_receipt_kind_invalid');
+  if (receipt.schemaVersion !== VISUAL_CRITIQUE_SCHEMA_VERSION) failures.push('critique_receipt_schema_version_invalid');
 
-export async function hasExplicitWebVerifyContract(repoReal) {
-  const baseReal = await realpath(resolve(String(repoReal))).catch(() => resolve(String(repoReal)));
-  if (await isRegularContainedFile(baseReal, join(baseReal, 'web-usability.json'))) {
-    return { hasContract: true, hasWebUsability: true, hasVisualSignoffScript: false, hasVisualReceipt: false };
+  let upstreamIdentity = null;
+  try { upstreamIdentity = buildVisualCritiqueMethodIdentity(); } catch {}
+  const expectedIdentity = {
+    packageName: VISUAL_CRITIQUE_PACKAGE_NAME,
+    exactVersion: USABILITY_EXACT_VERSION,
+    skillId: VISUAL_CRITIQUE_SKILL_ID,
+    skillSha256: USABILITY_SKILL_SHA256,
+    promptTemplateSha256: USABILITY_PROMPT_TEMPLATE_SHA256,
+  };
+  if (upstreamIdentity) {
+    const upstreamOk = upstreamIdentity.packageName === expectedIdentity.packageName
+      && upstreamIdentity.exactVersion === expectedIdentity.exactVersion
+      && upstreamIdentity.skillId === expectedIdentity.skillId
+      && upstreamIdentity.skillSha256 === expectedIdentity.skillSha256
+      && upstreamIdentity.promptTemplateSha256 === expectedIdentity.promptTemplateSha256;
+    if (!upstreamOk) failures.push('method_identity_upstream_mismatch');
   }
-  let hasVisualSignoffScript = false;
-  const rootScripts = await readContainedPackageScripts(baseReal, join(baseReal, 'package.json'));
-  if (typeof rootScripts?.['test:visual-signoff'] === 'string' && rootScripts['test:visual-signoff'].trim()) {
-    hasVisualSignoffScript = true;
+  const methodIdentity = receipt.methodIdentity;
+  if (!methodIdentity || typeof methodIdentity !== 'object' || Array.isArray(methodIdentity)) {
+    failures.push('method_identity_missing');
+  } else {
+    if (methodIdentity.packageName !== VISUAL_CRITIQUE_PACKAGE_NAME) failures.push('method_identity_package_mismatch');
+    if (methodIdentity.exactVersion !== USABILITY_EXACT_VERSION) failures.push('method_identity_version_mismatch');
+    if (methodIdentity.skillId !== VISUAL_CRITIQUE_SKILL_ID) failures.push('method_identity_skill_mismatch');
+    if (methodIdentity.skillSha256 !== USABILITY_SKILL_SHA256) failures.push('method_identity_skill_sha_mismatch');
+    if (methodIdentity.promptTemplateSha256 !== USABILITY_PROMPT_TEMPLATE_SHA256) failures.push('method_identity_prompt_sha_mismatch');
+    if (upstreamIdentity) {
+      if (methodIdentity.skillSha256 !== upstreamIdentity.skillSha256) failures.push('method_identity_skill_sha_mismatch');
+      if (methodIdentity.promptTemplateSha256 !== upstreamIdentity.promptTemplateSha256) failures.push('method_identity_prompt_sha_mismatch');
+    }
   }
-  if (!hasVisualSignoffScript) {
+
+  const reviewer = receipt.reviewerHostAndModel;
+  const adapterId = typeof reviewer?.adapterId === 'string' ? reviewer.adapterId.trim() : '';
+  if (!adapterId) failures.push('reviewer_adapter_missing');
+  else if (adapterId.toLowerCase() === 'mock') failures.push('reviewer_adapter_mock_forbidden');
+  const proof = reviewer?.isolationProof;
+  if (!proof || typeof proof !== 'object' || Array.isArray(proof)) {
+    failures.push('isolation_proof_missing');
+  } else {
+    if (proof.maxFramesPerCall !== 1) failures.push('isolation_max_frames_per_call_invalid');
+    if (proof.physicalShellDisable !== true) failures.push('isolation_physical_shell_disable_invalid');
+    if (proof.perCallFreshTmpDir !== true) failures.push('isolation_per_call_fresh_tmp_dir_invalid');
+    if (!(typeof proof.shellDisableMechanism === 'string' && proof.shellDisableMechanism.trim().length > 0)) failures.push('isolation_shell_disable_mechanism_invalid');
+    if (!(typeof proof.pathWhitelistMechanism === 'string' && proof.pathWhitelistMechanism.trim().length > 0)) failures.push('isolation_path_whitelist_mechanism_invalid');
+  }
+
+  try {
+    const withoutDigest = { ...receipt };
+    delete withoutDigest.receiptDigest;
+    const recomputedReceiptDigest = sha256Prefixed(canonicalJson(withoutDigest));
+    if (receipt.receiptDigest !== recomputedReceiptDigest) failures.push('receipt_digest_mismatch');
+  } catch {
+    failures.push('receipt_digest_recompute_failed');
+  }
+
+  const arrayFields = ['executedFrames', 'carriedOverFrames', 'confirmationPasses', 'confirmedFindings', 'pendingTriage', 'p2Findings', 'tasteNotes'];
+  const arrays = {};
+  for (const field of arrayFields) {
+    if (!Array.isArray(receipt[field])) {
+      failures.push(`critique_receipt_${field}_invalid`);
+      arrays[field] = [];
+    } else {
+      arrays[field] = receipt[field];
+    }
+  }
+  const gate = evaluateCritiqueGate(receipt);
+  if (!gate || gate.decision !== 'PASS' || gate.passed !== true || gate.blocked !== false) failures.push('gate_decision_not_pass');
+  if (gate?.confirmedFindingsCount !== arrays.confirmedFindings.length) failures.push('gate_confirmed_count_mismatch');
+  if (gate?.pendingTriageCount !== arrays.pendingTriage.length) failures.push('gate_pending_count_mismatch');
+  if (arrays.confirmedFindings.length !== 0) failures.push('confirmed_findings_present');
+  if (arrays.pendingTriage.length !== 0) failures.push('pending_triage_present');
+  if (receipt.gateDecision?.decision !== 'PASS' || receipt.gateDecision?.passed !== true || receipt.gateDecision?.blocked !== false) {
+    failures.push('gate_decision_digest_field_invalid');
+  }
+  if (receipt.gateDecision?.confirmedFindingsCount !== arrays.confirmedFindings.length) failures.push('gate_decision_confirmed_count_mismatch');
+  if (receipt.gateDecision?.pendingTriageCount !== arrays.pendingTriage.length) failures.push('gate_decision_pending_count_mismatch');
+
+  const cost = receipt.costSummary;
+  if (!cost || typeof cost !== 'object' || Array.isArray(cost)) {
+    failures.push('cost_summary_missing');
+  } else {
+    const { totalCalls, initialCalls, confirmationCalls } = cost;
+    const validCounts = Number.isInteger(totalCalls) && totalCalls >= 0
+      && Number.isInteger(initialCalls) && initialCalls >= 0
+      && Number.isInteger(confirmationCalls) && confirmationCalls >= 0;
+    if (!validCounts) failures.push('cost_counts_invalid');
+    else {
+      if (totalCalls !== initialCalls + confirmationCalls) failures.push('cost_total_calls_mismatch');
+      if (initialCalls < arrays.executedFrames.length) failures.push('cost_initial_calls_less_than_executed_frames');
+    }
+  }
+
+  const allFrames = [...arrays.executedFrames, ...arrays.carriedOverFrames];
+  for (const frame of allFrames) {
+    if (!frame || typeof frame !== 'object' || Array.isArray(frame)) {
+      failures.push('frame_record_invalid');
+      continue;
+    }
+    for (const nested of ['confirmedFindings', 'pendingTriage', 'p2Findings', 'tasteNotes', 'confirmationPasses']) {
+      if (!Array.isArray(frame[nested])) failures.push('frame_record_findings_invalid');
+    }
+  }
+  for (const field of ['confirmedFindings', 'pendingTriage', 'p2Findings', 'tasteNotes', 'confirmationPasses']) {
+    const union = allFrames.flatMap(frame => (Array.isArray(frame?.[field]) ? frame[field] : []));
+    const actualList = sortedCanonicalList(union);
+    const expectedList = sortedCanonicalList(arrays[field]);
+    if (!actualList || !expectedList || actualList.length !== expectedList.length
+      || actualList.some((value, index) => value !== expectedList[index])) {
+      failures.push(`frame_${field}_union_mismatch`);
+    }
+  }
+  if (arrays.executedFrames.some(frame => frame?.carriedOver !== false)) failures.push('executed_frame_carried_over_flag_invalid');
+  if (arrays.carriedOverFrames.some(frame => frame?.carriedOver !== true)) failures.push('carried_over_frame_flag_invalid');
+
+  const signoffFrames = Array.isArray(signoffShots)
+    ? signoffShots
+    : (Array.isArray(signoffShots?.frames) ? signoffShots.frames : null);
+  if (signoffFrames) {
+    if (typeof currentUiSourceDigest !== 'string' || !/^[a-f0-9]{64}$/i.test(currentUiSourceDigest.trim())) {
+      failures.push('ui_source_digest_invalid_for_selection');
+    }
+    let selection = null;
     try {
-      const pkgsDir = join(baseReal, 'packages');
-      const st = await lstat(pkgsDir);
-      if (!st.isSymbolicLink() && st.isDirectory()) {
-        const subs = await readdir(pkgsDir, { withFileTypes: true });
-        for (const sub of subs) {
-          if (!sub.isDirectory() || sub.isSymbolicLink() || sub.name.startsWith('.')) continue;
-          const subScripts = await readContainedPackageScripts(baseReal, join(pkgsDir, sub.name, 'package.json'));
-          if (typeof subScripts?.['test:visual-signoff'] === 'string' && subScripts['test:visual-signoff'].trim()) {
-            hasVisualSignoffScript = true;
-            break;
-          }
+      selection = selectCritiqueFrames({
+        frames: toCritiqueSelectionFrames(signoffFrames),
+        baselineHashes: baselineHashes ?? {},
+        capacityContract: capacityContract ?? null,
+        exemptions: Array.isArray(exemptions) ? exemptions : [],
+        digests: { uiSourceDigest: typeof currentUiSourceDigest === 'string' ? currentUiSourceDigest : '' },
+        selectionPolicy: DEFAULT_VISUAL_CRITIQUE_SELECTION_POLICY,
+      });
+    } catch {
+      failures.push('selection_recompute_failed');
+    }
+    if (selection) {
+      if (receipt.selectionPolicyDigest !== selection.selectionPolicyDigest) failures.push('selection_policy_digest_mismatch');
+      if (receipt.selectedFramesManifestDigest !== selection.selectedFramesManifestDigest) failures.push('selected_frames_manifest_digest_mismatch');
+      const expectedById = new Map(selection.selectedFrames.map(frame => [frame.frameId, frame]));
+      const seen = new Set();
+      for (const frame of allFrames) {
+        const frameId = typeof frame?.frameId === 'string' ? frame.frameId : '';
+        if (!frameId || seen.has(frameId)) {
+          failures.push('frame_set_duplicate_or_invalid');
+          continue;
+        }
+        seen.add(frameId);
+        const expectedFrame = expectedById.get(frameId);
+        if (!expectedFrame) {
+          failures.push('frame_not_in_selected_manifest');
+          continue;
+        }
+        if (frame.frameHash !== expectedFrame.frameHash) failures.push('frame_hash_manifest_mismatch');
+        if (typeof frame.file === 'string' && frame.file && expectedFrame.file && frame.file !== expectedFrame.file) {
+          failures.push('frame_file_manifest_mismatch');
         }
       }
-    } catch {}
+      if (seen.size !== selection.selectedFrames.length) failures.push('frame_set_size_mismatch');
+    }
   }
-  const hasVisualReceipt = await isRegularContainedFile(baseReal, join(baseReal, '.runs/release-testing/visual-signoff-receipt.json'));
-  const hasWebUsability = await isRegularContainedFile(baseReal, join(baseReal, 'web-usability.json'));
+  if (requireZeroCarryover && arrays.carriedOverFrames.length !== 0) failures.push('carried_over_frames_forbidden');
+
+  const uniqueFailures = [...new Set(failures)];
   return {
-    hasContract: Boolean(hasWebUsability || hasVisualSignoffScript || hasVisualReceipt),
-    hasWebUsability,
-    hasVisualSignoffScript,
-    hasVisualReceipt,
+    ok: uniqueFailures.length === 0,
+    stale: legacyStale,
+    legacyStale,
+    expectedMethodIdentity: expectedIdentity,
+    failures: uniqueFailures,
+  };
+}
+
+async function readLiveCritiqueContext(baseReal) {
+  let capacityContract = null;
+  let exemptions = [];
+  try {
+    const bytes = await readFile(join(baseReal, ...DESIGN_DOC_REL_PATH.split('/')));
+    const parsed = parseDesignUiArchitectureContract(bytes.toString('utf8'));
+    capacityContract = Array.isArray(parsed.uiCapacityContract) ? parsed.uiCapacityContract : null;
+    exemptions = Array.isArray(parsed.exemptions) ? parsed.exemptions : [];
+  } catch {}
+  return {
+    baselineHashes: readBaselineFrameHashesSync(baseReal),
+    capacityContract,
+    exemptions,
   };
 }
 
@@ -156,144 +338,6 @@ export async function resolveThreeTrackReviewsPath(runtimeDir, repoReal) {
   const repoDigest = computePathDigest(baseReal);
   const rtBase = resolve(String(runtimeDir));
   return join(rtBase, 'three-track', repoDigest, 'reviews.json');
-}
-
-async function resolveUiSourceDirs(baseReal, explicitRelPaths = null) {
-  const candidates = [];
-  if (Array.isArray(explicitRelPaths) && explicitRelPaths.length > 0) {
-    for (const rel of explicitRelPaths) {
-      const cleaned = String(rel || '').trim().replace(/^\/+/, '');
-      if (cleaned && !cleaned.split('/').includes('..')) candidates.push(cleaned);
-    }
-  } else {
-    candidates.push('src/ui');
-    for (const extra of STUDIO_EXTRA_UI_SOURCE_PATHS) candidates.push(extra);
-    try {
-      const pkgsDir = join(baseReal, 'packages');
-      const st = await lstat(pkgsDir);
-      if (!st.isSymbolicLink() && st.isDirectory()) {
-        const subs = await readdir(pkgsDir, { withFileTypes: true });
-        for (const sub of subs.sort((a, b) => a.name.localeCompare(b.name))) {
-          if (sub.isDirectory() && !sub.isSymbolicLink() && !sub.name.startsWith('.')) {
-            candidates.push(`packages/${sub.name}/src/ui`);
-            for (const extra of STUDIO_EXTRA_UI_SOURCE_PATHS) {
-              candidates.push(`packages/${sub.name}/${extra}`);
-            }
-          }
-        }
-      }
-    } catch {}
-  }
-  const existing = [];
-  for (const rel of [...new Set(candidates)]) {
-    const abs = join(baseReal, rel);
-    try {
-      const st = await lstat(abs);
-      if (st.isSymbolicLink()) continue;
-      const realSub = await realpath(abs);
-      if (isInsideBase(baseReal, realSub)) {
-        existing.push({ abs: realSub, isDir: st.isDirectory(), isFile: st.isFile() });
-      }
-    } catch {}
-  }
-  return existing;
-}
-
-/**
- * 与 sft visual-signoff 严格同源的 UI 源码内容 SHA-256 摘要：
- * 收集 .mjs/.js/.ts/.jsx/.tsx/.css/.html 常规非软链文件，按 POSIX relPath 排序，对 `${relPath}:${fileSha256}` 以 `\n` 拼接求 SHA-256。
- */
-export async function computeUiSourceContentDigest(repoReal, uiSourcePaths = null) {
-  const baseReal = await realpath(resolve(String(repoReal))).catch(() => resolve(String(repoReal)));
-  const roots = await resolveUiSourceDirs(baseReal, uiSourcePaths);
-  const fileSet = new Set();
-
-  const walk = async dirAbs => {
-    let entries;
-    try {
-      entries = await readdir(dirAbs, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const ent of entries) {
-      if (ent.name.startsWith('.') || SKIP_SCAN_DIRS.has(ent.name) || ent.isSymbolicLink()) continue;
-      const full = join(dirAbs, ent.name);
-      let st;
-      try {
-        st = await lstat(full);
-      } catch {
-        continue;
-      }
-      if (st.isSymbolicLink()) continue;
-      if (st.isDirectory()) {
-        await walk(full);
-      } else if (st.isFile() && UI_SOURCE_EXT_RE.test(ent.name)) {
-        const realFile = await realpath(full).catch(() => null);
-        if (realFile && isInsideBase(baseReal, realFile)) fileSet.add(realFile);
-      }
-    }
-  };
-
-  for (const r of roots) {
-    if (r.isDir) await walk(r.abs);
-    else if (r.isFile && UI_SOURCE_EXT_RE.test(r.abs)) fileSet.add(r.abs);
-  }
-  if (fileSet.size === 0) return null;
-
-  const rows = [];
-  for (const absFile of fileSet) {
-    try {
-      const bytes = await readFile(absFile);
-      const rel = relative(baseReal, absFile).split('\\').join('/');
-      const sha = createHash('sha256').update(bytes).digest('hex');
-      rows.push(`${rel}:${sha}`);
-    } catch {}
-  }
-  if (rows.length === 0) return null;
-  rows.sort();
-  return createHash('sha256').update(rows.join('\n')).digest('hex');
-}
-
-export async function scanPngFilesDigest(baseReal, relDir) {
-  const absDir = join(baseReal, relDir);
-  let realDir;
-  const empty = { frameCount: 0, digest: null, frames: [] };
-  try {
-    const st = await lstat(absDir);
-    if (st.isSymbolicLink() || !st.isDirectory()) return empty;
-    realDir = await realpath(absDir);
-    if (!isInsideBase(baseReal, realDir)) return empty;
-  } catch {
-    return empty;
-  }
-
-  const rows = [];
-  const frames = [];
-  const walkPng = async curDir => {
-    const entries = await readdir(curDir, { withFileTypes: true }).catch(() => []);
-    for (const ent of entries) {
-      if (ent.name.startsWith('.') || ent.isSymbolicLink() || ['diffs', 'video', 'traces'].includes(ent.name)) continue;
-      const full = join(curDir, ent.name);
-      const st = await lstat(full).catch(() => null);
-      if (!st || st.isSymbolicLink()) continue;
-      if (st.isDirectory()) await walkPng(full);
-      else if (st.isFile() && /\.png$/i.test(ent.name)) {
-        const realFile = await realpath(full).catch(() => null);
-        if (!realFile || !isInsideBase(baseReal, realFile)) continue;
-        const bytes = await readFile(realFile).catch(() => null);
-        if (!bytes) continue;
-        const rel = relative(realDir, realFile).split('\\').join('/');
-        const sha256 = createHash('sha256').update(bytes).digest('hex');
-        rows.push(`${rel}:${sha256}`);
-        frames.push({ stateId: rel.replace(/\.png$/i, ''), screenshotPath: realFile, relativePath: `${relDir}/${rel}`, screenshotSha256: sha256 });
-      }
-    }
-  };
-  await walkPng(realDir);
-  if (rows.length === 0) return empty;
-  rows.sort();
-  frames.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
-  return { frameCount: rows.length, digest: createHash('sha256').update(rows.join('\n')).digest('hex'), frames };
 }
 
 function frameManifestDigest(frames = []) {
@@ -343,6 +387,7 @@ function sanitizeStoredTrackReview(raw) {
     skillId: typeof raw.skillId === 'string' ? raw.skillId : null,
     skillSha256: typeof raw.skillSha256 === 'string' ? raw.skillSha256 : null,
     frameManifestDigest: typeof raw.frameManifestDigest === 'string' ? raw.frameManifestDigest : null,
+    critiqueReceipt: raw.critiqueReceipt && typeof raw.critiqueReceipt === 'object' && !Array.isArray(raw.critiqueReceipt) ? raw.critiqueReceipt : null,
     reviewedFrames: sanitizeReviewedFrames(raw.reviewedFrames),
     findings: sanitizeFindings(raw.findings),
     recordedAt: typeof raw.recordedAt === 'string' ? raw.recordedAt : null,
@@ -404,6 +449,12 @@ function reviewHasFreshProvenance(record, currentUiSourceDigest, signoffShots, m
   const assignmentSkillSha256 = typeof assignment?.reviewSkill?.sha256 === 'string' && assignment.reviewSkill.sha256.trim()
     ? assignment.reviewSkill.sha256.trim().toLowerCase()
     : null;
+  const track3ReceiptOk = record?.track !== 'track3' || Boolean(
+    record.critiqueReceipt
+    && record.critiqueReceipt.kind === VISUAL_CRITIQUE_KIND
+    && record.critiqueReceipt.schemaVersion === VISUAL_CRITIQUE_SCHEMA_VERSION
+    && !isLegacyUiUxProMaxReceipt(record.critiqueReceipt),
+  );
   return Boolean(
     record
     && record.assignmentId
@@ -411,6 +462,7 @@ function reviewHasFreshProvenance(record, currentUiSourceDigest, signoffShots, m
     && record.nativeMultimodal === true
     && record.sessionId
     && record.skillId === expectedSkillId
+    && track3ReceiptOk
     && (!assignmentSkillSha256 || String(record.skillSha256 || '').toLowerCase() === assignmentSkillSha256)
     && currentUiSourceDigest
     && record.uiSourceDigest === currentUiSourceDigest
@@ -494,7 +546,8 @@ async function probeThreeTrackSummaryCore({
   const t2Status = signoffShots.frameCount === 0 ? 'no_frames' : (!t2 ? 'pending' : (t2Stale ? 'stale' : (t2.verdict === 'passed' && t2.p0Count === 0 && t2.p1Count === 0 ? 'passed' : 'needs_fix')));
   const t3 = stored.track3;
   const t3Assignment = t3 ? stored.assignments[t3.assignmentId] || null : null;
-  const t3Stale = Boolean(t3 && !reviewHasFreshProvenance(t3, currentUiSourceDigest, signoffShots, manifestDigest, t3Assignment));
+  const t3LegacyReceipt = Boolean(t3 && (t3.skillId === 'ui-ux-pro-max' || isLegacyUiUxProMaxReceipt(t3.critiqueReceipt)));
+  const t3Stale = Boolean(t3 && (t3LegacyReceipt || !reviewHasFreshProvenance(t3, currentUiSourceDigest, signoffShots, manifestDigest, t3Assignment)));
   const t3Status = signoffShots.frameCount === 0 ? 'no_frames' : (!t3 ? 'pending' : (t3Stale ? 'stale' : (t3.verdict === 'passed' && t3.p0Count === 0 && t3.p1Count === 0 ? 'passed' : 'needs_fix')));
   const latestAssignments = {};
   for (const track of ['track2', 'track3']) {
@@ -582,12 +635,12 @@ async function probeThreeTrackSummaryCore({
 
 function buildAssignmentPrompt(assignment) {
   const skill = assignment.reviewSkill || THREE_TRACK_REVIEW_SKILLS[assignment.track];
-  const skillFile = resolveInstalledSkillPath(skill.id);
+  const skillFile = resolveTrackSkillDocPath(assignment.track, skill);
   const skillHashSegment = skill.sha256 ? `（SKILL.md SHA-256=${skill.sha256}）` : '';
   const skillShaFieldSegment = skill.sha256 ? `，skillSha256=${skill.sha256}` : '';
   const trackInstructions = assignment.track === 'track2'
     ? '执行零先验体验盲测。你不得读取源码、需求文档或既有实现解释，只能逐张查看下列实拍帧，按首次使用者视角记录预期、结果和下一跳。'
-    : '执行界面视觉与无障碍评审。逐张查看下列实拍帧，核查排版、裁切、重叠、深浅色、焦点可见性与跨视口一致性。';
+    : '执行界面视觉与秩序独立评审（skill-family-usability-visual-critique，skill-family-usability@0.1.2）。逐张查看下列实拍帧，核查排版、裁切、重叠、深浅色、焦点可见性与跨视口一致性，并回写规范 critiqueReceipt（visual-critique-receipt v1.0，严禁 mock 适配器，必须包含 isolationProof 五项）。';
   const manifest = assignment.frameManifest.map(frame => JSON.stringify({ stateId: frame.stateId, relativePath: frame.relativePath, screenshotPath: frame.screenshotPath, screenshotSha256: frame.screenshotSha256 })).join('\n');
   return [
     `设计强制审阅技能：${skill.id}${skillHashSegment}。必须先加载并按该技能规程执行，不得用通用逐帧点评替代；技能文件参考：${skillFile}。`,
@@ -642,7 +695,7 @@ function validateReviewedFrames(reviewedFrames, manifest) {
 export async function recordThreeTrackReview({
   repoReal, runtimeDir, profileContext, liveStatus = null, track, verdict, p0Count = 0, p1Count = 0, p2Count = 0,
   summary = '', sessionId = null, assignmentId = null, hostId = null, nativeMultimodal = false, reviewedFrames = [], findings = [], frameManifestDigest = null,
-  skillId = null, skillSha256 = null,
+  skillId = null, skillSha256 = null, critiqueReceipt = null,
 } = {}) {
   if (track !== 'track2' && track !== 'track3') return { ok: false, statusCode: 400, code: 'INVALID_TRACK', error: '复核轨道仅支持 track2 或 track3。' };
   if (verdict !== 'passed' && verdict !== 'needs_fix') return { ok: false, statusCode: 400, code: 'INVALID_VERDICT', error: '复核结论仅支持 passed（通过）或 needs_fix（需整改）。' };
@@ -676,6 +729,34 @@ export async function recordThreeTrackReview({
   if (!Number.isFinite(Date.parse(assignment.expiresAt)) || Date.parse(assignment.expiresAt) < Date.now()) return { ok: false, statusCode: 409, code: 'ASSIGNMENT_EXPIRED', error: '复核派发任务已过期，请重新派发。' };
   if (assignment.hostId !== hostId || assignment.nativeMultimodal !== true) return { ok: false, statusCode: 403, code: 'ASSIGNMENT_HOST_MISMATCH', error: '回写宿主与冻结派发任务不一致。' };
   if (assignment.uiSourceDigest !== probeBefore.currentUiSourceDigest || assignment.screenshotsDigest !== probeBefore.currentSignoffScreenshotsDigest || assignment.frameManifestDigest !== probeBefore.currentFrameManifestDigest || assignment.frameManifestDigest !== frameManifestDigest) return { ok: false, statusCode: 409, code: 'REVIEW_EVIDENCE_STALE', error: 'UI 源码或实拍帧已变化，请基于最新帧重新派发与复核。' };
+  let verifiedCritiqueReceipt = null;
+  if (track === 'track3') {
+    if (!critiqueReceipt || typeof critiqueReceipt !== 'object' || Array.isArray(critiqueReceipt)) {
+      return { ok: false, statusCode: 400, code: 'CRITIQUE_RECEIPT_REQUIRED', error: '第 3 轨必须提交 skill-family-usability@0.1.2 规范视觉挑刺回执 critiqueReceipt。' };
+    }
+    const liveContext = await readLiveCritiqueContext(baseReal);
+    const verification = verifyVisualCritiqueReceipt({
+      receipt: critiqueReceipt,
+      signoffShots: { frames: assignment.frameManifest, frameCount: assignment.frameManifest.length, digest: probeBefore.currentSignoffScreenshotsDigest },
+      currentUiSourceDigest: probeBefore.currentUiSourceDigest,
+      baselineHashes: liveContext.baselineHashes,
+      capacityContract: liveContext.capacityContract,
+      exemptions: liveContext.exemptions,
+      requireZeroCarryover: false,
+    });
+    if (!verification.ok) {
+      return {
+        ok: false,
+        statusCode: verification.stale ? 409 : 400,
+        code: verification.stale ? 'CRITIQUE_RECEIPT_STALE' : 'CRITIQUE_RECEIPT_INVALID',
+        error: verification.stale
+          ? '旧 ui-ux-pro-max 回执已退役并一律判 stale，必须提交 skill-family-usability@0.1.2 规范视觉挑刺回执。'
+          : `视觉挑刺回执强校验失败：${verification.failures.join(', ')}`,
+        failures: verification.failures,
+      };
+    }
+    verifiedCritiqueReceipt = critiqueReceipt;
+  }
   if (!validateReviewedFrames(reviewedFrames, assignment.frameManifest)) return { ok: false, statusCode: 400, code: 'FRAME_COVERAGE_MISMATCH', error: 'reviewedFrames 必须逐帧覆盖冻结清单并匹配全部截图 SHA-256。' };
   const normalizedFindings = sanitizeFindings(findings);
   if (normalizedFindings.length !== (Array.isArray(findings) ? findings.length : 0)) return { ok: false, statusCode: 400, code: 'INVALID_FINDINGS', error: '每项发现必须包含有效的 severity、stateId、summary 与 status。' };
@@ -684,13 +765,17 @@ export async function recordThreeTrackReview({
   for (const item of normalizedFindings) if (item.status === 'open') openCounts[item.severity] += 1;
   if (p0 !== openCounts.P0 || p1 !== openCounts.P1 || p2 !== openCounts.P2) return { ok: false, statusCode: 400, code: 'FINDING_COUNTS_MISMATCH', error: 'P0 / P1 / P2 计数必须与开放状态的结构化发现逐项一致。' };
   if (verdict === 'passed' && (p0 > 0 || p1 > 0)) return { ok: false, statusCode: 400, code: 'CANNOT_PASS_WITH_OPEN_ISSUES', error: '存在未清零的 P0 或 P1 问题时，禁止登记为「已通过」。' };
-  const normalizedSkillSha256 = expectedSkillSha256
+  const receiptSkillSha256 = verifiedCritiqueReceipt?.methodIdentity?.skillSha256
+    ? String(verifiedCritiqueReceipt.methodIdentity.skillSha256).toLowerCase()
+    : null;
+  const normalizedSkillSha256 = expectedSkillSha256 || receiptSkillSha256
     || (typeof skillSha256 === 'string' && skillSha256.trim() ? skillSha256.trim().toLowerCase() : null);
   const nextRecord = {
     track, verdict, p0Count: p0, p1Count: p1, p2Count: p2, summary: summary.trim().slice(0, 240), sessionId: sessionId.trim().slice(0, 120),
     skillId: requiredSkill.id, skillSha256: normalizedSkillSha256,
     uiSourceDigest: probeBefore.currentUiSourceDigest, screenshotsDigest: probeBefore.currentSignoffScreenshotsDigest, frameCount: assignment.frameManifest.length,
     assignmentId: assignment.assignmentId, hostId, nativeMultimodal: true, frameManifestDigest: assignment.frameManifestDigest,
+    critiqueReceipt: verifiedCritiqueReceipt,
     reviewedFrames: sanitizeReviewedFrames(reviewedFrames), findings: normalizedFindings, recordedAt: new Date().toISOString(),
   };
   const nextDoc = {
@@ -705,5 +790,5 @@ export async function recordThreeTrackReview({
 }
 
 export async function probeThreeTrackSummary(options = {}) {
-  return projectA2Value(await probeThreeTrackSummaryCore(options), options?.locale ?? null);
+  return probeThreeTrackSummaryCore(options);
 }

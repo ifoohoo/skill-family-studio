@@ -21,7 +21,9 @@ export function renderProfilesQaView(doc, state, opts) {
   const { repoId, writable, apiJson, onStateChange, onRefreshRepo, onToast } = opts;
 
   const pData = state.wbProfilesData;
-  const wrap = mk('div', null, 'st-wb-section-stack');
+  const wrap = mk('div', null, 'st-wb-profile-shell');
+  const scrollList = mk('div', null, 'st-wb-section-stack st-wb-profile-scroll');
+  wrap.append(scrollList);
 
   if (state._profilesLoadError && !pData) {
     const errCard = mk('div', null, 'st-card st-wb-panel-card');
@@ -34,14 +36,14 @@ export function renderProfilesQaView(doc, state, opts) {
     retryBtn.setAttribute('data-testid', 'wb-profile-reload-btn');
     retryBtn.addEventListener('click', () => opts.onReloadProfiles?.());
     errCard.append(alertBox, retryBtn);
-    wrap.append(errCard);
+    scrollList.append(errCard);
     return wrap;
   }
 
   if (!pData) {
     const loading = mk('div', null, 'st-card st-wb-panel-card');
     loading.append(mk('p', t('requirements.in_progress_read_project_profile_pack_current_repo_status'), 'st-muted-xs'));
-    wrap.append(loading);
+    scrollList.append(loading);
     return wrap;
   }
 
@@ -220,7 +222,7 @@ export function renderProfilesQaView(doc, state, opts) {
   if (customCandidates.length === 0 && activeCustomPaths.length === 0) {
     qCard.append(customFold);
   }
-  wrap.append(qCard);
+  scrollList.append(qCard);
 
   const comp = state.wbProfileComposed;
   const customPackErrors = Array.isArray(comp?.customPackErrors) ? comp.customPackErrors : [];
@@ -246,7 +248,7 @@ export function renderProfilesQaView(doc, state, opts) {
       });
       errSummary.append(clearCustomBtn);
     }
-    wrap.append(errSummary);
+    scrollList.append(errSummary);
   }
   if (comp?.composed) {
     const cCard = mk('div', null, 'st-card st-wb-panel-card');
@@ -456,7 +458,8 @@ export function renderProfilesQaView(doc, state, opts) {
       }
     });
     applyBar.append(chkWrap, applyBtn);
-    wrap.append(cCard, applyBar);
+    scrollList.append(cCard);
+    wrap.append(applyBar);
   }
 
   return wrap;

@@ -453,6 +453,7 @@ export function renderTestsDiagnosticsFold({
     const ttDiag = mk('div', null, 'st-muted-xs');
     ttDiag.setAttribute('data-testid', 'tests-three-track-diagnostics');
     ttDiag.textContent = t('tests.three_track_low_level_locate_receipt_runs_release_testing_visual_signoff_receipt_json_review_conclusion_repo', { ui_hash_short: uiHashShort, shot_hash_short: shotHashShort });
+    ttDiag.title = t('tests.track3_independent_skill_meta');
     diagBody.append(ttDiag);
   }
   if ((specLinksRow?.children?.length ?? specLinksRow?.childNodes?.length ?? 0) > 0) {
@@ -489,13 +490,22 @@ export function renderTestsDiagnosticsFold({
       const vc = Number(tf.verifiersCount) || 0;
       if (isPythonFile) {
         const rr = statusPayload?.remoteReceipt || null;
+        const rrFailed = Boolean(rr && (rr.status === 'failed' || Number(rr.failed || 0) > 0));
+        const rrVerified = Boolean(rr && rr.verifiedIndirect === true);
+        const rrPassed = Boolean(rr && !rrFailed && rr.status === 'passed' && Number(rr.failed || 0) === 0);
+        const pyState = rrFailed ? 'failed' : (rrVerified ? 'verified' : (rrPassed ? 'pending' : 'none'));
+        const pyBadge = rrFailed
+          ? badge(t('tests.remote_measured_failed_items'), 'rose', { withDot: true })
+          : (rrVerified
+            ? badge(t('tests.remote.certified_passed'), 'indigo', { withDot: true })
+            : (rrPassed
+              ? badge(t('tests.remote.pending_inflight_partial_passed'), 'amber', { withDot: true })
+              : badge(t('tests.import_remote_receipt'), 'zinc')));
+        pyBadge.setAttribute('data-remote-state', pyState);
         right.append(
-          badge(rr?.verifiedIndirect ? t('tests.remote_measured_passed') : t('tests.remote_execute'), rr?.verifiedIndirect ? 'indigo' : 'zinc'),
+          pyBadge,
           badge(t('tests.verify_lock_vc_items', { vc: vc }), vc > 0 ? 'emerald' : 'zinc'),
         );
-        const pyBtn = testBtn(t('tests.remote_execute_ui_3085'), `tests-run-single-btn-${idx}`, 'st-btn st-btn-xs', () => {}, true);
-        pyBtn.title = t('tests.python_tests_remote_isolated_env_execute_import_receipt_local_studio_disable');
-        right.append(pyBtn);
       } else {
         const isThisRunning = tsState.runStatus === 'running' && tsState.runningMode === 'single' && tsState.runningTestFile === filePath;
         const singleRes = tsState.singleRunResults[filePath] || statusPayload?.scriptStatuses?.[filePath] || null;

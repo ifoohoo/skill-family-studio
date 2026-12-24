@@ -278,8 +278,6 @@ export function renderTaskTreeView(host, scopedTargets, {
           const rawFold = el('details', null, 'st-page-diagnostics-fold');
           rawFold.append(el('summary', t('common.view_raw_structured_data_path_details')));
           const pre = el('pre', null, 'st-code-block');
-          pre.style.maxHeight = '520px';
-          pre.style.overflow = 'auto';
           pre.append(el('code', plan.structuredText));
           rawFold.append(pre);
           card.append(rawFold);
@@ -293,8 +291,6 @@ export function renderTaskTreeView(host, scopedTargets, {
             const rawFold = el('details', null, 'st-page-diagnostics-fold');
             rawFold.append(el('summary', t('common.view_raw_table_text')));
             const pre = el('pre', null, 'st-code-block');
-            pre.style.maxHeight = '520px';
-            pre.style.overflow = 'auto';
             pre.append(el('code', plan.structuredText));
             rawFold.append(pre);
             card.append(rawFold);

@@ -29,6 +29,28 @@ import {
   scrubStreamSecretAndPaths,
 } from './session-helpers.mjs';
 
+export function normalizeColdReviewMetaForStore(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const snaps = Array.isArray(raw.targetSnapshots) ? raw.targetSnapshots : [];
+  const normalizedSnaps = snaps.map(s => {
+    if (!s || typeof s !== 'object' || Array.isArray(s)) return null;
+    const relPath = typeof s.relPath === 'string'
+      ? s.relPath.trim().replace(/\\/g, '/').replace(/^\.\//, '')
+      : '';
+    const sha256 = typeof s.sha256 === 'string' ? s.sha256.trim().toLowerCase() : '';
+    if (!relPath || !/^[0-9a-f]{64}$/.test(sha256)) return null;
+    const numBytes = Number(s.bytes);
+    return { relPath, sha256, bytes: Number.isInteger(numBytes) && numBytes >= 0 ? numBytes : 0 };
+  }).filter(Boolean);
+  if (normalizedSnaps.length === 0) return null;
+  const reviewMode = raw.reviewMode === 'verify_only' ? 'verify_only' : 'full_cold_read';
+  return {
+    targetSnapshots: normalizedSnaps,
+    reviewMode,
+    ...(typeof raw.frozenAt === 'string' && raw.frozenAt.trim() ? { frozenAt: raw.frozenAt.trim() } : {}),
+  };
+}
+
 export function withSessionLock(chainMap, sessionKey, fn) {
   const key = String(sessionKey || 'default');
   const prev = chainMap.get(key) || Promise.resolve();
@@ -85,6 +107,10 @@ export async function loadSessionFromDisk(
       storageRoot: layout.rootReal,
       stripClarifyDraft: true,
     });
+    const preservedColdReviewMeta = normalizeColdReviewMetaForStore(parsed?.coldReviewMeta);
+    if (preservedColdReviewMeta) {
+      normalized.coldReviewMeta = preservedColdReviewMeta;
+    }
     if (rawLegacyClarify) {
       await migrateLegacySessionClarifyDraftOnce({
         workspaceRoot: layout.rootReal,

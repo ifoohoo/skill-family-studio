@@ -351,6 +351,41 @@ export function createDom(doc) {
   return { mk, badge, testBtn };
 }
 
+export function renderUserMessageBubble(doc, turn, text) {
+  const { mk } = createDom(doc);
+  const rawText = String(text || '');
+  const isLong = rawText.length > 80 || rawText.split('\n').length > 4;
+  const wrap = mk('div', null, 'st-user-msg-wrap');
+  const body = mk('div', null, 'st-md-prose st-user-msg-body');
+  body.textContent = rawText;
+  const syncCollapsed = () => {
+    const collapsed = isLong && !Boolean(turn?._userBubbleExpanded);
+    if (body.classList?.toggle) body.classList.toggle('is-collapsed', collapsed);
+    else {
+      const parts = new Set(String(body.className || '').split(/\s+/).filter(Boolean));
+      if (collapsed) parts.add('is-collapsed');
+      else parts.delete('is-collapsed');
+      body.className = [...parts].join(' ');
+    }
+  };
+  syncCollapsed();
+  wrap.append(body);
+  if (!isLong) return wrap;
+  const toggleBtn = mk('button', turn?._userBubbleExpanded ? t('dialogue.collapse_full_text') : t('dialogue.expand_full_text'), 'st-btn st-btn-xs st-user-msg-toggle');
+  toggleBtn.type = 'button';
+  toggleBtn.setAttribute('data-testid', 'user-msg-toggle-btn');
+  toggleBtn.setAttribute('aria-expanded', String(Boolean(turn?._userBubbleExpanded)));
+  toggleBtn.addEventListener('click', () => {
+    if (turn && typeof turn === 'object') turn._userBubbleExpanded = !turn._userBubbleExpanded;
+    syncCollapsed();
+    const expanded = Boolean(turn?._userBubbleExpanded);
+    toggleBtn.textContent = expanded ? t('dialogue.collapse_full_text') : t('dialogue.expand_full_text');
+    toggleBtn.setAttribute('aria-expanded', String(expanded));
+  });
+  wrap.append(toggleBtn);
+  return wrap;
+}
+
 /**
  * 判定当前工作台是否已选定有效项目仓库（包含已选定的 unconfigured 普通目录）。
  * - 未选定 repoId 且无有效 repo/snap -> false

@@ -6,8 +6,8 @@
 // @scenario S-027
 
 import { createHash } from 'node:crypto';
-import { lstat, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { lstat, readFile, rm } from 'node:fs/promises';
+import { isAbsolute, join, relative } from 'node:path';
 import { maskSensitiveLiterals } from '../sheet-guard/redaction.mjs';
 import {
   RUNTIME_STORE_ERROR_CODES,
@@ -457,6 +457,192 @@ export async function pruneSupersededPendingConfirms({
       at: nowIso,
     };
   }, { rootReal: layout.rootReal, owner: 'pending-confirm:prune-superseded' });
+}
+
+const TERMINAL_TXN_STATUSES = new Set(['confirmed', 'discarded', 'rolled_back', 'aborted']);
+
+async function readTxnRuntimeRecordForPrune(layout, txnId) {
+  const safeTxnId = String(txnId || '').replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '');
+  if (!safeTxnId) return { exists: false, record: null, dir: null, safeTxnId: '', corrupt: false };
+  const txnRoot = layout.txnDir || join(layout.runtimeDir, 'txn');
+  let txnDir;
+  try { txnDir = await assertSafePathWithinBase(txnRoot, join(txnRoot, safeTxnId)); }
+  catch { return { exists: false, record: null, dir: null, safeTxnId, corrupt: false }; }
+  const dirStat = await lstat(txnDir).catch(() => null);
+  if (!dirStat) return { exists: false, record: null, dir: txnDir, safeTxnId, corrupt: false };
+  if (dirStat.isSymbolicLink()) return { exists: true, record: null, dir: txnDir, safeTxnId, corrupt: true };
+  const txnFile = join(txnDir, 'txn.json');
+  const fileStat = await lstat(txnFile).catch(() => null);
+  if (!fileStat) return { exists: false, record: null, dir: txnDir, safeTxnId, corrupt: false };
+  if (fileStat.isSymbolicLink() || !fileStat.isFile()) return { exists: true, record: null, dir: txnDir, safeTxnId, corrupt: true };
+  try {
+    const parsed = JSON.parse(await readFile(txnFile, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { exists: true, record: null, dir: txnDir, safeTxnId, corrupt: true };
+    return { exists: true, record: parsed, dir: txnDir, safeTxnId, corrupt: false };
+  } catch {
+    return { exists: true, record: null, dir: txnDir, safeTxnId, corrupt: true };
+  }
+}
+
+async function evaluateStalePendingItem(item, layout, txnCache) {
+  const txnId = String(item?.txnId || '').trim();
+  const itemPaths = (Array.isArray(item?.remainingPaths) && item.remainingPaths.length > 0
+    ? item.remainingPaths
+    : (Array.isArray(item?.paths) ? item.paths : []))
+    .map(normalizePruneRelPath).filter(Boolean);
+  const baseResult = { txnId, sessionId: item?.sessionId || null, createdAt: item?.createdAt || null, paths: itemPaths, txnStatus: null, pathStates: [] };
+  if (!txnId) return { ...baseResult, stale: false, active: false, unverifiable: true, reason: 'missing_txn_id' };
+  let recInfo = txnCache.get(txnId);
+  if (!recInfo) { recInfo = await readTxnRuntimeRecordForPrune(layout, txnId); txnCache.set(txnId, recInfo); }
+  if (!recInfo.exists) return { ...baseResult, stale: true, active: false, unverifiable: false, reason: 'txn_record_missing' };
+  if (recInfo.corrupt || !recInfo.record) return { ...baseResult, stale: false, active: false, unverifiable: true, reason: 'txn_record_unreadable' };
+  const txn = recInfo.record;
+  const status = String(txn.status || '').trim().toLowerCase();
+  baseResult.txnStatus = status || null;
+  if (TERMINAL_TXN_STATUSES.has(status)) return { ...baseResult, stale: true, active: false, unverifiable: false, reason: `terminal_status_${status}` };
+  const changes = Array.isArray(txn.changes) ? txn.changes.filter(c => c && typeof c === 'object' && !Array.isArray(c)) : [];
+  if (changes.length === 0) return { ...baseResult, stale: false, active: false, unverifiable: true, reason: 'no_changes' };
+  const baseRoot = String(txn.execRoot || layout.rootReal || '');
+  if (!baseRoot) return { ...baseResult, stale: false, active: false, unverifiable: true, reason: 'missing_root' };
+  const pathStates = [];
+  let active = false;
+  for (const ch of changes) {
+    const relPath = normalizePruneRelPath(ch.relPath || ch.path || ch.file || '');
+    if (!relPath) { pathStates.push({ relPath: '', stale: false, active: false, reason: 'invalid_path' }); continue; }
+    const op = String(ch.op || ch.kind || '').trim().toLowerCase();
+    const isDeleted = op === 'deleted' || op === 'delete';
+    let exists = false;
+    let curSha = null;
+    try {
+      const targetAbs = await assertSafePathWithinBase(baseRoot, join(baseRoot, relPath));
+      const st = await lstat(targetAbs);
+      if (st.isSymbolicLink()) exists = true;
+      else if (st.isFile()) { exists = true; curSha = hashBytesForPrune(await readFile(targetAbs)); }
+      else exists = true;
+    } catch { exists = false; }
+    if (isDeleted) {
+      const stillDeleted = !exists;
+      if (stillDeleted) active = true;
+      pathStates.push({ relPath, stale: !stillDeleted, active: stillDeleted, reason: stillDeleted ? 'still_deleted' : 'recreated_after_delete' });
+    } else {
+      const stillMatches = Boolean(exists && curSha && ch.postSha256 && curSha === ch.postSha256);
+      const unknownPostShaWithFile = Boolean(exists && !ch.postSha256);
+      if (stillMatches || unknownPostShaWithFile) active = true;
+      pathStates.push({
+        relPath,
+        stale: !(stillMatches || unknownPostShaWithFile),
+        active: Boolean(stillMatches || unknownPostShaWithFile),
+        reason: stillMatches ? 'matches_post_sha256' : (unknownPostShaWithFile ? 'missing_post_sha256' : (exists ? 'disk_hash_changed' : 'file_missing')),
+      });
+    }
+  }
+  const allPaths = [...new Set([...itemPaths, ...pathStates.map(ps => ps.relPath).filter(Boolean)])];
+  return { ...baseResult, paths: allPaths, pathStates, stale: !active, active, unverifiable: false, reason: active ? 'active' : 'all_changes_superseded' };
+}
+
+/**
+ * 受控清理预览：仅依赖仓外 runtimeDir 运行期记录与实时磁盘判定，绝不动受审仓工作区文件。
+ * 任一变更文件仍匹配 postSha256 或任一删除文件仍未恢复存在即视为活跃未确认事务，严禁清理。
+ */
+export async function analyzeStalePendingTransactions({
+  workspaceRoot = '.',
+  homeDir = null,
+  runtimeBaseDir = null,
+} = {}) {
+  const layout = await resolveStudioRuntimeLayout({ workspaceRoot, homeDir, runtimeBaseDir });
+  const cur = await readPendingConfirmStore({ workspaceRoot: layout.rootReal, homeDir, runtimeBaseDir });
+  const txnCache = new Map();
+  const stale = [];
+  const active = [];
+  const unverifiable = [];
+  for (const item of cur.pendingItems) {
+    const ev = await evaluateStalePendingItem(item, layout, txnCache);
+    if (ev.stale) stale.push(ev);
+    else if (ev.active) active.push(ev);
+    else unverifiable.push(ev);
+  }
+  const staleTxnIds = stale.map(e => e.txnId);
+  const activeTxnIds = active.map(e => e.txnId);
+  const unverifiableTxnIds = unverifiable.map(e => e.txnId);
+  return {
+    ok: true, dryRun: true, mode: 'preview',
+    stale, staleTxnIds, staleCount: stale.length,
+    active, activeTxnIds, activeCount: active.length,
+    unverifiable, unverifiableTxnIds, unverifiableCount: unverifiable.length,
+    pendingConfirmCount: cur.pendingConfirmCount,
+    superseded: stale, supersededCount: stale.length,
+  };
+}
+
+/**
+ * 受控清理执行：服务端重新计算活跃判定并忽略客户端任何预览 ID 列表，仅清理仓外 runtimeDir 运行期记录。
+ */
+export async function pruneStalePendingTransactions({
+  workspaceRoot = '.',
+  homeDir = null,
+  runtimeBaseDir = null,
+  repoReal = null,
+} = {}) {
+  const layout = await resolveStudioRuntimeLayout({ workspaceRoot, homeDir, runtimeBaseDir });
+  return await enqueueForRoot(layout.rootDigest, async () => {
+    await ensureStudioRuntimeDirs(layout);
+    const cur = await readPendingConfirmStore({ workspaceRoot: layout.rootReal, homeDir, runtimeBaseDir });
+    const txnCache = new Map();
+    const nowIso = new Date().toISOString();
+    const prunedTxnIds = [];
+    const skippedActiveTxnIds = [];
+    const skippedUnverifiableTxnIds = [];
+    const staleDirs = [];
+    const nextItems = [];
+    for (const item of cur.store.items) {
+      if (!item || item.status !== 'pending_confirm') { nextItems.push(item); continue; }
+      const ev = await evaluateStalePendingItem(item, layout, txnCache);
+      if (!ev.stale) {
+        if (ev.active) skippedActiveTxnIds.push(ev.txnId);
+        else skippedUnverifiableTxnIds.push(ev.txnId);
+        nextItems.push(item);
+        continue;
+      }
+      prunedTxnIds.push(ev.txnId);
+      const recInfo = txnCache.get(ev.txnId);
+      if (recInfo?.dir) staleDirs.push(recInfo.dir);
+    }
+    const deletedTxnDirs = [];
+    if (prunedTxnIds.length > 0) {
+      const nextStore = {
+        schemaVersion: PENDING_CONFIRM_SCHEMA_VERSION,
+        rootDigest: layout.rootDigest,
+        updatedAt: nowIso,
+        items: nextItems,
+      };
+      await writeAtomicWithFsync(cur.filePath, `${JSON.stringify(nextStore, null, 2)}\n`, { baseDir: layout.safeBaseBoundary });
+      const txnRoot = layout.txnDir || join(layout.runtimeDir, 'txn');
+      const repoRealNorm = repoReal ? String(repoReal) : '';
+      for (const dir of [...new Set(staleDirs)]) {
+        try {
+          const safeDir = await assertSafePathWithinBase(txnRoot, dir);
+          if (repoRealNorm) {
+            const relToRepo = relative(repoRealNorm, safeDir);
+            if (relToRepo === '' || (!relToRepo.startsWith('..') && !isAbsolute(relToRepo))) continue;
+          }
+          const st = await lstat(safeDir);
+          if (st.isSymbolicLink()) continue;
+          if (st.isDirectory()) {
+            await rm(safeDir, { recursive: true, force: true });
+            deletedTxnDirs.push(safeDir);
+          }
+        } catch {}
+      }
+    }
+    const pendingItems = nextItems.filter(i => i && i.status === 'pending_confirm');
+    return {
+      ok: true, dryRun: false, mode: 'apply',
+      prunedTxnIds, prunedCount: prunedTxnIds.length, deletedTxnDirs,
+      skippedActiveTxnIds, rejectedActiveTxnIds: skippedActiveTxnIds,
+      skippedUnverifiableTxnIds,
+      pendingConfirmCount: pendingItems.length, pendingItems, at: nowIso,
+    };
+  }, { rootReal: layout.rootReal, owner: 'pending-confirm:prune-stale' });
 }
 
 // ─── L4 多条 #RET 退回样本队列（兼容派生 returnedSampleTodo） ───

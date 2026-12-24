@@ -241,6 +241,7 @@ export async function handlePostErgonomicsRoutes(ctx, mut, req, res, url, pathna
       frameManifestDigest: mut.body?.frameManifestDigest ?? null,
       skillId: mut.body?.skillId ?? null,
       skillSha256: mut.body?.skillSha256 ?? null,
+      critiqueReceipt: mut.body?.critiqueReceipt ?? null,
     });
     const result = typeof ctx.enqueueWrite === 'function'
       ? await ctx.enqueueWrite(runWrite, { rootReal: record.realPath, owner: 'three-track-review' })
@@ -330,6 +331,8 @@ export async function handlePostErgonomicsRoutes(ctx, mut, req, res, url, pathna
     if (pathname === '/api/studio/tests/promote-ui-baseline') {
       if (typeof mut.body?.diagnosticsPath === 'string') requestArgs.diagnosticsPath = mut.body.diagnosticsPath;
       if (typeof mut.body?.verifyInputsPath === 'string') requestArgs.verifyInputsPath = mut.body.verifyInputsPath;
+      const track3Receipt = mut.body?.track3Receipt ?? mut.body?.critiqueReceipt ?? mut.body?.track3CritiqueReceipt ?? null;
+      if (track3Receipt && typeof track3Receipt === 'object') requestArgs.track3Receipt = track3Receipt;
     }
     const result = await uiVerifyApprovalRoute.run(requestArgs);
     if (!result.ok) {

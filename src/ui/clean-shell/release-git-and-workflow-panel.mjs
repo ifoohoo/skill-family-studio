@@ -93,15 +93,19 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
     remountReleaseIfActive?.();
   };
 
+  const ensureGitSummaryLoaded = () => {
+    if (gw.summary != null || gw._loadingInit) return;
+    gw._loadingInit = true;
+    void refreshGitState().finally(() => { gw._loadingInit = false; });
+  };
+  ensureGitSummaryLoaded();
+
   const fold = mk('details', null, 'st-card st-page-diagnostics-fold');
   fold.setAttribute('data-testid', 'release-git-and-workflow-fold');
   fold.setAttribute('data-preserve-key', 'release-git-and-workflow-fold');
   fold.append(mk('summary', t('release.controlled_git_deliver_branch_commit_push_release_skill_public_release_workflow')));
   fold.addEventListener('toggle', () => {
-    if (fold.open && !gw.summary && !gw._loadingInit) {
-      gw._loadingInit = true;
-      void refreshGitState().finally(() => { gw._loadingInit = false; });
-    }
+    if (fold.open) ensureGitSummaryLoaded();
   });
 
   const body = mk('div', null, 'st-page-diagnostics-body st-focus-stack');
@@ -239,7 +243,6 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
     cHitlChk.type = 'checkbox';
     cHitlChk.setAttribute('data-testid', 'release-git-commit-hitl');
     cHitlChk.checked = Boolean(gw.commitHitl);
-    cHitlChk.addEventListener('change', () => { gw.commitHitl = cHitlChk.checked; remountReleaseIfActive?.(); });
     cHitlLbl.append(cHitlChk, mk('span', t('release.check_file_diff_confirm_execute_local_controlled_git_commit_enabled_sensitive_content_intercept')));
 
     const commitBtn = testBtn(t('release.commit_change'), 'release-git-commit-btn', 'st-btn st-btn-emerald st-btn-xs', async () => {
@@ -276,6 +279,10 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
         remountReleaseIfActive?.();
       }
     }, gw.busy || reviewBlocked || !gw.commitHitl || !String(gw.commitMessage || '').trim());
+    cHitlChk.addEventListener('change', () => {
+      gw.commitHitl = cHitlChk.checked;
+      commitBtn.disabled = gw.busy || reviewBlocked || !gw.commitHitl || !String(gw.commitMessage || '').trim();
+    });
     if (reviewBlocked) commitBtn.title = reviewLockTip;
 
     const commitRow = mk('div', null, 'st-graph-controls');
@@ -312,7 +319,6 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
     pHitlChk.type = 'checkbox';
     pHitlChk.setAttribute('data-testid', 'release-git-push-hitl');
     pHitlChk.checked = Boolean(gw.pushHitl);
-    pHitlChk.addEventListener('change', () => { gw.pushHitl = pHitlChk.checked; remountReleaseIfActive?.(); });
     pHitlLbl.append(pHitlChk, mk('span', t('release.confirm_push_current_branch_remote_origin_disable_force_force_push')));
     const pushBtn = testBtn(t('release.safe_push_remote'), 'release-git-push-btn', 'st-btn st-btn-xs', async () => {
       gw.busy = true;
@@ -334,6 +340,10 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
         remountReleaseIfActive?.();
       }
     }, gw.busy || reviewBlocked || !gw.pushHitl);
+    pHitlChk.addEventListener('change', () => {
+      gw.pushHitl = pHitlChk.checked;
+      pushBtn.disabled = gw.busy || reviewBlocked || !gw.pushHitl;
+    });
     if (reviewBlocked) pushBtn.title = reviewLockTip;
     pushRow.append(pHitlLbl, pushBtn);
     gitCard.append(pushRow);
@@ -384,12 +394,18 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
   wfControls.append(wfSel, planInp, verInp, otpInp);
   wfCard.append(wfControls);
 
+  const wfStepButtons = [];
+  const syncWorkflowStepButtons = () => {
+    for (const entry of wfStepButtons) {
+      entry.btn.disabled = gw.busy || entry.locked || (entry.st.hitl && !gw.workflowHitl);
+    }
+  };
   const wHitlLbl = mk('label', null, 'st-wb-check-label');
   const wHitlChk = mk('input');
   wHitlChk.type = 'checkbox';
   wHitlChk.setAttribute('data-testid', 'release-workflow-hitl');
   wHitlChk.checked = Boolean(gw.workflowHitl);
-  wHitlChk.addEventListener('change', () => { gw.workflowHitl = wHitlChk.checked; remountReleaseIfActive?.(); });
+  wHitlChk.addEventListener('change', () => { gw.workflowHitl = wHitlChk.checked; syncWorkflowStepButtons(); });
   wHitlLbl.append(wHitlChk, mk('span', t('release.version_pre_gate_execute_release_skill_step')));
   wfCard.append(wHitlLbl);
 
@@ -438,6 +454,7 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
     if (isStepGateLocked) {
       btn.title = st.id === 'reconcile' ? reviewLockTip : wfLockTip;
     }
+    wfStepButtons.push({ btn, st, locked: isStepGateLocked });
     stepBar.append(btn);
   }
   wfCard.append(stepBar);

@@ -40,6 +40,7 @@ import {
 import { classifyContractTightening, computeContractRelaxationDiff } from './triage.mjs';
 import { computeGateCodeDigest, computeGateCodeDigestDetails, isInsideRoot, normalizeRepoRealSync } from './gate-digest.mjs';
 import { readDesignSourceSync, readHeadBaselineStateSync } from './git-baseline.mjs';
+import { computePathDigest } from '../shared.mjs';
 
 // ---------------------------------------------------------------------------
 // 7. 受控存根写入与基线晋升
@@ -404,6 +405,38 @@ export async function createBaselineFinalSignoff({
   }
 }
 
+function receiptCarriesFramesOver(receipt) {
+  return Boolean(receipt && typeof receipt === 'object' && Array.isArray(receipt.carriedOverFrames) && receipt.carriedOverFrames.length > 0);
+}
+
+async function readStoredTrack3CritiqueReceipt(runtimeDir, repoReal) {
+  if (!isNonEmptyString(runtimeDir)) return null;
+  const repoDigest = computePathDigest(repoReal);
+  const absPath = path.resolve(String(runtimeDir), 'three-track', repoDigest, 'reviews.json');
+  try {
+    const stat = await lstat(absPath);
+    if (stat.isSymbolicLink() || !stat.isFile()) return null;
+    const parsed = JSON.parse(await readFile(absPath, 'utf8'));
+    const record = parsed && typeof parsed === 'object' ? parsed.track3 : null;
+    return record && typeof record === 'object' && record.critiqueReceipt && typeof record.critiqueReceipt === 'object'
+      ? record.critiqueReceipt
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+async function assertTrack3CarryoverAllowed({ repoReal, runtimeDir, track3Receipt = null, critiqueReceipt = null }) {
+  const candidates = [track3Receipt, critiqueReceipt].filter(receipt => receipt && typeof receipt === 'object');
+  const stored = await readStoredTrack3CritiqueReceipt(runtimeDir, repoReal);
+  if (stored) candidates.push(stored);
+  if (candidates.some(receiptCarriesFramesOver)) {
+    throwGate('track3_carryover_forbidden', 'B0 → B1 基线晋升禁止携带 carriedOverFrames 的 Track 3 回执，必须完成零结转全帧视觉挑刺。', {
+      failures: ['track3_carryover_forbidden', 'track3_carried_over_frames_present'],
+    });
+  }
+}
+
 export async function promoteUiVerifyBaseline({
   repoRoot = DEFAULT_REPO_ROOT,
   runtimeDir,
@@ -412,6 +445,8 @@ export async function promoteUiVerifyBaseline({
   csrfNonceId = null,
   designPath = null,
   expected = {},
+  track3Receipt = null,
+  critiqueReceipt = null,
 } = {}) {
   try {
     if (!runtimeDir) throwGate('runtime_dir_required', '缺少 runtimeDir，无法校验仓外审批存根。', { statusCode: 400 });
@@ -420,6 +455,9 @@ export async function promoteUiVerifyBaseline({
     const gateDetails = computeGateCodeDigestDetails(repoReal);
     const gateDigest = gateDetails.digest;
     const headState = readHeadBaselineStateSync(repoReal);
+    if (!headState.bootstrap) {
+      await assertTrack3CarryoverAllowed({ repoReal, runtimeDir, track3Receipt, critiqueReceipt });
+    }
     const headBaselineDigest = headState.bootstrap ? BOOTSTRAP_MARKER : headState.headBaselineDigest;
     const previousBaselineDigest = headState.bootstrap ? NOT_APPLICABLE : headState.headBaselineDigest;
     const evidence = await loadPromotionEvidence({ repoReal, diagnosticsPath, verifyInputsPath, design, gateDigest });

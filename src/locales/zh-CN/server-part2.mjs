@@ -437,5 +437,12 @@ export default Object.freeze({
   "server.a2.p2384": "已拒绝非同端口本地回环 Origin 来源的写请求。", "server.a2.p2385": "写接口必须携带自定义请求头 X-Studio-Request: 1。", "server.a2.p2386": "写接口仅接受 Content-Type: application/json。",
   "server.a2.p2387": "修改规则或流水线", "server.a2.p2388": "当前工作区已导入部门只读锁定包（locked_consumer），禁止", "server.a2.p2389": "一次性 CSRF 令牌无效或已过期，请刷新后重试。",
   "server.a2.p2390": "当前控制台处于只读模式；请去掉 --readonly 参数以启用审阅落盘。", "server.a2.p2391": "未找到 API 路由：", "server.a2.p2392": "服务器内部错误",
-  "server.a2.p2393": "目标文件缺失或为受禁符号链接。"
+  "server.a2.p2393": "目标文件缺失或为受禁符号链接。",
+  "server.error.inbox_consumer_locked_readonly": "当前为只读消费视角，禁止读取收件箱条目。",
+  "server.error.inbox_invalid_repo_id": "收件箱列表仅接受受管仓库编号（repoId），不接受路径参数。",
+  "server.error.inbox_repo_not_found": "未找到指定的受管仓库。",
+  "server.error.inbox_jsonl_corrupt": "收件箱 JSONL 存在损坏行，已拒绝读取。",
+  "server.error.session_not_found": "未找到指定的会话：{session}",
+  "server.error.routes_post_setup_txn_5": "清理历史待办必须显式声明 dryRun: true（预览）或 dryRun: false（执行）。",
+  "server.error.routes_post_setup_txn_6": "缺少人工显式确认（hitlConfirmed: true），已拒绝清理历史待办事务。"
 });

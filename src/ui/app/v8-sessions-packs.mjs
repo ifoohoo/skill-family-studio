@@ -174,38 +174,6 @@ export function renderUiPacksDrawer() {
     sheet.append(errBar);
   }
 
-  const testGplBtn = el('button', isPlainLanguageMode(nav) ? t('dialogue.extension_component_intercept_check') : t('dialogue.import_gpl_mermaid_12_x_test'), 'pill-btn badge-red');
-  testGplBtn.type = 'button';
-  testGplBtn.setAttribute('data-testid', 'ui-pack-test-gpl-btn');
-  testGplBtn.addEventListener('click', async () => {
-    try {
-      await callV1ApiWithFallback(
-        fetchV1WithCsrf,
-        '/api/studio/ui-packs/install',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-Studio-Request': '1' },
-          body: JSON.stringify({
-            packId: 'mermaid-gpl-probe',
-            spdxLicenses: ['GPL-3.0'],
-            sbom: { components: [{ name: 'mermaid', version: '12.0.0', license: 'EPL-2.0' }] },
-            csrfToken: state.csrfToken || null,
-          }),
-        },
-        () => {
-          const e = new Error(t('dialogue.ui_pack_license_forbidden_license_gpl_3_0_epl_2_0_mermaid'));
-          e.statusCode = 422;
-          e.code = 'UI_PACK_LICENSE_FORBIDDEN';
-          throw e;
-        },
-      );
-    } catch (err) {
-      v8.uiPackError = `422 ${err.code || 'UI_PACK_LICENSE_FORBIDDEN'}: ${err.message}`;
-      renderUiPacksDrawer();
-    }
-  });
-  sheet.append(testGplBtn);
-
   for (const p of Object.values(v8.uiPacks)) {
     const co = el('div', null, 'bezel-outer');
     const ci = el('div', null, 'bezel-inner');
@@ -300,5 +268,40 @@ export function renderUiPacksDrawer() {
     co.append(ci);
     sheet.append(co);
   }
+  const diagRow = el('div', null, 'ui-pack-diagnostic-row');
+  diagRow.setAttribute('data-testid', 'ui-pack-diagnostic-row');
+  diagRow.append(el('span', t('dialogue.ui_pack_diagnostic_row_hint'), 'st-muted-xs'));
+  const testGplBtn = el('button', isPlainLanguageMode(nav) ? t('dialogue.extension_component_intercept_check') : t('dialogue.import_gpl_mermaid_12_x_test'), 'pill-btn ui-pack-diagnostic-btn');
+  testGplBtn.type = 'button';
+  testGplBtn.setAttribute('data-testid', 'ui-pack-test-gpl-btn');
+  testGplBtn.addEventListener('click', async () => {
+    try {
+      await callV1ApiWithFallback(
+        fetchV1WithCsrf,
+        '/api/studio/ui-packs/install',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Studio-Request': '1' },
+          body: JSON.stringify({
+            packId: 'mermaid-gpl-probe',
+            spdxLicenses: ['GPL-3.0'],
+            sbom: { components: [{ name: 'mermaid', version: '12.0.0', license: 'EPL-2.0' }] },
+            csrfToken: state.csrfToken || null,
+          }),
+        },
+        () => {
+          const e = new Error(t('dialogue.ui_pack_license_forbidden_license_gpl_3_0_epl_2_0_mermaid'));
+          e.statusCode = 422;
+          e.code = 'UI_PACK_LICENSE_FORBIDDEN';
+          throw e;
+        },
+      );
+    } catch (err) {
+      v8.uiPackError = `422 ${err.code || 'UI_PACK_LICENSE_FORBIDDEN'}: ${err.message}`;
+      renderUiPacksDrawer();
+    }
+  });
+  diagRow.append(testGplBtn);
+  sheet.append(diagRow);
   backdrop.append(sheet);
 }

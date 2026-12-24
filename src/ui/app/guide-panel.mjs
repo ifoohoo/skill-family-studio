@@ -20,6 +20,7 @@
 // @design design-studio-ui-architecture
 
 import { getLocale, t } from '../../i18n.mjs';
+import { bindGuideTocScrollSpy } from '../clean-shell/state-and-tree.mjs';
 import {
   buildReviewStatusFlowSvg,
   buildTriLayerLockSvg,
@@ -93,6 +94,7 @@ function renderGuideFallbackCard(visualSec) {
 }
 
 let guideVisualSeq = 0;
+let guideScrollSpy = null;
 
 function normalizeManualAssetSrc(rawPath) {
   const s = String(rawPath || '').trim().replace(/^\.\//, '');
@@ -109,7 +111,6 @@ function openGuideShotLightbox(src, title) {
   backdrop.setAttribute('role', 'dialog');
   backdrop.setAttribute('aria-modal', 'true');
   backdrop.setAttribute('aria-label', title || t('dialogue.action_ui_0403'));
-
   const frame = el('div', null, 'st-guide-shot-lightbox-inner');
   const head = el('div', null, 'st-guide-shot-lightbox-head');
   const cap = el('strong', title || t('dialogue.ui_step'));
@@ -117,12 +118,10 @@ function openGuideShotLightbox(src, title) {
   closeBtn.type = 'button';
   closeBtn.addEventListener('click', () => backdrop.remove());
   head.append(cap, closeBtn);
-
   const fullImg = document.createElement('img');
   fullImg.className = 'st-guide-shot-lightbox-img';
   fullImg.src = src;
   fullImg.alt = title || t('dialogue.action_ui_0403');
-
   const hint = el('div', t('dialogue.change_count_escape_close'), 'st-guide-shot-lightbox-hint');
   frame.append(head, fullImg, hint);
   frame.addEventListener('click', ev => ev.stopPropagation());
@@ -130,12 +129,10 @@ function openGuideShotLightbox(src, title) {
   backdrop.append(frame);
   document.body.append(backdrop);
 }
-
 function mountGuideManualVisualSection(visualSec) {
   const mySeq = ++guideVisualSeq;
   renderGuideFallbackCard(visualSec);
   if (typeof fetch !== 'function') return;
-
   void fetch('/api/studio/manual-assets/manual-manifest.json', {
     cache: 'no-store',
     headers: { 'X-Studio-Locale': getLocale() },
@@ -153,7 +150,6 @@ function mountGuideManualVisualSection(visualSec) {
         renderGuideFallbackCard(visualSec);
         return;
       }
-
       const hdr = el('h2', t('dialogue.action_step'), '');
       const intro = el(
         'p',
@@ -161,7 +157,6 @@ function mountGuideManualVisualSection(visualSec) {
         'st-muted-xs',
       );
       const grid = el('div', null, 'st-guide-visual-grid');
-
       let renderedShots = 0;
       const sanitizeManualManifestCopy = rawStr => String(rawStr || '')
         .replace(/多智能体\s*CLI\s*池/g, t('dialogue.engine_ui_0408'))
@@ -195,7 +190,6 @@ function mountGuideManualVisualSection(visualSec) {
           el('span', sanitizeManualManifestCopy(step.moduleLabel || t('dialogue.step_idx_1', { idx: idx + 1 })), 'st-badge st-badge-indigo'),
         );
         card.append(head);
-
         const scenarioText = sanitizeManualManifestCopy(step.intent || '').trim();
         const actionText = sanitizeManualManifestCopy(step.actionSummary || step.lookAtRegion || '').trim();
         const changeText = sanitizeManualManifestCopy(step.expectedSignal || step.expectation || '').trim();
@@ -212,7 +206,6 @@ function mountGuideManualVisualSection(visualSec) {
         } else if (!scenarioText && !actionText && step.summary) {
           card.append(el('div', String(step.summary), 'st-muted-xs'));
         }
-
         const img = document.createElement('img');
         img.className = 'st-guide-shot-img';
         img.setAttribute('data-testid', 'guide-inline-annotated-shot');
@@ -229,7 +222,6 @@ function mountGuideManualVisualSection(visualSec) {
         card.append(img);
         grid.append(card);
       });
-
       if (renderedShots === 0) {
         renderGuideFallbackCard(visualSec);
         return;
@@ -242,13 +234,13 @@ function mountGuideManualVisualSection(visualSec) {
       }
     });
 }
-
 export function renderGuidePanel() {
   const host = document.getElementById('st-panel-guide');
+  guideScrollSpy?.destroy?.();
+  guideScrollSpy = null;
   host.replaceChildren();
   const g = state.guide;
   if (!g) return;
-
   const LEGACY_TAB_LABELS = { workbench: t('dialogue.guided_wizard'), lifecycle: t('dialogue.full_lifecycle_collab'), review: t('dialogue.review_and_align'), graph: t('dialogue.artifact_graph_ui_0089'), runtime: t('dialogue.runtime_monitor'), guide: t('dialogue.manual_ui_0421') };
   const inClean = appActions.isCleanShellActive();
   const prevTab = inClean
@@ -259,7 +251,6 @@ export function renderGuidePanel() {
     if (inClean) appActions.switchCleanTab(prevTab);
     else appActions.switchTab(prevTab);
   };
-
   const roConsumerGuide = appActions.isCleanReadOnlyConsumer();
   const escBar = el('div', null, 'st-guide-escape-bar');
   escBar.id = 'guideEscapeBar';
@@ -277,7 +268,6 @@ export function renderGuidePanel() {
   rightWrap.append(hint);
   escBar.append(backBtn, rightWrap);
   host.append(escBar);
-
   if (roConsumerGuide) {
     const cBanner = el('div', null, 'st-guided-banner');
     const cbLeft = el('div');
@@ -288,7 +278,6 @@ export function renderGuidePanel() {
     cbLeft.append(cH1, cSub);
     cBanner.append(cbLeft);
     host.append(cBanner);
-
     const howCard = el('section', null, 'st-card st-guide-section');
     howCard.setAttribute('data-testid', 'colleague-guide-overview-card');
     const howList = el('ol', null, 'st-guide-onboarding-list');
@@ -303,7 +292,6 @@ export function renderGuidePanel() {
     }
     howCard.append(el('h2', t('dialogue.text_ui_0433'), ''), howList);
     host.append(howCard);
-
     const safeCard = el('section', null, 'st-card st-guide-section');
     safeCard.append(
       el('h2', t('dialogue.readonly_security_protect_note'), ''),
@@ -312,10 +300,8 @@ export function renderGuidePanel() {
     host.append(safeCard);
     return;
   }
-
   const noRepos = state.repos.length === 0;
   const repoActionIds = new Set(['open-repo-switcher', 'go-tab-graph', 'go-tab-alignment', 'start-guided-review', 'go-tab-cross-doc', 'go-tab-review', 'open-export-drawer']);
-
   const guideHeader = el('div', null, 'st-card st-guide-section');
   guideHeader.id = 'st-guide-sec-onboard';
   const h1 = el('h1', g.title, '');
@@ -347,7 +333,6 @@ export function renderGuidePanel() {
     })(),
   );
   guideHeader.append(h1, subP, el('h2', t('dialogue.workbench'), ''), obList, replayRow);
-
   // F-09 + B-P0-1 + B-P1-6: 左侧单一真源目录 + 实时搜索框 + 右侧内容双栏手册布局
   const guideShell = el('div', null, 'st-guide-shell');
   const guideTocAside = el('aside', null, 'st-card st-guide-toc-aside');
@@ -363,16 +348,13 @@ export function renderGuidePanel() {
   clearSearchBtn.setAttribute('aria-label', t('dialogue.clear_search'));
   clearSearchBtn.setAttribute('data-testid', 'guide-search-clear-btn');
   guideSearchWrap.append(guideSearchInp, clearSearchBtn);
-
   const guideHitBadge = el('span', '', 'st-badge st-badge-indigo st-guide-hit-badge');
   guideHitBadge.hidden = true;
   guideHitBadge.setAttribute('data-testid', 'guide-search-hit-badge');
-
   const guideTocList = el('div', null, 'st-guide-toc-list');
   const guideEmptyMatch = el('div', t('dialogue.no_manual_count'), 'st-muted-xs');
   guideEmptyMatch.hidden = true;
   guideTocAside.append(el('strong', t('dialogue.manual_dir')), guideSearchWrap, guideHitBadge, guideTocList);
-
   const guideMain = el('div', null, 'st-guide-main-col');
   guideMain.append(guideHeader, guideEmptyMatch);
   guideShell.append(guideTocAside, guideMain);
@@ -380,21 +362,18 @@ export function renderGuidePanel() {
   const sectionHost = guideMain;
   const quickGlossaryCard = renderGuideQuickGlossaryCard(el, g.quickGlossary);
   if (quickGlossaryCard) sectionHost.append(quickGlossaryCard);
-
   // 二、图解操作步骤快览
   const visualSec = el('section', null, 'st-card st-guide-section');
   visualSec.id = 'st-guide-manual-visual-host';
   visualSec.setAttribute('data-testid', 'guide-visual-steps-section');
   mountGuideManualVisualSection(visualSec);
   sectionHost.append(visualSec);
-
   // 三、这款工具解决什么问题
   const whyCard = el('div', null, 'st-card st-guide-section');
   whyCard.id = 'st-guide-sec-why';
   whyCard.append(el('h2', t('dialogue.tool_ui_0451'), ''));
   for (const p of g.whyItExists || []) whyCard.append(elRich('p', p));
   sectionHost.append(whyCard);
-
   // 四、零门槛开启方式
   if (g.conversationalStart) {
     const cs = g.conversationalStart;
@@ -416,7 +395,6 @@ export function renderGuidePanel() {
     const ul = el('ul');
     for (const s of cs.behindTheScenes || []) ul.append(elRich('li', s));
     csCard.append(wrapProseTable(tbl), ul);
-
     if (Array.isArray(g.usageModes) && g.usageModes.length > 0) {
       const modeGrid = el('div', null, 'st-mode-grid');
       modeGrid.style.marginTop = '14px';
@@ -435,7 +413,6 @@ export function renderGuidePanel() {
     }
     sectionHost.append(csCard);
   }
-
   // 五、按角色选择路线
   if (Array.isArray(g.roleRoutes) && g.roleRoutes.length > 0) {
     const rSec = el('div', null, 'st-card st-guide-section');
@@ -476,7 +453,6 @@ export function renderGuidePanel() {
     }
     sectionHost.append(rSec);
   }
-
   // 六、逐页界面全拆解
   if (Array.isArray(g.perPageAnatomy) && g.perPageAnatomy.length > 0) {
     const pCard = el('div', null, 'st-card st-guide-section');
@@ -512,7 +488,6 @@ export function renderGuidePanel() {
     pCard.append(pGrid);
     sectionHost.append(pCard);
   }
-
   // 七、状态流转图与防呆速查
   const diagCard = el('div', null, 'st-card st-guide-section');
   diagCard.id = 'st-guide-sec-diagrams';
@@ -521,7 +496,6 @@ export function renderGuidePanel() {
   const svgWrap1 = el('div', null, 'st-guide-svg-wrap');
   svgWrap1.append(buildReviewStatusFlowSvg(document));
   diagCard.append(svgWrap1);
-
   const tbl = el('table', null, 'st-prose-table st-guide-kv-table');
   const thead = el('thead');
   const headTr = el('tr');
@@ -651,7 +625,13 @@ export function renderGuidePanel() {
   }
 
   const allGuideSections = [...sectionHost.querySelectorAll('.st-guide-section')];
+  const tocSections = allGuideSections.filter(sec => {
+    if (String(sec.tagName || '').toLowerCase() === 'details') return false;
+    const h2 = sec.querySelector?.('h2');
+    return Boolean(h2 && String(h2.textContent || '').trim());
+  });
   const tocButtons = [];
+  const tocButtonBySection = new Map();
   const scrollGuideSectionToTop = secEl => {
     if (!secEl) return;
     const escEl = document.getElementById('guideEscapeBar');
@@ -676,17 +656,33 @@ export function renderGuidePanel() {
       secEl.scrollIntoView?.({ behavior: 'auto', block: 'start' });
     }
   };
-  allGuideSections.forEach((sec, idx) => {
-    const lbl = (sec.querySelector('h2')?.textContent || t('dialogue.idx_1', { idx: idx + 1 })).trim();
+  tocSections.forEach((sec, idx) => {
+    const lbl = (sec.querySelector('h2')?.textContent || '').trim();
+    if (!lbl) return;
     const btn = el('button', lbl, `st-guide-toc-btn${idx === 0 ? ' is-active' : ''}`);
     btn.type = 'button';
     btn.dataset.targetId = sec.id || '';
+    if (idx === 0) btn.setAttribute('aria-current', 'true');
     btn.addEventListener('click', () => {
-      tocButtons.forEach(x => x.classList.toggle('is-active', x === btn));
+      tocButtons.forEach(x => {
+        x.classList.toggle('is-active', x === btn);
+        if (x === btn) x.setAttribute('aria-current', 'true');
+        else x.removeAttribute('aria-current');
+      });
       scrollGuideSectionToTop(sec);
     });
     tocButtons.push(btn);
+    tocButtonBySection.set(sec, btn);
     guideTocList.append(btn);
+  });
+  guideScrollSpy = bindGuideTocScrollSpy({
+    doc: document,
+    sections: tocSections,
+    buttons: tocButtons,
+    getProbeOffset: () => {
+      const rect = document.getElementById('guideEscapeBar')?.getBoundingClientRect?.();
+      return rect ? Math.ceil(rect.height) + 20 : 64;
+    },
   });
   const highlightRecords = [];
   const autoOpenedDetails = [];
@@ -759,18 +755,22 @@ export function renderGuidePanel() {
     const q = guideSearchInp.value.trim().toLowerCase();
     clearSearchBtn.hidden = !q;
     let visibleCnt = 0;
-    let firstVisibleTocIdx = -1;
-    allGuideSections.forEach((sec, idx) => {
+    allGuideSections.forEach(sec => {
       const hit = !q || (sec.textContent || '').toLowerCase().includes(q);
       sec.hidden = !hit;
-      if (tocButtons[idx]) tocButtons[idx].hidden = !hit;
+      const tocBtn = tocButtonBySection.get(sec);
+      if (tocBtn) tocBtn.hidden = !hit;
       if (hit) {
-        if (firstVisibleTocIdx < 0) firstVisibleTocIdx = idx;
         visibleCnt += 1;
         if (q) highlightSectionMatches(sec, q);
       }
     });
-    tocButtons.forEach((btn, idx) => btn.classList.toggle('is-active', idx === firstVisibleTocIdx));
+    const firstVisibleTocIdx = tocSections.findIndex(sec => !sec.hidden);
+    tocButtons.forEach((btn, idx) => {
+      btn.classList.toggle('is-active', idx === firstVisibleTocIdx);
+      if (idx === firstVisibleTocIdx) btn.setAttribute('aria-current', 'true');
+      else btn.removeAttribute('aria-current');
+    });
     guideHitBadge.hidden = !q;
     guideHitBadge.textContent = q ? (visibleCnt > 0 ? t('dialogue.visiblecnt', { visible_cnt: visibleCnt }) : t('dialogue.text_ui_0486')) : '';
     guideEmptyMatch.hidden = visibleCnt > 0;
@@ -779,6 +779,7 @@ export function renderGuidePanel() {
     const pg = document.getElementById('st-panel-guide');
     if (pg) pg.scrollTop = 0;
     if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') window.scrollTo(0, 0);
+    guideScrollSpy?.sync?.();
   };
 
   guideSearchInp.addEventListener('input', applyGuideSearch);

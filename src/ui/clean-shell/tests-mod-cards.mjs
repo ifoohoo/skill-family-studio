@@ -111,6 +111,8 @@ export function renderTestsPrimacyScriptsCard({
   isFullSuiteValidPass,
   hasHistoricalSftPassOnly,
   writable,
+  reviewGateBlocked = false,
+  reviewGateCount = 0,
   startTestRun,
 }) {
   const primacyCard = mk('section', null, 'st-card real-repo-panel-card');
@@ -177,14 +179,19 @@ export function renderTestsPrimacyScriptsCard({
       const singleRes = tsState.singleRunResults[filePath] || statusPayload?.scriptStatuses?.[filePath] || null;
       if (isPythonFile) {
         const rr = statusPayload?.remoteReceipt || null;
-        if (rr?.verifiedIndirect) {
-          right.append(badge(t('tests.remote_measured_passed_evidence'), 'indigo', { withDot: true }));
-        } else {
-          right.append(badge(t('tests.remote_execute'), 'zinc'));
-        }
-        const pyBtn = testBtn(t('tests.remote_execute_ui_3085'), `tests-primacy-run-single-btn-${idx}`, 'st-btn st-btn-xs', () => {}, true);
-        pyBtn.title = t('tests.python_tests_remote_isolated_env_execute_import_receipt_local_studio_disable');
-        right.append(pyBtn);
+        const rrFailed = Boolean(rr && (rr.status === 'failed' || Number(rr.failed || 0) > 0));
+        const rrVerified = Boolean(rr && rr.verifiedIndirect === true);
+        const rrPassed = Boolean(rr && !rrFailed && rr.status === 'passed' && Number(rr.failed || 0) === 0);
+        const pyState = rrFailed ? 'failed' : (rrVerified ? 'verified' : (rrPassed ? 'pending' : 'none'));
+        const pyBadge = rrFailed
+          ? badge(t('tests.remote_measured_failed_items'), 'rose', { withDot: true })
+          : (rrVerified
+            ? badge(t('tests.remote.certified_passed'), 'indigo', { withDot: true })
+            : (rrPassed
+              ? badge(t('tests.remote.pending_inflight_partial_passed'), 'amber', { withDot: true })
+              : badge(t('tests.import_remote_receipt'), 'zinc')));
+        pyBadge.setAttribute('data-remote-state', pyState);
+        right.append(pyBadge);
       } else {
         if (tsState.runStatus === 'running' && tsState.runningMode === 'single' && tsState.runningTestFile === filePath) {
           right.append(badge(t('tests.running_ui_3087'), 'indigo', { withDot: true }));
@@ -201,11 +208,13 @@ export function renderTestsPrimacyScriptsCard({
         } else {
           right.append(badge(t('tests.local_run'), 'zinc'));
         }
-        right.append(
-          testBtn(t('tests.single_script_trial'), `tests-primacy-run-single-btn-${idx}`, 'st-btn st-btn-xs', () => {
-            void startTestRun({ mode: 'single', testFile: filePath });
-          }, tsState.runStatus === 'running' || !filePath || !writable),
-        );
+        const singleRunBtn = testBtn(t('tests.single_script_trial'), `tests-primacy-run-single-btn-${idx}`, 'st-btn st-btn-xs', () => {
+          void startTestRun({ mode: 'single', testFile: filePath });
+        }, tsState.runStatus === 'running' || !filePath || !writable);
+        if (reviewGateBlocked) {
+          singleRunBtn.title = t('tests.runner.review_gate_locked', { count: reviewGateCount || t('tests.runner.review_pending') });
+        }
+        right.append(singleRunBtn);
       }
       row.append(left, right);
       quickList.append(row);
@@ -319,10 +328,15 @@ export function renderTestsE2eSpecsCard({
   isFullSuiteValidPass = false,
   hasHistoricalSftPassOnly = false,
   writable,
+  reviewGateBlocked = false,
+  reviewGateCount = 0,
   onOpenArtifactDoc,
   startTestRun = null,
   opts,
 }) {
+  const gateLockTip = reviewGateBlocked
+    ? t('tests.review_gate_locked_action', { count: reviewGateCount || t('tests.runner.review_pending') })
+    : '';
   const isScenarioTraceMode = Boolean(
     normalizedSuite.e2eSpecs.length > 0
     && normalizedSuite.e2eSpecs.every(sp => sp?.isScenarioProjection),
@@ -590,7 +604,9 @@ export function renderTestsE2eSpecsCard({
             () => { void startTestRun({ mode: 'single', testFile: scriptItem.path }); },
             tsState.runStatus === 'running' || !writable,
           );
-          runBtn.title = formatEntityHoverTooltip({ title: scriptItem.title, path: scriptItem.path });
+          runBtn.title = reviewGateBlocked
+            ? gateLockTip
+            : formatEntityHoverTooltip({ title: scriptItem.title, path: scriptItem.path });
           acts.append(runBtn);
         });
       }
@@ -627,7 +643,8 @@ export function renderTestsE2eSpecsCard({
             autoSend: true,
           });
         }, !writable);
-        if (!writable) analyzeBtn.title = t('tests.current_places_readonly_mode_agent_session');
+        if (reviewGateBlocked) analyzeBtn.title = gateLockTip;
+        else if (!writable) analyzeBtn.title = t('tests.current_places_readonly_mode_agent_session');
         analyzeBtn.setAttribute('data-dispatch', 'think');
 
         const repairLabel = c.verMeta.kind === 'unlinked'
@@ -650,7 +667,8 @@ export function renderTestsE2eSpecsCard({
             autoSend: false,
           });
         }, !writable);
-        if (!writable) repairBtn.title = t('tests.current_places_readonly_mode_session');
+        if (reviewGateBlocked) repairBtn.title = gateLockTip;
+        else if (!writable) repairBtn.title = t('tests.current_places_readonly_mode_session');
         repairBtn.setAttribute('data-dispatch', 'exec');
 
         acts.append(analyzeBtn, repairBtn);

@@ -2,8 +2,11 @@
 // @spec SPEC-STUDIO-ZERO-EXTERNAL-AGY-20261214
 // 独立路由模块：模型目录懒探测、零历史冷读异构审阅归档、物理隔离盲测/可用性归档与跨仓收件箱直录。
 
+import { lstat, readFile, realpath } from 'node:fs/promises';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { loadExecutionDriver } from '../stage-pipeline/environment.mjs';
 import { addCrossRepoInboxIdea } from '../guided-workbench/cross-repo-inbox.mjs';
+import { maskSensitiveLiterals } from '../sheet-guard.mjs';
 import {
   prepareIsolatedUsabilityWorkspace,
   recordIsolatedUsabilityRun,
@@ -80,6 +83,75 @@ async function getSafeExtraSecrets(ctx) {
   return typeof ctx.getExtraSecrets === 'function' ? await ctx.getExtraSecrets().catch(() => []) : [];
 }
 
+function isPathWithinBase(baseReal, candidateReal) {
+  const rel = relative(baseReal, candidateReal);
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+}
+
+function redactInboxTextForPublicTier(raw, extraSecrets = []) {
+  let out = String(raw ?? '').replace(/\u0000/g, '');
+  out = maskSensitiveLiterals(out, { extraSecrets, endpointTier: 'public_cloud' });
+  return out.replace(/\/Volumes\/[^/\n"']+(?:\/[^\s"']*)?|\/Users\/[^\s"']+|\/home\/[^\s"']+|[A-Za-z]:\\[^\s"']+|~\/[^\s"']+/g, '<PATH>').trim();
+}
+
+function mapInboxIdeaForRead(item, { publicTier = true, extraSecrets = [] } = {}) {
+  const cleanText = (val, maxLen) => {
+    const raw = String(val ?? '').replace(/\s+/g, ' ').trim();
+    return (publicTier ? redactInboxTextForPublicTier(raw, extraSecrets) : raw).slice(0, maxLen);
+  };
+  const id = cleanText(item.id ?? item.ideaId ?? '', 80);
+  const title = cleanText(item.title ?? item.text ?? item.summary ?? '', 240);
+  const summary = cleanText(item.summary ?? item.context ?? item.body ?? item.description ?? item.text ?? '', 1200);
+  const status = cleanText(item.status ?? 'captured', 40) || 'captured';
+  const capturedRaw = item.capturedAt ?? item.createdAt ?? item.at ?? null;
+  const capturedAt = capturedRaw === null || capturedRaw === undefined ? null : cleanText(capturedRaw, 64) || null;
+  const source = cleanText(item.source ?? '', 120) || null;
+  const tags = Array.isArray(item.tags) ? item.tags.map(tag => cleanText(tag, 80)).filter(Boolean).slice(0, 24) : [];
+  return {
+    id, title, summary, status, capturedAt, source, tags,
+    ...(item.promotedTo ? { promotedTo: cleanText(item.promotedTo, 120) } : {}),
+    ...(item.resolution ? { resolution: cleanText(item.resolution, 80) } : {}),
+    ...(item.kind ? { kind: cleanText(item.kind, 40) } : {}),
+  };
+}
+
+function inboxPathError(message, statusCode, code) {
+  return Object.assign(new Error(message), { statusCode, code });
+}
+
+async function readManagedRepoInboxItems({ ctx, repoRecord, extraSecrets = [], securityTier = 'public' }) {
+  const rawRoot = typeof repoRecord?.realPath === 'string' ? repoRecord.realPath.trim() : '';
+  if (!rawRoot) throw inboxPathError('未找到指定的受管仓库。', 404, 'REPO_NOT_FOUND');
+  const rootStat = await lstat(rawRoot).catch(() => null);
+  if (!rootStat || !rootStat.isDirectory()) throw inboxPathError('未找到指定的受管仓库。', 404, 'REPO_NOT_FOUND');
+  if (rootStat.isSymbolicLink()) throw inboxPathError('收件箱路径禁止符号链接。', 403, 'SYMLINK_FORBIDDEN');
+  const rootReal = await realpath(rawRoot);
+  const inboxDir = join(rootReal, '.artifact-inbox');
+  const inboxDirStat = await lstat(inboxDir).catch(err => { if (err?.code === 'ENOENT') return null; throw err; });
+  if (!inboxDirStat) return { missing: true, items: [] };
+  if (inboxDirStat.isSymbolicLink()) throw inboxPathError('收件箱路径禁止符号链接。', 403, 'SYMLINK_FORBIDDEN');
+  if (!inboxDirStat.isDirectory()) return { missing: true, items: [] };
+  const ideasPath = join(inboxDir, 'ideas.jsonl');
+  const ideasStat = await lstat(ideasPath).catch(err => { if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') return null; throw err; });
+  if (!ideasStat) return { missing: true, items: [] };
+  if (ideasStat.isSymbolicLink()) throw inboxPathError('收件箱文件禁止为符号链接。', 403, 'SYMLINK_FORBIDDEN');
+  if (!ideasStat.isFile()) throw inboxPathError('收件箱 JSONL 存在损坏内容，已拒绝读取。', 422, 'INBOX_JSONL_CORRUPT');
+  const ideasReal = await realpath(ideasPath);
+  if (!isPathWithinBase(rootReal, ideasReal)) throw inboxPathError('收件箱路径越出受管仓库边界。', 403, 'SYMLINK_FORBIDDEN');
+  const rawText = await readFile(ideasReal, 'utf8');
+  const publicTier = !['intranet', 'intranet_private'].includes(String(securityTier || 'public'));
+  const items = [];
+  for (const line of rawText.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    let parsed;
+    try { parsed = JSON.parse(trimmed); } catch { throw inboxPathError('收件箱 JSONL 存在任意损坏行，已整份 fail-closed 拒止读取。', 422, 'INBOX_JSONL_CORRUPT'); }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw inboxPathError('收件箱 JSONL 存在任意损坏行，已整份 fail-closed 拒止读取。', 422, 'INBOX_JSONL_CORRUPT');
+    items.push(mapInboxIdeaForRead(parsed, { publicTier, extraSecrets }));
+  }
+  return { missing: false, items, publicTier };
+}
+
 async function sendMaskedRunError(ctx, mut, res, err) {
   const statusCode = Number.isInteger(err?.statusCode) && err.statusCode >= 400 && err.statusCode < 600
     ? err.statusCode
@@ -95,6 +167,95 @@ async function sendMaskedRunError(ctx, mut, res, err) {
 }
 
 export async function handleReadReviewsAndModelsRoutes(ctx, req, res, url, pathname, reqMethod) {
+  if (pathname === '/api/studio/inbox/list') {
+    await (async () => {
+      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, code: 'METHOD_GET_ONLY', items: [], error: '仅支持 GET 请求。' }); return; }
+      // 角色先行判定（防探测）：locked_consumer 与同事只读视角一律 403、零条目且绝不泄漏任何路径。
+      const uiStateCheck = await readUiState({
+        workspaceRoot: ctx.activeRootReal,
+        homeDir: ctx.effectiveHomeDir,
+        runtimeBaseDir: ctx.runtimeBaseDir,
+      }).catch(() => null);
+      const uiStateNow = uiStateCheck?.state || {};
+      const lockedReadonly = uiStateNow.consumerLockMode === 'locked_consumer'
+        || uiStateNow.entryRole === 'colleague'
+        || uiStateNow.previewRole === 'colleague';
+      if (lockedReadonly) {
+        sendJson(res, 403, {
+          ok: false,
+          code: 'CONSUMER_LOCKED_READONLY',
+          items: [],
+          i18nKey: 'server.error.inbox_consumer_locked_readonly', i18nParams: {},
+          error: '当前为只读消费视角，禁止读取收件箱条目。',
+        });
+        return;
+      }
+      const paramKeys = [...url.searchParams.keys()];
+      const allowedKeys = new Set(['repo', 'repoId']);
+      const repoParamRaw = url.searchParams.get('repoId') ?? url.searchParams.get('repo');
+      const repoParam = String(repoParamRaw || '').trim();
+      const repoBoth = url.searchParams.has('repo') && url.searchParams.has('repoId')
+        ? (String(url.searchParams.get('repo') || '').trim() === String(url.searchParams.get('repoId') || '').trim())
+        : true;
+      if (
+        paramKeys.some(k => !allowedKeys.has(k))
+        || !repoBoth
+        || !repoParam
+        || repoParam.length > 240
+        || repoParam.startsWith('/')
+        || /[\\\u0000\r\n]|\.\./.test(repoParam)
+      ) {
+        sendJson(res, 400, {
+          ok: false,
+          code: 'INVALID_REPO_ID',
+          items: [],
+          i18nKey: 'server.error.inbox_invalid_repo_id', i18nParams: {},
+          error: '收件箱列表仅接受受管仓库编号（repoId），不接受路径参数。',
+        });
+        return;
+      }
+      const catalog = await ctx.getCatalog(false).catch(() => null);
+      const repoRecord = catalog?.byId?.get(repoParam) || null;
+      if (!repoRecord) {
+        sendJson(res, 404, {
+          ok: false,
+          code: 'REPO_NOT_FOUND',
+          items: [],
+          i18nKey: 'server.error.inbox_repo_not_found', i18nParams: {},
+          error: '未找到指定的受管仓库。',
+        });
+        return;
+      }
+      const securityTier = String(uiStateNow.securityTier || 'public');
+      try {
+        const extraSecrets = await getSafeExtraSecrets(ctx);
+        const result = await readManagedRepoInboxItems({ ctx, repoRecord, extraSecrets, securityTier });
+        sendJson(res, 200, {
+          ok: true,
+          repoId: repoRecord.id || repoParam,
+          securityTier,
+          readonly: true,
+          items: result.items,
+          count: result.items.length,
+          missing: result.missing === true,
+          upstreamGap: 'artifact-graph inbox resolve/reject',
+        });
+      } catch (err) {
+        const status = Number.isInteger(err?.statusCode) ? err.statusCode : 422;
+        const code = err?.code || 'INBOX_JSONL_CORRUPT';
+        sendJson(res, status, {
+          ok: false,
+          code,
+          items: [],
+          ...(code === 'INBOX_JSONL_CORRUPT'
+            ? { i18nKey: 'server.error.inbox_jsonl_corrupt', i18nParams: {}, error: '收件箱 JSONL 存在损坏行，已拒绝读取。' }
+            : (err?.message ? { i18nKey: 'server.error.dynamic_detail', i18nParams: { detail: err.message }, error: err.message } : { error: '读取收件箱失败。' })),
+        });
+      }
+    })();
+    return true;
+  }
+
   if (pathname === '/api/studio/env/models') {
     await (async () => {
       if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {  }, error: '仅支持 GET 请求。' }); return; }
@@ -274,6 +435,16 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
         || (typeof mut.body.assistantText === 'string' ? extractStudioReviewReceiptBlock(mut.body.assistantText) : null);
       const targetRepoReal = target.targetRepoReal || ctx.activeRootReal;
       const repoRecord = resolveTargetRecord(target, ctx.activeRootReal);
+      const boundSessionId = typeof mut.body.sessionId === 'string' ? mut.body.sessionId.trim() : '';
+      let boundSession = null;
+      if (boundSessionId) {
+        boundSession = await ctx.sessionRegistry.getSession({
+          workspaceRoot: target.storageRoot || targetRepoReal || ctx.activeRootReal,
+          homeDir: ctx.effectiveHomeDir,
+          runtimeBaseDir: ctx.runtimeBaseDir,
+          sessionId: boundSessionId,
+        });
+      }
       const out = await archiveIndependentReviewReceipt({
         repoReal: targetRepoReal,
         slug: mut.body.slug,
@@ -284,6 +455,8 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
         sessionReadOnlyVerified: mut.body.sessionReadOnlyVerified === true,
         sessionZeroWriteVerified: mut.body.sessionZeroWriteVerified === true,
         targetSnapshots: mut.body.targetSnapshots || [],
+        sessionId: boundSessionId || null,
+        boundSession,
         receiptPayload,
         hitlConfirmed: mut.body.hitlConfirmed === true,
         partialPassedOnly: mut.body.partialPassedOnly === true,

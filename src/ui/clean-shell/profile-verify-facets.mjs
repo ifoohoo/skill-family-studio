@@ -22,6 +22,73 @@ function labelForGateStatus(status) {
   return t('tests.done');
 }
 
+function resolveRemoteReceiptState(remoteSummary) {
+  if (!remoteSummary) return 'none';
+  if (remoteSummary.status === 'failed' || Number(remoteSummary.failed || 0) > 0) return 'failed';
+  if (remoteSummary.verifiedIndirect === true) return 'verified';
+  if (remoteSummary.status === 'passed' && Number(remoteSummary.failed || 0) === 0) return 'pending';
+  return 'none';
+}
+
+function buildRemoteReceiptFiveChecks(remoteSummary) {
+  const hasReceipt = Boolean(remoteSummary);
+  const passedZeroFail = Boolean(
+    hasReceipt
+    && remoteSummary.status === 'passed'
+    && Number(remoteSummary.failed || 0) === 0,
+  );
+  const matched = Number(remoteSummary?.matchedPythonCount ?? 0);
+  const total = Number(remoteSummary?.discoveredPythonCount ?? 0);
+  const commitStatus = !hasReceipt
+    ? 'missing'
+    : (remoteSummary.commitMatchesHead === true
+      ? 'passed'
+      : (remoteSummary.commitMatchesHead === false ? 'failed' : 'missing'));
+  const treeStatus = !hasReceipt
+    ? 'missing'
+    : (remoteSummary.trackedTreeClean === true ? 'passed' : 'missing');
+  const coverageStatus = !hasReceipt
+    ? 'missing'
+    : (remoteSummary.coversAllPythonFiles === true ? 'passed' : 'missing');
+  const hasStoredFingerprint = Boolean(
+    hasReceipt
+    && typeof remoteSummary.sourceFingerprint === 'string'
+    && remoteSummary.sourceFingerprint.trim() !== '',
+  );
+  const fingerprintOk = Boolean(hasReceipt && (!hasStoredFingerprint || remoteSummary.sourceFingerprintMatches === true));
+  const fingerprintStatus = !hasReceipt
+    ? 'missing'
+    : (fingerprintOk ? 'passed' : (remoteSummary.sourceFingerprintMatches === false ? 'failed' : 'missing'));
+  return [
+    {
+      key: 'passed',
+      label: t('tests.remote.check_zero_failures'),
+      status: !hasReceipt ? 'missing' : (passedZeroFail ? 'passed' : 'failed'),
+    },
+    {
+      key: 'commitMatchesHead',
+      label: t('tests.remote.check_commit_matches_head'),
+      status: commitStatus,
+    },
+    {
+      key: 'trackedTreeClean',
+      label: t('tests.remote.check_tracked_tree_clean'),
+      status: treeStatus,
+    },
+    {
+      key: 'coversAllPythonFiles',
+      label: t('tests.remote.check_covers_all_python'),
+      status: coverageStatus,
+      detail: t('tests.remote.check_coverage_detail', { matched: matched, total: total }),
+    },
+    {
+      key: 'fingerprintOk',
+      label: t('tests.remote.check_fingerprint_ok'),
+      status: fingerprintStatus,
+    },
+  ];
+}
+
 function appendPocRoleGuideCard({ mk, card, profileContext, isReadOnlyConsumer }) {
   if (profileContext?.hasSkillFamilyPack !== false || isReadOnlyConsumer) return;
   const fold = mk('details', null, 'st-page-diagnostics-fold');
@@ -166,28 +233,30 @@ export function renderRemoteReceiptImportCard({
 
   const head = mk('div', null, 'st-focus-card-head');
   const headLeft = mk('div', null, 'st-graph-controls');
-  const isRemotePassed = remoteSummary && remoteSummary.status === 'passed' && Number(remoteSummary.failed || 0) === 0;
-  const isRemoteFailed = remoteSummary && (remoteSummary.status === 'failed' || Number(remoteSummary.failed || 0) > 0);
+  const remoteState = resolveRemoteReceiptState(remoteSummary);
+  const isRemoteFailed = remoteState === 'failed';
+  const isRemotePending = remoteState === 'pending';
   const isStagedIndirectPass = Boolean(reviewGateBlocked && remoteSummary?.verifiedIndirect);
+  card.setAttribute('data-remote-state', remoteState);
   const remoteBadgeLabel = isStagedIndirectPass
     ? t('tests.remote_passed_receipt_phase_proposal_review_signoff_official_active')
-    : (remoteSummary?.verifiedIndirect
+    : (remoteState === 'verified'
       ? t('tests.remote_measured_passed_submit_evidence')
       : (isRemoteFailed
         ? t('tests.remote_measured_failed_items')
-        : (isRemotePassed
-          ? (remoteSummary.coverageScope === 'partial'
-            ? t('tests.imported_remote_passed_receipt_reference_full_verify')
-            : t('tests.imported_remote_passed_summary_alignment_submit'))
+        : (isRemotePending
+          ? t('tests.remote.pending_inflight_partial_passed')
           : t('tests.import_remote_receipt'))));
   const remoteBadgeTone = isStagedIndirectPass
     ? 'amber'
-    : (remoteSummary?.verifiedIndirect
+    : (remoteState === 'verified'
       ? 'indigo'
       : (isRemoteFailed ? 'rose' : (remoteSummary ? 'amber' : 'zinc')));
+  const remoteBadgeNode = badge(remoteBadgeLabel, remoteBadgeTone, { withDot: true });
+  remoteBadgeNode.setAttribute('data-remote-state', remoteState);
   headLeft.append(
     mk('strong', t('tests.remote_env_tests_receipt_verify_local_run_node_script')),
-    badge(remoteBadgeLabel, remoteBadgeTone, { withDot: true }),
+    remoteBadgeNode,
   );
   const importLocked = !writable;
   const importLockTip = t('tests.current_places_readonly_mode_none_import_remote_tests_receipt');
@@ -226,6 +295,76 @@ export function renderRemoteReceiptImportCard({
   cmdRow.append(cmdText, copyBtn);
   card.append(cmdRow);
 
+  const fiveChecks = buildRemoteReceiptFiveChecks(remoteSummary);
+  const checksBox = mk('div', null, 'st-wb-subcard st-focus-stack');
+  checksBox.setAttribute('data-testid', 'remote-receipt-five-checks');
+  checksBox.setAttribute('data-remote-state', remoteState);
+  checksBox.append(mk('div', t('tests.remote.five_checks_title'), 'sidebar-section-lbl'));
+  for (const check of fiveChecks) {
+    const row = mk('div', null, 'st-focus-title-row');
+    row.setAttribute('data-check-key', check.key);
+    row.setAttribute('data-check-status', check.status);
+    const statusLabel = check.status === 'passed'
+      ? t('tests.remote.check_status_passed')
+      : (check.status === 'failed' ? t('tests.remote.check_status_failed') : t('tests.remote.check_status_missing'));
+    const checkTone = check.status === 'passed'
+      ? 'emerald'
+      : (check.status === 'failed' && isRemoteFailed ? 'rose' : 'amber');
+    row.append(
+      mk('span', check.label, 'st-muted-xs'),
+      badge(statusLabel, checkTone, { withDot: true }),
+    );
+    if (check.detail) {
+      row.append(mk('span', check.detail, 'st-muted-xs st-tabular'));
+    }
+    checksBox.append(row);
+  }
+  card.append(checksBox);
+
+  if (remoteState !== 'verified' && canDispatch && typeof onOpenAnchorSession === 'function') {
+    const missingChecks = fiveChecks.filter(check => check.status !== 'passed').map(check => check.label);
+    const missingFiles = Array.isArray(remoteSummary?.missingFiles) ? remoteSummary.missingFiles : [];
+    const gapFilesText = missingFiles.length > 0
+      ? formatList(missingFiles)
+      : (remoteSummary ? t('tests.profile_verify.none') : t('tests.remote.gap_files_pending_import'));
+    const repoLabel = curRepoName || curRepoId || t('tests.current_project');
+    const diagnoseTitle = t('tests.remote.diagnose_gap_title', { repo: repoLabel });
+    const diagnosePrompt = t('tests.remote.diagnose_gap_prompt', {
+      repo: repoLabel,
+      missing_checks: formatList(missingChecks),
+      missing_files: gapFilesText,
+      stale_reason: remoteSummary?.staleReason || t('tests.profile_verify.none'),
+    });
+    const diagnoseRow = mk('div', null, 'st-graph-controls');
+    diagnoseRow.setAttribute('data-testid', 'tests-remote-diagnose-gap-row');
+    const diagnoseBtn = testBtn(
+      t('tests.remote.diagnose_gap'),
+      'tests-remote-diagnose-gap-btn',
+      'st-btn st-btn-xs',
+      () => {
+        onOpenAnchorSession({
+          repoId: curRepoId,
+          anchor: {
+            kind: 'test',
+            uid: `test:remote-receipt:${curRepoId || 'default'}`,
+            code: 'remote-receipt',
+            title: diagnoseTitle,
+          },
+          dispatchTier: 'think',
+          role: 'clarify',
+          title: diagnoseTitle,
+          prompt: diagnosePrompt,
+          autoSend: false,
+        });
+      },
+    );
+    diagnoseBtn.setAttribute('data-dispatch', 'think');
+    diagnoseBtn.setAttribute('data-auto-send', 'false');
+    diagnoseBtn.title = t('tests.remote.diagnose_gap');
+    diagnoseRow.append(diagnoseBtn);
+    card.append(diagnoseRow);
+  }
+
   if (remoteSummary) {
     const matchedCnt = Number(remoteSummary.matchedPythonCount ?? 0);
     const totalPyCnt = Number(remoteSummary.discoveredPythonCount ?? 0);
@@ -239,10 +378,13 @@ export function renderRemoteReceiptImportCard({
       ...(totalPyCnt > 0 ? [t('tests.script_coverage_matchedcnt_totalpycnt', { matched_cnt: matchedCnt, total_py_cnt: totalPyCnt })] : []),
     ];
     card.append(mk('div', metaParts.join(' | '), 'st-muted-xs st-tabular'));
-    if (remoteSummary.staleReason) {
-      const reasonTone = (isRemoteFailed || !remoteSummary.commitMatchesHead || remoteSummary.coverageScope === 'none')
-        ? 'is-danger'
-        : 'is-info';
+    if (isRemotePending) {
+      const pendingText = remoteSummary.staleReason
+        ? t('tests.remote.pending_notice_with_reason', { stale_reason: remoteSummary.staleReason })
+        : t('tests.remote.pending_inflight_partial_passed');
+      card.append(mk('div', pendingText, 'st-notice-banner is-warn'));
+    } else if (remoteSummary.staleReason) {
+      const reasonTone = isRemoteFailed ? 'is-danger' : 'is-info';
       card.append(mk('div', t('tests.verify_note_remotesummary_stalereason', { stale_reason: remoteSummary.staleReason }), `st-notice-banner ${reasonTone}`));
     }
     const matchedFiles = Array.isArray(remoteSummary.matchedFiles) ? remoteSummary.matchedFiles : [];
@@ -455,29 +597,21 @@ export function renderRemoteOnlyExecToolbar({
   reviewGateBlocked = false,
   reviewGateCount = 0,
   onJumpToRemoteImport,
+  onDiagnoseGap = null,
 }) {
   const execBar = mk('div', null, 'st-card st-tests-exec-toolbar is-remote-only');
   execBar.setAttribute('data-testid', 'tests-action-toolbar');
   execBar.setAttribute('data-execution-mode', 'remote-only');
+  execBar.setAttribute('data-remote-state', 'pending');
   const execBarLeft = mk('div', null, 'st-focus-title-row');
   execBarLeft.append(
     mk('strong', t('tests.remote_tests_mode_current_repo_undetected_local_execute_script')),
     mk('span', t('tests.scan_testfilescount_items_remote_execute_script_local_disable_import_remote_receipt', { test_files_count: testFilesCount }), 'st-muted-xs'),
   );
   const execBarBtns = mk('div', null, 'st-graph-controls');
-  const remoteReason = t('tests.current_repo_remote_isolated_env_run_tests_script_local_disable');
-  for (const [lbl, tid] of [
-    [t('tests.minimal_sample_trial'), 'tests-run-sample-trial-btn'],
-    [t('tests.run_smoke'), 'tests-run-smoke-btn'],
-    [t('tests.run_full_tests'), 'tests-run-full-btn'],
-  ]) {
-    const disBtn = testBtn(lbl, tid, 'st-btn st-btn-xs', () => {}, true);
-    disBtn.title = remoteReason;
-    execBarBtns.append(disBtn);
-  }
   const jumpLocked = isRunning || !writable;
   const importJumpBtn = testBtn(
-    t('tests.go_import_remote_tests_receipt'),
+    t('tests.remote.import_or_refresh_receipt'),
     'tests-jump-remote-import-btn',
     'st-btn st-btn-xs st-btn-install-cta',
     () => onJumpToRemoteImport?.(),
@@ -489,6 +623,19 @@ export function renderRemoteOnlyExecToolbar({
       : t('tests.expand_locate_remote_tests_receipt_import_panel'))
     : t('tests.current_places_readonly_mode_none_import_remote_tests_receipt');
   execBarBtns.append(importJumpBtn);
+  if (typeof onDiagnoseGap === 'function') {
+    const diagnoseBtn = testBtn(
+      t('tests.remote.diagnose_gap'),
+      'tests-remote-diagnose-gap-btn',
+      'st-btn st-btn-xs',
+      () => onDiagnoseGap({ dispatchTier: 'think', autoSend: false }),
+      isRunning || !writable,
+    );
+    diagnoseBtn.setAttribute('data-dispatch', 'think');
+    diagnoseBtn.setAttribute('data-auto-send', 'false');
+    diagnoseBtn.title = t('tests.remote.diagnose_gap');
+    execBarBtns.append(diagnoseBtn);
+  }
   execBar.append(execBarLeft, execBarBtns);
 
   const roleGuide = mk(

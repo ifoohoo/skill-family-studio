@@ -27,6 +27,7 @@ import {
   humanizeDocumentBaseTitle,
 } from '../../human-semantic-summary.mjs';
 import { ensureCleanShellState } from '../clean-shell-modules-ui.mjs';
+import { resolveRepoSidebarRequirementCount } from '../clean-shell/state-and-tree.mjs';
 import { activateSessionBucket } from '../clean-shell/dialogue-mod-composer-keys.mjs';
 import { hasValidSelectedRepo } from '../clean-shell/shared-dom.mjs';
 import { createDefaultTaskFleetState } from '../overview-ui.mjs';
@@ -197,7 +198,7 @@ export function renderV8Sidebar() {
         id: repo.id !== repoLabel ? repo.id : '',
         extra: t('dialogue.repo_nodecount_0_count_doc_rule_node', { node_count: repo.nodeCount || 0 }),
       });
-      const reqCount = Number(repo.requirementCount || 0);
+      const reqCount = resolveRepoSidebarRequirementCount(state, repo);
       const nodeCount = Number(repo.nodeCount || 0);
       let badgeText = t('dialogue.local_dir_ui_1478');
       let badgeCls = 'badge-neutral';

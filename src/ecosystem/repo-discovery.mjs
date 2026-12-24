@@ -36,6 +36,18 @@ import {
   resolveStudioScanRootsWithMeta,
 } from './workspace-config.mjs';
 import { loadWorkspaceProjectOverrides } from './workspace-projects.mjs';
+import { listInteractiveRequirements } from '../requirements-manager/query.mjs';
+
+async function countRepoRequirementLedgerItems(repoReal) {
+  try {
+    const listed = await listInteractiveRequirements({
+      repoRecord: { id: basename(repoReal), name: basename(repoReal), realPath: repoReal },
+      includeArtifactMeta: false,
+    });
+    if (Array.isArray(listed?.items)) return listed.items.length;
+  } catch {}
+  return countRequirementMarkdownFiles(repoReal);
+}
 
 export async function checkRepoOwnsLifecycleMatrix(targetRepoReal) {
   if (!targetRepoReal) return false;
@@ -82,7 +94,7 @@ export async function readQuickRepoMeta(repoReal) {
     readRepoTrackedDependencies(repoReal),
     exists(join(repoReal, 'artifacts/portfolio-allocations.json')),
     exists(join(repoReal, 'artifacts/upstream-bindings.json')),
-    countRequirementMarkdownFiles(repoReal),
+    countRepoRequirementLedgerItems(repoReal),
     checkRepoOwnsLifecycleMatrix(repoReal),
   ]);
 

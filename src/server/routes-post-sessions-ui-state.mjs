@@ -15,6 +15,8 @@ import {
 } from '../runtime-store.mjs';
 import { inspectPublicChatSensitivity } from '../sheet-guard.mjs';
 import { sanitizeBackfillModuleIds } from '../guided-workbench.mjs';
+import { snapshotReviewTargetHashes } from '../review-state/review-archive.mjs';
+import { inspectColdReviewRoundStates } from '../review-state/cold-review-rounds.mjs';
 import { maskDeepStringsWithSecrets, resolveEffectiveEndpointTier, sendJson } from './http-security.mjs';
 
 export async function handlePostSessionsUiStateRoutes(ctx, mut, req, res, url, pathname, reqMethod) {
@@ -345,8 +347,9 @@ if (pathname === '/api/studio/explore/send' || pathname === '/api/studio/session
             : [];
           const backfillModuleIds = sanitizeBackfillModuleIds(mut.body.backfillModuleIds);
           const isBackfillReadonlyTurn = backfillModuleIds.length > 0;
-          const enforcedDispatchTier = isBackfillReadonlyTurn ? 'think' : (mut.body.dispatchTier || null);
-          const enforcedToolProfile = isBackfillReadonlyTurn ? 'readonly' : (mut.body.toolProfile || null);
+          const isReviewReadonlyRole = typeof mut.body.role === 'string' && mut.body.role.trim().toLowerCase() === 'review';
+          const enforcedDispatchTier = (isBackfillReadonlyTurn || isReviewReadonlyRole) ? 'think' : (mut.body.dispatchTier || null);
+          const enforcedToolProfile = (isBackfillReadonlyTurn || isReviewReadonlyRole) ? 'readonly' : (mut.body.toolProfile || null);
           const normDispatchTierCheck = typeof enforcedDispatchTier === 'string' ? enforcedDispatchTier.trim().toLowerCase() : '';
           const normToolProfileCheck = typeof enforcedToolProfile === 'string' ? enforcedToolProfile.trim().toLowerCase() : '';
           const normRoleCheck = typeof mut.body.role === 'string' ? mut.body.role.trim().toLowerCase() : '';
@@ -378,6 +381,40 @@ if (pathname === '/api/studio/explore/send' || pathname === '/api/studio/session
           const addDirsFromReadOnly = [...new Set(
             validatedReadOnlySources.map(p => dirname(p)).filter(Boolean),
           )].slice(0, 6);
+          // 冷读只读 review 首轮：仅采信受审目标路径，服务端独立从磁盘计算 SHA-256 并一次性冻结；忽略客户端提交的任何哈希。
+          const coldRoleCheck = typeof mut.body.role === 'string' ? mut.body.role.trim().toLowerCase() : '';
+          const coldTargetPathsRaw = Array.isArray(mut.body.coldReviewTargetPaths)
+            ? mut.body.coldReviewTargetPaths
+            : (Array.isArray(mut.body.targetPaths) ? mut.body.targetPaths : []);
+          let serverColdReviewMeta = null;
+          if (coldRoleCheck === 'review' && coldTargetPathsRaw.length > 0) {
+            let existingColdSession = null;
+            if (mut.body.sessionId) {
+              existingColdSession = await ctx.sessionRegistry.getSession({
+                workspaceRoot: target.storageRoot,
+                homeDir: ctx.effectiveHomeDir,
+                runtimeBaseDir: ctx.runtimeBaseDir,
+                sessionId: mut.body.sessionId,
+              }).catch(() => null);
+            }
+            const alreadyFrozen = Boolean(existingColdSession?.coldReviewMeta?.targetSnapshots?.length > 0);
+            const isLaterTurn = Boolean(existingColdSession && Array.isArray(existingColdSession.turns) && existingColdSession.turns.length > 0);
+            if (!alreadyFrozen && !isLaterTurn) {
+              const coldRepoReal = target.targetRepoReal || ctx.activeRootReal;
+              const frozenTargetSnapshots = await snapshotReviewTargetHashes(coldRepoReal, coldTargetPathsRaw);
+              const coldRoundStates = await inspectColdReviewRoundStates({
+                repoReal: coldRepoReal,
+                targetSnapshots: frozenTargetSnapshots,
+                runtimeBaseDir: ctx.runtimeBaseDir,
+                homeDir: ctx.effectiveHomeDir,
+              }).catch(() => null);
+              serverColdReviewMeta = {
+                targetSnapshots: frozenTargetSnapshots,
+                reviewMode: coldRoundStates?.batchReviewMode === 'verify_only' ? 'verify_only' : 'full_cold_read',
+                frozenAt: new Date().toISOString(),
+              };
+            }
+          }
           const sent = await ctx.sessionRegistry.sendTurn({
             workspaceRoot: target.storageRoot,
             homeDir: ctx.effectiveHomeDir || ctx.homeDir,
@@ -411,6 +448,7 @@ if (pathname === '/api/studio/explore/send' || pathname === '/api/studio/session
             onTransactionCommitted: ctx.handleL2TransactionCommitted,
             onTurnFinalized: ctx.handleL3TurnFinalized,
             mockRunner: ctx.mockRunner,
+            coldReviewMeta: serverColdReviewMeta,
           });
           sendJson(res, 200, { ...maskDeepStringsWithSecrets(sent, extraSecrets, effectiveTier), ...mut.issueNextCsrfFields() });
           return;

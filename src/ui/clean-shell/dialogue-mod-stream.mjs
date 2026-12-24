@@ -10,15 +10,18 @@
 // @design design-studio-ui-architecture
 // 对话消息流、空态着陆引导、流式增量块、权限授权续跑与待确认事务卡片
 
-import { t, formatList, resolveServerMessage } from '../../i18n.mjs';
+import { t, resolveServerMessage } from '../../i18n.mjs';
 import { StreamingBlockRenderer } from '../rich-content-sanitized-mount.mjs';
 import { createResilientEventSource } from '../tri-shell-state.mjs';
-import { computeActiveReviewGateState, createDom } from './shared-dom.mjs';
+import { createDom, renderUserMessageBubble } from './shared-dom.mjs';
+import { stripArtifactDraftFences } from './artifact-draft-fence.mjs';
+import { mergeThoughtDisplay, splitThinkContent } from './dialogue-think-splitter.mjs';
+import { renderPermissionInterruptedCard } from './dialogue-mod-permission.mjs';
 import {
   ensureCleanShellState,
   formatStudioHostLabel,
 } from './state-and-tree.mjs';
-import { renderTxnDiffCard } from './dialogue-mod-session-topbar.mjs';
+import { renderTxnDiffCard, startNewBlankDialogue } from './dialogue-mod-session-topbar.mjs';
 import { renderReviewReceiptArchiveCard } from './dialogue-review-and-compact.mjs';
 import {
   extractInlineArtifactDraftFromText,
@@ -28,6 +31,130 @@ import {
 } from './dialogue-mod-draft-card.mjs';
 import { renderRepoBusinessThemeSummary } from './dialogue-mod-theme-summary.mjs';
 import { hydrateSessionTurnsFromPayload, resolveEmptyTurnFallback, resolveTurnStatusBadge } from './state-tree-session-packs.mjs';
+
+function startContinuedDialogueStream({
+  cont,
+  continueProfile,
+  turn,
+  dlg,
+  turns,
+  host,
+  opts,
+  onToast,
+  clearStreamTicker,
+  startStreamTicker,
+  rerenderDialogue,
+}) {
+  if (cont?.streamUrl && typeof EventSource !== 'undefined') {
+    const authStreamSeq = (dlg.streamSeq = (Number(dlg.streamSeq) || 0) + 1);
+    if (dlg.eventSource) { try { dlg.eventSource.close(); } catch {} dlg.eventSource = null; }
+    const contNowMs = Date.now();
+    const contTurn = {
+      id: `a-auth-${contNowMs}`,
+      role: 'assistant',
+      thought: t('dialogue.user_continue_row_controlled'),
+      startedAt: contNowMs,
+      thoughtSeconds: '0.3',
+      text: '',
+      toolProfile: continueProfile,
+      runId: cont.runId || null,
+      isStreaming: true,
+      serverSessionId: cont.sessionId || dlg.activeSessionId,
+      hostId: cont.hostId || turn.hostId,
+    };
+    turns.push(contTurn);
+    startStreamTicker(contTurn, authStreamSeq);
+    rerenderDialogue();
+    dlg.lastStreamActivityAt = Date.now();
+    const es = createResilientEventSource(cont.streamUrl, {
+      events: {
+        thought_delta(ev) {
+          if (dlg.streamSeq !== authStreamSeq) return;
+          dlg.lastStreamActivityAt = Date.now();
+          try {
+            const d = JSON.parse(ev.data || '{}');
+            contTurn.thought = `${contTurn.thought}${d.delta || ''}`;
+            const thEl = host.querySelector?.(`[data-clean-thought-body="${contTurn.id}"]`);
+            if (thEl) thEl.textContent = contTurn.thought;
+          } catch {}
+        },
+        message_delta(ev) {
+          if (dlg.streamSeq !== authStreamSeq) return;
+          dlg.lastStreamActivityAt = Date.now();
+          try {
+            const d = JSON.parse(ev.data || '{}');
+            contTurn.text = `${contTurn.text}${d.delta || ''}`;
+            dlg.turnRenderers.get(contTurn.id)?.update(contTurn.text, { isFinal: false });
+          } catch {}
+        },
+        turn_complete(ev) {
+          if (dlg.streamSeq !== authStreamSeq) return;
+          dlg.lastStreamActivityAt = Date.now();
+          try {
+            const d = JSON.parse(ev.data || '{}');
+            if (d.txnId) contTurn.txnId = d.txnId;
+            if (Array.isArray(d.changes)) contTurn.changes = d.changes;
+            if (d.usage) contTurn.usage = d.usage;
+            if (d.stopReason) contTurn.stopReason = d.stopReason;
+            if (d.artifactDraft) contTurn.artifactDraft = d.artifactDraft;
+            if (Array.isArray(d.permissionDenials)) contTurn.permissionDenials = d.permissionDenials;
+            if (typeof d.assistantText === 'string' && d.assistantText.trim()) {
+              const curTxt = String(contTurn.text || '').trim();
+              const nextTxt = d.assistantText.trim();
+              if (!curTxt || (nextTxt.startsWith(curTxt) && nextTxt.length > curTxt.length)) {
+                contTurn.text = nextTxt;
+              }
+            }
+          } catch {}
+          if (!String(contTurn.text || '').trim()) {
+            const fallbackText = resolveEmptyTurnFallback(contTurn);
+            if (fallbackText) contTurn.text = fallbackText;
+          }
+          if (!contTurn.artifactDraft && contTurn.text) {
+            const parsedDraft = extractInlineArtifactDraftFromText(contTurn.text);
+            if (parsedDraft) contTurn.artifactDraft = parsedDraft;
+          }
+          if (dlg.eventSource === es) dlg.eventSource = null;
+          clearStreamTicker();
+          if (contTurn.startedAt) {
+            contTurn.thoughtSeconds = Math.max(0.3, (Date.now() - contTurn.startedAt) / 1000).toFixed(1);
+          }
+          dlg.streamingActive = false;
+          contTurn.isStreaming = false;
+          opts.onSessionsChanged?.();
+          rerenderDialogue();
+        },
+      },
+      onReconnecting({ attempt, maxRetries }) {
+        if (dlg.streamSeq !== authStreamSeq) return;
+        onToast?.(t('dialogue.connect_interrupt_in_progress_auto_attempt_maxretries_ui_1912', { attempt: attempt, max_retries: maxRetries }), { tone: 'zinc', durationMs: 2200 });
+      },
+      onReconnected() {
+        if (dlg.streamSeq !== authStreamSeq) return;
+        onToast?.(t('dialogue.connect_restored'), { tone: 'emerald', durationMs: 2000 });
+      },
+      onExhausted() {
+        if (dlg.streamSeq !== authStreamSeq) return;
+        if (dlg.eventSource === es) dlg.eventSource = null;
+        clearStreamTicker();
+        if (contTurn.startedAt) {
+          contTurn.thoughtSeconds = Math.max(0.3, (Date.now() - contTurn.startedAt) / 1000).toFixed(1);
+        }
+        dlg.streamingActive = false;
+        contTurn.isStreaming = false;
+        if (!contTurn.text) contTurn.text = t('dialogue.reconnect_restore_retained_status');
+        onToast?.(t('dialogue.connect_interrupt_auto_retained'), { tone: 'warn' });
+        rerenderDialogue();
+      },
+    });
+    dlg.eventSource = es;
+    return;
+  }
+  dlg.streamingActive = false;
+  onToast?.(t('dialogue.complete'), { tone: 'emerald' });
+  opts.onSessionsChanged?.();
+  rerenderDialogue();
+}
 
 function formatOtherSessionTitle(pItem) {
   const raw = String(pItem?.sessionTitle || '').trim();
@@ -64,6 +191,7 @@ export function renderDialogueStreamSection(doc, {
   onToast,
   onOpenTab,
   onEnableUiPack,
+  onOpenExecutionDrawer,
   rerenderDialogue,
 }) {
   const { mk, badge, testBtn } = createDom(doc);
@@ -80,7 +208,67 @@ export function renderDialogueStreamSection(doc, {
   });
 
   const shownTxnIds = new Set();
+  const activeHistoryMeta = dlg.activeSessionMetaByRepo?.[curRepoId] || {};
+  const activeHistorySessionId = String(
+    dlg.activeSessionByRepo?.[curRepoId]
+    || dlg.activeSessionId
+    || activeHistoryMeta.sessionId
+    || '',
+  ).trim();
+  const dismissedHistorySessionId = String(dlg.historyBannerDismissedByRepo?.[curRepoId] || '');
+  const locallyStarted = dlg.locallyStartedSessionIds || null;
+  const isLocallyStartedHistorySession = Boolean(
+    activeHistorySessionId
+    && locallyStarted
+    && (locallyStarted instanceof Set
+      ? locallyStarted.has(activeHistorySessionId)
+      : locallyStarted[activeHistorySessionId]),
+  );
+  const shouldShowHistoryBanner = Boolean(
+    turns.length > 0
+    && activeHistorySessionId
+    && !dlg.streamingActive
+    && !turns.some(turn => turn?.isStreaming)
+    && dismissedHistorySessionId !== activeHistorySessionId
+    && !dlg.userClearedDraftByRepo?.[curRepoId]
+    && !isLocallyStartedHistorySession,
+  );
+  if (shouldShowHistoryBanner) {
+    const historyBanner = mk('div', null, 'st-notice-banner is-info st-history-session-banner');
+    historyBanner.setAttribute('data-testid', 'dialogue-history-session-banner');
+    historyBanner.setAttribute('role', 'status');
+    const historyBannerText = mk('div', null, 'st-history-session-banner-text');
+    historyBannerText.append(
+      mk('strong', t('dialogue.history_session_continuation_banner')),
+      mk('span', t('dialogue.history_session_continuation_hint'), 'st-muted-xs'),
+    );
+    const historyBannerActions = mk('div', null, 'st-graph-controls st-history-session-banner-actions');
+    const newBlankBtn = testBtn(
+      t('dialogue.new_blank_dialogue'),
+      'dialogue-history-new-blank-btn',
+      'st-btn st-btn-xs st-new-dialogue-btn',
+      () => {
+        startNewBlankDialogue({ dlg, curRepoId, curRepoName, writable, rerenderDialogue });
+      },
+      !writable,
+    );
+    const dismissBtn = testBtn(
+      t('dialogue.close_ui_0093'),
+      'dialogue-history-banner-dismiss-btn',
+      'st-btn st-btn-xs',
+      () => {
+        dlg.historyBannerDismissedByRepo = dlg.historyBannerDismissedByRepo || {};
+        dlg.historyBannerDismissedByRepo[curRepoId] = activeHistorySessionId;
+        rerenderDialogue?.();
+      },
+    );
+    dismissBtn.setAttribute('aria-label', t('dialogue.dismiss_history_session_banner'));
+    historyBannerActions.append(newBlankBtn, dismissBtn);
+    historyBanner.append(historyBannerText, historyBannerActions);
+    streamEl.append(historyBanner);
+  }
 
+  const txnOpts = typeof onOpenExecutionDrawer === 'function' ? { ...(opts || {}), onOpenExecutionDrawer } : opts;
   if (turns.length === 0) {
     const emptyBox = mk('div', null, `st-card clean-dialogue-empty${isReadinessBannerExpandedNow ? ' is-compact-welcome' : ''}`);
     const allHumanReviewItems = (snap?.reviewItems || []).filter(it => it && !it.isMachineContract && it.reviewScope !== 'reference' && !it.isTestSpec);
@@ -190,7 +378,7 @@ export function renderDialogueStreamSection(doc, {
     }
     streamEl.append(emptyBox);
   } else {
-    const txnCardCtx = { dlg, opts, curRepoId, writable, apiJson, apiPost, onToast, rerenderDialogue };
+    const txnCardCtx = { dlg, opts: txnOpts, curRepoId, writable, apiJson, apiPost, onToast, rerenderDialogue };
     turns.forEach((turn, idx) => {
       const msgCard = mk('div', null, `st-focus-subpanel acp-turn is-${turn.role || 'assistant'}`);
       const headRow = mk('div', null, 'st-focus-card-head');
@@ -202,6 +390,26 @@ export function renderDialogueStreamSection(doc, {
       const elapsedSec = turn.isStreaming && turn.startedAt
         ? Math.max(0.3, (Date.now() - turn.startedAt) / 1000).toFixed(1)
         : (turn.thoughtSeconds || '0.4');
+      let turnDisplayText = turn.text || '';
+      let inlineThoughtText = '';
+      if (turn.role === 'assistant') {
+        let preparedText = String(turnDisplayText);
+        if (!turn.isStreaming && (preparedText.includes('```studio-artifact-draft') || preparedText.includes('```studio-tail'))) {
+          preparedText = stripArtifactDraftFences(preparedText, {
+            fenceNames: ['studio-artifact-draft', 'studio-tail'],
+            collapseNewlines: true,
+            trim: true,
+          });
+        }
+        const split = splitThinkContent(preparedText, { streaming: Boolean(turn.isStreaming) });
+        turnDisplayText = split.visibleText;
+        inlineThoughtText = split.thoughtText;
+      }
+      const thoughtDisplay = mergeThoughtDisplay({
+        existingThought: turn.thought,
+        inlineThought: inlineThoughtText,
+        placeholder: Boolean(turn.thoughtIsPlaceholder),
+      });
       if (turn.role !== 'user') {
         const stBadge = resolveTurnStatusBadge(turn, elapsedSec);
         const stBadgeEl = badge(stBadge.text, stBadge.tone);
@@ -211,7 +419,7 @@ export function renderDialogueStreamSection(doc, {
         headRow.append(turnLeft);
       }
       msgCard.append(headRow);
-      if (turn.thought || (turn.role === 'assistant' && turn.isStreaming)) {
+      if (thoughtDisplay || (turn.role === 'assistant' && turn.isStreaming)) {
         const thDet = mk('details', null, 'clean-thought-fold');
         thDet.setAttribute('data-preserve-key', `thought:${turn.id}`);
         if (turn.isStreaming) {
@@ -220,14 +428,14 @@ export function renderDialogueStreamSection(doc, {
         const thSum = mk('summary', turn.isStreaming ? t('dialogue.elapsed_elapsedsec_s', { elapsed_sec: elapsedSec }) : t('dialogue.elapsedsec_s', { elapsed_sec: elapsedSec }));
         thSum.setAttribute('data-clean-thought-summary', turn.id);
         thDet.append(thSum);
-        const thBody = mk('div', turn.thought || t('dialogue.in_progress_connect_engine_generate_summary'), 'st-muted-xs');
+        const thBody = mk('div', thoughtDisplay || t('dialogue.in_progress_connect_engine_generate_summary'), 'st-muted-xs');
         thBody.setAttribute('data-clean-thought-body', turn.id);
         thDet.append(thBody);
         msgCard.append(thDet);
       }
       const bodyHost = mk('div', null, 'st-md-prose');
       if (turn.role === 'user') {
-        bodyHost.textContent = turn.text || '';
+        msgCard.append(renderUserMessageBubble(doc, turn, turn.text || ''));
       } else {
         let renderer = dlg.turnRenderers.get(turn.id);
         if (!renderer || renderer.container !== bodyHost) {
@@ -242,18 +450,14 @@ export function renderDialogueStreamSection(doc, {
         }
         if (!turn.isStreaming && !String(turn.text || '').trim()) {
           const fallbackText = resolveEmptyTurnFallback(turn);
-          if (fallbackText) turn.text = fallbackText;
+          if (fallbackText) {
+            turn.text = fallbackText;
+            turnDisplayText = fallbackText;
+          }
         }
-        let displayText = turn.text || '';
-        if (!turn.isStreaming && (displayText.includes('```studio-artifact-draft') || displayText.includes('```studio-tail'))) {
-          displayText = displayText
-            .replace(/```(?:studio-artifact-draft|studio-tail)[ \t]*\r?\n[\s\S]*?```[ \t]*\r?\n?/gi, '')
-            .replace(/\n{3,}/g, '\n\n')
-            .trim();
-        }
-        renderer.update(displayText, { isFinal: !turn.isStreaming });
+        renderer.update(turnDisplayText, { isFinal: !turn.isStreaming });
       }
-      msgCard.append(bodyHost);
+      if (turn.role !== 'user') msgCard.append(bodyHost);
 
       const rawTurnChanges = Array.isArray(turn.changes) && turn.changes.length > 0
         ? turn.changes
@@ -321,164 +525,34 @@ export function renderDialogueStreamSection(doc, {
         }
       }
 
-      if (turn.role === 'assistant' && !turn.isStreaming && turn.stopReason === 'permission_denied') {
-        const authCard = mk('div', null, 'st-notice-banner is-warn st-session-auth-card');
-        authCard.setAttribute('data-testid', 'session-permission-denied-card');
-        const deniedList = Array.isArray(turn.permissionDenials) && turn.permissionDenials.length > 0
-          ? formatList(turn.permissionDenials.map(d => String(d?.toolName || t('dialogue.stream_restricted_tool'))).filter(Boolean))
-          : '';
-        authCard.append(
-          mk('span', deniedList ? t('dialogue.stream_permission_denied_with_list', { denied: deniedList }) : t('dialogue.stream_permission_denied')),
-          (() => {
-            const activeMeta = dlg.activeSessionMetaByRepo?.[curRepoId] || {};
-            const origToolProfile = turn.toolProfile;
-            const reviewGateBlocked = Boolean(
-              computeActiveReviewGateState(state, state?.snap || null, curRepoId).blocked,
-            );
-            const isReadonlyOrMissingProfile = !origToolProfile || origToolProfile === 'readonly';
-            const continueProfile = origToolProfile === 'doc_edit'
-              ? 'doc_edit'
-              : (origToolProfile === 'code_and_test'
-                ? 'code_and_test'
-                : (reviewGateBlocked ? 'doc_edit' : 'code_and_test'));
-            const authBtnLabel = (isReadonlyOrMissingProfile && reviewGateBlocked)
-              ? t('dialogue.doc_revision')
-              : t('dialogue.text_ui_1910');
-            const authBtn = testBtn(authBtnLabel, 'session-authorize-continue-btn', 'st-btn st-btn-emerald st-btn-xs', async () => {
-              if (typeof apiPost !== 'function' || !writable || dlg.streamingActive) return;
-              dlg.streamingActive = true;
-              rerenderDialogue();
-              try {
-                const cont = await apiPost('/api/studio/sessions/authorize-continue', {
-                  repo: curRepoId,
-                  sessionId: turn.serverSessionId || dlg.activeSessionId || curRepoId,
-                  parentTxnId: turn.txnId || undefined,
-                  turnId: turn.runId || turn.turnId,
-                  toolProfile: continueProfile,
-                  anchor: activeMeta?.anchor,
-                  hostId: turn.hostId || activeHostId || 'auto',
-                });
-                turn.stopReason = 'authorized_continued';
-                if (cont?.streamUrl && typeof EventSource !== 'undefined') {
-                  const authStreamSeq = (dlg.streamSeq = (Number(dlg.streamSeq) || 0) + 1);
-                  if (dlg.eventSource) { try { dlg.eventSource.close(); } catch {} dlg.eventSource = null; }
-                  const contNowMs = Date.now();
-                  const contTurn = {
-                    id: `a-auth-${contNowMs}`,
-                    role: 'assistant',
-                    thought: t('dialogue.user_continue_row_controlled'),
-                    startedAt: contNowMs,
-                    thoughtSeconds: '0.3',
-                    text: '',
-                    toolProfile: continueProfile,
-                    runId: cont.runId || null,
-                    isStreaming: true,
-                    serverSessionId: cont.sessionId || dlg.activeSessionId,
-                    hostId: cont.hostId || turn.hostId,
-                  };
-                  turns.push(contTurn);
-                  startStreamTicker(contTurn, authStreamSeq);
-                  rerenderDialogue();
-                  dlg.lastStreamActivityAt = Date.now();
-                  const es = createResilientEventSource(cont.streamUrl, {
-                    events: {
-                      thought_delta(ev) {
-                        if (dlg.streamSeq !== authStreamSeq) return;
-                        dlg.lastStreamActivityAt = Date.now();
-                        try {
-                          const d = JSON.parse(ev.data || '{}');
-                          contTurn.thought = `${contTurn.thought}${d.delta || ''}`;
-                          const thEl = host.querySelector?.(`[data-clean-thought-body="${contTurn.id}"]`);
-                          if (thEl) thEl.textContent = contTurn.thought;
-                        } catch {}
-                      },
-                      message_delta(ev) {
-                        if (dlg.streamSeq !== authStreamSeq) return;
-                        dlg.lastStreamActivityAt = Date.now();
-                        try {
-                          const d = JSON.parse(ev.data || '{}');
-                          contTurn.text = `${contTurn.text}${d.delta || ''}`;
-                          dlg.turnRenderers.get(contTurn.id)?.update(contTurn.text, { isFinal: false });
-                        } catch {}
-                      },
-                      turn_complete(ev) {
-                        if (dlg.streamSeq !== authStreamSeq) return;
-                        dlg.lastStreamActivityAt = Date.now();
-                        try {
-                          const d = JSON.parse(ev.data || '{}');
-                          if (d.txnId) contTurn.txnId = d.txnId;
-                          if (Array.isArray(d.changes)) contTurn.changes = d.changes;
-                          if (d.usage) contTurn.usage = d.usage;
-                          if (d.stopReason) contTurn.stopReason = d.stopReason;
-                          if (d.artifactDraft) contTurn.artifactDraft = d.artifactDraft;
-                          if (Array.isArray(d.permissionDenials)) contTurn.permissionDenials = d.permissionDenials;
-                          if (typeof d.assistantText === 'string' && d.assistantText.trim()) {
-                            const curTxt = String(contTurn.text || '').trim();
-                            const nextTxt = d.assistantText.trim();
-                            if (!curTxt || (nextTxt.startsWith(curTxt) && nextTxt.length > curTxt.length)) {
-                              contTurn.text = nextTxt;
-                            }
-                          }
-                        } catch {}
-                        if (!String(contTurn.text || '').trim()) {
-                          const fallbackText = resolveEmptyTurnFallback(contTurn);
-                          if (fallbackText) contTurn.text = fallbackText;
-                        }
-                        if (!contTurn.artifactDraft && contTurn.text) {
-                          const parsedDraft = extractInlineArtifactDraftFromText(contTurn.text);
-                          if (parsedDraft) contTurn.artifactDraft = parsedDraft;
-                        }
-                        if (dlg.eventSource === es) dlg.eventSource = null;
-                        clearStreamTicker();
-                        if (contTurn.startedAt) {
-                          contTurn.thoughtSeconds = Math.max(0.3, (Date.now() - contTurn.startedAt) / 1000).toFixed(1);
-                        }
-                        dlg.streamingActive = false;
-                        contTurn.isStreaming = false;
-                        opts.onSessionsChanged?.();
-                        rerenderDialogue();
-                      },
-                    },
-                    onReconnecting({ attempt, maxRetries }) {
-                      if (dlg.streamSeq !== authStreamSeq) return;
-                      onToast?.(t('dialogue.connect_interrupt_in_progress_auto_attempt_maxretries_ui_1912', { attempt: attempt, max_retries: maxRetries }), { tone: 'zinc', durationMs: 2200 });
-                    },
-                    onReconnected() {
-                      if (dlg.streamSeq !== authStreamSeq) return;
-                      onToast?.(t('dialogue.connect_restored'), { tone: 'emerald', durationMs: 2000 });
-                    },
-                    onExhausted() {
-                      if (dlg.streamSeq !== authStreamSeq) return;
-                      if (dlg.eventSource === es) dlg.eventSource = null;
-                      clearStreamTicker();
-                      if (contTurn.startedAt) {
-                        contTurn.thoughtSeconds = Math.max(0.3, (Date.now() - contTurn.startedAt) / 1000).toFixed(1);
-                      }
-                      dlg.streamingActive = false;
-                      contTurn.isStreaming = false;
-                      if (!contTurn.text) contTurn.text = t('dialogue.reconnect_restore_retained_status');
-                      onToast?.(t('dialogue.connect_interrupt_auto_retained'), { tone: 'warn' });
-                      rerenderDialogue();
-                    },
-                  });
-                  dlg.eventSource = es;
-                  return;
-                }
-                dlg.streamingActive = false;
-                onToast?.(t('dialogue.complete'), { tone: 'emerald' });
-                opts.onSessionsChanged?.();
-                rerenderDialogue();
-              } catch (err) {
-                dlg.streamingActive = false;
-                onToast?.(resolveServerMessage(err, 'dialogue.failed_ui_1917'), { tone: 'warn' });
-                rerenderDialogue();
-              }
-            }, !writable || Boolean(dlg.streamingActive));
-            authBtn.setAttribute('data-dispatch', 'exec');
-            return authBtn;
-          })(),
-        );
-        msgCard.append(authCard);
+      if (turn.role === 'assistant' && !turn.isStreaming) {
+        const authCard = renderPermissionInterruptedCard(doc, {
+          state,
+          turn,
+          dlg,
+          curRepoId,
+          writable,
+          apiPost,
+          onToast,
+          activeHostId,
+          rerender: rerenderDialogue,
+          onContinued: async (cont, { continueProfile }) => {
+            startContinuedDialogueStream({
+              cont,
+              continueProfile,
+              turn,
+              dlg,
+              turns,
+              host,
+              opts,
+              onToast,
+              clearStreamTicker,
+              startStreamTicker,
+              rerenderDialogue,
+            });
+          },
+        });
+        if (authCard) msgCard.append(authCard);
       }
 
       if (turn.role === 'assistant' && !turn.isStreaming) {
@@ -506,7 +580,7 @@ export function renderDialogueStreamSection(doc, {
     });
   }
 
-  const pendingCtx = { dlg, opts, curRepoId, writable, apiJson, apiPost, onToast, rerenderDialogue };
+  const pendingCtx = { dlg, opts: txnOpts, curRepoId, writable, apiJson, apiPost, onToast, rerenderDialogue };
   const curSessionId = String(dlg.activeSessionId || dlg.activeSessionByRepo?.[curRepoId] || '').trim();
   const activeSessionMeta = dlg.activeSessionMetaByRepo?.[curRepoId] || {};
   const isReadOnlyReviewSession = activeSessionMeta?.role === 'review';
@@ -529,10 +603,13 @@ export function renderDialogueStreamSection(doc, {
     if (diffEl) streamEl.append(diffEl);
   }
   if (otherSessionPending.length > 0) {
+    const PENDING_PAGE_SIZE = 10;
     const fold = mk('details', null, 'st-page-diagnostics-fold');
     fold.setAttribute('data-testid', 'other-sessions-pending-confirm-fold');
     fold.setAttribute('data-preserve-key', 'other-sessions-pending-confirm-fold');
     fold.append(mk('summary', t('dialogue.session_othersessionpending_length_item_pending_confirm_revision_expand_change_count', { length: otherSessionPending.length })));
+    const isOpenByState = Boolean(dlg.otherSessionsPendingOpenByRepo?.[curRepoId]);
+    if (isOpenByState) fold.open = true;
     const pruneState = dlg.pruneSupersededState || {};
     const preview = pruneState.preview || null;
     const pruneBox = mk('div', null, 'st-focus-stack');
@@ -554,7 +631,7 @@ export function renderDialogueStreamSection(doc, {
         dlg.pruneSupersededState = { ...pruneState, loading: true, error: null, done: null };
         rerenderDialogue?.();
         try {
-          const res = await apiPost('/api/studio/txn/prune-superseded', { repo: curRepoId, mode: 'preview' });
+          const res = await apiPost('/api/studio/txns/prune-stale', { repo: curRepoId, dryRun: true });
           dlg.pruneSupersededState = { preview: res || {}, loading: false, applying: false, confirmed: false, error: null, done: null };
           rerenderDialogue?.();
         } catch (err) {
@@ -568,19 +645,15 @@ export function renderDialogueStreamSection(doc, {
     );
     previewPruneBtn.setAttribute('data-dispatch', 'think');
     pruneBox.append(previewPruneBtn);
-    if (pruneState.loading) {
-      pruneBox.append(mk('div', t('dialogue.prune_superseded_preview_loading'), 'st-muted-xs'));
-    }
-    if (pruneState.error) {
-      pruneBox.append(mk('div', pruneState.error, 'st-wb-inline-error'));
-    }
-    if (pruneState.done) {
-      pruneBox.append(mk('div', t('dialogue.prune_superseded_done', { count: pruneState.done.count }), 'st-muted-xs'));
-    }
+    if (pruneState.loading) pruneBox.append(mk('div', t('dialogue.prune_superseded_preview_loading'), 'st-muted-xs'));
+    if (pruneState.error) pruneBox.append(mk('div', pruneState.error, 'st-wb-inline-error'));
+    if (pruneState.done) pruneBox.append(mk('div', t('dialogue.prune_superseded_done', { count: pruneState.done.count }), 'st-muted-xs'));
     if (preview) {
-      const supersededList = Array.isArray(preview.superseded) ? preview.superseded : [];
-      const count = Number(preview.supersededCount ?? supersededList.length) || 0;
-      const activeCount = Number(preview.activeCount) || 0;
+      const supersededList = Array.isArray(preview.stale)
+        ? preview.stale
+        : (Array.isArray(preview.superseded) ? preview.superseded : []);
+      const count = Number(preview.staleCount ?? preview.supersededCount ?? supersededList.length) || 0;
+      const activeCount = Number(preview.activeCount ?? preview.activeTxnIds?.length ?? 0) || 0;
       pruneBox.append(mk('div', t('dialogue.prune_superseded_preview_summary', { count: count, active: activeCount }), 'st-muted-xs'));
       if (count === 0) {
         pruneBox.append(mk('div', t('dialogue.prune_superseded_none'), 'st-muted-xs'));
@@ -612,12 +685,10 @@ export function renderDialogueStreamSection(doc, {
             dlg.pruneSupersededState = { ...pruneState, preview, applying: true, error: null, done: null };
             rerenderDialogue?.();
             try {
-              const txnIds = supersededList.map(item => item?.txnId).filter(Boolean);
-              const res = await apiPost('/api/studio/txn/prune-superseded', {
+              const res = await apiPost('/api/studio/txns/prune-stale', {
                 repo: curRepoId,
-                mode: 'apply',
+                dryRun: false,
                 hitlConfirmed: true,
-                txnIds,
               });
               const prunedCount = Number(res?.prunedCount) || 0;
               dlg.pruneSupersededState = { preview: null, loading: false, applying: false, confirmed: false, error: null, done: { count: prunedCount } };
@@ -639,36 +710,78 @@ export function renderDialogueStreamSection(doc, {
       }
     }
     fold.append(pruneBox);
-    const stack = mk('div', null, 'st-wb-section-stack');
-    for (const pItem of otherSessionPending) {
-      const itemBox = mk('div', null, 'st-focus-stack');
-      const titleRow = mk('div', null, 'st-focus-card-head');
-      titleRow.append(mk('strong', formatOtherSessionTitle(pItem), 'st-muted-xs'));
-      if (pItem.sessionId && typeof apiJson === 'function') {
-        titleRow.append(testBtn(t('dialogue.source_session'), `other-session-jump-btn-${pItem.txnId}`, 'st-btn st-btn-xs', async () => {
-          try {
-            const detail = await apiJson(`/api/studio/sessions/${encodeURIComponent(pItem.sessionId)}?repo=${encodeURIComponent(curRepoId)}`);
-            const sessObj = detail?.session || detail;
-            if (!sessObj) return;
-            dlg.activeSessionId = pItem.sessionId;
-            dlg.activeSessionByRepo = dlg.activeSessionByRepo || {};
-            dlg.activeSessionByRepo[curRepoId] = pItem.sessionId;
-            dlg.turnsByRepo = dlg.turnsByRepo || {};
-            dlg.turnsByRepo[curRepoId] = hydrateSessionTurnsFromPayload(sessObj);
-            dlg.activeSessionMetaByRepo = dlg.activeSessionMetaByRepo || {};
-            dlg.activeSessionMetaByRepo[curRepoId] = sessObj;
-            rerenderDialogue?.();
-          } catch (err) {
-            onToast?.(resolveServerMessage(err, 'dialogue.switch_source_session_failed'), { tone: 'warn' });
-          }
-        }));
+    const foldBody = mk('div', null, 'st-focus-stack');
+    foldBody.setAttribute('data-testid', 'other-sessions-pending-body');
+    const renderOpenBody = () => {
+      foldBody.replaceChildren();
+      const totalPages = Math.max(1, Math.ceil(otherSessionPending.length / PENDING_PAGE_SIZE));
+      const rawPage = Number(dlg.otherSessionsPendingPageByRepo?.[curRepoId]) || 0;
+      const page = Math.min(Math.max(0, rawPage), totalPages - 1);
+      dlg.otherSessionsPendingPageByRepo = dlg.otherSessionsPendingPageByRepo || {};
+      dlg.otherSessionsPendingPageByRepo[curRepoId] = page;
+      const pageItems = otherSessionPending.slice(page * PENDING_PAGE_SIZE, (page + 1) * PENDING_PAGE_SIZE);
+      const stack = mk('div', null, 'st-wb-section-stack');
+      for (const pItem of pageItems) {
+        const itemBox = mk('div', null, 'st-focus-stack');
+        itemBox.setAttribute('data-testid', `other-session-pending-item-${pItem.txnId}`);
+        const titleRow = mk('div', null, 'st-focus-card-head');
+        titleRow.append(mk('strong', formatOtherSessionTitle(pItem), 'st-muted-xs'));
+        if (pItem.sessionId && typeof apiJson === 'function') {
+          titleRow.append(testBtn(t('dialogue.source_session'), `other-session-jump-btn-${pItem.txnId}`, 'st-btn st-btn-xs', async () => {
+            try {
+              const detail = await apiJson(`/api/studio/sessions/${encodeURIComponent(pItem.sessionId)}?repo=${encodeURIComponent(curRepoId)}`);
+              const sessObj = detail?.session || detail;
+              if (!sessObj) return;
+              dlg.activeSessionId = pItem.sessionId;
+              dlg.activeSessionByRepo = dlg.activeSessionByRepo || {};
+              dlg.activeSessionByRepo[curRepoId] = pItem.sessionId;
+              dlg.turnsByRepo = dlg.turnsByRepo || {};
+              dlg.turnsByRepo[curRepoId] = hydrateSessionTurnsFromPayload(sessObj);
+              dlg.activeSessionMetaByRepo = dlg.activeSessionMetaByRepo || {};
+              dlg.activeSessionMetaByRepo[curRepoId] = sessObj;
+              rerenderDialogue?.();
+            } catch (err) {
+              onToast?.(resolveServerMessage(err, 'dialogue.switch_source_session_failed'), { tone: 'warn' });
+            }
+          }));
+        }
+        itemBox.append(titleRow);
+        const diffEl = renderPendingTxn(pItem);
+        if (diffEl) itemBox.append(diffEl);
+        stack.append(itemBox);
       }
-      itemBox.append(titleRow);
-      const diffEl = renderPendingTxn(pItem);
-      if (diffEl) itemBox.append(diffEl);
-      stack.append(itemBox);
-    }
-    fold.append(stack);
+      if (totalPages > 1) {
+        const pager = mk('div', null, 'st-graph-controls');
+        pager.setAttribute('data-testid', 'other-sessions-pending-pager');
+        const prevBtn = testBtn(t('dialogue.other_sessions_pending_prev_page'), 'other-sessions-pending-prev-btn', 'st-btn st-btn-xs', () => {
+          dlg.otherSessionsPendingPageByRepo[curRepoId] = Math.max(0, page - 1);
+          renderOpenBody();
+          rerenderDialogue?.();
+        }, page <= 0);
+        const nextBtn = testBtn(t('dialogue.other_sessions_pending_next_page'), 'other-sessions-pending-next-btn', 'st-btn st-btn-xs', () => {
+          dlg.otherSessionsPendingPageByRepo[curRepoId] = Math.min(totalPages - 1, page + 1);
+          renderOpenBody();
+          rerenderDialogue?.();
+        }, page >= totalPages - 1);
+        pager.append(
+          prevBtn,
+          mk('span', t('dialogue.other_sessions_pending_page_info', { page: page + 1, total: totalPages }), 'st-muted-xs'),
+          nextBtn,
+        );
+        foldBody.append(pager);
+      }
+      foldBody.append(stack);
+    };
+    if (isOpenByState) renderOpenBody();
+    fold.addEventListener('toggle', () => {
+      dlg.otherSessionsPendingOpenByRepo = dlg.otherSessionsPendingOpenByRepo || {};
+      const openNow = Boolean(fold.open);
+      dlg.otherSessionsPendingOpenByRepo[curRepoId] = openNow;
+      if (openNow) renderOpenBody();
+      else foldBody.replaceChildren();
+      rerenderDialogue?.();
+    });
+    fold.append(foldBody);
     streamEl.append(fold);
   }
 

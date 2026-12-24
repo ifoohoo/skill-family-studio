@@ -387,12 +387,21 @@ export function renderReviewPanel() {
     return itemsList[0] || null;
   };
 
+  const isPendingReviewDoc = item => {
+    const eff = getEffectiveStatus(item.target || item.uid);
+    return eff === 'pending' || eff === 'reviewing' || eff === 'changes_requested';
+  };
   const resolveSelectedReviewItem = filteredItems => {
     if (!filteredItems.length) return null;
     if (state._reviewUserSelected) {
       const explicitHit = filteredItems.find(i => i.uid === state.selectedUid);
       if (explicitHit) return explicitHit;
     }
+    const pendingItems = filteredItems.filter(isPendingReviewDoc);
+    const firstPending = pendingItems.length > 0 ? pickFirstOrderedReviewItem(pendingItems) : null;
+    if (firstPending) return firstPending;
+    const currentSel = filteredItems.find(i => i.uid === state.selectedUid);
+    if (currentSel) return currentSel;
     return pickFirstOrderedReviewItem(filteredItems);
   };
 

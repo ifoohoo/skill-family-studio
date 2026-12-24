@@ -92,6 +92,34 @@ function buildStage1CliPromptEnvelope(promptText, {
   ].join('\n');
 }
 
+const NON_PERMISSION_TERMINAL_REASONS = new Set([
+  'aborted', 'aborted_by_user', 'aborted_by_system', 'auth_error', 'auth_or_quota_error',
+  'quota_exceeded', 'wall_timeout', 'idle_timeout', 'timed_out', 'timeout', 'error', 'process_failed',
+]);
+
+function isNonPermissionTerminalFailure(reason) {
+  if (!reason || reason === 'permission_denied' || reason === 'end_turn') return false;
+  if (NON_PERMISSION_TERMINAL_REASONS.has(reason)) return true;
+  return reason.startsWith('aborted') || reason.startsWith('auth_') || reason.endsWith('_timeout')
+    || /(?:^|_)(?:quota|error|failed)(?:_|$)/.test(reason);
+}
+
+export function resolveTurnStopReason({ driverRes = null, run = null, effectiveDispatchTier = 'think' } = {}) {
+  const hostStopReason = String(
+    run?.deferredTurnCompletePayload?.stopReason || driverRes?.stopReason || '',
+  ).trim().toLowerCase();
+  const hasPermissionDenials = (Array.isArray(driverRes?.permissionDenials) && driverRes.permissionDenials.length > 0)
+    || (Array.isArray(run?.permissionDenials) && run.permissionDenials.length > 0);
+  const permissionSignaled = hostStopReason === 'permission_denied' || hasPermissionDenials;
+  if (isNonPermissionTerminalFailure(hostStopReason)) return hostStopReason;
+  if (!permissionSignaled) return driverRes?.ok === false ? 'process_failed' : 'end_turn';
+  const tier = String(effectiveDispatchTier || '').trim().toLowerCase();
+  if (tier === 'exec' && driverRes?.ok === true && hostStopReason !== 'permission_denied') {
+    return 'end_turn';
+  }
+  return 'permission_denied';
+}
+
 async function runAgentCoreForTurn({
   cwdRoot,
   markTouched,
@@ -382,21 +410,29 @@ async function runAgentCoreForTurn({
           if (d?.filePath || d?.file) recordTouched(d.filePath || d.file);
         }
       }
+      if (Array.isArray(driverRes?.permissionDenials) && driverRes.permissionDenials.length > 0) {
+        if (!Array.isArray(run.permissionDenials)) run.permissionDenials = [];
+        for (const denial of driverRes.permissionDenials) {
+          if (!denial || typeof denial !== 'object') continue;
+          const sig = `${denial.toolName || ''}|${denial.sanitizedTarget || ''}|${denial.reason || ''}`;
+          if (!run.permissionDenials.some(x => x && `${x.toolName || ''}|${x.sanitizedTarget || ''}|${x.reason || ''}` === sig)) {
+            run.permissionDenials.push({ ...denial });
+          }
+        }
+      }
       if (driverRes?.aborted) {
         run.aborted = true;
-        stopReason = 'aborted_by_user';
+        const hostAborted = String(driverRes?.stopReason || '').trim();
+        stopReason = hostAborted && hostAborted !== 'permission_denied' ? hostAborted : 'aborted_by_user';
       } else if (driverRes?.timedOut) {
         timedOut = true;
         timeoutKind = driverRes.timeoutKind || 'WALL_TIMEOUT';
-        stopReason = driverRes.stopReason || (timeoutKind === 'IDLE_TIMEOUT' ? 'idle_timeout' : 'wall_timeout');
-      } else if (
-        run.deferredTurnCompletePayload?.stopReason === 'permission_denied'
-        || (Array.isArray(driverRes?.permissionDenials) && driverRes.permissionDenials.length > 0)
-        || (Array.isArray(run.permissionDenials) && run.permissionDenials.length > 0)
-      ) {
-        stopReason = 'permission_denied';
+        const hostTimedOut = String(driverRes?.stopReason || '').trim();
+        stopReason = hostTimedOut && hostTimedOut !== 'permission_denied'
+          ? hostTimedOut
+          : (timeoutKind === 'IDLE_TIMEOUT' ? 'idle_timeout' : 'wall_timeout');
       } else {
-        stopReason = driverRes?.ok === false ? 'process_failed' : 'end_turn';
+        stopReason = resolveTurnStopReason({ driverRes, run, effectiveDispatchTier });
       }
     } else {
       const resolvedFallback = await resolveHostForExecution(resolvedHostId, driver, {

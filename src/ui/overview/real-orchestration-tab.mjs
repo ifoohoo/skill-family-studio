@@ -38,6 +38,7 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
   const { mk, badge, testBtn } = createDom(doc);
   const fetchFn = getDefaultFetch(opts.fetchFn);
   const selState = getRealOrchSelection(state);
+  const reviewGateBlocked = Boolean(opts?.reviewGateBlocked);
 
   const root = mk('section', null, 'st-card st-focus-card real-repo-panel-card');
   root.setAttribute('data-testid', 'real-repo-orchestration-view');
@@ -55,7 +56,9 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
   hLeft.append(
     mk('strong', t('orchestration.milestone_agent_collab')),
     ...(!isOrchEmpty
-      ? [mk('div', t('orchestration.develop_task_link_session_task_cancel'), 'st-muted-xs')]
+      ? [mk('div', reviewGateBlocked
+        ? t('orchestration.review_gate_blocked_history_scope')
+        : t('orchestration.develop_task_link_session_task_cancel'), 'st-muted-xs')]
       : []),
   );
   topHead.append(hLeft);
@@ -130,7 +133,9 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
   // Left Pane: Real Business Milestones & Change Tasks
   const taskCol = mk('div', null, 'pane-col');
   taskCol.setAttribute('data-testid', 'real-repo-orch-tasks');
-  taskCol.append(mk('strong', t('orchestration.milestone_change_task_tasks_length_items', { length: tasks.length })));
+  taskCol.append(mk('strong', reviewGateBlocked
+    ? t('orchestration.historical_task_column_heading', { length: tasks.length })
+    : t('orchestration.milestone_change_task_tasks_length_items', { length: tasks.length })));
 
   const tasksByMs = new Map();
   for (const taskItem of tasks) {
@@ -190,7 +195,12 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
     const isSelected = selState.selectedTaskId === task.taskId;
     const isLinked = highlightedTaskIds.has(task.taskId);
     const isDimmed = Boolean(selState.selectedSessionId) && !isLinked;
-    const tMeta = getTaskStatusMeta(task.status);
+    const rawTaskMeta = getTaskStatusMeta(task.status);
+    const isHistoricalCompletedTask = reviewGateBlocked
+      && ['done', 'completed', 'passed'].includes(String(task.status || '').toLowerCase());
+    const tMeta = isHistoricalCompletedTask
+      ? { label: t('orchestration.historical_completed_non_current'), tone: 'zinc' }
+      : rawTaskMeta;
     const dTask = taskDisambigById.get(task.taskId);
     const wPaths = Array.isArray(task.expectedWritePaths) ? task.expectedWritePaths : [];
     const cleanTaskTitle = dTask?.title || resolveCleanTaskHeading(task);
@@ -485,7 +495,12 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
       disHint.dataset.disambig = '1';
       titleWrap.append(disHint);
     }
-    const statusMeta = getSessionStatusMeta(sess.status, Boolean(sess.lastHttpError));
+    const rawStatusMeta = getSessionStatusMeta(sess.status, Boolean(sess.lastHttpError));
+    const isHistoricalCompletedSession = reviewGateBlocked
+      && ['done', 'completed', 'passed'].includes(String(sess.status || '').toLowerCase());
+    const statusMeta = isHistoricalCompletedSession
+      ? { label: t('orchestration.historical_completed_non_current'), tone: 'zinc' }
+      : rawStatusMeta;
     const rightMeta = mk('div', null, 'st-focus-title-row');
     if (sess.modelId) {
       const modelBadge = badge(humanizeModelLabel(sess.modelId, hostLabel), 'zinc');

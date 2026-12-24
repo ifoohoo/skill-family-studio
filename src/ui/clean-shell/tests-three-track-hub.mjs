@@ -199,6 +199,8 @@ export function renderThreeTrackVerificationConsole({
   isHydrating,
   isFullSuiteValidPass,
   threeTrackSummary,
+  reviewGateBlocked = false,
+  reviewGateCount = 0,
   actionButtonEls,
   wuStatus,
   wuPanelEl,
@@ -213,9 +215,15 @@ export function renderThreeTrackVerificationConsole({
   const t1 = tt.track1 || {};
   const t2 = tt.track2 || {};
   const t3 = tt.track3 || {};
-  const t1Badge = mapTrack1Badge(t1, isHydrating, isFullSuiteValidPass);
+  const rawT1Badge = mapTrack1Badge(t1, isHydrating, isFullSuiteValidPass);
+  const t1Badge = reviewGateBlocked && t1.status === 'passed' && !isHydrating
+    ? { label: t('tests.hub.historical_baseline_badge'), tone: 'zinc' }
+    : rawT1Badge;
   const t2Badge = mapTrack2Badge(t2, wuStatus, isHydrating);
   const t3Badge = mapTrack3Badge(t3, isHydrating);
+  const gateLockTip = reviewGateBlocked
+    ? t('tests.hub.review_gate_locked_dispatch', { count: reviewGateCount || t('tests.runner.review_pending') })
+    : '';
 
   const section = mk('section', null, 'st-card st-wb-panel-card st-three-track-hub');
   section.setAttribute('data-testid', 'tests-action-toolbar');
@@ -283,9 +291,13 @@ export function renderThreeTrackVerificationConsole({
   const c1VisualText = isHydrating
     ? t('tests.in_progress_check_local_tests_ledger_receipt')
     : (t1.visualPresent
-      ? (t1.digestConsistent === false
-        ? t('tests.hub.track1_visual_meta_stale', { scripts: testFiles.length, frames: t1.frameCount || 0, states: t1.coveredStates || 0, findings: t1.findingCount || 0 })
-        : t('tests.hub.track1_visual_meta', { scripts: testFiles.length, frames: t1.frameCount || 0, states: t1.coveredStates || 0, findings: t1.findingCount || 0 }))
+      ? (reviewGateBlocked
+        ? t('tests.hub.track1_visual_meta_historical', { scripts: testFiles.length, frames: t1.frameCount || 0, states: t1.coveredStates || 0, findings: t1.findingCount || 0 })
+        : (t1.status === 'passed' && t1.digestConsistent !== false
+          ? t('tests.hub.track1_visual_meta', { scripts: testFiles.length, frames: t1.frameCount || 0, states: t1.coveredStates || 0, findings: t1.findingCount || 0 })
+          : (t1.digestConsistent === false
+            ? t('tests.hub.track1_visual_meta_stale', { scripts: testFiles.length, frames: t1.frameCount || 0, states: t1.coveredStates || 0, findings: t1.findingCount || 0 })
+            : t('tests.hub.track1_visual_meta_historical', { scripts: testFiles.length, frames: t1.frameCount || 0, states: t1.coveredStates || 0, findings: t1.findingCount || 0 }))))
       : t('tests.script_testfiles_length_items_not_yet_generate_snapshot_receipt', { length: testFiles.length }));
   const c1Actions = mk('div', null, 'st-three-track-actions');
   for (const btnEl of actionButtonEls || []) c1Actions.append(btnEl);
@@ -293,6 +305,9 @@ export function renderThreeTrackVerificationConsole({
     c1Head,
     mk('p', t('tests.run_full_tests_e2e_frame_execute_trace_none_rule_execute_blocked_items'), 'st-three-track-desc'),
     mk('div', c1VisualText, 'st-three-track-meta'),
+    ...(reviewGateBlocked
+      ? [mk('div', t('tests.hub.current_round_pending_gate', { count: reviewGateCount || t('tests.runner.review_pending') }), 'st-three-track-meta')]
+      : []),
     c1Actions,
   );
 
@@ -324,7 +339,9 @@ export function renderThreeTrackVerificationConsole({
     !t2CanDispatch || Boolean(tsState.threeTrackDispatchBusy.track2),
   );
   launchT2Btn.setAttribute('data-dispatch', 'think');
-  launchT2Btn.title = t2CanDispatch ? t('tests.freeze_latest_frame_independent_kimi_code_session_auto_walkthrough') : t('tests.done_snapshot_confirm_current_places_writable_author_view');
+  launchT2Btn.title = reviewGateBlocked
+    ? gateLockTip
+    : (t2CanDispatch ? t('tests.freeze_latest_frame_independent_kimi_code_session_auto_walkthrough') : t('tests.done_snapshot_confirm_current_places_writable_author_view'));
   c2Actions.append(launchT2Btn);
   col2.append(
     c2Head,
@@ -355,11 +372,14 @@ export function renderThreeTrackVerificationConsole({
     !t3CanDispatch || Boolean(tsState.threeTrackDispatchBusy.track3),
   );
   launchT3Btn.setAttribute('data-dispatch', 'think');
-  launchT3Btn.title = t3CanDispatch ? t('tests.freeze_latest_frame_independent_kimi_code_session_auto_review') : t('tests.done_snapshot_confirm_current_places_writable_author_view');
+  launchT3Btn.title = reviewGateBlocked
+    ? gateLockTip
+    : (t3CanDispatch ? t('tests.freeze_latest_frame_independent_kimi_code_session_auto_review') : t('tests.done_snapshot_confirm_current_places_writable_author_view'));
   c3Actions.append(launchT3Btn);
   col3.append(
     c3Head,
     mk('p', t('tests.host_frame_diff_items_structured'), 'st-three-track-desc'),
+    mk('div', t('tests.track3_independent_skill_meta'), 'st-three-track-meta'),
     mk('div', c3FrameLine, 'st-three-track-meta'),
     ...(c3ReviewLine ? [mk('div', c3ReviewLine, 'st-three-track-meta')] : []),
     ...(formatAssignmentText(t3.latestAssignment) ? [mk('div', formatAssignmentText(t3.latestAssignment), 'st-three-track-meta')] : []),

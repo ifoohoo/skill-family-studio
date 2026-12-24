@@ -281,6 +281,19 @@ export function mountCleanTestsModule(host, opts = {}) {
     }
     root.append(summaryStrip);
 
+    if (reviewGateBlocked) {
+      const tGateBanner = renderReviewGateBlockerBanner(doc, testsReviewGate, {
+        onGoReview: () => {
+          cleanState.requirements.subView = 'review';
+          opts.onOpenTab?.('requirements');
+        },
+      });
+      if (tGateBanner) {
+        tGateBanner.setAttribute('data-tests-review-gate-blocked', '1');
+        root.append(tGateBanner);
+      }
+    }
+
     const showTestSuiteFacet = !isProfileMode || exitGatePolicy === 'unconfigured' || verifyFacets.has('test-suite');
     const showE2eSpecsFacet = !isProfileMode || verifyFacets.has('e2e-specs');
     const showBlindEvalFacet = !isProfileMode;
@@ -333,6 +346,8 @@ export function mountCleanTestsModule(host, opts = {}) {
             isHydrating: isInitialStatusSyncing,
             isFullSuiteValidPass,
             threeTrackSummary,
+            reviewGateBlocked,
+            reviewGateCount,
             actionButtonEls,
             wuStatus: wuStatusForThreeTrack,
             wuPanelEl: wuPanelElForThreeTrack,
@@ -407,16 +422,6 @@ export function mountCleanTestsModule(host, opts = {}) {
       root.append(syncBar);
     }
 
-    if (reviewGateBlocked) {
-      const tGateBanner = renderReviewGateBlockerBanner(doc, testsReviewGate, {
-        onGoReview: () => {
-          cleanState.requirements.subView = 'review';
-          opts.onOpenTab?.('requirements');
-        },
-      });
-      if (tGateBanner) root.append(tGateBanner);
-    }
-
     if (showBlindEvalFacet && tsState.sampleTrialOpen) {
       root.append(renderTestsSampleTrialSection({
         doc,
@@ -461,6 +466,8 @@ export function mountCleanTestsModule(host, opts = {}) {
         isFullSuiteValidPass,
         hasHistoricalSftPassOnly,
         writable: effectiveTestWritable,
+        reviewGateBlocked,
+        reviewGateCount,
         startTestRun,
       }));
     }
@@ -500,6 +507,8 @@ export function mountCleanTestsModule(host, opts = {}) {
         isFullSuiteValidPass,
         hasHistoricalSftPassOnly,
         writable: effectiveTestWritable,
+        reviewGateBlocked,
+        reviewGateCount,
         onOpenArtifactDoc,
         startTestRun,
         opts,

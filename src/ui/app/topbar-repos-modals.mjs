@@ -453,28 +453,52 @@ export function renderRepoPopover() {
   }
 }
 
-function openLocalDirectoryBrowseModal({ initialPath = '', onPick = null } = {}) {
-  document.getElementById('st-local-dir-browser')?.remove();
-  const overlay = el('div', null, 'st-modal-backdrop');
-  overlay.id = 'st-local-dir-browser';
-  const dialog = el('div', null, 'st-card st-modal');
+export function openLocalDirectoryBrowseModal({
+  initialPath = '',
+  onPick = null,
+  doc: docOverride = null,
+  requestBrowse = null,
+  pickButtonClass = 'st-btn st-btn-primary',
+  title = t('shell.select_mount_folder'),
+  overlayId = 'st-local-dir-browser',
+  onBrowseError = null,
+} = {}) {
+  const docRef = docOverride && typeof docOverride.createElement === 'function'
+    ? docOverride
+    : (typeof document !== 'undefined' ? document : null);
+  if (!docRef) return null;
+  const makeEl = (tag, text, cls) => {
+    const n = docRef.createElement(tag);
+    if (text !== undefined && text !== null) n.textContent = String(text);
+    if (cls) n.className = cls;
+    return n;
+  };
+  const closeOverlay = () => {
+    if (typeof overlay.remove === 'function') overlay.remove();
+    else if (overlay.parentNode && typeof overlay.parentNode.removeChild === 'function') overlay.parentNode.removeChild(overlay);
+    else overlay.hidden = true;
+  };
+  docRef.getElementById?.(overlayId)?.remove?.();
+  const overlay = makeEl('div', null, 'st-modal-backdrop');
+  overlay.id = overlayId;
+  const dialog = makeEl('div', null, 'st-card st-modal');
   dialog.setAttribute('data-testid', 'local-dir-browser');
   dialog.style.width = 'min(680px, 94vw)';
   dialog.style.maxWidth = '680px';
-  const head = el('div', null, 'st-repo-opt-head');
-  const title = el('h3', t('shell.select_mount_folder'), '');
-  title.style.margin = '0';
-  const closeBtn = el('button', t('shell.close'), 'st-btn');
+  const head = makeEl('div', null, 'st-repo-opt-head');
+  const titleEl = makeEl('h3', title, '');
+  titleEl.style.margin = '0';
+  const closeBtn = makeEl('button', t('shell.close'), 'st-btn');
   closeBtn.type = 'button';
-  closeBtn.addEventListener('click', () => overlay.remove());
-  head.append(title, closeBtn);
+  closeBtn.addEventListener('click', () => closeOverlay());
+  head.append(titleEl, closeBtn);
 
-  const pathRow = el('div', null, 'st-graph-controls');
-  const upBtn = el('button', t('shell.text_topbar_repos_modals'), 'st-btn st-btn-xs');
+  const pathRow = makeEl('div', null, 'st-graph-controls');
+  const upBtn = makeEl('button', t('shell.text_topbar_repos_modals'), 'st-btn st-btn-xs');
   upBtn.type = 'button';
   upBtn.setAttribute('data-testid', 'local-dir-browser-up');
   upBtn.disabled = true;
-  const cur = el('input', null, 'st-input');
+  const cur = makeEl('input', null, 'st-input');
   cur.type = 'text';
   cur.value = initialPath || '';
   cur.setAttribute('data-testid', 'local-dir-browser-current');
@@ -482,21 +506,21 @@ function openLocalDirectoryBrowseModal({ initialPath = '', onPick = null } = {})
   cur.placeholder = t('shell.input_folder_path');
   cur.style.flex = '1 1 auto';
   cur.style.minWidth = '0';
-  const goBtn = el('button', t('shell.text_topbar_repos_modals_2'), 'st-btn st-btn-xs');
+  const goBtn = makeEl('button', t('shell.text_topbar_repos_modals_2'), 'st-btn st-btn-xs');
   goBtn.type = 'button';
   goBtn.setAttribute('data-testid', 'local-dir-browser-go');
   pathRow.append(upBtn, cur, goBtn);
 
-  const quickRow = el('div', null, 'st-graph-controls');
-  const homeBtn = el('button', t('shell.dir'), 'st-btn st-btn-xs');
+  const quickRow = makeEl('div', null, 'st-graph-controls');
+  const homeBtn = makeEl('button', t('shell.dir'), 'st-btn st-btn-xs');
   homeBtn.type = 'button';
   homeBtn.setAttribute('data-testid', 'local-dir-browser-home');
-  const projectBtn = el('button', t('shell.current_project_topbar_repos_modals'), 'st-btn st-btn-xs');
+  const projectBtn = makeEl('button', t('shell.current_project_topbar_repos_modals'), 'st-btn st-btn-xs');
   projectBtn.type = 'button';
   projectBtn.setAttribute('data-testid', 'local-dir-browser-project');
   quickRow.append(homeBtn, projectBtn);
 
-  const list = el('div', null, '');
+  const list = makeEl('div', null, '');
   list.setAttribute('data-testid', 'local-dir-browser-list');
   list.style.maxHeight = '300px';
   list.style.overflowY = 'auto';
@@ -505,13 +529,13 @@ function openLocalDirectoryBrowseModal({ initialPath = '', onPick = null } = {})
   list.style.padding = '4px';
   list.style.margin = '8px 0';
 
-  const foot = el('div', null, 'st-graph-controls');
+  const foot = makeEl('div', null, 'st-graph-controls');
   foot.style.justifyContent = 'flex-end';
-  const cancelBtn = el('button', t('shell.cancel'), 'st-btn');
+  const cancelBtn = makeEl('button', t('shell.cancel'), 'st-btn');
   cancelBtn.type = 'button';
   cancelBtn.setAttribute('data-testid', 'local-dir-browser-cancel');
-  cancelBtn.addEventListener('click', () => overlay.remove());
-  const pickBtn = el('button', t('shell.select_current_folder'), 'st-btn st-btn-primary');
+  cancelBtn.addEventListener('click', () => closeOverlay());
+  const pickBtn = makeEl('button', t('shell.select_current_folder'), pickButtonClass);
   pickBtn.type = 'button';
   pickBtn.setAttribute('data-testid', 'local-dir-browser-select');
   pickBtn.disabled = true;
@@ -523,11 +547,14 @@ function openLocalDirectoryBrowseModal({ initialPath = '', onPick = null } = {})
   let projectRoot = '';
 
   const load = async targetPath => {
-    list.replaceChildren(el('div', t('shell.in_progress_read_folder'), 'st-muted-xs'));
+    list.replaceChildren(makeEl('div', t('shell.in_progress_read_folder'), 'st-muted-xs'));
     pickBtn.disabled = true;
     pickBtn.textContent = t('shell.select_current_folder');
     try {
-      const res = await apiJsonWithSilentCsrf('/api/studio/repos/browse-directory', targetPath ? { path: targetPath } : {});
+      const res = typeof requestBrowse === 'function'
+        ? await requestBrowse(targetPath)
+        : await apiJsonWithSilentCsrf('/api/studio/repos/browse-directory', targetPath ? { path: targetPath } : {});
+      if (!res || res.ok === false) throw new Error(res?.error || 'BROWSE_FAILED');
       currentPath = res.path || '';
       lastListing = res;
       homePath = res.homePath || '';
@@ -537,14 +564,14 @@ function openLocalDirectoryBrowseModal({ initialPath = '', onPick = null } = {})
       upBtn.onclick = () => { if (res.parent) void load(res.parent); };
       list.replaceChildren();
       if (!Array.isArray(res.entries) || res.entries.length === 0) {
-        list.append(el('div', t('shell.count_folder_no_subfolder_can_select_current_folder'), 'st-muted-xs'));
+        list.append(makeEl('div', t('shell.count_folder_no_subfolder_can_select_current_folder'), 'st-muted-xs'));
       } else {
         for (const entry of res.entries) {
           const isDir = entry.kind === 'dir';
           const entryLabel = isDir
             ? t('shell.local_dir_item_dir', { name: entry.name })
             : t('shell.local_dir_item_file', { name: entry.name });
-          const item = el(isDir ? 'button' : 'div', entryLabel, isDir ? 'st-btn st-btn-xs' : 'st-muted-xs');
+          const item = makeEl(isDir ? 'button' : 'div', entryLabel, isDir ? 'st-btn st-btn-xs' : 'st-muted-xs');
           item.style.display = 'block';
           item.style.width = '100%';
           item.style.textAlign = 'left';
@@ -566,7 +593,8 @@ function openLocalDirectoryBrowseModal({ initialPath = '', onPick = null } = {})
       lastListing = null;
       pickBtn.disabled = true;
       pickBtn.textContent = t('shell.select_current_folder');
-      list.replaceChildren(el('div', resolveServerMessage(err, 'shell.read_folder_failed_check_path_and_retry'), 'st-muted-xs'));
+      list.replaceChildren(makeEl('div', resolveServerMessage(err, 'shell.read_folder_failed_check_path_and_retry'), 'st-muted-xs'));
+      if (typeof onBrowseError === 'function') onBrowseError(err);
     }
   };
   const go = () => { const value = String(cur.value || '').trim(); if (value) void load(value); };
@@ -577,19 +605,20 @@ function openLocalDirectoryBrowseModal({ initialPath = '', onPick = null } = {})
   pickBtn.addEventListener('click', () => {
     if (!lastListing?.ok || !currentPath) return;
     if (typeof onPick === 'function') onPick(currentPath);
-    overlay.remove();
+    closeOverlay();
   });
 
   dialog.append(
     head,
-    el('p', t('shell.read_folder_file_open_file_path_column'), 'st-muted-xs'),
+    makeEl('p', t('shell.read_folder_file_open_file_path_column'), 'st-muted-xs'),
     pathRow,
     quickRow,
     list,
     foot,
   );
   overlay.append(dialog);
-  overlay.addEventListener('click', ev => { if (ev.target === overlay) overlay.remove(); });
-  document.body.append(overlay);
+  overlay.addEventListener('click', ev => { if (ev.target === overlay) closeOverlay(); });
+  docRef.body.append(overlay);
   void load(initialPath);
+  return overlay;
 }

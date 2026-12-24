@@ -3,12 +3,13 @@
 // @scenario S-032
 // 阶段①构想讨论 ```studio-artifact-draft JSON 草案解析与边界校验（永不自动写盘，仅供人机确认落盘）
 
+import { extractArtifactDraftFences } from '../ui/clean-shell/artifact-draft-fence.mjs';
+
 function cleanString(value, maxLen = 400) {
   const s = String(value ?? '').trim();
   return s.length > maxLen ? s.slice(0, maxLen) : s;
 }
 
-const ARTIFACT_DRAFT_FENCE_RE = /```studio-artifact-draft[ \t]*\r?\n([\s\S]*?)```/gi;
 const MAX_DRAFT_CONTENT_CHARS = 120000;
 const VALID_DRAFT_ACTIONS = new Set(['create', 'update', 'deprecate']);
 const VALID_PATCH_MODES = new Set(['append_section', 'replace_body', 'merge_fields']);
@@ -67,12 +68,7 @@ export function parseArtifactDraftBlock(text) {
   if (!raw.trim()) {
     return { ok: false, reason: 'empty_text', draft: null };
   }
-  const matches = [];
-  ARTIFACT_DRAFT_FENCE_RE.lastIndex = 0;
-  let m;
-  while ((m = ARTIFACT_DRAFT_FENCE_RE.exec(raw)) !== null) {
-    matches.push(m[1]);
-  }
+  const matches = extractArtifactDraftFences(raw);
   if (matches.length === 0) {
     return { ok: false, reason: 'no_draft_fence', draft: null };
   }

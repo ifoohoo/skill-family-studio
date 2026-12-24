@@ -21,7 +21,7 @@ import {
   renderEmptyNoRepoPlaceholder,
   renderStage2InlineSubTabs,
 } from './shared-dom.mjs';
-import { ensureCleanShellState } from './state-and-tree.mjs';
+import { ensureCleanShellState, syncRepoRequirementCountFromPayload } from './state-and-tree.mjs';
 import {
   normalizeRequirementsPayload,
   renderRequirementsSummaryStrip,
@@ -37,6 +37,94 @@ function computeRequirementsCounts(items) {
     merged: items.filter(x => x.disposition === 'merged').length,
     abandoned: items.filter(x => x.disposition === 'abandoned').length,
   };
+}
+
+function resolvePromptRepo(stateObj, repoId) {
+  const repos = Array.isArray(stateObj?.repos) ? stateObj.repos : [];
+  return repos.find(r => r && String(r.id) === String(repoId)) || null;
+}
+
+export function resolveStage2RequirementTotal(stateObj, repoId) {
+  const rid = String(repoId || stateObj?.repoId || '').trim();
+  const payload = stateObj?._cleanShell?.requirements?.dataByRepo?.[rid];
+  if (payload && Array.isArray(payload.requirements)) return payload.requirements.length;
+  const snap = stateObj?.snap || {};
+  if (Array.isArray(snap.requirements)) return snap.requirements.length;
+  const reqNodes = Array.isArray(snap.nodes) ? snap.nodes.filter(n => n && n.type === 'requirement') : [];
+  if (reqNodes.length > 0) return reqNodes.length;
+  const repo = resolvePromptRepo(stateObj, rid);
+  const rc = Number(repo?.requirementCount);
+  return Number.isFinite(rc) ? rc : 0;
+}
+
+function resolvePromptProfileLabel(stateObj, repo) {
+  const snap = stateObj?.snap || {};
+  const profileContext = snap.profileContext || stateObj?.repoData?.profileContext || repo?.profileContext || stateObj?.profileContext || null;
+  const declaredSpecs = [
+    ...(Array.isArray(profileContext?.declaredSpecs) ? profileContext.declaredSpecs : []),
+    ...(Array.isArray(repo?.declaredSpecs) ? repo.declaredSpecs : []),
+  ].map(String).filter(Boolean);
+  const stackSignals = profileContext?.stackSignals || repo?.stackSignals || snap?.stackSignals || null;
+  const languages = Array.isArray(stackSignals?.languages)
+    ? stackSignals.languages.map(String).filter(Boolean)
+    : (Array.isArray(repo?.languages) ? repo.languages.map(String).filter(Boolean) : []);
+  const explicit = String(repo?.profileLabel || repo?.profileName || repo?.profile || repo?.stack || repo?.repoKind || '').trim();
+  if (explicit) return explicit;
+  if (declaredSpecs.length > 0) return [...new Set(declaredSpecs)].join(' + ');
+  if (languages.length > 0) return languages.join(' / ');
+  if (profileContext && profileContext.hasSkillFamilyPack === true) return t('dialogue.stage2_empty_profile_skill_family');
+  return t('dialogue.stage2_empty_profile_general_engineering');
+}
+
+function resolveStage1Summary(dlg, stateObj, repo, repoId) {
+  const candidates = [];
+  const clarify = dlg?.clarifyDraftByRepo?.[repoId] || dlg?.clarifyTreeDraft || dlg?.clarifyStateByRepo?.[repoId]?.clarify || null;
+  if (clarify && typeof clarify === 'object') {
+    if (typeof clarify.summary === 'string') candidates.push(clarify.summary);
+    const dims = clarify.dimensions && typeof clarify.dimensions === 'object' ? clarify.dimensions : {};
+    for (const dim of Object.values(dims)) {
+      if (!dim || typeof dim !== 'object') continue;
+      const txt = dim.conclusion || dim.summary || dim.answer || dim.text || '';
+      if (typeof txt === 'string' && txt.trim()) candidates.push(txt);
+    }
+  }
+  const meta = dlg?.activeSessionMetaByRepo?.[repoId] || null;
+  if (typeof meta?.title === 'string' && meta.title.trim()) candidates.push(meta.title);
+  if (typeof meta?.anchor?.title === 'string' && meta.anchor.title.trim()) candidates.push(meta.anchor.title);
+  const turns = Array.isArray(dlg?.turnsByRepo?.[repoId]) ? dlg.turnsByRepo[repoId] : [];
+  for (let idx = turns.length - 1; idx >= 0; idx -= 1) {
+    const txt = String(turns[idx]?.text || turns[idx]?.thought || '').replace(/\s+/g, ' ').trim();
+    if (txt) { candidates.push(txt); break; }
+  }
+  const snap = stateObj?.snap || {};
+  const repoSummary = repo?.summary || repo?.description || snap.summary || snap.description || '';
+  if (typeof repoSummary === 'string' && repoSummary.trim()) candidates.push(repoSummary);
+  const picked = candidates.map(item => String(item || '').replace(/\s+/g, ' ').trim()).find(Boolean) || '';
+  return picked.length > 64 ? `${picked.slice(0, 64)}...` : picked;
+}
+
+export function deriveStage2EmptyQuickPrompts({ state: stateObj = state, dlg = null, repoId = null } = {}) {
+  const activeState = stateObj || {};
+  const rid = String(repoId || activeState.repoId || '').trim();
+  if (!rid) return null;
+  if (resolveStage2RequirementTotal(activeState, rid) > 0) return null;
+  const repo = resolvePromptRepo(activeState, rid);
+  const snap = activeState.snap || {};
+  const projectName = String(repo?.displayName || repo?.name || snap.repoName || snap.projectName || rid).trim();
+  const profileLabel = resolvePromptProfileLabel(activeState, repo);
+  const dialogueState = dlg || activeState._cleanShell?.dialogue || null;
+  const stage1Summary = resolveStage1Summary(dialogueState, activeState, repo, rid);
+  const params = { project_name: projectName, profile_label: profileLabel, stage1_summary: stage1Summary };
+  const first = stage1Summary
+    ? t('dialogue.stage2_empty_quick_prompt_with_summary', params)
+    : t('dialogue.stage2_empty_quick_prompt_without_summary', params);
+  const second = stage1Summary
+    ? t('dialogue.stage2_empty_quick_prompt_priority_with_summary', params)
+    : t('dialogue.stage2_empty_quick_prompt_priority_without_summary', params);
+  return [
+    { prompt: first, autoSend: false },
+    { prompt: second, autoSend: false },
+  ];
 }
 
 export function refreshRequirementsSummaryStripIfActive(ctx) {
@@ -117,7 +205,11 @@ export function renderRequirementsModuleHost(host, opts = {}, { remountRequireme
     rq.loadingByRepo[curRepoId] = true;
     void apiJson(`/api/studio/requirements?repo=${encodeURIComponent(curRepoId)}`)
       .then(res => {
-        rq.dataByRepo[curRepoId] = normalizeRequirementsPayload(res, snap);
+        const normalized = normalizeRequirementsPayload(res, snap);
+        rq.dataByRepo[curRepoId] = normalized;
+        if (syncRepoRequirementCountFromPayload(state, curRepoId, normalized) !== null) {
+          appActions?.renderV8Sidebar?.();
+        }
       })
       .catch(() => {
         rq.dataByRepo[curRepoId] = normalizeRequirementsPayload(null, snap);
@@ -221,6 +313,7 @@ export function renderRequirementsModuleHost(host, opts = {}, { remountRequireme
       onSwitchSubView: svKey => {
         if (!svKey) return;
         rq.subView = svKey;
+        if (svKey === 'review') state._reviewUserSelected = false;
         remountRequirementsIfActive();
         const mc = doc?.querySelector?.('#st-main-canvas');
         if (mc) mc.scrollTop = 0;

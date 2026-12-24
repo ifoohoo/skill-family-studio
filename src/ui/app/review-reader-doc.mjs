@@ -36,6 +36,7 @@ import { apiJson } from './api-and-feedback.mjs';
 import { showStudioToast } from './api-and-feedback.mjs';
 import { buildReaderTopBars } from './review-reader-header-bars.mjs';
 import { buildReaderDock } from './review-reader-dock.mjs';
+import { findNextPendingHumanItem } from './review-reader-core.mjs';
 
 let docReaderLoadSeq = 0;
 
@@ -107,7 +108,34 @@ export async function mountDocumentReader(container, item, options = {}) {
     getBodyDiv: () => bodyDivRef,
   });
   const { dockCol, statusSignoffBtns, handleStatusCommit } = dockApi;
-  approveNextBtn.addEventListener('click', () => handleStatusCommit('approved', true));
+  approveNextBtn.addEventListener('click', () => {
+    const mode = approveNextBtn.getAttribute('data-advance-mode') || 'approve';
+    if (mode === 'next-pending') {
+      const { item: nextPending } = findNextPendingHumanItem(item.uid);
+      if (nextPending && nextPending.uid !== item.uid) {
+        state._reviewUserSelected = true;
+        state.selectedUid = nextPending.uid;
+        state.activeDocumentId = nextPending.uid;
+        state.selectedAnchor = null;
+        appActions.renderActiveTab();
+      }
+      return;
+    }
+    if (mode === 'all-approved') {
+      const navItems = (state.snap?.reviewItems || []).filter(x => x && !x.isMachineContract);
+      const curIdx = navItems.findIndex(x => x.uid === item.uid);
+      const nextNav = curIdx >= 0 ? (navItems[curIdx + 1] || navItems[0]) : null;
+      if (nextNav && nextNav.uid !== item.uid) {
+        state._reviewUserSelected = true;
+        state.selectedUid = nextNav.uid;
+        state.activeDocumentId = nextNav.uid;
+        state.selectedAnchor = null;
+        appActions.renderActiveTab();
+      }
+      return;
+    }
+    void handleStatusCommit('approved', true);
+  });
   returnToAuthorBtn?.addEventListener('click', () => {
     dockCol.scrollIntoView({ behavior: 'smooth', block: 'start' });
     void handleStatusCommit('changes_requested', false);

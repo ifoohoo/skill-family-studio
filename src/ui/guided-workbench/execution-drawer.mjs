@@ -303,6 +303,7 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
     aside.append(fallbackNotice);
   }
 
+  let orphanHintEl = null;
   if (state.execActionId === 'version_lock_refresh') {
     const orphanBox = mk('div', null, 'st-wb-field');
     const orphanLabel = mk('label', null, 'st-wb-check-label');
@@ -314,7 +315,10 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
     orphanChk.disabled = !writable || state.execStatus === 'running';
     orphanChk.addEventListener('change', () => {
       state.execRemoveOrphans = orphanChk.checked;
-      onStateChange();
+      if (orphanChk.checked) {
+        orphanHintEl?.remove?.();
+        orphanHintEl = null;
+      }
     });
     orphanLabel.append(orphanChk, mk('span', t('requirements.sync_clean_delete_node_isolated_version_lock_remove_orphans')));
     orphanBox.append(orphanLabel);
@@ -348,7 +352,7 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
   chk.disabled = !writable || state.execStatus === 'running';
   chk.addEventListener('change', () => {
     state.execHitl = chk.checked;
-    onStateChange();
+    runBtn.disabled = !writable || !state.execHitl || state.execStatus === 'running';
   });
   chkWrap.append(chk, mk('span', t('requirements.confirmed_start_controlled_step_validate_csrf_token')));
 
@@ -484,6 +488,7 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
     );
     hintBox.setAttribute('role', 'alert');
     hintBox.setAttribute('data-testid', 'exec-orphan-lock-hint');
+    orphanHintEl = hintBox;
     aside.append(hintBox);
   }
 

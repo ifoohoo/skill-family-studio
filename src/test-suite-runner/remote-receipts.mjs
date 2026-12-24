@@ -90,6 +90,105 @@ function extractXmlAttr(attrText, attrName) {
   return m ? decodeXmlEntitiesSinglePass(m[1] ?? m[2] ?? '') : '';
 }
 
+const E2E_ARTIFACT_ID_RE = /^E2E-[A-Za-z0-9][A-Za-z0-9._:-]*$/;
+
+function parseE2eArtifactTokens(rawValue) {
+  const out = [];
+  for (const token of String(rawValue || '').split(/[\s,]+/)) {
+    const id = token.trim();
+    if (!id || !E2E_ARTIFACT_ID_RE.test(id)) continue;
+    out.push(id);
+  }
+  return out;
+}
+
+function extractE2eArtifactsFromProperties(xmlFragment) {
+  const out = [];
+  if (!xmlFragment) return out;
+  const propsRe = /<properties\b(?:[^>"'/]|"[^"]*"|'[^']*')*>([\s\S]*?)<\/properties>/gi;
+  let pm;
+  while ((pm = propsRe.exec(xmlFragment)) !== null) {
+    const inner = pm[1] || '';
+    const propRe = /<property\b((?:[^>"'/]|"[^"]*"|'[^']*')*)\/?>/gi;
+    let pr;
+    while ((pr = propRe.exec(inner)) !== null) {
+      const attrs = pr[1] || '';
+      if (extractXmlAttr(attrs, 'name').trim() !== 'e2e_artifact') continue;
+      out.push(...parseE2eArtifactTokens(extractXmlAttr(attrs, 'value')));
+    }
+  }
+  return out;
+}
+
+function normalizeE2eArtifactCoverage(rawCoverage) {
+  const coverage = rawCoverage && typeof rawCoverage === 'object' ? rawCoverage : {};
+  const norm = (list) => {
+    const set = new Set();
+    for (const item of (Array.isArray(list) ? list : [])) {
+      const id = String(item || '').trim();
+      if (E2E_ARTIFACT_ID_RE.test(id)) set.add(id);
+    }
+    return [...set].sort((a, b) => a.localeCompare(b));
+  };
+  const failed = norm(coverage.failedArtifacts);
+  const skipped = norm(coverage.skippedArtifacts).filter(id => !failed.includes(id));
+  const passed = norm(coverage.passedArtifacts).filter(id => !failed.includes(id) && !skipped.includes(id));
+  const all = new Set([...norm(coverage.allReferencedArtifacts), ...failed, ...skipped, ...passed]);
+  return {
+    passedArtifacts: passed,
+    failedArtifacts: failed,
+    skippedArtifacts: skipped,
+    allReferencedArtifacts: [...all].sort((a, b) => a.localeCompare(b)),
+  };
+}
+
+function collectE2eArtifactCoverage(rawXml) {
+  const allSet = new Set();
+  const failedSet = new Set();
+  const skippedSet = new Set();
+  const passedSet = new Set();
+  const rootArtifacts = new Set();
+  const suiteStack = [];
+  const tokenRe = /<testsuite\b((?:[^>"'/]|"[^"]*"|'[^']*')*)(\/?)>|<\/testsuite\s*>|<testcase\b((?:[^>"'/]|"[^"]*"|'[^']*')*)(?:\/>|>([\s\S]*?)<\/testcase>)|<properties\b(?:[^>"'/]|"[^"]*"|'[^']*')*>([\s\S]*?)<\/properties>/gi;
+  const addIds = (targetSet, ids) => {
+    for (const id of ids) {
+      targetSet.add(id);
+      allSet.add(id);
+    }
+  };
+  let match;
+  while ((match = tokenRe.exec(rawXml)) !== null) {
+    const token = match[0] || '';
+    if (/^<\/testsuite\b/i.test(token)) {
+      suiteStack.pop();
+      continue;
+    }
+    if (/^<testsuite\b/i.test(token)) {
+      if (match[2] !== '/') suiteStack.push(new Set());
+      continue;
+    }
+    if (/^<properties\b/i.test(token)) {
+      const ids = extractE2eArtifactsFromProperties(token);
+      if (ids.length === 0) continue;
+      if (suiteStack.length > 0) addIds(suiteStack[suiteStack.length - 1], ids);
+      else addIds(rootArtifacts, ids);
+      continue;
+    }
+    const body = match[4] || '';
+    const associated = new Set(rootArtifacts);
+    for (const frame of suiteStack) for (const id of frame) associated.add(id);
+    addIds(associated, extractE2eArtifactsFromProperties(body));
+    if (/<(?:failure|error)\b/i.test(body)) addIds(failedSet, associated);
+    else if (/<skipped\b/i.test(body)) addIds(skippedSet, associated);
+    else addIds(passedSet, associated);
+  }
+  const failedArtifacts = [...failedSet].sort((a, b) => a.localeCompare(b));
+  const skippedArtifacts = [...skippedSet].filter(id => !failedSet.has(id)).sort((a, b) => a.localeCompare(b));
+  const passedArtifacts = [...passedSet].filter(id => !failedSet.has(id) && !skippedSet.has(id)).sort((a, b) => a.localeCompare(b));
+  const allReferencedArtifacts = [...allSet].sort((a, b) => a.localeCompare(b));
+  return { passedArtifacts, failedArtifacts, skippedArtifacts, allReferencedArtifacts };
+}
+
 /**
  * 纯文本有界解析 JUnit XML 或 SFT JSON 远端收据。
  * 严禁解析 DOCTYPE / ENTITY（零 XXE）；覆盖文件仅严格读取 testcase 的 file 属性（不凭 classname 猜路径）。
@@ -308,6 +407,7 @@ export function parseRemoteReceiptPayload({ format = 'junit_xml', content = '' }
       coveredFiles: [...coveredSet].sort((a, b) => a.localeCompare(b)),
       failedCases,
       failedCasesTruncated,
+      e2eArtifactCoverage: collectE2eArtifactCoverage(raw),
     };
   }
 
@@ -395,6 +495,7 @@ export function parseRemoteReceiptPayload({ format = 'junit_xml', content = '' }
       coveredFiles: [...coveredSet].sort((a, b) => a.localeCompare(b)),
       failedCases,
       failedCasesTruncated,
+      e2eArtifactCoverage: normalizeE2eArtifactCoverage(runObj?.e2eArtifactCoverage),
     };
   }
 
@@ -579,6 +680,7 @@ export async function evaluateRemoteReceiptBinding({
     warnings: Array.isArray(storedReceipt.warnings) ? storedReceipt.warnings : [],
     failedCases: Array.isArray(storedReceipt.failedCases) ? storedReceipt.failedCases.slice(0, MAX_REMOTE_FAILED_CASES) : [],
     failedCasesTruncated: Boolean(storedReceipt.failedCasesTruncated),
+    e2eArtifactCoverage: normalizeE2eArtifactCoverage(storedReceipt.e2eArtifactCoverage),
     verifiedIndirect,
     staleReason,
     staleReasons,
@@ -629,6 +731,7 @@ export async function saveRemoteTestReceipt({
     coveredFiles: parsed.coveredFiles,
     failedCases: parsed.failedCases || [],
     failedCasesTruncated: Boolean(parsed.failedCasesTruncated),
+    e2eArtifactCoverage: normalizeE2eArtifactCoverage(parsed.e2eArtifactCoverage),
   };
 
   await mkdir(remoteDir, { recursive: true });

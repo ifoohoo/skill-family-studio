@@ -38,6 +38,76 @@ function classifyNormalizedCheck(rawCheck) {
   return 'external';
 }
 
+const E2E_ARTIFACT_ID_RE = /^E2E-[A-Za-z0-9][A-Za-z0-9._:-]*$/;
+
+function normalizeDeclaredE2eArtifacts(raw) {
+  const list = Array.isArray(raw)
+    ? raw
+    : (typeof raw === 'string' ? raw.split(/[\s,]+/) : []);
+  const set = new Set();
+  for (const item of list) {
+    const id = String(item || '').trim();
+    if (E2E_ARTIFACT_ID_RE.test(id)) set.add(id);
+  }
+  return [...set].sort((a, b) => a.localeCompare(b));
+}
+
+function evaluateRemoteE2eGate({ evidence }) {
+  const remoteReceipt = evidence?.remoteReceipt || null;
+  const declared = normalizeDeclaredE2eArtifacts(evidence?.declaredE2eArtifacts);
+  const coverage = remoteReceipt?.e2eArtifactCoverage && typeof remoteReceipt.e2eArtifactCoverage === 'object'
+    ? remoteReceipt.e2eArtifactCoverage
+    : {};
+  const toSet = value => new Set((Array.isArray(value) ? value : [])
+    .map(id => String(id || '').trim())
+    .filter(id => E2E_ARTIFACT_ID_RE.test(id)));
+  const failedSet = toSet(coverage.failedArtifacts);
+  const skippedSet = toSet(coverage.skippedArtifacts);
+  const passedSet = new Set([...toSet(coverage.passedArtifacts)].filter(id => !failedSet.has(id) && !skippedSet.has(id)));
+  const failedArtifacts = [...failedSet].sort((a, b) => a.localeCompare(b));
+  const receiptFailed = Boolean(remoteReceipt && (remoteReceipt.status === 'failed' || Number(remoteReceipt.failed || 0) > 0));
+  if (failedArtifacts.length > 0 || receiptFailed) {
+    const failParts = [];
+    if (failedArtifacts.length > 0) failParts.push(`失败的 E2E 制品：${failedArtifacts.join(', ')}`);
+    if (Number(remoteReceipt?.failed || 0) > 0) failParts.push(`远端收据失败 ${Number(remoteReceipt.failed)} 项`);
+    return {
+      status: 'rework',
+      evidenceKind: 'none',
+      reason: `端到端测试执行收据存在失败项（${failParts.join('；') || '存在失败用例'}）`,
+    };
+  }
+  if (declared.length === 0) {
+    return {
+      status: 'pending',
+      evidenceKind: 'none',
+      reason: '仓库尚未声明任何 E2E-* 制品，禁止以空集合直接放行 web_e2e 门禁',
+    };
+  }
+  const missing = declared.filter(id => !passedSet.has(id));
+  if (remoteReceipt && remoteReceipt.verifiedIndirect === true) {
+    if (missing.length === 0) {
+      return {
+        status: 'verified_indirect',
+        evidenceKind: 'remote_indirect',
+        reason: null,
+      };
+    }
+    return {
+      status: 'pending',
+      evidenceKind: 'none',
+      reason: `远端收据未覆盖全部已声明的 E2E 制品，待补齐：${missing.join(', ')}`,
+    };
+  }
+  const pendingParts = [];
+  pendingParts.push(remoteReceipt ? '远端收据尚未满足五重间接证据校验' : '尚未导入远端测试收据');
+  if (missing.length > 0) pendingParts.push(`待补齐 E2E 制品覆盖：${missing.join(', ')}`);
+  return {
+    status: 'pending',
+    evidenceKind: 'none',
+    reason: pendingParts.join('；'),
+  };
+}
+
 function evaluateUnitIntegrationGate({ gate, evidence }) {
   const kinds = Array.isArray(evidence?.discoveredRuntimeKinds) ? evidence.discoveredRuntimeKinds : [];
   const hasNode = kinds.includes('node');
@@ -301,15 +371,22 @@ function evaluateProfileExitGatesCore({ profileContext = null, evidence = {}, lo
       reason = res.reason;
     } else if (kind === 'web_e2e') {
       const e2e = evidence.e2eReceipt || null;
-      if (e2e && e2e.passed === true && e2e.commitMatchesHead === true) {
-        status = e2e.provenance === 'remote' ? 'verified_indirect' : 'completed';
-        evidenceKind = e2e.provenance === 'remote' ? 'remote_indirect' : 'local_signed';
-      } else if (e2e && e2e.passed === false) {
-        status = 'rework';
-        reason = '端到端测试执行收据存在失败项';
+      if (e2e) {
+        if (e2e.passed === true && e2e.commitMatchesHead === true) {
+          status = e2e.provenance === 'remote' ? 'verified_indirect' : 'completed';
+          evidenceKind = e2e.provenance === 'remote' ? 'remote_indirect' : 'local_signed';
+        } else if (e2e.passed === false) {
+          status = 'rework';
+          reason = '端到端测试执行收据存在失败项';
+        } else {
+          status = 'pending';
+          reason = '尚无绑定当前提交的端到端测试执行收据';
+        }
       } else {
-        status = 'pending';
-        reason = '尚无绑定当前提交的端到端测试执行收据';
+        const remoteE2e = evaluateRemoteE2eGate({ evidence });
+        status = remoteE2e.status;
+        evidenceKind = remoteE2e.evidenceKind;
+        reason = remoteE2e.reason;
       }
     } else {
       status = 'declared_external';

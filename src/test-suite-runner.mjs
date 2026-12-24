@@ -26,7 +26,13 @@ export {
   computeUiSourceContentDigest,
   createThreeTrackReviewAssignment,
   isThreeTrackEligible,
-  probeThreeTrackSummary,
   recordThreeTrackReview,
   resolveThreeTrackReviewsPath,
 } from './test-suite-runner/three-track-probe.mjs';
+
+import { probeThreeTrackSummary as probeThreeTrackSummaryCore } from './test-suite-runner/three-track-probe.mjs';
+import { projectA2Value } from './i18n/a2-projection.mjs';
+
+export async function probeThreeTrackSummary(options = {}) {
+  return projectA2Value(await probeThreeTrackSummaryCore(options), options?.locale ?? null);
+}

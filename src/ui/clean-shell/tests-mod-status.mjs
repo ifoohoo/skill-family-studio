@@ -189,6 +189,24 @@ function buildTestsMetricsSentence({
       return t(key, { passed: remoteReceipt.passed, count: testFiles.length, clause: specCoverageClause });
     }
     if (remoteReceipt) {
+      const isRemotePassedUnverified = remoteReceipt.status === 'passed'
+        && Number(remoteReceipt.failed || 0) === 0
+        && remoteReceipt.verifiedIndirect !== true;
+      if (isRemotePassedUnverified) {
+        if (specCoverageClause) {
+          return t('tests.status.metrics_remote_pending_spec', {
+            passed: remoteReceipt.passed ?? 0,
+            matched: remoteReceipt.matchedPythonCount ?? 0,
+            total: testFiles.length,
+            clause: specCoverageClause,
+          });
+        }
+        return t('tests.status.metrics_remote_pending', {
+          passed: remoteReceipt.passed ?? 0,
+          matched: remoteReceipt.matchedPythonCount ?? 0,
+          total: testFiles.length,
+        });
+      }
       const hasStale = Boolean(remoteReceipt.staleReason);
       const key = hasStale
         ? (specCoverageClause ? TESTS_METRICS_KEYS.remote_receipt_stale_spec : TESTS_METRICS_KEYS.remote_receipt_stale)
@@ -284,6 +302,17 @@ export function deriveTestsStatusModel({
   );
   const hasRemotePassed = Boolean(isPythonOnlySuite && remoteReceipt && remoteReceipt.status === 'passed' && Number(remoteReceipt.failed || 0) === 0);
   const hasRemoteFailed = Boolean(isPythonOnlySuite && remoteReceipt && (remoteReceipt.status === 'failed' || Number(remoteReceipt.failed || 0) > 0));
+  const remoteState = !remoteReceipt
+    ? 'none'
+    : ((remoteReceipt.status === 'failed' || Number(remoteReceipt.failed || 0) > 0)
+      ? 'failed'
+      : (remoteReceipt.verifiedIndirect === true
+        ? 'verified'
+        : ((remoteReceipt.status === 'passed' && Number(remoteReceipt.failed || 0) === 0) ? 'pending' : 'none')));
+  const hasRemotePending = remoteState === 'pending';
+  const remotePassedGateLabel = hasRemotePending
+    ? t('tests.remote.pending_inflight_partial_passed')
+    : t('tests.imported_remote_tests_receipt_alignment_submit_full_coverage');
   const gateMeta = isDirtyAfterSuitePass
     ? { label: t('tests.code_change_rerun_measured'), tone: 'amber' }
     : (lastFailed
@@ -293,7 +322,7 @@ export function deriveTestsStatusModel({
         : (isPythonOnlySuite && remoteReceipt?.verifiedIndirect
           ? { label: t('tests.remote_measured_passed_evidence'), tone: 'indigo' }
           : (hasRemotePassed
-            ? { label: t('tests.imported_remote_tests_receipt_alignment_submit_full_coverage'), tone: 'amber' }
+            ? { label: remotePassedGateLabel, tone: 'amber' }
             : (isFullSuiteValidPass && hasVisualSignoffStale
               ? { label: t('tests.rerun'), tone: 'amber' }
               : (isFullSuiteValidPass
@@ -362,5 +391,6 @@ export function deriveTestsStatusModel({
     summaryMeta,
     effectiveRunItems,
     testsMetricsSentence,
+    remoteState,
   };
 }

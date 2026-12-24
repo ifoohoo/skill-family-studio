@@ -22,7 +22,9 @@ import { preserveScrollAndFocus } from '../dom-preserve.mjs';
 import {
   ensureCleanShellState,
   resolveReqTargetDisplay,
+  syncRepoRequirementCountFromPayload,
 } from './state-and-tree.mjs';
+import { appActions } from '../app/state-and-dom.mjs';
 import {
   DISPOSITION_META,
   SATISFACTION_META, appendRequirementDetailReviewFields, renderRequirementLedgerToolbarActions,
@@ -30,7 +32,7 @@ import {
   humanizeRequirementReaderTitle,
   resolveRequirementEmptyExtractAction,
 } from './requirements-mod-shared.mjs';
-import { renderRequirementsCreateForm } from './requirements-mod-create-form.mjs';
+import { renderRequirementsCreateForm, renderRequirementsInboxPanel } from './requirements-mod-create-form.mjs';
 import {
   renderReqDecomposeInlinePanel,
   renderStage2DownstreamCreateCard,
@@ -46,7 +48,6 @@ import {
   setActiveStage2Drawer,
 } from './requirements-mod-drawer-host.mjs';
 import { renderLedgerAdvancedEditMenu } from './requirements-mod-relation-picker.mjs';
-
 export function renderRequirementsLedgerSection(doc, {
   state,
   opts,
@@ -102,7 +103,6 @@ export function renderRequirementsLedgerSection(doc, {
   }
   leftTools.append(statusSeg);
   toolbar.append(leftTools, renderRequirementLedgerToolbarActions(doc, { opts, state, rq, curRepoId, writable, triggerLoadRequirements, remountRequirementsIfActive }));
-
   const activeDrawerKind = !isUnconfRepo ? resolveActiveStage2Drawer(rq) : null;
   const advEditMenu = renderLedgerAdvancedEditMenu(doc, {
     state, rq, writable, isUnconfRepo, activeDrawerKind, hideCreateAction: true,
@@ -120,7 +120,6 @@ export function renderRequirementsLedgerSection(doc, {
     },
   });
   if (advEditMenu) toolbar.append(advEditMenu);
-
   const downstreamCtx = {
     rq,
     payload,
@@ -144,7 +143,6 @@ export function renderRequirementsLedgerSection(doc, {
       remountRequirementsIfActive();
     },
   };
-
   if (rq.createFormOpen) {
     primaryCanvas.append(renderRequirementsCreateForm(doc, {
       rq,
@@ -162,7 +160,6 @@ export function renderRequirementsLedgerSection(doc, {
       remountRequirementsIfActive,
     }));
   }
-
   // 4-Column Ledger Table with IN-PLACE tbody refresh (never blurs #req-filter-input!)
   const tblCard = mk('div', null, 'st-card st-wb-panel-card');
   const tblWrap = mk('div', null, 'st-table-wrap');
@@ -176,7 +173,6 @@ export function renderRequirementsLedgerSection(doc, {
   }
   thead.append(htr);
   const tbody = mk('tbody');
-
   const reqDisambigList = computeDisambiguatedLabels(items, {
     getTitle: it => it.displayTitle || humanizeDocumentBaseTitle(it.path || it.sourcePath || '', it.title || '') || it.title || it.id || t('requirements.unnamed_requirement'),
     getId: it => it.id || it.reqId || '',
@@ -192,7 +188,6 @@ export function renderRequirementsLedgerSection(doc, {
       reqTitleById.set(id, d.title);
     }
   });
-
   const renderReqRowsInPlace = () => {
     preserveScrollAndFocus(tbody, () => {
       tbody.replaceChildren();
@@ -206,7 +201,6 @@ export function renderRequirementsLedgerSection(doc, {
       }
       return true;
     });
-
     if (filtered.length === 0) {
       const tr = mk('tr');
       const td = mk('td', null, 'st-muted-xs');
@@ -237,7 +231,6 @@ export function renderRequirementsLedgerSection(doc, {
       tbody.append(tr);
       return;
     }
-
     for (const req of filtered) {
       const reqId = req.id || req.reqId || '';
       const dReq = reqDisambigById.get(reqId);
@@ -508,7 +501,11 @@ export function renderRequirementsLedgerSection(doc, {
                 delete rq.dataByRepo[curRepoId];
                 if (typeof apiJson === 'function') {
                   const fresh = await apiJson(`/api/studio/requirements?repo=${encodeURIComponent(curRepoId)}`).catch(() => null);
-                  if (fresh) rq.dataByRepo[curRepoId] = normalizeRequirementsPayload(fresh, snap);
+                  if (fresh) {
+                    const normalized = normalizeRequirementsPayload(fresh, snap);
+                    rq.dataByRepo[curRepoId] = normalized;
+                    if (syncRepoRequirementCountFromPayload(state, curRepoId, normalized) !== null) appActions?.renderV8Sidebar?.();
+                  }
                 } else {
                   triggerLoadRequirements(true);
                 }
@@ -677,7 +674,9 @@ export function renderRequirementsLedgerSection(doc, {
             delete rq.dataByRepo[curRepoId];
             if (typeof apiJson === 'function') {
               const fresh = await apiJson(`/api/studio/requirements?repo=${encodeURIComponent(curRepoId)}`).catch(() => null);
-              rq.dataByRepo[curRepoId] = normalizeRequirementsPayload(fresh, snap);
+              const normalized = normalizeRequirementsPayload(fresh, snap);
+              rq.dataByRepo[curRepoId] = normalized;
+              if (syncRepoRequirementCountFromPayload(state, curRepoId, normalized) !== null) appActions?.renderV8Sidebar?.();
             } else {
               triggerLoadRequirements(true);
             }
@@ -776,6 +775,7 @@ export function renderRequirementsLedgerSection(doc, {
       remountRequirementsIfActive();
     },
   });
+  const inboxPanelEl = renderRequirementsInboxPanel(doc, { state, rq, curRepoId, writable, apiJson, onToast, remountRequirementsIfActive }); if (inboxPanelEl) primaryCanvas.append(inboxPanelEl);
   wrap.append(primaryCanvas);
 
   // Tier 3: 默认折叠台账统计与源目录详情

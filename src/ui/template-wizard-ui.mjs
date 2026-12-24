@@ -5,12 +5,35 @@ import { t, resolveServerMessage } from '../i18n.mjs';
 import {
   createStatusBadgeNode,
 } from './tri-shell-state.mjs';
+import { openLocalDirectoryBrowseModal } from './app/topbar-repos-modals.mjs';
 
 function mkEl(doc, tag, text, cls) {
   const n = doc.createElement(tag);
   if (text !== undefined && text !== null) n.textContent = String(text);
   if (cls) n.className = cls;
   return n;
+}
+
+function createWizardBrowseRequest(apiJson) {
+  return async targetPath => {
+    const csrfRes = await apiJson('/api/studio/driver/csrf', {
+      headers: { 'X-Studio-Request': '1' },
+    });
+    const token = String(csrfRes?.token || csrfRes?.csrfToken || '');
+    const res = await apiJson('/api/studio/repos/browse-directory', {
+      method: 'POST',
+      headers: {
+        'X-Studio-Request': '1',
+        ...(token ? { 'X-Studio-Csrf-Token': token } : {}),
+      },
+      body: JSON.stringify({
+        ...(targetPath ? { path: targetPath } : {}),
+        ...(token ? { csrfToken: token } : {}),
+      }),
+    });
+    if (!res || res.ok === false) throw new Error(String(res?.error || 'BROWSE_DIRECTORY_FAILED'));
+    return res;
+  };
 }
 
 function shortDigest(hex, len = 20) {
@@ -260,10 +283,70 @@ export function mountTemplateWizardPanel(host, {
     );
     projectIdField.append(projectIdHint);
 
+    const parentDirField = mkEl(doc, 'label', null, 'st-field');
+    parentDirField.append(mkEl(doc, 'span', t('wizard_env.dir_path_current'), 'st-field-label'));
+    const parentDirRow = mkEl(doc, 'div', null, 'st-wizard-parent-dir-row');
+    const parentDirInput = mkEl(doc, 'input', null, 'st-input');
+    parentDirInput.value = wizState.parentDir || '';
+    parentDirInput.placeholder = t('wizard_env.default_dir_create_folder');
+    parentDirInput.disabled = !writable;
+    parentDirInput.dataset.testid = 'wizard-parent-dir';
+    const browseHint = mkEl(doc, 'span', '', 'st-wizard-parent-dir-browse-hint');
+    browseHint.dataset.testid = 'wizard-parent-dir-browse-hint';
+    browseHint.setAttribute('role', 'status');
+    browseHint.hidden = true;
+    const showBrowseHint = message => {
+      browseHint.textContent = String(message || '');
+      browseHint.hidden = !message;
+    };
+    const applyParentDirValue = nextValue => {
+      wizState.parentDir = String(nextValue ?? '');
+      parentDirInput.value = wizState.parentDir;
+      wizState.preview = null;
+      wizState.hitlChecked = false;
+      previewReqSeq += 1;
+      wizState.previewLoading = false;
+      renderRightPreview();
+      schedulePreview();
+    };
+    parentDirInput.addEventListener('input', () => {
+      applyParentDirValue(parentDirInput.value);
+    });
+    const browseBtn = mkEl(doc, 'button', t('dialogue.wizard_browse_parent_dir'), 'st-btn st-btn-xs');
+    browseBtn.type = 'button';
+    browseBtn.disabled = !writable;
+    browseBtn.dataset.testid = 'wizard-parent-dir-browse-btn';
+    browseBtn.addEventListener('click', () => {
+      if (!writable) return;
+      showBrowseHint('');
+      const canBrowse = typeof apiJson === 'function' && doc?.body && typeof doc.body.append === 'function';
+      if (!canBrowse) {
+        showBrowseHint(t('dialogue.wizard_browse_dir_fallback'));
+        return;
+      }
+      const initialPath = /^(?:\/|[A-Za-z]:[\\/])/.test(String(wizState.parentDir || '').trim())
+        ? String(wizState.parentDir).trim()
+        : '';
+      openLocalDirectoryBrowseModal({
+        initialPath,
+        doc,
+        requestBrowse: createWizardBrowseRequest(apiJson),
+        pickButtonClass: 'st-btn st-btn-xs',
+        title: t('dialogue.wizard_browse_dir_title'),
+        overlayId: 'st-wizard-dir-browser',
+        onBrowseError: () => showBrowseHint(t('dialogue.wizard_browse_dir_failed')),
+        onPick: selectedPath => {
+          showBrowseHint('');
+          applyParentDirValue(selectedPath);
+        },
+      });
+    });
+    parentDirRow.append(parentDirInput, browseBtn);
+    parentDirField.append(parentDirRow, browseHint);
     formGrid.append(
       projectIdField,
       mkInputField(t('wizard_env.project_name'), 'projectName', isSoftware ? t('wizard_env.background') : t('wizard_env.skill_family_ui_5023'), 'wizard-project-name'),
-      mkInputField(t('wizard_env.dir_path_current'), 'parentDir', t('wizard_env.default_dir_create_folder'), 'wizard-parent-dir'),
+      parentDirField,
     );
 
     let licField = null;
@@ -459,6 +542,37 @@ export function mountTemplateWizardPanel(host, {
     techDetails.append(filesFold);
     rightCol.append(techDetails);
 
+    const targetDisplayPath = String(pv.target?.absolutePath || pv.target?.displayPath || '');
+    const templateTitleText = [pv.template?.title, pv.template?.id].filter(Boolean).join(' / ') || wizState.templateId;
+    const optionText = [
+      `${t('dialogue.wizard_confirm_seed_graph')}: ${wizState.seedArtifactGraph ? t('dialogue.wizard_confirm_option_enabled') : t('dialogue.wizard_confirm_option_disabled')}`,
+      `${t('dialogue.wizard_confirm_init_git')}: ${wizState.initGitRepo ? t('dialogue.wizard_confirm_option_enabled') : t('dialogue.wizard_confirm_option_disabled')}`,
+      `${t('dialogue.wizard_confirm_register_studio')}: ${wizState.registerInStudio ? t('dialogue.wizard_confirm_option_enabled') : t('dialogue.wizard_confirm_option_disabled')}`,
+    ].join(' / ');
+    const confirmRows = [
+      [t('dialogue.wizard_confirm_target_path'), targetDisplayPath, 'st-wizard-confirm-path', 'wizard-confirm-target-path'],
+      [t('dialogue.wizard_confirm_project_id'), String(pv.project?.projectId || wizState.projectId || ''), '', 'wizard-confirm-project-id'],
+      [t('dialogue.wizard_confirm_project_name'), String(pv.project?.projectName || wizState.projectName || ''), '', 'wizard-confirm-project-name'],
+      [t('dialogue.wizard_confirm_template'), `${isSoftwarePv ? t('dialogue.wizard_confirm_software_template') : t('dialogue.wizard_confirm_skill_template')}: ${templateTitleText}`, '', 'wizard-confirm-template-kind'],
+      [t('dialogue.wizard_confirm_parent_dir'), String(wizState.parentDir || ''), 'st-wizard-confirm-path', 'wizard-confirm-parent-dir'],
+      [t('dialogue.wizard_confirm_license'), String(wizState.licensingKey || 'open-source/default'), '', 'wizard-confirm-license'],
+      [t('dialogue.wizard_confirm_options'), optionText, '', 'wizard-confirm-options'],
+      [t('dialogue.wizard_confirm_digest'), String(pv.planDigest || ''), 'st-wizard-confirm-path', 'wizard-confirm-plan-digest'],
+    ];
+    const confirmSummary = mkEl(doc, 'div', null, 'st-wizard-confirm-summary');
+    confirmSummary.dataset.testid = 'wizard-confirm-summary';
+    confirmSummary.append(
+      mkEl(doc, 'strong', t('dialogue.wizard_confirm_summary_title'), 'st-wizard-confirm-title'),
+      ...confirmRows.map(([label, value, extraCls, testId]) => {
+        const row = mkEl(doc, 'div', null, 'st-wizard-confirm-row');
+        const valueNode = mkEl(doc, 'div', value, `st-wizard-confirm-value${extraCls ? ` ${extraCls}` : ''}`);
+        valueNode.dataset.testid = testId;
+        row.append(mkEl(doc, 'span', label, 'st-wizard-confirm-label'), valueNode);
+        return row;
+      }),
+    );
+    rightCol.append(confirmSummary);
+
     const hitlBox = mkEl(doc, 'div', null, 'st-wizard-hitl-box');
     const hitlLabel = mkEl(doc, 'label', null, 'st-wizard-check-row');
     const hitlCb = mkEl(doc, 'input');
@@ -485,7 +599,7 @@ export function mountTemplateWizardPanel(host, {
       mkEl(
         doc,
         'span',
-        t('wizard_env.human_confirm_check_path_pv_target_displaypath_digest_sha256_shortdigest_pv_plandigest', { display_path: pv.target.displayPath, short_digest: shortDigest(pv.planDigest, 16) }),
+        t('wizard_env.human_confirm_check_path_pv_target_displaypath_digest_sha256_shortdigest_pv_plandigest', { display_path: targetDisplayPath, short_digest: String(pv.planDigest || '-') }),
       ),
     );
 
