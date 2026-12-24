@@ -2,7 +2,7 @@
 // @feature STU022
 // @scenario S-027
 
-import { applyProfileExitGatesToLifecycle } from '../facets/exit-gate-evaluator.mjs';
+import { applyProfileExitGatesToLifecycle, deriveDeclaredE2eArtifactsFromGraph } from '../facets/exit-gate-evaluator.mjs';
 import { normalizeSliceId } from './core.mjs';
 import { CLARIFY_DIMENSIONS_META, STATE_SYMBOLS, validateAndNormalizeClarifyDraft } from './clarify-draft.mjs';
 import { extractVersionLabel } from './releases.mjs';
@@ -597,6 +597,11 @@ export function deriveLifecycleAndSubpathTree({
       },
     },
   };
+  const graphNodesForE2e = Array.isArray(repoInfo?.nodes)
+    ? repoInfo.nodes
+    : (Array.isArray(repoInfo?.graphNodes)
+      ? repoInfo.graphNodes
+      : (Array.isArray(repoInfo?.graph?.nodes) ? repoInfo.graph.nodes : null));
   return projectA2Value(applyProfileExitGatesToLifecycle({
     baseResult, profileContext, validActiveModule, locale,
     evidence: {
@@ -604,6 +609,7 @@ export function deriveLifecycleAndSubpathTree({
       hasLockDrift, lockIssuesCount: Number(repoInfo?.lockIssuesCount || 0), alignmentHealthy,
       latestTestFailed: Boolean(testStatus?.latestRun?.status === 'failed' || testStatus?.latestFailed),
       discoveredRuntimeKinds, remoteReceipt, e2eReceipt, threeTrackSummary,
+      declaredE2eArtifacts: graphNodesForE2e ? deriveDeclaredE2eArtifactsFromGraph(graphNodesForE2e) : undefined,
     },
   }), locale);
 }

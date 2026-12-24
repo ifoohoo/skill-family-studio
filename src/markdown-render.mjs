@@ -298,9 +298,83 @@ function replaceInlineBlockedImages(rawText) {
   return out;
 }
 
+function parseFenceOpen(line) {
+  const m = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(String(line ?? ''));
+  if (!m) return null;
+  return { char: m[1][0], len: m[1].length, info: m[2] || '' };
+}
+
+function isFenceCloseLine(line, fence) {
+  const m = /^\s{0,3}(`{3,}|~{3,})\s*$/.exec(String(line ?? ''));
+  return Boolean(m && m[1][0] === fence.char && m[1].length >= fence.len);
+}
+
+function stripHtmlCommentsPreservingCode(markdown) {
+  const src = String(markdown ?? '');
+  if (!src.includes('<!--')) return src;
+  const n = src.length;
+  let out = '';
+  let i = 0;
+  while (i < n) {
+    if (i === 0 || src[i - 1] === '\n') {
+      const lineEnd = src.indexOf('\n', i);
+      const lineEndIdx = lineEnd === -1 ? n : lineEnd;
+      const fenceOpen = parseFenceOpen(src.slice(i, lineEndIdx));
+      if (fenceOpen) {
+        const blockStart = i;
+        let nextLineStart = lineEnd === -1 ? n : lineEnd + 1;
+        let closed = false;
+        while (nextLineStart < n) {
+          const nextEnd = src.indexOf('\n', nextLineStart);
+          const nextEndIdx = nextEnd === -1 ? n : nextEnd;
+          if (isFenceCloseLine(src.slice(nextLineStart, nextEndIdx), fenceOpen)) {
+            out += src.slice(blockStart, nextEndIdx);
+            i = nextEndIdx;
+            closed = true;
+            break;
+          }
+          if (nextEnd === -1) break;
+          nextLineStart = nextEnd + 1;
+        }
+        if (!closed) {
+          out += src.slice(blockStart, n);
+          i = n;
+        }
+        continue;
+      }
+    }
+    if (src[i] === '`') {
+      let run = 1;
+      while (src[i + run] === '`') run += 1;
+      const marker = '`'.repeat(run);
+      const closeIdx = src.indexOf(marker, i + run);
+      if (closeIdx !== -1) {
+        out += src.slice(i, closeIdx + run);
+        i = closeIdx + run;
+        continue;
+      }
+      out += src.slice(i, i + run);
+      i += run;
+      continue;
+    }
+    if (src.startsWith('<!--', i)) {
+      const closeIdx = src.indexOf('-->', i + 4);
+      if (closeIdx !== -1) {
+        out += src.slice(i, closeIdx + 3).replace(/[^\n]/g, ' ');
+        i = closeIdx + 3;
+        continue;
+      }
+    }
+    out += src[i];
+    i += 1;
+  }
+  return out;
+}
+
 export function renderInlineMarkdown(text) {
   const codeSpans = [];
-  let raw = neutralizeDisallowedMarkdownLinks(String(text ?? '')).replace(/`([^`]+)`/g, (_m, inner) => {
+  let raw = stripHtmlCommentsPreservingCode(String(text ?? ''));
+  raw = neutralizeDisallowedMarkdownLinks(raw).replace(/`([^`]+)`/g, (_m, inner) => {
     const idx = codeSpans.push(`<code class="st-inline-code">${escapeHtml(inner)}</code>`) - 1;
     return `\u0000CODE_${idx}\u0000`;
   });
@@ -327,7 +401,8 @@ export { renderMermaidOffline };
 
 export function renderMarkdownToHtml(markdown, { idPrefix = 'sec', stripNavLine = false, heroMeta = null } = {}) {
   const { body: bodyRaw } = stripYamlFrontmatter(markdown);
-  const bodyWithoutFm = neutralizeDisallowedMarkdownLinks(bodyRaw);
+  const bodyWithoutComments = stripHtmlCommentsPreservingCode(bodyRaw);
+  const bodyWithoutFm = neutralizeDisallowedMarkdownLinks(bodyWithoutComments);
   const lines = bodyWithoutFm.split('\n');
   const headings = [];
   const blocks = [];
@@ -378,11 +453,12 @@ export function renderMarkdownToHtml(markdown, { idPrefix = 'sec', stripNavLine 
       i++;
       continue;
     }
-    if (trimmed.startsWith('```')) {
-      const lang = trimmed.slice(3).trim().split(/\s+/)[0].toLowerCase();
+    const fence = parseFenceOpen(trimmed);
+    if (fence) {
+      const lang = fence.info.trim().split(/\s+/)[0].toLowerCase();
       const codeLines = [];
       i++;
-      while (i < lines.length && !lines[i].trim().startsWith('```')) { codeLines.push(lines[i]); i++; }
+      while (i < lines.length && !isFenceCloseLine(lines[i], fence)) { codeLines.push(lines[i]); i++; }
       if (i < lines.length) i++;
       blocks.push(lang === 'mermaid'
         ? renderMermaidOffline(codeLines)
@@ -463,7 +539,7 @@ export function renderMarkdownToHtml(markdown, { idPrefix = 'sec', stripNavLine 
       const lt = ln.trim();
       return !lt
         || /^#{1,6}\s/.test(lt)
-        || /^```/.test(lt)
+        || /^(?:`{3,}|~{3,})/.test(lt)
         || /^(?:-{3,}|\*{3,}|_{3,})$/.test(lt)
         || /^>/.test(lt)
         || /^\|/.test(lt)
@@ -574,7 +650,7 @@ export function renderMarkdownToHtml(markdown, { idPrefix = 'sec', stripNavLine 
       continue;
     }
     const p = [];
-    while (i < lines.length && lines[i].trim() && !/^(?:#|```|>|\||[-*+]\s+|\d+\.\s+)/.test(lines[i].trim())) {
+    while (i < lines.length && lines[i].trim() && !/^(?:#|`{3,}|~{3,}|>|\||[-*+]\s+|\d+\.\s+)/.test(lines[i].trim())) {
       p.push(lines[i].trim());
       i++;
     }

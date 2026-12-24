@@ -19,6 +19,7 @@ const CMD_TOOLS = new Set([
 const ALLOWED_INBOX_DIRS = new Set(['.artifact-inbox', '.runs']);
 const PROTECTED_TOP_DIRS = new Set([
   'artifacts', 'src', 'packages', 'skills', 'webapp', 'scripts', 'test', 'tests', 'bin',
+  'app', 'scenes', 'shared', 'tools', 'ui', 'integrations',
 ]);
 const PROTECTED_ROOT_FILES = new Set([
   'package.json', '.projenrc.js', 'artifact-graph.config.yaml',

@@ -39,6 +39,73 @@ function classifyNormalizedCheck(rawCheck) {
 }
 
 const E2E_ARTIFACT_ID_RE = /^E2E-[A-Za-z0-9][A-Za-z0-9._:-]*$/;
+const E2E_DOC_ID_RE = /^E2E-[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const E2E_CASE_ID_RE = /^(E2E-[A-Za-z0-9][A-Za-z0-9._-]*):(TC-[A-Za-z0-9][A-Za-z0-9._-]*)$/;
+const E2E_FILE_ID_RE = /^(E2E-[A-Za-z0-9][A-Za-z0-9._-]*):FILE$/;
+
+function parseE2eNodeId(raw) {
+  let id = String(raw ?? '').trim();
+  if (!id) return null;
+  if (id.startsWith('e2e_test:')) id = id.slice('e2e_test:'.length).trim();
+  const caseMatch = E2E_CASE_ID_RE.exec(id);
+  if (caseMatch) return { docId: caseMatch[1], caseId: `${caseMatch[1]}:${caseMatch[2]}` };
+  const fileMatch = E2E_FILE_ID_RE.exec(id);
+  if (fileMatch) return { docId: fileMatch[1], caseId: null };
+  if (E2E_DOC_ID_RE.test(id)) return { docId: id, caseId: null };
+  return null;
+}
+
+function extractE2eNodeId(node) {
+  if (!node || typeof node !== 'object') return null;
+  const type = String(node.type ?? node.artifactType ?? node.kind ?? '').trim();
+  const uid = String(node.uid ?? '').trim();
+  const candidates = [node.code, node.id, node.artifactId, uid]
+    .filter(candidate => typeof candidate === 'string' && candidate.trim());
+  const hasE2ePrefix = candidates.some(candidate => candidate.trim().startsWith('e2e_test:'));
+  if (type !== 'e2e_test' && !uid.startsWith('e2e_test:') && !hasE2ePrefix) return null;
+  const parsedCandidates = candidates
+    .map(parseE2eNodeId)
+    .filter(Boolean);
+  return parsedCandidates.find(item => item.caseId) || parsedCandidates[0] || null;
+}
+
+/**
+ * 从制品图谱 e2e_test 节点单源派生 E2E 声明列表：
+ * - 某文档下存在显式 :TC-* 子节点时展开为用例级（E2E-xxx:TC-yyy），不再保留文档级；
+ * - 某文档无 :TC-* 子节点时保守降级为文档级（E2E-xxx）。
+ */
+export function deriveDeclaredE2eArtifactsFromGraph(graph) {
+  const nodes = Array.isArray(graph)
+    ? graph
+    : (Array.isArray(graph?.nodes) ? graph.nodes : []);
+  const docLevel = new Set();
+  const tcByDoc = new Map();
+  for (const node of nodes) {
+    const parsed = extractE2eNodeId(node);
+    if (!parsed) continue;
+    if (parsed.caseId) {
+      if (!tcByDoc.has(parsed.docId)) tcByDoc.set(parsed.docId, new Set());
+      tcByDoc.get(parsed.docId).add(parsed.caseId);
+    } else {
+      docLevel.add(parsed.docId);
+    }
+  }
+  const declared = new Set();
+  for (const docId of docLevel) {
+    if (!tcByDoc.has(docId)) declared.add(docId);
+  }
+  for (const caseIds of tcByDoc.values()) {
+    for (const id of caseIds) declared.add(id);
+  }
+  return [...declared].sort((a, b) => a.localeCompare(b));
+}
+
+function normalizeReceiptE2eId(raw) {
+  const id = String(raw ?? '').trim();
+  if (!E2E_ARTIFACT_ID_RE.test(id)) return null;
+  const fileMatch = E2E_FILE_ID_RE.exec(id);
+  return fileMatch ? fileMatch[1] : id;
+}
 
 function normalizeDeclaredE2eArtifacts(raw) {
   const list = Array.isArray(raw)
@@ -53,17 +120,23 @@ function normalizeDeclaredE2eArtifacts(raw) {
 }
 
 function evaluateRemoteE2eGate({ evidence }) {
+  if (evidence?.declaredE2eArtifacts === undefined) {
+    return {
+      status: 'pending',
+      evidenceKind: 'none',
+      reason: '制品图谱加载中，E2E 声明待评估',
+    };
+  }
   const remoteReceipt = evidence?.remoteReceipt || null;
   const declared = normalizeDeclaredE2eArtifacts(evidence?.declaredE2eArtifacts);
   const coverage = remoteReceipt?.e2eArtifactCoverage && typeof remoteReceipt.e2eArtifactCoverage === 'object'
     ? remoteReceipt.e2eArtifactCoverage
     : {};
   const toSet = value => new Set((Array.isArray(value) ? value : [])
-    .map(id => String(id || '').trim())
-    .filter(id => E2E_ARTIFACT_ID_RE.test(id)));
-  const failedSet = toSet(coverage.failedArtifacts);
-  const skippedSet = toSet(coverage.skippedArtifacts);
-  const passedSet = new Set([...toSet(coverage.passedArtifacts)].filter(id => !failedSet.has(id) && !skippedSet.has(id)));
+    .map(normalizeReceiptE2eId)
+    .filter(Boolean));
+  const failedSet = new Set([...toSet(coverage.failedArtifacts), ...toSet(coverage.skippedArtifacts)]);
+  const passedSet = new Set([...toSet(coverage.passedArtifacts)].filter(id => !failedSet.has(id)));
   const failedArtifacts = [...failedSet].sort((a, b) => a.localeCompare(b));
   const receiptFailed = Boolean(remoteReceipt && (remoteReceipt.status === 'failed' || Number(remoteReceipt.failed || 0) > 0));
   if (failedArtifacts.length > 0 || receiptFailed) {

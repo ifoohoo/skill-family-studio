@@ -337,7 +337,8 @@ export function createLifecycleGateHelpers(
 
     const hasSkillInOverlay = Boolean(draftCtx.filesDir && existsSync(join(draftCtx.filesDir, 'skills')));
     const hasSrcInOverlay = Boolean(draftCtx.filesDir && existsSync(join(draftCtx.filesDir, 'src')));
-    const snapNodes = Array.isArray(resolvedEntry?.publicSnapshot?.nodes) ? resolvedEntry.publicSnapshot.nodes : [];
+    const rawSnapshotNodes = resolvedEntry?.publicSnapshot?.nodes;
+    const snapNodes = Array.isArray(rawSnapshotNodes) ? rawSnapshotNodes : [];
     const reqItems = Array.isArray(reqListRes?.items) ? reqListRes.items : [];
     const storyCount = snapNodes.filter(n => n.type === 'user_story' || n.type === 'feature').length;
     const specCount = snapNodes.filter(n => n.type === 'spec' || n.type === 'scenario').length;
@@ -374,6 +375,7 @@ export function createLifecycleGateHelpers(
       allocatedCount,
       decomposedCount,
       ownsLifecycleMatrix: Boolean(resolvedEntry?.ownsLifecycleMatrix || resolvedEntry?.publicSnapshot?.ownsLifecycleMatrix),
+      ...(Array.isArray(rawSnapshotNodes) ? { graphNodes: rawSnapshotNodes } : {}),
     };
 
     const sliceRows = Array.isArray(slicesBoardRes?.slices) ? slicesBoardRes.slices : [];
