@@ -1,4 +1,6 @@
 // @requirement REQ-STUDIO-019
+// @requirement REQ-STUDIO-040
+// @spec SPEC-STUDIO-20261225
 // @feature STU002
 // @feature STU022
 // @scenario S-027
@@ -499,7 +501,7 @@ function evaluateManagedAnchoredEvent({
   if (state.enabled === false) {
     // 关闭状态由显式 OS 本人验真触发；仍保留 Immutable 路径底噪保护，其他写入按非受控处理
   }
-  const mode = state.mode === 'enforce' ? 'enforce' : 'observe';
+  const mode = state.mode === 'observe' ? 'observe' : 'enforce';
   const activeRun = verifyActiveRunForGuard({
     runtimeDir: runtimePath,
     anchorRoot,

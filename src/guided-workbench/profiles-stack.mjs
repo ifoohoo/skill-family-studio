@@ -564,7 +564,7 @@ export function annotateProfileCompositionForStack(composed, signals = null) {
       return {
         ...item,
         stackApplicable: false,
-        applicableNote: '本仓未检测到 Java/Maven/GLAF4 证据，Java 专用技能绑定不作为本仓必填项（上游内置包条件待补齐）',
+        applicableNote: '本仓未检测到 Java/Maven 证据，Java 专用技能绑定不作为本仓必填项（上游内置包条件待补齐）',
       };
     }
     return { ...item, stackApplicable: true };
@@ -587,7 +587,7 @@ export function annotateProfileCompositionForStack(composed, signals = null) {
           return {
             ...gate,
             stackApplicable: false,
-            applicableNote: '测试门禁本身对本仓持续生效，但默认 Java 执行器 glaf4-dev 不适用（由本仓技术栈测试收据承接）',
+            applicableNote: '测试门禁对本仓持续生效，默认 Java 专用测试执行器不适用（由本仓技术栈测试结果或收据承接）',
           };
         }
         return { ...gate, stackApplicable: true };

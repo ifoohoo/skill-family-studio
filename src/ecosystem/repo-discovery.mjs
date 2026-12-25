@@ -43,6 +43,7 @@ async function countRepoRequirementLedgerItems(repoReal) {
     const listed = await listInteractiveRequirements({
       repoRecord: { id: basename(repoReal), name: basename(repoReal), realPath: repoReal },
       includeArtifactMeta: false,
+      countOnly: true,
     });
     if (Array.isArray(listed?.items)) return listed.items.length;
   } catch {}
@@ -61,7 +62,7 @@ export async function checkRepoOwnsLifecycleMatrix(targetRepoReal) {
   return explicitCols.some(c => c && c.kind === 'lifecycle-collaboration-model');
 }
 
-export async function readQuickRepoMeta(repoReal) {
+export async function readQuickRepoMeta(repoReal, { skipRequirementCount = false } = {}) {
   let pkgName = basename(repoReal);
   let description = '';
   let version = '';
@@ -94,7 +95,7 @@ export async function readQuickRepoMeta(repoReal) {
     readRepoTrackedDependencies(repoReal),
     exists(join(repoReal, 'artifacts/portfolio-allocations.json')),
     exists(join(repoReal, 'artifacts/upstream-bindings.json')),
-    countRepoRequirementLedgerItems(repoReal),
+    skipRequirementCount ? 0 : countRepoRequirementLedgerItems(repoReal),
     checkRepoOwnsLifecycleMatrix(repoReal),
   ]);
 
@@ -245,7 +246,7 @@ export async function readQuickRepoMeta(repoReal) {
     ? estimatedDesignNodes
     : (configuredArtifactFiles > 0 ? configuredArtifactFiles : estimatedNodes);
 
-  const requirementCount = reqMdCount > 0 ? reqMdCount : reqUidSet.size;
+  const requirementCount = skipRequirementCount ? 0 : (reqMdCount > 0 ? reqMdCount : reqUidSet.size);
 
   return {
     pkgName,

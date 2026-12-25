@@ -5479,6 +5479,7 @@ button.st-wb-slice-cell.is-danger {
 }
 .st-composer-footer-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -11685,6 +11686,9 @@ html[data-shell-mode="clean"] .st-btn[disabled]:not(.is-loading) {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+  flex: 1 1 220px;
+  min-width: 0;
+  line-height: 1.45;
   font-size: var(--fs-11);
   color: var(--st-fg-sec);
 }
@@ -14259,7 +14263,7 @@ label.st-wizard-check-row {
   }
 }
 
-@media (max-height: 840px) {
+@media (max-height: 920px) {
   .st-clean-center-pane {
     padding: 8px 12px;
     gap: 6px;
@@ -14471,3 +14475,13 @@ html[data-shell-mode="clean"] .st-graph-inspector .st-reader-dock .st-reader-doc
   gap: 3px;
 }
 
+
+/* === Wave 2 v0.19.0 报告阅读、阶段④动作收敛、局部溢出菜单与审批理由输入 === */
+.st-tests-panel-overflow { position: relative; display: flex; justify-content: flex-end; gap: 8px; }
+.st-tests-panel-overflow-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 40; display: flex; flex-direction: column; gap: 4px; padding: 6px; border: 1px solid var(--st-border); border-radius: var(--r-sm); background: var(--st-surface); box-shadow: var(--st-shadow-sm); min-width: 180px; }
+.st-tests-panel-overflow-menu[hidden] { display: none; }
+.st-v019-approval-action { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.st-v019-approval-reason-input { width: min(260px, 100%); }
+.st-v019-action-bar { flex-wrap: wrap; }
+.st-v019-root-cause-result { display: flex; flex-direction: column; gap: 6px; }
+.st-tests-runs-report-body img { max-width: 100%; height: auto; border-radius: var(--r-sm); border: 1px solid var(--st-border); }

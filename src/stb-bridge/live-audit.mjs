@@ -211,6 +211,8 @@ export async function runLiveStbAuditDemo({ root, mode = 'fabricated', hitlConfi
       subject: { id: 'studio-live-sandbox-demo', kind: 'skill', version: '0.2.0', blueprintRef: null },
       attempt: { attemptId, criteriaCommitmentSha256: null, allowedWriteSetSha256: null },
       sessionsPlan,
+      // Studio 普通业务运行走分级沙箱策略：内核沙箱可用时强制启用，不可用时按约定降级。
+      requireOsSandbox: false,
       wallClockTimeoutMs: 15000,
     });
 

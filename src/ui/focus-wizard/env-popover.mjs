@@ -198,6 +198,25 @@ export function mountEnvironmentPopover(host, opts = {}) {
   const preferredReviewer = readPreferredReviewerHostId(envState);
   const hostGrid = mk('div', null, 'st-env-host-grid');
 
+  const hostOptionButtons = new Map();
+  const setBtnSelected = (btn, selected) => {
+    if (!btn) return;
+    if (btn.classList?.toggle) {
+      btn.classList.toggle('is-selected', Boolean(selected));
+      return;
+    }
+    const parts = new Set(String(btn.className || '').split(/\s+/).filter(Boolean));
+    if (selected) parts.add('is-selected'); else parts.delete('is-selected');
+    btn.className = [...parts].join(' ');
+  };
+  const markHostSelected = selectedId => {
+    for (const [id, btn] of hostOptionButtons.entries()) setBtnSelected(btn, id === selectedId);
+  };
+  const chooseEngine = optionId => {
+    markHostSelected(optionId);
+    void applyEnvPatch({ preferredHostId: optionId });
+    onClose?.();
+  };
   const autoSelected = preferred === 'auto';
   const effectiveHostId = envState?.effectiveHostId && envState.effectiveHostId !== 'auto' ? envState.effectiveHostId : '';
   const effectiveShort = effectiveHostId ? formatHostShortName(effectiveHostId) : '';
@@ -211,8 +230,9 @@ export function mountEnvironmentPopover(host, opts = {}) {
   );
   autoBtn.addEventListener('click', () => {
     if (!canMutateEnv) return;
-    applyEnvPatch({ preferredHostId: 'auto' });
+    chooseEngine('auto');
   });
+  hostOptionButtons.set('auto', autoBtn);
   hostGrid.append(autoBtn);
 
   const mergedHosts = [];
@@ -255,8 +275,9 @@ export function mountEnvironmentPopover(host, opts = {}) {
     );
     hb.addEventListener('click', () => {
       if (!ready || !canMutateEnv) return;
-      applyEnvPatch({ preferredHostId: h.id });
+      chooseEngine(h.id);
     });
+    hostOptionButtons.set(h.id, hb);
     hostGrid.append(hb);
   }
   engineSec.append(hostGrid);

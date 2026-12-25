@@ -1,5 +1,7 @@
 // @requirement REQ-STUDIO-019
 // @requirement REQ-STUDIO-027
+// @requirement REQ-STUDIO-040
+// @spec SPEC-STUDIO-20261225
 // @feature STU022
 // @scenario S-027
 // G5 测试收据摘要受控同步与 G6 常驻工作台串行平滑重启 POST 路由
@@ -10,6 +12,7 @@ import { getRepoLiveTestStatus, createThreeTrackReviewAssignment, recordThreeTra
 import {
   createBaselineFinalSignoff,
   createContractRelaxationApproval,
+  normalizeApprovalReason,
   promoteUiVerifyBaseline,
 } from '../test-suite-runner/ui-verify-contract.mjs';
 import { sendJson } from './http-security.mjs';
@@ -323,11 +326,31 @@ export async function handlePostErgonomicsRoutes(ctx, mut, req, res, url, pathna
     }
     const { record } = await mut.resolveExplicitRepoRecord();
     if (!record) return true;
+    const approvalReasonEnabled = pathname === '/api/studio/tests/contract-relaxation-approval'
+      || pathname === '/api/studio/tests/baseline-final-signoff';
+    let normalizedApprovalReason = null;
+    if (approvalReasonEnabled) {
+      const reasonCheck = normalizeApprovalReason(mut.body?.reason);
+      if (!reasonCheck.ok) {
+        sendJson(res, 400, {
+          ok: false,
+          code: 'INVALID_APPROVAL_REASON',
+          failures: [reasonCheck.code],
+          i18nKey: 'server.error.dynamic_detail',
+          i18nParams: { detail: '审批理由必须为单行文本，且去除首尾空白后不超过 500 个 UTF-16 码元。' },
+          error: '审批理由必须为单行文本，且去除首尾空白后不超过 500 个 UTF-16 码元。',
+          ...mut.issueNextCsrfFields(),
+        });
+        return true;
+      }
+      normalizedApprovalReason = reasonCheck.reason;
+    }
     const requestArgs = {
       repoRoot: record.realPath,
       runtimeDir: ctx.activeLayout.runtimeDir,
       csrfNonceId: mut.body?.csrfNonceId ?? null,
       expected: mut.body,
+      ...(approvalReasonEnabled ? { reason: normalizedApprovalReason } : {}),
     };
     if (pathname === '/api/studio/tests/promote-ui-baseline') {
       if (typeof mut.body?.diagnosticsPath === 'string') requestArgs.diagnosticsPath = mut.body.diagnosticsPath;

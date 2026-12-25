@@ -3,6 +3,7 @@
 // Stage 4 测试报错诊断、Python 远端失败堆栈展示与一键派修 Bug 纯叶子模块（零反向依赖）。
 
 import { t } from '../../i18n.mjs';
+import { mountV019FailureActions } from './tests-v019-actions.mjs';
 const MAX_FAILURE_PROMPT_CHARS = 4000;
 
 export function stripLocalAbsolutePaths(text) {
@@ -165,7 +166,10 @@ export function renderTestFailureHighlightsCard({
     failCard.append(mk('div', stderrHighlights.join('\n'), 'st-muted-xs st-tests-error-detail'));
   }
 
-  if (canDispatch && typeof onOpenAnchorSession === 'function' && tsState?.runStatus !== 'running') {
+  const v019Context = tsState?.v019ActionContext || null;
+  if (v019Context && canDispatch && tsState?.runStatus !== 'running') {
+    mountV019FailureActions({ mk, testBtn, card: failCard, parsed, tsState, curRepoId, context: v019Context });
+  } else if (canDispatch && typeof onOpenAnchorSession === 'function' && tsState?.runStatus !== 'running') {
     const actRow = mk('div', null, 'st-graph-controls');
     const anchor = {
       kind: 'test',

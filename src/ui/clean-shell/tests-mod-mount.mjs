@@ -39,6 +39,8 @@ import {
   renderTestsSampleTrialSection,
 } from './tests-mod-cards.mjs';
 import { renderTestsDiagnosticsFold } from './tests-mod-diagnostics.mjs';
+import { renderTestsPanelLocalOverflowMenu, resolveRunContextFromSources } from './tests-v019-actions.mjs';
+import { createTestsRunsReportSection } from './tests-runs-report-viewer.mjs';
 import { renderIsolatedBlindwalkCard } from './tests-isolated-blindwalk.mjs';
 import {
   renderProfileConfigInvalidCard,
@@ -155,6 +157,40 @@ export function mountCleanTestsModule(host, opts = {}) {
   const reviewGateBlocked = Boolean(testsReviewGate.blocked && !opts.isReadOnlyConsumer);
   const reviewGateCount = testsReviewGate.blockingCount || testsReviewGate.unresolvedAnnotations || 0;
   const effectiveTestWritable = Boolean(writable && !reviewGateBlocked);
+  const getRunContext = () => resolveRunContextFromSources({
+    statusPayload: tsState.statusByKey[statusKey] || tsState.statusByRepo[curRepoId] || statusPayload,
+    snap,
+    normalizedSuite,
+    tsState,
+  });
+  const v019ActionContext = {
+    state,
+    cleanState,
+    tsState,
+    repoId: curRepoId,
+    repoName: snap?.projectName || snap?.repoName || curRepoId,
+    writable: effectiveTestWritable,
+    apiPost,
+    onToast,
+    onOpenTab: opts.onOpenTab,
+    rootCauseTimeoutMs: opts.rootCauseTimeoutMs,
+    getRunContext,
+    runContext: getRunContext(),
+  };
+  tsState.v019ActionContext = v019ActionContext;
+  const refreshApprovalStatus = async () => {
+    if (typeof apiJson !== 'function') return null;
+    try {
+      const res = await apiJson(statusUrl, { cache: 'no-store' });
+      if (res) {
+        tsState.statusByKey[statusKey] = res;
+        tsState.statusByRepo[curRepoId] = res;
+      }
+      return res;
+    } catch {
+      return null;
+    }
+  };
 
   const { startTestRun, renderExecToolbarAndConsole } = createTestsRunnerController({
     doc,
@@ -252,34 +288,28 @@ export function mountCleanTestsModule(host, opts = {}) {
       || state?.consumerLocked
       || !writable,
     );
-    const testsSecondaryActions = (canDispatchAuthor && typeof opts.onOpenReworkDialog === 'function')
-      ? [{
-          label: t('tests.return_requirement_design'),
-          testId: 'tests-return-to-design-btn',
-          onClick: () => {
-            const reasonHint = effectiveGateMeta.tone === 'emerald'
-              ? t('tests.current_tests_passed_full_requirement_scope_design_proposal')
-              : t('tests.current_verify_phase_failed_gate_failed_items_check_revision_requirement_design_proposal');
-            opts.onOpenReworkDialog({
-              defaultStage: 'design',
-              defaultReason: reasonHint,
-            });
-          },
-        }]
-      : [];
-
     const summaryStrip = renderCanonicalPageSummaryStrip(doc, {
       pageId: 'tests',
       statusTone: effectiveGateMeta.tone,
       exitAssertionsPassed: !isInitialStatusSyncing && effectiveGateMeta.tone === 'emerald' && areModuleExitAssertionsAllPassed(state, snap, opts, 'tests', true),
       conclusionText: effectiveConclusionText,
       metaBadges: summaryMeta,
-      secondaryActions: testsSecondaryActions,
+      secondaryActions: [],
     });
     if (isInitialStatusSyncing) {
       summaryStrip.setAttribute('data-tests-status-syncing', '1');
     }
     root.append(summaryStrip);
+    const localOverflowMenu = renderTestsPanelLocalOverflowMenu({
+      mk,
+      canDispatch: canDispatchAuthor,
+      onOpenReworkDialog: opts.onOpenReworkDialog,
+      defaultStage: 'design',
+      defaultReason: effectiveGateMeta.tone === 'emerald'
+        ? t('tests.current_tests_passed_full_requirement_scope_design_proposal')
+        : t('tests.current_verify_phase_failed_gate_failed_items_check_revision_requirement_design_proposal'),
+    });
+    if (localOverflowMenu) root.append(localOverflowMenu);
 
     if (reviewGateBlocked) {
       const tGateBanner = renderReviewGateBlockerBanner(doc, testsReviewGate, {
@@ -437,6 +467,26 @@ export function mountCleanTestsModule(host, opts = {}) {
     }
 
     const primaryCanvas = mk('div', null, 'st-wb-section-stack st-page-primary-canvas');
+    const reportSection = createTestsRunsReportSection({
+      doc,
+      mk,
+      badge,
+      testBtn,
+      state,
+      cleanState,
+      tsState,
+      repoId: curRepoId,
+      apiJson,
+      apiPost,
+      onToast,
+      onOpenTab: opts.onOpenTab,
+      actionContext: v019ActionContext,
+      statusPayload,
+      snap,
+      normalizedSuite,
+      runContext: getRunContext(),
+    });
+    if (reportSection) primaryCanvas.append(reportSection);
 
     if (isProfileMode && exitGatePolicy === 'profile-exit-gates') {
       primaryCanvas.append(renderProfileExitGatesCard({
@@ -590,6 +640,7 @@ export function mountCleanTestsModule(host, opts = {}) {
         onOpenExecutionDrawer,
         onLoadStb,
         remountTestsIfActive,
+        refreshApprovalStatus,
       }));
     }
     const isolatedCard = renderIsolatedBlindwalkCard(doc, {

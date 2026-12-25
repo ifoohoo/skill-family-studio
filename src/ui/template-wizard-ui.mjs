@@ -45,6 +45,43 @@ function shortDigest(hex, len = 20) {
   return hex.length > len ? `${hex.slice(0, len)}…` : hex;
 }
 
+const SKILL_FAMILY_DEFAULT_PROJECT_ID = 'my-domain-skill';
+const SOFTWARE_TEMPLATE_DEFAULT_PROJECT_IDS = Object.freeze({
+  'software-web-starter': 'my-web-app',
+  'software-cli-starter': 'my-cli-tool',
+  'software-api-starter': 'my-api-service',
+  'software-python-starter': 'my-python-app',
+});
+const BUILTIN_DEFAULT_PROJECT_IDS = new Set([
+  SKILL_FAMILY_DEFAULT_PROJECT_ID,
+  ...Object.values(SOFTWARE_TEMPLATE_DEFAULT_PROJECT_IDS),
+]);
+
+function resolveDefaultWizardProjectId(templateKind, templateId) {
+  if (templateKind === 'software') {
+    return SOFTWARE_TEMPLATE_DEFAULT_PROJECT_IDS[templateId]
+      || SOFTWARE_TEMPLATE_DEFAULT_PROJECT_IDS['software-web-starter'];
+  }
+  return SKILL_FAMILY_DEFAULT_PROJECT_ID;
+}
+
+function shouldReplaceDefaultProjectId(current) {
+  const value = String(current ?? '').trim();
+  return !value || BUILTIN_DEFAULT_PROJECT_IDS.has(value);
+}
+
+function applyEnglishIdentifierInputAttrs(inp) {
+  if (!inp) return;
+  inp.spellcheck = false;
+  inp.autocapitalize = 'off';
+  inp.autocorrect = 'off';
+  if (typeof inp.setAttribute === 'function') {
+    inp.setAttribute('spellcheck', 'false');
+    inp.setAttribute('autocapitalize', 'off');
+    inp.setAttribute('autocorrect', 'off');
+  }
+}
+
 export function mountTemplateWizardPanel(host, {
   catalog,
   writable = true,
@@ -70,7 +107,7 @@ export function mountTemplateWizardPanel(host, {
   const wizState = {
     templateKind: 'skill',
     templateId: templates[0]?.id || 'triage-validate-review-hitl',
-    projectId: 'my-domain-skill',
+    projectId: SKILL_FAMILY_DEFAULT_PROJECT_ID,
     projectName: t('wizard_env.skill_family'),
     parentDir: catalog?.defaultParentDir || '..',
     licensingKey: licensingProfiles[0]?.key || 'open-source/default',
@@ -189,11 +226,15 @@ export function mountTemplateWizardPanel(host, {
           wizState.templateKind = kindVal;
           if (kindVal === 'software') {
             wizState.templateId = softwareTemplates[0]?.id || 'software-web-starter';
-            if (wizState.projectId === 'my-domain-skill') wizState.projectId = 'my-web-app';
+            if (shouldReplaceDefaultProjectId(wizState.projectId)) {
+              wizState.projectId = resolveDefaultWizardProjectId('software', wizState.templateId);
+            }
             if (wizState.projectName === t('wizard_env.skill_family')) wizState.projectName = t('wizard_env.software_project');
           } else {
             wizState.templateId = templates[0]?.id || 'triage-validate-review-hitl';
-            if (wizState.projectId === 'my-web-app') wizState.projectId = 'my-domain-skill';
+            if (shouldReplaceDefaultProjectId(wizState.projectId)) {
+              wizState.projectId = resolveDefaultWizardProjectId('skill', wizState.templateId);
+            }
             if (wizState.projectName === t('wizard_env.software_project')) wizState.projectName = t('wizard_env.skill_family');
           }
           wizState.preview = null;
@@ -231,6 +272,9 @@ export function mountTemplateWizardPanel(host, {
       );
       card.addEventListener('click', () => {
         wizState.templateId = tpl.id;
+        if (shouldReplaceDefaultProjectId(wizState.projectId)) {
+          wizState.projectId = resolveDefaultWizardProjectId(wizState.templateKind, tpl.id);
+        }
         renderLeftForm();
         triggerPreview();
       });
@@ -249,6 +293,7 @@ export function mountTemplateWizardPanel(host, {
       inp.placeholder = placeholder;
       inp.disabled = !writable;
       if (testId) inp.dataset.testid = testId;
+      if (testId === 'wizard-project-id') applyEnglishIdentifierInputAttrs(inp);
       inp.addEventListener('input', () => {
         wizState[key] = inp.value;
         wizState.preview = null;
@@ -296,6 +341,7 @@ export function mountTemplateWizardPanel(host, {
     parentDirInput.placeholder = t('wizard_env.default_dir_create_folder');
     parentDirInput.disabled = !writable;
     parentDirInput.dataset.testid = 'wizard-parent-dir';
+    applyEnglishIdentifierInputAttrs(parentDirInput);
     const browseHint = mkEl(doc, 'span', '', 'st-wizard-parent-dir-browse-hint');
     browseHint.dataset.testid = 'wizard-parent-dir-browse-hint';
     browseHint.setAttribute('role', 'status');

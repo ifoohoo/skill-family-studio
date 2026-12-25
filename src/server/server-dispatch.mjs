@@ -1,4 +1,6 @@
 // @requirement REQ-STUDIO-015
+// @requirement REQ-STUDIO-040
+// @spec SPEC-STUDIO-20261225
 // @requirement REQ-STUDIO-016
 // @requirement REQ-STUDIO-017
 // @requirement REQ-STUDIO-018
@@ -86,6 +88,7 @@ import { handlePostErgonomicsRoutes } from './routes-post-ergonomics.mjs';
 import { handlePostRepoPickerRoutes } from './routes-post-repo-picker.mjs';
 import { handleRescueRoute } from './routes-rescue.mjs';
 import { handleReadRunsControlRoutes, handlePostRunsControlRoutes } from './routes-runs-control.mjs';
+import { applyAssetSecurityHeaders, handleReadRunsReportRoutes } from './routes-runs-report.mjs';
 import { handleReadGuardRoutes, handlePostGuardRoutes } from './routes-guard.mjs';
 import { handleStaticAssetRequest } from './static-assets.mjs';
 import { requireStrictHost } from './routes-v018-shared.mjs';
@@ -106,6 +109,7 @@ export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
     try {
       const url = new URL(req.url ?? '/', 'http://127.0.0.1');
       attachResponseLocale(res, resolveRequestLocale(req, url));
+      if (url.pathname === '/api/runs-report-asset') applyAssetSecurityHeaders(res);
       if (!requireStrictHost(ctx, req, res)) return;
 
       const pathname = safeDecodeUri(url.pathname, '请求路径');
@@ -126,6 +130,7 @@ export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
       }
 
       if (await handleRescueRoute(ctx, req, res, url, pathname, reqMethod)) return;
+      if (await handleReadRunsReportRoutes(ctx, req, res, url, pathname, reqMethod)) return;
       if (await handleReadRunsControlRoutes(ctx, req, res, url, pathname, reqMethod)) return;
       if (await handleReadGuardRoutes(ctx, req, res, url, pathname, reqMethod)) return;
       if (await handleReadCoreRoutes(ctx, req, res, url, pathname, reqMethod)) return;

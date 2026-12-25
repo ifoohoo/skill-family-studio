@@ -123,6 +123,13 @@ async function collectDocumentReferenceTargetsByReqId(repoReal, snapshot, items,
   return byReq;
 }
 
+async function readPortfolioAllocationsLight(rootReal) {
+  try {
+    const parsed = JSON.parse(await readFileContained(rootReal, 'artifacts/portfolio-allocations.json', { encoding: 'utf8' }));
+    return { present: true, items: Array.isArray(parsed?.items) ? parsed.items : [] };
+  } catch { return { present: false, items: [] }; }
+}
+
 function inferIdFromPortfolioItem(portItem) {
   const uid = String(portItem?.sourceUid || '');
   if (uid.includes(':')) {
@@ -148,6 +155,7 @@ export async function listInteractiveRequirements({
   writable = true,
   draftFilesOverlayDir = null,
   includeArtifactMeta = true,
+  countOnly = false,
 } = {}) {
   if (!repoRecord?.realPath) {
     throw makeHttpError(400, '缺少有效的目标仓库记录。', 'INVALID_REPO');
@@ -167,10 +175,12 @@ export async function listInteractiveRequirements({
     scanRepoRequirementMarkdownFiles(repoReal, overlayReal),
     readRequirementsLedger(runtimeDir),
     hasOverlayPortfolio
-      ? inspectPortfolioAllocations(overlayReal, catalog)
+      ? (countOnly ? readPortfolioAllocationsLight(overlayReal) : inspectPortfolioAllocations(overlayReal, catalog))
       : (alignment?.portfolio?.present
           ? Promise.resolve(alignment.portfolio)
-          : (hasPortfolioFile ? inspectPortfolioAllocations(repoReal, catalog) : Promise.resolve({ present: false, items: [] }))),
+          : (hasPortfolioFile
+              ? (countOnly ? readPortfolioAllocationsLight(repoReal) : inspectPortfolioAllocations(repoReal, catalog))
+              : Promise.resolve({ present: false, items: [] }))),
   ]);
 
   const bucket = ledger.repos && Object.hasOwn(ledger.repos, repoDigest) ? ledger.repos[repoDigest] : null;
@@ -324,7 +334,7 @@ export async function listInteractiveRequirements({
   }
 
   // 5. 非高阶组合仓时，结合本仓图谱边、文档显式关联、版本锁与执行收据派生每条需求的真实承接与满足度
-  if (!portfolioResult?.present && snapshot) {
+  if (!countOnly && !portfolioResult?.present && snapshot) {
     const vLock = snapshot?.versionLock || null;
     const versionLockFresh = Boolean(
       vLock?.present
@@ -505,7 +515,7 @@ export async function listInteractiveRequirements({
 
   let requirementMeta = null;
   let artifactMeta = null;
-  if (includeArtifactMeta !== false) {
+  if (!countOnly && includeArtifactMeta !== false) {
     const reqGraphCfg = hasGraphConfig
       ? await readRequirementGraphConfig(repoReal)
       : { idPattern: null, allowedStatuses: null };

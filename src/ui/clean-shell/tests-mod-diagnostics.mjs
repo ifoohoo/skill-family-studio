@@ -28,6 +28,7 @@ import {
 } from './state-and-tree.mjs';
 import { formatDisambiguatedTestScriptDisplay } from './tests-mod-status.mjs';
 import { appendRemoteBindingBadge, isRemoteNonNodeTestFile } from './tests-remote-binding-label.mjs';
+import { validateApprovalReasonDraft } from './tests-v019-actions.mjs';
 
 const APPROVAL_FAILURE_KEY_MAP = Object.freeze({
   approval_stub_missing: 'tests.approvals.reason.stub_missing',
@@ -132,6 +133,8 @@ export function renderUiVerifyApprovalsSection({
   apiPost,
   onToast,
   remountTestsIfActive,
+  refreshApprovalStatus = null,
+  __mountSection = null,
 }) {
   const isColleagueViewer = Boolean(
     state?.navState?.entryRole === 'colleague'
@@ -144,6 +147,8 @@ export function renderUiVerifyApprovalsSection({
 
   tsState.uiVerifyApprovalBusy ??= {};
   tsState.uiVerifyApprovalFeedback ??= {};
+  tsState.uiVerifyApprovalReasonDraft ??= {};
+  const reasonInputsByKey = {};
   const post = typeof apiPost === 'function' ? apiPost : apiJsonWithSilentCsrf;
   const curRepoId = state?.repoId || statusPayload?.repoId || '';
   const approvals = statusPayload?.threeTrackSummary?.uiVerifyApprovals || null;
@@ -184,7 +189,8 @@ export function renderUiVerifyApprovalsSection({
     relaxationDiffDigest: signoff?.relaxationDiffDigest ?? null,
   };
 
-  const section = mk('section', null, 'st-card real-repo-panel-card');
+  const section = __mountSection || mk('section', null, 'st-card real-repo-panel-card');
+  if (__mountSection) section.replaceChildren();
   section.setAttribute('data-testid', 'tests-ui-verify-approvals-card');
   const head = mk('div', null, 'st-focus-card-head');
   head.append(
@@ -239,6 +245,11 @@ export function renderUiVerifyApprovalsSection({
     body.append(rowHead);
     if (entry?.approvedAt) {
       body.append(mk('div', t('tests.approvals.approved_at', { time: String(entry.approvedAt) }), 'st-muted-xs'));
+    }
+    if (entry?.reason) {
+      const reasonReadback = mk('div', t('common.v019_approval_reason_readback', { reason: String(entry.reason) }), 'st-muted-xs');
+      reasonReadback.setAttribute('data-testid', `tests-ui-verify-${kindKey}-reason`);
+      body.append(reasonReadback);
     }
     if (Array.isArray(entry?.failures) && entry.failures.length > 0) {
       const failBox = mk('div', null, 'st-wb-section-stack');
@@ -347,51 +358,139 @@ export function renderUiVerifyApprovalsSection({
   const actions = mk('div', null, 'st-graph-controls');
   actions.setAttribute('data-testid', 'tests-ui-verify-approvals-actions');
   const actionDefinitions = [
-    { key: 'relaxation', ...APPROVAL_ACTION_RELAXATION_KEY_MAP },
-    { key: 'signoff', ...APPROVAL_ACTION_SIGNOFF_KEY_MAP },
+    { key: 'relaxation', hasReason: true, reasonTestId: 'tests-ui-verify-approval-reason-relaxation', ...APPROVAL_ACTION_RELAXATION_KEY_MAP },
+    { key: 'signoff', hasReason: true, reasonTestId: 'tests-ui-verify-approval-reason-signoff', ...APPROVAL_ACTION_SIGNOFF_KEY_MAP },
     { key: 'promote', ...APPROVAL_ACTION_PROMOTE_KEY_MAP },
   ];
-  const runApprovalAction = async (def) => {
-    const busyNow = Boolean(tsState.uiVerifyApprovalBusy[def.key]);
-    if (busyNow || !writable) return;
+  const selfOpts = { mk, badge, testBtn, state, tsState, statusPayload, writable, apiPost, onToast, remountTestsIfActive, refreshApprovalStatus };
+  const rebuildInPlace = (nextPayload) => {
+    renderUiVerifyApprovalsSection({ ...selfOpts, statusPayload: nextPayload, __mountSection: section });
+  };
+  const applyResultToPayload = (payload, approvalKey, result, storedReason) => {
+    if (!payload || typeof payload !== 'object') return payload;
+    const prevApprovals = payload.threeTrackSummary?.uiVerifyApprovals && typeof payload.threeTrackSummary.uiVerifyApprovals === 'object'
+      ? payload.threeTrackSummary.uiVerifyApprovals : {};
+    const prevEntry = prevApprovals[approvalKey] && typeof prevApprovals[approvalKey] === 'object' ? prevApprovals[approvalKey] : {};
+    const nextEntry = {
+      ...prevEntry,
+      kind: prevEntry.kind || (approvalKey === 'contractRelaxationApproval' ? 'contract-relaxation-approval' : 'baseline-final-signoff'),
+      present: true, valid: true, failures: [],
+      approvedAt: result?.stub?.approvedAt || prevEntry.approvedAt || new Date().toISOString(),
+      reason: storedReason,
+    };
+    return {
+      ...payload,
+      threeTrackSummary: {
+        ...(payload.threeTrackSummary && typeof payload.threeTrackSummary === 'object' ? payload.threeTrackSummary : {}),
+        uiVerifyApprovals: { ...prevApprovals, [approvalKey]: nextEntry },
+      },
+    };
+  };
+  const runApprovalAction = async (def, btnEl = null) => {
+    if (tsState.uiVerifyApprovalBusy[def.key] || !writable) return;
+    for (const [draftKey, inputEl] of Object.entries(reasonInputsByKey)) {
+      if (inputEl && typeof inputEl.value === 'string') tsState.uiVerifyApprovalReasonDraft[draftKey] = inputEl.value;
+    }
+    let validated = { ok: true, code: null, messageKey: null, message: null, normalized: '', reason: null };
+    if (def.hasReason) {
+      const raw = reasonInputsByKey[def.key]?.value ?? tsState.uiVerifyApprovalReasonDraft[def.key] ?? '';
+      validated = validateApprovalReasonDraft(raw);
+      tsState.uiVerifyApprovalReasonDraft[def.key] = validated.normalized;
+      if (!validated.ok) {
+        const msg = validated.message || '';
+        tsState.uiVerifyApprovalFeedback[def.key] = { tone: 'warn', text: msg };
+        onToast?.(msg, { tone: 'warn' });
+        rebuildInPlace(statusPayload);
+        return;
+      }
+    }
     tsState.uiVerifyApprovalBusy[def.key] = true;
     tsState.uiVerifyApprovalFeedback[def.key] = null;
-    remountTestsIfActive?.();
+    if (btnEl) { btnEl.disabled = true; btnEl.textContent = t('tests.approvals.action_busy'); }
     try {
-      await post(def.endpoint, { repo: curRepoId, hitlConfirmed: true });
+      const requestBody = { repo: curRepoId, hitlConfirmed: true, ...(validated.reason ? { reason: validated.reason } : {}) };
+      const result = await post(def.endpoint, requestBody);
       const successText = t(def.successKey);
       tsState.uiVerifyApprovalFeedback[def.key] = { tone: 'emerald', text: successText };
+      const approvalKey = def.key === 'relaxation' ? 'contractRelaxationApproval' : (def.key === 'signoff' ? 'baselineFinalSignoff' : null);
+      const resultReason = result && Object.hasOwn(result, 'reason') ? result.reason : validated.reason;
+      const storedReason = typeof resultReason === 'string' && resultReason.trim() ? resultReason : null;
+      if (def.hasReason) tsState.uiVerifyApprovalReasonDraft[def.key] = storedReason || '';
+      let nextPayload = statusPayload;
+      if (approvalKey) {
+        nextPayload = applyResultToPayload(statusPayload, approvalKey, result, storedReason);
+        if (typeof refreshApprovalStatus === 'function') {
+          const freshStatus = await Promise.resolve(refreshApprovalStatus()).catch(() => null);
+          if (freshStatus && typeof freshStatus === 'object') {
+            const freshApprovals = freshStatus.threeTrackSummary?.uiVerifyApprovals;
+            if (freshApprovals && typeof freshApprovals === 'object') {
+              const freshEntry = freshApprovals[approvalKey];
+              const readReason = typeof freshEntry?.reason === 'string' && freshEntry.reason.trim() ? freshEntry.reason : storedReason;
+              if (def.hasReason) tsState.uiVerifyApprovalReasonDraft[def.key] = readReason || '';
+              nextPayload = {
+                ...freshStatus,
+                threeTrackSummary: {
+                  ...(freshStatus.threeTrackSummary && typeof freshStatus.threeTrackSummary === 'object' ? freshStatus.threeTrackSummary : {}),
+                  uiVerifyApprovals: { ...freshApprovals, [approvalKey]: { ...(freshEntry && typeof freshEntry === 'object' ? freshEntry : {}), reason: readReason } },
+                },
+              };
+            } else {
+              nextPayload = applyResultToPayload({ ...freshStatus, threeTrackSummary: freshStatus.threeTrackSummary || statusPayload?.threeTrackSummary }, approvalKey, result, storedReason);
+            }
+          }
+        }
+      }
+      tsState.uiVerifyApprovalBusy[def.key] = false;
+      rebuildInPlace(nextPayload);
       onToast?.(successText, { tone: 'emerald' });
     } catch (err) {
       const failureReasons = Array.isArray(err?.failures) && err.failures.length > 0
-        ? ` ${t('tests.approvals.failure_detail', { reasons: err.failures.map(translateApprovalFailure).join(' / ') })}`
-        : '';
+        ? ` ${t('tests.approvals.failure_detail', { reasons: err.failures.map(translateApprovalFailure).join(' / ') })}` : '';
       const failText = `${resolveServerMessage(err, def.failKey)}${failureReasons}`;
       tsState.uiVerifyApprovalFeedback[def.key] = { tone: 'warn', text: failText };
+      tsState.uiVerifyApprovalBusy[def.key] = false;
+      rebuildInPlace(statusPayload);
       onToast?.(failText, { tone: 'warn' });
     } finally {
       tsState.uiVerifyApprovalBusy[def.key] = false;
-      remountTestsIfActive?.();
     }
   };
   for (const def of actionDefinitions) {
     const busy = Boolean(tsState.uiVerifyApprovalBusy[def.key]);
-    const btn = testBtn(
-      busy ? t('tests.approvals.action_busy') : t(def.labelKey),
-      def.testId,
-      'st-btn st-btn-xs',
-      () => { void runApprovalAction(def); },
-      !writable || busy,
-    );
+    const actionGroup = mk('div', null, 'st-v019-approval-action');
+    if (def.hasReason) {
+      const reasonInput = mk('input', null, 'st-input st-v019-approval-reason-input');
+      reasonInput.type = 'text';
+      reasonInput.setAttribute('data-testid', def.reasonTestId);
+      reasonInput.setAttribute('data-approval-reason-optional', '1');
+      reasonInput.setAttribute('data-preserve-focus', def.reasonTestId);
+      reasonInput.setAttribute('aria-label', t('common.v019_approval_reason_label'));
+      reasonInput.placeholder = t('common.v019_approval_reason_placeholder');
+      reasonInput.value = typeof tsState.uiVerifyApprovalReasonDraft[def.key] === 'string' ? tsState.uiVerifyApprovalReasonDraft[def.key] : '';
+      reasonInputsByKey[def.key] = reasonInput;
+      reasonInput.addEventListener('input', () => { tsState.uiVerifyApprovalReasonDraft[def.key] = String(reasonInput.value ?? ''); });
+      reasonInput.addEventListener('paste', ev => {
+        const pasted = ev?.clipboardData?.getData?.('text/plain') ?? '';
+        if (/[\r\n]/.test(pasted)) {
+          ev?.preventDefault?.();
+          const cleaned = pasted.replace(/\r\n?|\n/g, ' ');
+          reasonInput.value = `${String(reasonInput.value ?? '')}${cleaned}`;
+          tsState.uiVerifyApprovalReasonDraft[def.key] = reasonInput.value;
+        }
+      });
+      actionGroup.append(reasonInput);
+    }
+    const btn = testBtn(busy ? t('tests.approvals.action_busy') : t(def.labelKey), def.testId, 'st-btn st-btn-xs', () => { void runApprovalAction(def, btn); }, !writable || busy);
     btn.dataset.apiEndpoint = def.endpoint;
     if (!writable) btn.title = t('tests.approvals.readonly_disabled');
-    actions.append(btn);
+    actionGroup.append(btn);
     const feedback = tsState.uiVerifyApprovalFeedback[def.key];
     if (feedback?.text) {
       const fbEl = mk('div', feedback.text, feedback.tone === 'emerald' ? 'st-muted-xs' : 'st-notice-banner is-warn');
       fbEl.setAttribute('data-testid', `tests-ui-verify-approval-feedback-${def.key}`);
-      actions.append(fbEl);
+      actionGroup.append(fbEl);
     }
+    actions.append(actionGroup);
   }
   section.append(actions, fullDigestFold);
   return section;
@@ -416,6 +515,7 @@ export function renderTestsDiagnosticsFold({
   onOpenExecutionDrawer,
   onLoadStb,
   remountTestsIfActive,
+  refreshApprovalStatus = null,
 }) {
   const diagFold = mk('details', null, 'st-card st-page-diagnostics-fold');
   diagFold.setAttribute('data-testid', 'tests-diagnostics-fold');
@@ -445,6 +545,7 @@ export function renderTestsDiagnosticsFold({
     apiPost,
     onToast,
     remountTestsIfActive,
+    refreshApprovalStatus,
   });
   if (uiVerifyApprovalsSection) diagBody.append(uiVerifyApprovalsSection);
   if (statusPayload?.threeTrackSummary?.eligible) {

@@ -24,6 +24,7 @@ import {
   isHex64,
   isNonEmptyString,
   isPlainObject,
+  normalizeApprovalReason,
   normalizeHex,
   throwGate,
 } from './shared.mjs';
@@ -241,10 +242,18 @@ export async function createContractRelaxationApproval({
   runtimeDir,
   csrfNonceId = null,
   designPath = null,
+  reason = undefined,
   expected = {},
 } = {}) {
   try {
     if (!runtimeDir) throwGate('runtime_dir_required', '缺少 runtimeDir，无法写入仓外审批存根。', { statusCode: 400 });
+    const reasonCheck = normalizeApprovalReason(reason !== undefined ? reason : expected?.reason);
+    if (!reasonCheck.ok) {
+      throwGate(reasonCheck.code, '审批理由必须为单行文本，且去除首尾空白后不超过 500 个 UTF-16 码元。', {
+        statusCode: 400,
+        failures: [reasonCheck.code],
+      });
+    }
     const repoReal = normalizeRepoRealSync(repoRoot);
     const design = readDesignSourceSync(repoReal, { designPath });
     const gateDigest = computeGateCodeDigest(repoReal);
@@ -282,11 +291,13 @@ export async function createContractRelaxationApproval({
       verifyInputsDigest: NOT_APPLICABLE,
       approvedAt: new Date().toISOString(),
       csrfNonceId: resolveStoredNonce(csrfNonceId),
+      ...(reasonCheck.present ? { reason: reasonCheck.reason } : {}),
     };
     const stubPath = await writeApprovalStubFile(runtimeDir, CONTRACT_RELAXATION_STUB_KIND, stub);
     return {
       ok: true,
       kind: CONTRACT_RELAXATION_STUB_KIND,
+      reason: reasonCheck.present ? reasonCheck.reason : null,
       stub,
       stubPath: APPROVAL_STUB_REL_PATHS[CONTRACT_RELAXATION_STUB_KIND],
       absoluteStubPath: stubPath,
@@ -312,10 +323,18 @@ export async function createBaselineFinalSignoff({
   verifyInputsPath = VISUAL_VERIFY_INPUTS_REL_PATH,
   csrfNonceId = null,
   designPath = null,
+  reason = undefined,
   expected = {},
 } = {}) {
   try {
     if (!runtimeDir) throwGate('runtime_dir_required', '缺少 runtimeDir，无法写入仓外审批存根。', { statusCode: 400 });
+    const reasonCheck = normalizeApprovalReason(reason !== undefined ? reason : expected?.reason);
+    if (!reasonCheck.ok) {
+      throwGate(reasonCheck.code, '审批理由必须为单行文本，且去除首尾空白后不超过 500 个 UTF-16 码元。', {
+        statusCode: 400,
+        failures: [reasonCheck.code],
+      });
+    }
     const repoReal = normalizeRepoRealSync(repoRoot);
     const design = readDesignSourceSync(repoReal, { designPath });
     const gateDigest = computeGateCodeDigest(repoReal);
@@ -377,11 +396,13 @@ export async function createBaselineFinalSignoff({
       verifyInputsDigest: evidence.verifyInputsDigest,
       approvedAt: new Date().toISOString(),
       csrfNonceId: resolveStoredNonce(csrfNonceId),
+      ...(reasonCheck.present ? { reason: reasonCheck.reason } : {}),
     };
     const stubPath = await writeApprovalStubFile(runtimeDir, BASELINE_FINAL_SIGNOFF_STUB_KIND, stub);
     return {
       ok: true,
       kind: BASELINE_FINAL_SIGNOFF_STUB_KIND,
+      reason: reasonCheck.present ? reasonCheck.reason : null,
       stub,
       stubPath: APPROVAL_STUB_REL_PATHS[BASELINE_FINAL_SIGNOFF_STUB_KIND],
       absoluteStubPath: stubPath,

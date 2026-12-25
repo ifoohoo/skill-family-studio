@@ -1,5 +1,7 @@
 // @requirement REQ-STUDIO-039
+// @requirement REQ-STUDIO-040
 // @spec SPEC-STUDIO-20261224-2
+// @spec SPEC-STUDIO-20261225
 // Studio 护栏服务：按 repoId 安装/修复护栏与 AGENTS.md 受管块、异步 OS 本人验真关闭挑战与急救窗口审计。
 
 import { randomUUID } from 'node:crypto';
@@ -364,7 +366,7 @@ export async function startGuardDisableChallenge({
           repoId: paths.repoId,
           repoRealpath: paths.rootReal,
           enabled: false,
-          mode: prevState.mode === 'enforce' ? 'enforce' : 'observe',
+          mode: prevState.mode === 'observe' ? 'observe' : 'enforce',
           updatedAt: new Date().toISOString(),
           updatedBy: 'os-owner-auth',
         });

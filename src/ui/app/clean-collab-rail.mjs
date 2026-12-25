@@ -33,15 +33,29 @@ import { StreamingBlockRenderer } from '../rich-content-sanitized-mount.mjs';
 import { createResilientEventSource, createStatusBadgeNode } from '../tri-shell-state.mjs';
 import { apiJson, apiJsonWithSilentCsrf, showStudioToast } from './api-and-feedback.mjs';
 import { appActions, el, state } from './state-and-dom.mjs';
-
+function resolveCollabStageLabels() {
+  const lp = state.bootLoaded ? appActions.getEffectiveLifecycleProgress?.() : null;
+  const snapStageLabels = state?.snap?.profileContext?.stageLabels || null;
+  const isExemptBlind = Boolean(lp?.threeTruthGate?.isDeterministicScriptExempt || lp?.threeTruthGate?.isPureDocsExempt);
+  const verify = lp?.stageLabels?.verify || snapStageLabels?.verify || (isExemptBlind ? t('shell.test_verify') : t('shell.test_blind_test')) || t('dialogue.test_verify');
+  const release = lp?.stageLabels?.release || snapStageLabels?.release || t('shell.trial_release') || t('dialogue.trial_release');
+  return { verify, release };
+}
 const COLLAB_STAGE_TABS = new Set(['requirements', 'graph', 'orchestration', 'tests', 'release']);
 const STAGE_ANCHOR_LABELS = Object.freeze({
   get requirements() { return t('dialogue.proposal_design'); },
   get graph() { return t('dialogue.artifact_graph'); },
   get orchestration() { return t('dialogue.develop_task'); },
-  get tests() { return t('dialogue.test_verify'); },
-  get release() { return t('dialogue.trial_release'); },
+  get tests() { return resolveCollabStageLabels().verify; },
+  get release() { return resolveCollabStageLabels().release; },
 });
+function resolveCollabAnchorTitle(anchor, activeClean) {
+  const anchorUid = String(anchor?.uid || '').trim();
+  const stageKey = anchorUid === 'stage:tests' ? 'verify' : (anchorUid === 'stage:release' ? 'release' : '');
+  if (stageKey) return resolveCollabStageLabels()[stageKey];
+  const storedTitle = String(anchor?.title || '').trim();
+  return storedTitle || String(STAGE_ANCHOR_LABELS[activeClean] || t('dialogue.stage_collab')).trim();
+}
 const STAGE_QUICK_PROMPTS = Object.freeze({
   requirements: [t('dialogue.current_requirement_item_coverage'), t('dialogue.current_pending_review_doc_change')],
   graph: [t('dialogue.current_artifact_graph_path'), t('dialogue.node_version_lock_check')],
@@ -614,7 +628,7 @@ export function renderCleanCollabRail() {
   };
   const activeMeta = dlg.activeSessionMetaByRepo?.[curRepoId] || activeBucket.meta || {};
   const sessionTitle = String(activeMeta.title || t('dialogue.current_project_collaboration_dialogue')).trim();
-  const anchorTitle = String(activeMeta.anchor?.title || STAGE_ANCHOR_LABELS[activeClean] || t('dialogue.stage_collab')).trim();
+  const anchorTitle = resolveCollabAnchorTitle(activeMeta.anchor, activeClean);
   const persistedCollapsed = readCollapsedPref();
   if (state.cleanTab !== 'graph') state.collabRailGraphManualExpanded = false;
   const autoCollapsedGraph = state.cleanTab === 'graph'

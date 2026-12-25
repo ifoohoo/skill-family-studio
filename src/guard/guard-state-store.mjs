@@ -1,6 +1,8 @@
 // @requirement REQ-STUDIO-039
+// @requirement REQ-STUDIO-040
 // @spec SPEC-STUDIO-20261224-2
-// 护栏模式解析与按仓 guard-state.json 状态读写。
+// @spec SPEC-STUDIO-20261225
+// 护栏模式解析与按仓 guard-state.json 状态读写（v0.19.0 默认模式切换为 enforce，显式 observe 兼容）。
 
 import { randomUUID } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
@@ -46,10 +48,12 @@ export function parseGuardConfigMode(repoRoot) {
       }
     }
   } catch {
-    // 无配置文件或不可读时保持默认 observe
+    // 无配置文件或不可读时使用已发布默认 enforce（公开包运行期不强依赖仓库签收文件）
   }
-  return 'observe';
+  return 'enforce';
 }
+
+export const DEFAULT_GUARD_MODE = 'enforce';
 
 export async function readGuardState({ runtimeDir, repoId = null, repoRealpath = null } = {}) {
   const stateFile = join(resolve(String(runtimeDir)), 'guard-state.json');
@@ -60,7 +64,7 @@ export async function readGuardState({ runtimeDir, repoId = null, repoRealpath =
       repoId,
       repoRealpath,
       enabled: true,
-      mode: repoRealpath ? parseGuardConfigMode(repoRealpath) : 'observe',
+      mode: repoRealpath ? parseGuardConfigMode(repoRealpath) : 'enforce',
       updatedAt: null,
       updatedBy: null,
       defaulted: true,
@@ -81,7 +85,9 @@ export async function readGuardState({ runtimeDir, repoId = null, repoRealpath =
       repoId: parsed.repoId || repoId,
       repoRealpath: parsed.repoRealpath || repoRealpath,
       enabled: parsed.enabled !== false,
-      mode: parsed.mode === 'enforce' ? 'enforce' : 'observe',
+      mode: parsed.mode === 'observe'
+        ? 'observe'
+        : (parsed.mode === 'enforce' ? 'enforce' : (repoRealpath ? parseGuardConfigMode(repoRealpath) : 'enforce')),
       updatedAt: parsed.updatedAt || null,
       updatedBy: parsed.updatedBy || null,
       defaulted: false,

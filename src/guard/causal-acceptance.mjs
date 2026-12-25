@@ -1,5 +1,7 @@
 // @requirement REQ-STUDIO-039
+// @requirement REQ-STUDIO-040
 // @spec SPEC-STUDIO-20261224-2
+// @spec SPEC-STUDIO-20261225
 // CHG-V018-03 闭环因果时序核收共享解析模块：check-gates CLI 与 Studio 阶段⑤门禁 API 共用。
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
@@ -239,7 +241,7 @@ async function inspectGuardContext({ runtimeDir, auditFile = null, guardStateFil
   const file = auditFile || (runtimeDir ? join(runtimeDir, 'guard-audit.jsonl') : null);
   const statePath = guardStateFile || (runtimeDir ? join(runtimeDir, 'guard-state.json') : null);
   let stateReadable = true;
-  let state = { enabled: true, mode: 'observe' };
+  let state = { enabled: true, mode: 'enforce' };
   if (statePath) {
     const st = await lstat(statePath).catch(() => null);
     if (st) {
@@ -253,7 +255,7 @@ async function inspectGuardContext({ runtimeDir, auditFile = null, guardStateFil
           } else {
             state = {
               enabled: parsed.enabled !== false,
-              mode: parsed.mode === 'enforce' ? 'enforce' : 'observe',
+              mode: parsed.mode === 'observe' ? 'observe' : 'enforce',
             };
           }
         } catch {

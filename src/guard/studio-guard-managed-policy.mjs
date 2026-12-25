@@ -1,5 +1,7 @@
 // @requirement REQ-STUDIO-039
+// @requirement REQ-STUDIO-040
 // @spec SPEC-STUDIO-20261224-2
+// @spec SPEC-STUDIO-20261225
 // 受管仓（artifact-graph.config.yaml 锚点）deny-by-default 路径策略、活跃运行核验与 observe/enforce 记账。
 
 import { execFileSync } from 'node:child_process';
@@ -90,9 +92,9 @@ export function parseManagedGuardMode(anchorRoot) {
       }
     }
   } catch {
-    // 默认 observe
+    // 默认 enforce（显式配置 observe 时上方解析返回 observe）
   }
-  return 'observe';
+  return 'enforce';
 }
 
 export function readGuardStateSync({ runtimeDir, anchorRoot }) {

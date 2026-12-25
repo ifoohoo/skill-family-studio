@@ -71,6 +71,29 @@ export const APPROVAL_STUB_FIELDS = Object.freeze([
   'approvedAt',
   'csrfNonceId',
 ]);
+export const OPTIONAL_APPROVAL_STUB_FIELDS = Object.freeze(['reason']);
+export const APPROVAL_REASON_MAX_UTF16_UNITS = 500;
+
+export function normalizeApprovalReason(rawReason) {
+  if (rawReason === undefined || rawReason === null) {
+    return { ok: true, present: false, reason: null, code: null };
+  }
+  if (typeof rawReason !== 'string') {
+    return { ok: false, present: false, reason: null, code: 'approval_reason_invalid_type' };
+  }
+  const normalized = rawReason.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  if (normalized.includes('\n')) {
+    return { ok: false, present: false, reason: null, code: 'approval_reason_multiline' };
+  }
+  const trimmed = normalized.trim();
+  if (trimmed.length === 0) {
+    return { ok: true, present: false, reason: null, code: null };
+  }
+  if (trimmed.length > APPROVAL_REASON_MAX_UTF16_UNITS) {
+    return { ok: false, present: false, reason: null, code: 'approval_reason_too_long' };
+  }
+  return { ok: true, present: true, reason: normalized, code: null };
+}
 
 export const PROBE_TIER_EXECUTOR_MAP = Object.freeze({
   'dom-scanner-legacy': 'dom-scanner',

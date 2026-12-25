@@ -122,7 +122,7 @@ export async function inspectSetup({ root = '.', env = process.env } = {}) {
     try { real = await realpath(absDir); } catch { return; }
     if (seenRelated.has(real) || !(await exists(join(real, 'artifact-graph.config.yaml')))) return;
     seenRelated.add(real);
-    const meta = await readQuickRepoMeta(real);
+    const meta = await readQuickRepoMeta(real, { skipRequirementCount: true });
     relatedRepos.push({
       name: basename(real),
       group: basename(dirname(real)),

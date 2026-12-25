@@ -360,6 +360,8 @@ export async function runSampleTrial({
       subject: { id: cleanSubject, kind: 'skill', version: '0.4.0', blueprintRef: null },
       attempt: { attemptId, criteriaCommitmentSha256: null, allowedWriteSetSha256: null },
       sessionsPlan,
+      // Studio 普通业务试跑走分级沙箱策略：内核沙箱可用时强制启用，不可用时诚实降级为进程边界隔离而非硬阻断。
+      requireOsSandbox: false,
       wallClockTimeoutMs: 15000,
     });
 

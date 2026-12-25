@@ -9,6 +9,8 @@ import {
   APPROVAL_STUB_FIELDS,
   APPROVAL_STUB_REL_PATHS,
   BASELINE_FINAL_SIGNOFF_STUB_KIND,
+  OPTIONAL_APPROVAL_STUB_FIELDS,
+  normalizeApprovalReason,
   BOOTSTRAP_MARKER,
   CONTRACT_DIGEST_KEYS,
   CONTRACT_RELAXATION_STUB_KIND,
@@ -58,7 +60,13 @@ export function validateApprovalStub(stub, expectations = {}) {
     if (!Object.hasOwn(stub, field)) failures.push(`approval_stub_missing_${field}`);
   }
   for (const key of Object.keys(stub)) {
-    if (!APPROVAL_STUB_FIELDS.includes(key)) failures.push(`approval_stub_unknown_field:${key}`);
+    if (!APPROVAL_STUB_FIELDS.includes(key) && !OPTIONAL_APPROVAL_STUB_FIELDS.includes(key)) {
+      failures.push(`approval_stub_unknown_field:${key}`);
+    }
+  }
+  if (Object.hasOwn(stub, 'reason')) {
+    const reasonCheck = normalizeApprovalReason(stub.reason);
+    if (!reasonCheck.ok) failures.push(`approval_stub_${reasonCheck.code}`);
   }
   const kind = stub.kind;
   if (kind !== CONTRACT_RELAXATION_STUB_KIND && kind !== BASELINE_FINAL_SIGNOFF_STUB_KIND) {
@@ -154,6 +162,7 @@ function summarizeApprovalStubRead(kind, readResult) {
     relaxationDiffDigest: stub?.relaxationDiffDigest ?? null,
     verifyInputsDigest: stub?.verifyInputsDigest ?? null,
     csrfNonceId: stub?.csrfNonceId ?? null,
+    reason: typeof stub?.reason === 'string' && stub.reason.trim() ? stub.reason : null,
   };
 }
 
