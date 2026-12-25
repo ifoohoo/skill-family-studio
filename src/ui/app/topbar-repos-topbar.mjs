@@ -37,6 +37,8 @@ import {
 } from './state-and-dom.mjs';
 import { renderTopbarReviewRunPill } from './review-run-banner.mjs';
 import { syncConsumerZeroDomGuard } from './onboarding-shell-mode.mjs';
+import { syncTopbarGuardHealthDom } from '../clean-shell/guard-ui.mjs';
+import { apiJson, apiJsonWithSilentCsrf, showStudioToast } from './api-and-feedback.mjs';
 const REVIEW_SUMMARY_KEYS = Object.freeze({ base: 'shell.review_approved_base', changes: 'shell.review_approved_changes', unresolved: 'shell.review_approved_unresolved', changesUnresolved: 'shell.review_approved_changes_unresolved',
   baseBaseline: 'shell.review_approved_base_with_baseline', changesBaseline: 'shell.review_approved_changes_with_baseline', unresolvedBaseline: 'shell.review_approved_unresolved_with_baseline', fullBaseline: 'shell.review_approved_full_with_baseline' });
 function syncTopbarRepoCreateImportButtons() {
@@ -653,6 +655,7 @@ export function renderTopbarHealthLight() {
 
   const curRepo = state.repos.find(r => r.id === state.repoId) || null;
   const isSyncing = Boolean(!state.bootLoaded || (curRepo && (!state.snap || state.snap.repoId !== curRepo.id)));
+  syncTopbarGuardHealthDom(document, state, { isSyncing, apiPost: apiJsonWithSilentCsrf, apiJson, onToast: showStudioToast });
   const issues = isSyncing ? [] : collectTopbarHealthIssues(curRepo);
   const topIssue = issues[0] || null;
   const healthState = isSyncing
@@ -709,31 +712,29 @@ export function renderTopbarHealthLight() {
 
   if (isSyncing) {
     pop.append(el('div', t('shell.in_progress_sync_current_project_status_check'), 'st-topbar-health-empty'));
-    return;
-  }
-  if (issues.length === 0) {
+  } else if (issues.length === 0) {
     pop.append(el('div', t('shell.engine_doc_review_rework_track_verify_version_lock_stage'), 'st-topbar-health-empty'));
-    return;
+  } else {
+    const list = el('div', null, 'st-topbar-health-list');
+    for (const issue of issues) {
+      const row = el('div', null, `st-topbar-health-item is-${issue.severity}`);
+      row.setAttribute('data-testid', `topbar-health-item-${issue.id}`);
+      const copy = el('div', null, 'st-topbar-health-item-copy');
+      copy.append(
+        el('div', issue.title, 'st-topbar-health-item-title'),
+        el('div', issue.detail),
+      );
+      const jumpBtn = el('button', issue.ctaLabel, `st-btn st-btn-xs${issue.restartAction ? ' st-runtime-restart-btn' : ''}`);
+      jumpBtn.type = 'button';
+      jumpBtn.setAttribute('data-testid', `topbar-health-jump-${issue.id}`);
+      if (issue.restartAction) { jumpBtn.id = 'topbar-health-restart-btn'; jumpBtn.setAttribute('data-restart-action', '1'); }
+      jumpBtn.addEventListener('click', () => issue.onJump());
+      row.append(copy, jumpBtn);
+      list.append(row);
+    }
+    pop.append(list);
   }
-
-  const list = el('div', null, 'st-topbar-health-list');
-  for (const issue of issues) {
-    const row = el('div', null, `st-topbar-health-item is-${issue.severity}`);
-    row.setAttribute('data-testid', `topbar-health-item-${issue.id}`);
-    const copy = el('div', null, 'st-topbar-health-item-copy');
-    copy.append(
-      el('div', issue.title, 'st-topbar-health-item-title'),
-      el('div', issue.detail),
-    );
-    const jumpBtn = el('button', issue.ctaLabel, `st-btn st-btn-xs${issue.restartAction ? ' st-runtime-restart-btn' : ''}`);
-    jumpBtn.type = 'button';
-    jumpBtn.setAttribute('data-testid', `topbar-health-jump-${issue.id}`);
-    if (issue.restartAction) { jumpBtn.id = 'topbar-health-restart-btn'; jumpBtn.setAttribute('data-restart-action', '1'); }
-    jumpBtn.addEventListener('click', () => issue.onJump());
-    row.append(copy, jumpBtn);
-    list.append(row);
-  }
-  pop.append(list);
+  syncTopbarGuardHealthDom(document, state, { isSyncing, apiPost: apiJsonWithSilentCsrf, apiJson, onToast: showStudioToast });
 }
 
 export function closeTopbarOverflowMenu() {

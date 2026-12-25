@@ -29,6 +29,7 @@ import {
   readEvaluatedRemoteTestReceipt,
   REMOTE_RECOMMENDED_COMMAND,
 } from './remote-receipts.mjs';
+import { applyRemoteNonNodeBindings } from './remote-binding.mjs';
 
 const EXTRA_SKIP_TEST_DIRS = new Set(['.venv', 'venv', '__pycache__', '.pytest_cache', 'dist', 'build', 'node_modules']);
 
@@ -271,6 +272,11 @@ export async function getRepoLiveTestStatus(repoRec, runtimeDir, options = {}) {
       ? inspectRepoGitHeadAndCleanState(repoReal).catch(() => null)
       : Promise.resolve(null),
   ]);
+  await applyRemoteNonNodeBindings({
+    repoReal,
+    testFiles: discoveredTestFilesDetailed,
+    explicitMappings: remoteReceipt?.fileBindings || {},
+  }).catch(() => {});
 
   if (!stored) {
     return {

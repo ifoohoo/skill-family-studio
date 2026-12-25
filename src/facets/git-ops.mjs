@@ -47,6 +47,7 @@ function buildGitEnv(repoReal, { includeReleaseCreds = false } = {}) {
       GIT_CEILING_DIRECTORIES: dirname(repoReal),
       GIT_LITERAL_PATHSPECS: '1',
       GIT_TERMINAL_PROMPT: '0',
+      GIT_OPTIONAL_LOCKS: '0',
     },
   });
 }

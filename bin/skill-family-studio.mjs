@@ -77,7 +77,7 @@ function printHelp() {
   uninstall-app  安全移除 Studio 桌面入口（绝不删除 ~/SkillStudio/Projects 项目文件）
   snapshot            离线采集设计态制品图、审阅汇总与运行态 JSON 快照
   doctor              核验本地 Node.js 版本、离线宽屏前端资产与生态仓库扫描状态
-  check-gates         只读执行仓内治理门禁检查（返回结构化 JSON 与退出码 0/2）
+  check-gates         只读执行仓内治理门禁检查（Schema 2.0；退出码 0/2，UNMANAGED_EDITS 独立退出码 20）
   guard <install|status|uninstall> 管理或查看本地治理门禁守卫（安装须在人类原生终端显式确认）
   txn <list|rollback> 人类原生终端受控事务排查与严格 CAS 前像回滚（免签急救锁）
   handoff             只读采集跨宿主上下文并装配四卡核对台（支持 sidebar / browser 双模式）
@@ -102,6 +102,7 @@ function printHelp() {
   --mode <mode>           init-workspace 模式：single | related | custom
   --guard                 init-workspace 同步安装治理门禁守卫（与 guard install 同等失败关闭）
   --base <ref>            check-gates 指定的 Git 对比基线引用
+  --run-id <runId>        check-gates 指定唯一主运行记录（未命中不回落）
   --confirm-human-terminal guard install 显式确认当前处于人类原生终端
   --title <text>          init-workspace 工作区标题
   --role <role>           init-workspace 角色（portfolio | workspace）
@@ -175,6 +176,7 @@ export function parseStudioCliArgs(argv = []) {
       'app-launch': { type: 'boolean', default: false },
       mode: { type: 'string' },
       base: { type: 'string' },
+      'run-id': { type: 'string' },
       guard: { type: 'boolean', default: false },
       'confirm-human-terminal': { type: 'boolean', default: false },
       title: { type: 'string' },
@@ -260,6 +262,7 @@ export function parseStudioCliArgs(argv = []) {
     out: values.out || null,
     mode: values.mode || 'single',
     baseRef: values.base || null,
+    runId: values['run-id'] || null,
     guard: Boolean(values.guard),
     confirmHumanTerminal: Boolean(values['confirm-human-terminal']),
     title: values.title || null,
@@ -628,6 +631,7 @@ async function main(argv = process.argv.slice(2)) {
       scanRoots: opts.scanRoots || 'none',
       homeDir: opts.homeDir,
       runtimeBaseDir: opts.runtimeBaseDir,
+      runId: opts.runId || null,
     });
     process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
     process.exitCode = out.exitCode;

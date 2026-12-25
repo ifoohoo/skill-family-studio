@@ -76,6 +76,8 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
         return;
       }
       gw.summary = sum;
+      relState.deliverySummaryByRepo = relState.deliverySummaryByRepo || {};
+      relState.deliverySummaryByRepo[curRepoId] = sum;
       if (sum?.hasGit) {
         gw.branches = await apiJson(`/api/studio/delivery/git-branches${repoQs}`);
       } else {
@@ -199,7 +201,7 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
     const changedFiles = Array.isArray(gw.summary?.changedFiles) ? gw.summary.changedFiles : [];
     if (changedFiles.length > 0) {
       const fileList = mk('div', null, 'st-focus-stack');
-      for (const cf of changedFiles.slice(0, 40)) {
+      for (const cf of changedFiles) {
         const fRow = mk('div', null, 'st-graph-controls');
         const lbl = mk('label', null, 'st-wb-check-label');
         const cb = mk('input');
@@ -208,7 +210,13 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
         cb.addEventListener('change', () => {
           gw.selectedFiles[cf.path] = cb.checked;
         });
-        lbl.append(cb, mk('span', `[${cf.status}] ${cf.path}`, 'st-muted-xs st-tabular'));
+        const statusText = cf.untracked ? `${t('common.v018_stage5_untracked_status')} (${cf.status})` : String(cf.status || '');
+        const fileSpan = mk('span', `[${statusText}] ${cf.path}`, 'st-muted-xs st-tabular');
+        fileSpan.setAttribute('data-testid', 'stage5-git-file-row');
+        fileSpan.setAttribute('data-path', String(cf.path || ''));
+        fileSpan.setAttribute('data-status', String(cf.status || ''));
+        fileSpan.setAttribute('data-untracked', cf.untracked ? '1' : '0');
+        lbl.append(cb, fileSpan);
         const prevBtn = testBtn(t('release.git_view_diff'), `release-git-diff-${cf.path}`, 'st-btn st-btn-xs', async () => {
           try {
             const diffQs = repoQs

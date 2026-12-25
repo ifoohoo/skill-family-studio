@@ -111,6 +111,9 @@ export async function selectCleanRepo(repoId, { preferredTab = null, refresh = f
       appActions.selectRepo(repoId, { skipRender: true, refresh }),
       appActions.fetchRealOrchestration(repoId, { force: true }).catch(() => null),
       hydrateCleanExploreSession(repoId, { replaceTurns: false }).catch(() => null),
+      apiJson(`/api/health?repo=${encodeURIComponent(repoId)}`).catch(() => null).then(h => {
+        if (h && Object.hasOwn(h, 'guardHealth')) state.guardHealth = h.guardHealth;
+      }),
     ]);
   } finally {
     state.realRepoLoading = false;

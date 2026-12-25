@@ -89,6 +89,8 @@ export async function boot() {
     state.appStatus = envRes.appInstallStatus || null;
     if (!state.csrfToken && envRes.csrfToken) state.csrfToken = envRes.csrfToken;
   }
+  const healthRes = await apiJson('/api/health').catch(() => null);
+  if (healthRes?.guardHealth) state.guardHealth = healthRes.guardHealth;
   appActions.syncLifecycleTabVisibility();
 
   const qs = new URLSearchParams(location.search);

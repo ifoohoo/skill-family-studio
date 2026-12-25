@@ -428,11 +428,16 @@ export async function handleReadWorkbenchCoreRoutes(ctx, req, res, url, pathname
         return;
       }
       const extraSecrets = await ctx.getExtraSecrets();
+      const repoRecord = target.targetRecord
+        || (target.catalog?.primaryRepoId ? target.catalog.byId?.get(target.catalog.primaryRepoId) : null)
+        || null;
       const summary = await inspectRepoDeliverySummary({
         repoReal: target.targetRepoReal || ctx.activeRootReal,
+        repoId: repoRecord?.id || null,
         storageRoot: target.storageRoot || ctx.activeRootReal,
         homeDir: ctx.effectiveHomeDir,
         runtimeBaseDir: ctx.runtimeBaseDir,
+        runId: url.searchParams.get('runId') || null,
       });
       sendJson(res, 200, maskDeepStringsWithSecrets(summary, extraSecrets));
       return;

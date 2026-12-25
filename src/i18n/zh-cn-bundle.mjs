@@ -3,6 +3,7 @@
 
 import common from '../locales/zh-CN/common.mjs';
 import commonPart2 from '../locales/zh-CN/common-part2.mjs';
+import commonPart3 from '../locales/zh-CN/common-part3.mjs';
 import shell from '../locales/zh-CN/shell.mjs';
 import tooltips from '../locales/zh-CN/tooltips.mjs';
 import semantics from '../locales/zh-CN/semantics.mjs';
@@ -26,6 +27,7 @@ import serverPart3 from '../locales/zh-CN/server-part3.mjs';
 const MODULE_MESSAGES = [
   ['common', common],
   ['common-part2', commonPart2],
+  ['common-part3', commonPart3],
   ['shell', shell],
   ['tooltips', tooltips],
   ['semantics', semantics],

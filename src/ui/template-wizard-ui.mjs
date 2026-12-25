@@ -6,6 +6,10 @@ import {
   createStatusBadgeNode,
 } from './tri-shell-state.mjs';
 import { openLocalDirectoryBrowseModal } from './app/topbar-repos-modals.mjs';
+import {
+  createGuardSwitchComponent,
+  maybeEnableGuardAfterRepoCreate,
+} from './clean-shell/guard-ui.mjs';
 
 function mkEl(doc, tag, text, cls) {
   const n = doc.createElement(tag);
@@ -73,6 +77,7 @@ export function mountTemplateWizardPanel(host, {
     seedArtifactGraph: true,
     initGitRepo: true,
     registerInStudio: true,
+    guardEnabled: true,
     hitlChecked: false,
     preview: null,
     previewLoading: false,
@@ -376,6 +381,18 @@ export function mountTemplateWizardPanel(host, {
     }
     leftCol.append(formGrid);
 
+    const guardRow = mkEl(doc, 'div', null, 'st-wizard-guard-row');
+    const guardSwitchEl = createGuardSwitchComponent({
+      doc,
+      repoId: '',
+      writable,
+      health: { guardEnabled: wizState.guardEnabled, status: 'pass' },
+      deferAction: true,
+      onChange: ({ enabled }) => { wizState.guardEnabled = Boolean(enabled); },
+    });
+    if (guardSwitchEl) guardRow.append(guardSwitchEl);
+    leftCol.append(guardRow);
+
     const advancedDetails = mkEl(doc, 'details', null, 'st-page-diagnostics-fold');
     advancedDetails.dataset.testid = 'wizard-advanced-options-details';
     advancedDetails.append(mkEl(doc, 'summary', t('wizard_env.engineering_item_default_recommended_config'), 'st-muted-xs'));
@@ -631,6 +648,13 @@ export function mountTemplateWizardPanel(host, {
             csrfToken: csrf.token,
           }),
         });
+        if (wizState.guardEnabled && created?.addedRepoId) {
+          await maybeEnableGuardAfterRepoCreate({
+            repoId: created.addedRepoId,
+            enabled: true,
+            apiPost: (url, body) => apiJson(url, { method: 'POST', body: JSON.stringify(body || {}) }),
+          });
+        }
         await onCreated?.(created);
       } catch (err) {
         wizState.errorMsg = resolveServerMessage(err, 'wizard_env.project_skeleton_fail');

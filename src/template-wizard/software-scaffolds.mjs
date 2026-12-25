@@ -521,7 +521,7 @@ export async function executeSoftwareTemplateScaffold({
       await execFileAsync('git', ['init'], {
         cwd: targetReal,
         timeout: 4000,
-        env: { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(targetReal) },
+        env: { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(targetReal), GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
       });
       gitInitStatus = 'initialized';
     } catch {

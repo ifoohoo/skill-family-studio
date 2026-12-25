@@ -16,6 +16,11 @@ export const HOOKS_JSON_REL_PATH = '.agents/hooks.json';
 const LEGACY_PYTHON_GUARD_REL_PATH = '.agents/hooks/guard_studio_artifacts.py';
 const MANAGED_HOOK_COMMAND = 'node .agents/hooks/studio-artifact-guard.mjs --root .';
 const BUNDLED_GUARD_URL = new URL('./studio-artifact-guard.mjs', import.meta.url);
+const BUNDLED_GUARD_COMPANIONS = [
+  ['guard-audit-chain.mjs', new URL('./guard-audit-chain.mjs', import.meta.url)],
+  ['agents-md-managed-block.mjs', new URL('./agents-md-managed-block.mjs', import.meta.url)],
+  ['studio-guard-managed-policy.mjs', new URL('./studio-guard-managed-policy.mjs', import.meta.url)],
+];
 const HUMAN_INSTALL_COMMAND = 'skill-family-studio guard install --root "<workspace>" --confirm-human-terminal';
 const AI_SESSION_ENV_KEYS = [
   'SKILL_FAMILY_STUDIO_SESSION', 'ANTIGRAVITY_AGENT', 'CLAUDECODE', 'CODEX_CI', 'CURSOR_AGENT', 'CI',
@@ -246,6 +251,10 @@ export async function runGuardCommand({
     const bundledSource = await readFile(BUNDLED_GUARD_URL, 'utf8');
     await mkdir(hooksDir, { recursive: true });
     await writeFileAtomic(rootReal, GUARD_REL_PATH, bundledSource);
+    for (const [relName, url] of BUNDLED_GUARD_COMPANIONS) {
+      const content = await readFile(url, 'utf8');
+      await writeFileAtomic(rootReal, `.agents/hooks/${relName}`, content);
+    }
     await writeFileAtomic(rootReal, HOOKS_JSON_REL_PATH, `${JSON.stringify(hooksConfig, null, 2)}\n`);
     return {
       ok: true,
@@ -269,6 +278,11 @@ export async function runGuardCommand({
   const guardSt = await lstat(guardAbs).catch(() => null);
   if (guardSt && guardSt.isFile()) {
     await rm(guardAbs, { force: true });
+  }
+  for (const [relName] of BUNDLED_GUARD_COMPANIONS) {
+    const compAbs = join(agentsDir, 'hooks', relName);
+    const compSt = await lstat(compAbs).catch(() => null);
+    if (compSt && compSt.isFile()) await rm(compAbs, { force: true });
   }
 
   return {

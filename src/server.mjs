@@ -133,6 +133,7 @@ export async function createStudioServer({
   webUsabilityOptions = null,
   onRequestRestart = null,
   uiSnapshotMode = 'frozen',
+  ownerAuthVerifier = null,
   env = process.env,
 } = {}) {
   const uiBundleSnapshot = uiSnapshotMode === 'live' ? null : await captureUiBundleSnapshot();
@@ -515,7 +516,7 @@ export async function createStudioServer({
     root, port, writable, readonlyLocked, reviewsPath, runtimeRegistryPath, lockWarnMs,
     allowedRoots, workbenchUrl, scanRoots, defaultTab, defaultRepo, homeDir, runtimeBaseDir,
     hostHomeDir, hostTargetsRoot, mockRunner, pipelineOverrides, env,
-    resolvedWebUsabilityOpts, ops,
+    resolvedWebUsabilityOpts, ops, ownerAuthVerifier, guardChallenges: new Map(),
     effectiveHomeDir, effectiveHostHomeDir, normalizedDefaultTab, enqueueWrite,
     startupRecoveredJobs, zombieLockRecovered, handleL2TransactionCommitted, handleL3TurnFinalized,
     webappSupervisors, sessionRegistry, testRunner, setupInstaller,
@@ -579,7 +580,31 @@ export async function createStudioServer({
   };
   Object.assign(ctx, createServerContextHelpers(ctx));
 
-  const server = createServer(createStudioRequestHandler(ctx, { scrubTextWithSecrets }));
+  const server = createServer({ requireHostHeader: false }, createStudioRequestHandler(ctx, { scrubTextWithSecrets }));
+  server.on('clientError', (err, socket) => {
+    try {
+      if (!socket?.writable) return;
+      const raw = Buffer.isBuffer(err?.rawPacket) ? err.rawPacket.toString('utf8') : '';
+      const isHttpRequest = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+\S+\s+HTTP\//i.test(raw);
+      const hasHostHeader = /(?:^|\r\n)host\s*:/i.test(raw);
+      if (isHttpRequest && !hasHostHeader) {
+        const body = JSON.stringify({
+          ok: false,
+          code: 'INVALID_HOST',
+          error: '已拒绝缺失、异源或端口不匹配的 Host 请求头（仅允许本地回环主机与当前监听端口）。',
+        });
+        socket.end(`HTTP/1.1 403 Forbidden\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`);
+        return;
+      }
+      if (isHttpRequest) {
+        socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+        return;
+      }
+      socket.destroy();
+    } catch {
+      try { socket.destroy(); } catch {}
+    }
+  });
 
   server.on('close', () => {
     try { setupInstaller.closeAll(); } catch {}

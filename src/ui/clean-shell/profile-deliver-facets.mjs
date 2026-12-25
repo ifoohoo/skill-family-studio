@@ -5,6 +5,8 @@
 // 方案 D 阶段 ⑤ 交付切面渲染器（单一交付就绪检查单，兼容同事只读视角，零 .skillpack/盲测噪音，零受三真值保护发布写调用）
 
 import { t } from '../../i18n.mjs';
+import { renderCausalAcceptanceCard } from './causal-acceptance-card.mjs';
+import { renderStage5PendingCleanupCard } from './stage5-pending-cleanup-card.mjs';
 function toneForGateStatus(status) {
   if (status === 'completed') return 'emerald';
   if (status === 'verified_indirect') return 'indigo';
@@ -37,6 +39,9 @@ export function renderProfileDeliveryChecklistCard({
   fallbackPendingConfirmCount = 0,
   isReadOnlyConsumer = false,
   writable = true,
+  apiPost = null,
+  relState = null,
+  onRefresh = null,
   onOpenTab,
   onOpenExecutionDrawer,
   onOpenAnchorSession = null,
@@ -44,6 +49,8 @@ export function renderProfileDeliveryChecklistCard({
   const roConsumer = Boolean(isReadOnlyConsumer);
   const card = mk('section', null, 'st-card st-wb-panel-card');
   card.setAttribute('data-testid', 'profile-delivery-checklist-card');
+  const causalCard = renderCausalAcceptanceCard({ mk, badge, causalAcceptance: deliverySummary?.causalAcceptance || null });
+  if (causalCard) card.append(causalCard);
 
   const openReturnCount = Number(deliverySummary?.openReturnCount || 0);
   const pendingConfirmCount = Math.max(
@@ -161,12 +168,32 @@ export function renderProfileDeliveryChecklistCard({
         const fTitle = mk('div', t('release.current_commit_file'), 'st-muted-xs');
         details.append(fTitle);
         for (const cf of changedFiles) {
-          details.append(mk('div', `[${cf.status}] ${cf.path}`, 'st-muted-xs st-tabular'));
+          const statusText = cf.untracked ? `${t('common.v018_stage5_untracked_status')} (${cf.status})` : String(cf.status || '');
+          const fileRow = mk('div', `[${statusText}] ${cf.path}`, 'st-muted-xs st-tabular');
+          fileRow.setAttribute('data-testid', 'stage5-git-file-row');
+          fileRow.setAttribute('data-path', String(cf.path || ''));
+          fileRow.setAttribute('data-status', String(cf.status || ''));
+          fileRow.setAttribute('data-untracked', cf.untracked ? '1' : '0');
+          details.append(fileRow);
         }
       }
       gitBox.append(details);
     }
     card.append(gitBox);
+  }
+
+  if (!roConsumer && pendingConfirmCount > 0) {
+    const cleanupCard = renderStage5PendingCleanupCard({
+      mk,
+      badge,
+      testBtn,
+      curRepoId,
+      writable,
+      apiPost,
+      relState,
+      onRefresh,
+    });
+    if (cleanupCard) card.append(cleanupCard);
   }
 
   if (!isReadOnlyConsumer && typeof onOpenTab === 'function') {

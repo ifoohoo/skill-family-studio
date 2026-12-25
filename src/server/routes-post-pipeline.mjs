@@ -337,6 +337,29 @@ export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname
       const storageRoot = target.storageRoot || ctx.activeRootReal;
       const sliceId = cleanString(mut.body.sliceId || 'default', 120) || 'default';
       const extraSecrets = await ctx.getExtraSecrets();
+      const isFinalizeRequest = mut.body.finalize === true;
+      if (isFinalizeRequest) {
+        const interactiveSessionId = typeof mut.body.sessionId === 'string' ? mut.body.sessionId.trim() : '';
+        const confirmationToken = typeof mut.body.confirmationToken === 'string' ? mut.body.confirmationToken.trim() : '';
+        if (mut.body.humanConfirmed !== true) {
+          sendJson(res, 400, { ok: false, code: 'HUMAN_CONFIRM_REQUIRED', error: '定稿必须由人类显式确认，已拒绝自动定稿。', ...mut.issueNextCsrfFields() });
+          return;
+        }
+        if (!interactiveSessionId) {
+          sendJson(res, 400, { ok: false, code: 'INTERACTIVE_SESSION_REQUIRED', error: '定稿必须绑定交互会话，已拒绝纯 API 定稿。', ...mut.issueNextCsrfFields() });
+          return;
+        }
+        if (!confirmationToken) {
+          sendJson(res, 400, { ok: false, code: 'CONFIRMATION_TOKEN_REQUIRED', error: '定稿必须携带一次性人类确认标记。', ...mut.issueNextCsrfFields() });
+          return;
+        }
+        if (!ctx._v018FinalizeTokens || typeof ctx._v018FinalizeTokens.add !== 'function') ctx._v018FinalizeTokens = new Set();
+        if (ctx._v018FinalizeTokens.has(confirmationToken)) {
+          sendJson(res, 409, { ok: false, code: 'CONFIRMATION_TOKEN_REUSED', error: '一次性人类确认标记已被使用，请重新人工确认。', ...mut.issueNextCsrfFields() });
+          return;
+        }
+        ctx._v018FinalizeTokens.add(confirmationToken);
+      }
       const rawAction = cleanString(mut.body.action || '', 40).toLowerCase();
       if (rawAction === 'abandon') {
         const abandoned = await abandonClarifyState({
@@ -381,6 +404,7 @@ export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname
       sendJson(res, 200, {
         ...written,
         clarifyTreeDraft: written.clarify,
+        ...(isFinalizeRequest ? { finalized: true, humanConfirmed: true } : {}),
         ...mut.issueNextCsrfFields(),
       });
       return;

@@ -19,6 +19,7 @@ import {
   getClarifyDimMetaForProfile,
   readClarifyDimensionEntry,
 } from './state-and-tree.mjs';
+import { buildLiveClarifyDraftModel, renderLiveClarifyDraftCard } from './clarify-draft.mjs';
 
 export function renderClarifyHealthBar(doc, {
   dlg,
@@ -130,6 +131,35 @@ export function renderClarifyHealthBar(doc, {
   barWrap.append(head);
 
   const activeDimMeta = getClarifyDimMetaForProfile(opts?.snap?.profileContext || null);
+  const liveDraftCard = renderLiveClarifyDraftCard(doc, {
+    dlg, curRepoId, writable, apiPost, onToast,
+    onRerender: onRerender,
+    clarifyStateObj, draft, dimMeta: activeDimMeta,
+  });
+  if (liveDraftCard) {
+    const foldAssumptions = Array.isArray(dlg?.clarifyAssumptionsByRepo?.[curRepoId])
+      ? dlg.clarifyAssumptionsByRepo[curRepoId]
+      : (Array.isArray(draft?.assumptions) ? draft.assumptions : []);
+    const foldModel = buildLiveClarifyDraftModel({
+      draft: draft || {},
+      clarifyState: clarifyStateObj,
+      dimMeta: activeDimMeta,
+      assumptions: foldAssumptions,
+    });
+    const liftDraftFold = mk('details', null, 'st-page-diagnostics-fold st-stage1-live-draft-fold');
+    liftDraftFold.setAttribute('data-testid', 'stage1-live-draft-fold');
+    liftDraftFold.append(
+      mk(
+        'summary',
+        `${t('common.v018_stage1_card_title')}（${t('common.v018_stage1_fold_summary', {
+          required: foldModel.requiredFieldsBeforeGenerate,
+          pending: foldModel.questions.length,
+        })}）`,
+      ),
+    );
+    liftDraftFold.append(liveDraftCard);
+    barWrap.append(liftDraftFold);
+  }
   // 紧凑只读四维体检胶囊网格（严禁手填表单输入框）
   const pillsRow = mk('div', null, 'st-clarify-pills-grid');
   for (const meta of activeDimMeta) {

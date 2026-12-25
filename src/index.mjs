@@ -98,11 +98,30 @@ export {
 
 export {
   StudioTestSuiteRunner,
+  AMBIGUOUS_BINDING_LABEL,
+  REMOTE_ONLY_LABEL,
+  applyRemoteNonNodeBindings,
+  attachBoundScriptsToE2eSpecs,
   computeRepoCompositeFingerprint,
   computeRepoCompositeFingerprintDetails,
   computeSourceFingerprint,
+  extractJunitExplicitFileBindings,
   getRepoLiveTestStatus,
+  isRemoteNonNodeTestFile,
+  normalizeExplicitFileBindings,
+  parseSourceAnnotationTargets,
+  resolveRemoteNonNodeBinding,
 } from './test-suite-runner.mjs';
+export {
+  CAUSAL_ACCEPTANCE_SCHEMA_VERSION,
+  CAUSAL_ANOMALY_ORDER,
+  CAUSAL_ROW_SPECS,
+  CAUSAL_VERDICTS,
+  CHECK_GATES_SCHEMA_VERSION,
+  buildCausalAcceptance,
+  selectPrimaryRunRecord,
+  summarizeCausalAcceptance,
+} from './guard/causal-acceptance.mjs';
 
 export {
   computeFoundationBaseline,

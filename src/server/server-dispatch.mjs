@@ -85,7 +85,10 @@ import { handlePostWorkbenchMiscRoutes } from './routes-post-workbench-misc.mjs'
 import { handlePostErgonomicsRoutes } from './routes-post-ergonomics.mjs';
 import { handlePostRepoPickerRoutes } from './routes-post-repo-picker.mjs';
 import { handleRescueRoute } from './routes-rescue.mjs';
+import { handleReadRunsControlRoutes, handlePostRunsControlRoutes } from './routes-runs-control.mjs';
+import { handleReadGuardRoutes, handlePostGuardRoutes } from './routes-guard.mjs';
 import { handleStaticAssetRequest } from './static-assets.mjs';
+import { requireStrictHost } from './routes-v018-shared.mjs';
 
 export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
   const sanitizeDiagnosticText = text => {
@@ -103,13 +106,7 @@ export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
     try {
       const url = new URL(req.url ?? '/', 'http://127.0.0.1');
       attachResponseLocale(res, resolveRequestLocale(req, url));
-      if (!isSafeLoopbackHost(req)) {
-        sendJson(res, 403, {
-          ok: false,
-          i18nKey: 'server.error.server_dispatch_1', i18nParams: {  }, error: '已拒绝非本地回环 Host 请求头（仅允许 127.0.0.1、localhost 或 [::1] 访问）。',
-        });
-        return;
-      }
+      if (!requireStrictHost(ctx, req, res)) return;
 
       const pathname = safeDecodeUri(url.pathname, '请求路径');
       const reqMethod = (req.method ?? 'GET').toUpperCase();
@@ -129,6 +126,8 @@ export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
       }
 
       if (await handleRescueRoute(ctx, req, res, url, pathname, reqMethod)) return;
+      if (await handleReadRunsControlRoutes(ctx, req, res, url, pathname, reqMethod)) return;
+      if (await handleReadGuardRoutes(ctx, req, res, url, pathname, reqMethod)) return;
       if (await handleReadCoreRoutes(ctx, req, res, url, pathname, reqMethod)) return;
       if (await handleReadWorkbenchRoutes(ctx, req, res, url, pathname, reqMethod)) return;
       if (await handleReadReviewsAndModelsRoutes(ctx, req, res, url, pathname, reqMethod)) return;
@@ -297,6 +296,8 @@ export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
           return;
         }
 
+        if (await handlePostRunsControlRoutes(ctx, mut, req, res, url, pathname, reqMethod)) return;
+        if (await handlePostGuardRoutes(ctx, mut, req, res, url, pathname, reqMethod)) return;
         if (await handlePostSetupTxnPipelineRoutes(ctx, mut, req, res, url, pathname, reqMethod)) return;
         if (await handlePostSessionsUiStateRoutes(ctx, mut, req, res, url, pathname, reqMethod)) return;
         if (await handlePostSheetsEvalDailyRoutes(ctx, mut, req, res, url, pathname, reqMethod)) return;

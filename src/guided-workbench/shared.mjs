@@ -334,7 +334,7 @@ export async function hasDirtyArtifactGraphConfigInGit(repoReal) {
       ['status', '--porcelain', '--', 'artifact-graph.config.yaml'],
       {
         cwd: repoReal,
-        env: buildStudioChildEnv({ PATH: process.env.PATH || '', HOME: process.env.HOME || '' }),
+        env: buildStudioChildEnv({ PATH: process.env.PATH || '', HOME: process.env.HOME || '', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' }),
         timeout: 3000,
         maxBuffer: 64 * 1024,
       },

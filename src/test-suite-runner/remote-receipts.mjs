@@ -11,6 +11,12 @@ import { promisify } from 'node:util';
 import { computePathDigest } from '../runtime-store.mjs';
 import { computeSourceFingerprint } from './fingerprint.mjs';
 import { makeHttpError, readJsonSafeNoFollow } from './shared.mjs';
+import {
+  extractJunitExplicitFileBindings,
+  normalizeExplicitFileBindings,
+} from './junit-explicit-mappings.mjs';
+
+export { extractJunitExplicitFileBindings, normalizeExplicitFileBindings };
 
 const execFileAsync = promisify(execFile);
 
@@ -408,6 +414,7 @@ export function parseRemoteReceiptPayload({ format = 'junit_xml', content = '' }
       failedCases,
       failedCasesTruncated,
       e2eArtifactCoverage: collectE2eArtifactCoverage(raw),
+      fileBindings: extractJunitExplicitFileBindings(raw),
     };
   }
 
@@ -496,6 +503,7 @@ export function parseRemoteReceiptPayload({ format = 'junit_xml', content = '' }
       failedCases,
       failedCasesTruncated,
       e2eArtifactCoverage: normalizeE2eArtifactCoverage(runObj?.e2eArtifactCoverage),
+      fileBindings: normalizeExplicitFileBindings(runObj?.fileBindings ?? runObj?.explicitFileMappings ?? parsed?.fileBindings),
     };
   }
 
@@ -536,7 +544,7 @@ function hasMeaningfulWorktreeChanges(porcelainText) {
 export async function inspectRepoGitHeadAndCleanState(repoReal) {
   try {
     const absRepo = await realpath(resolve(repoReal)).catch(() => resolve(repoReal));
-    const gitEnv = { ...process.env, GIT_CEILING_DIRECTORIES: dirname(absRepo) };
+    const gitEnv = { ...process.env, GIT_CEILING_DIRECTORIES: dirname(absRepo), GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' };
     const { stdout: topOut } = await execFileAsync(
       'git',
       ['--no-optional-locks', 'rev-parse', '--show-toplevel'],
@@ -681,6 +689,7 @@ export async function evaluateRemoteReceiptBinding({
     failedCases: Array.isArray(storedReceipt.failedCases) ? storedReceipt.failedCases.slice(0, MAX_REMOTE_FAILED_CASES) : [],
     failedCasesTruncated: Boolean(storedReceipt.failedCasesTruncated),
     e2eArtifactCoverage: normalizeE2eArtifactCoverage(storedReceipt.e2eArtifactCoverage),
+    fileBindings: normalizeExplicitFileBindings(storedReceipt.fileBindings),
     verifiedIndirect,
     staleReason,
     staleReasons,
@@ -693,6 +702,14 @@ async function resolveRemoteReceiptPath(repoReal, runtimeDir) {
   const repoDigest = computePathDigest(normRepoReal);
   const remoteDir = join(rtBase, 'test-runs', 'remote');
   return { normRepoReal, rtBase, remoteDir, filePath: join(remoteDir, `${repoDigest}.json`) };
+}
+
+export async function readStoredRemoteReceiptFileBindings({ repoReal, runtimeDir } = {}) {
+  if (!runtimeDir) return {};
+  const { rtBase, filePath } = await resolveRemoteReceiptPath(repoReal, runtimeDir);
+  const stored = await readJsonSafeNoFollow(rtBase, filePath);
+  if (!stored) return {};
+  return normalizeExplicitFileBindings(stored.fileBindings ?? stored.explicitFileMappings);
 }
 
 export async function saveRemoteTestReceipt({
@@ -732,6 +749,7 @@ export async function saveRemoteTestReceipt({
     failedCases: parsed.failedCases || [],
     failedCasesTruncated: Boolean(parsed.failedCasesTruncated),
     e2eArtifactCoverage: normalizeE2eArtifactCoverage(parsed.e2eArtifactCoverage),
+    fileBindings: normalizeExplicitFileBindings(parsed.fileBindings),
   };
 
   await mkdir(remoteDir, { recursive: true });

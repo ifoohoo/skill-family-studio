@@ -30,6 +30,7 @@ async function execGitQuiet(repoReal, args, timeoutMs = 1500) {
       cwd: repoReal,
       timeout: timeoutMs,
       maxBuffer: 2 * 1024 * 1024,
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' },
     });
     return String(stdout || '');
   } catch {

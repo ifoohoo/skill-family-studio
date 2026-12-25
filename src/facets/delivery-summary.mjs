@@ -7,10 +7,10 @@ import { createHash } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { listReturnSamples, readPendingConfirmStore } from '../runtime-store.mjs';
+import { listReturnSamples, parsePorcelainV1Z, readPendingConfirmStore } from '../runtime-store.mjs';
+import { buildCausalAcceptance } from '../guard/causal-acceptance.mjs';
 
 const execFileAsync = promisify(execFile);
-const MAX_CHANGED_FILES = 50;
 const MAX_RECENT_COMMITS = 5;
 
 function buildSafeGitEnv(repoReal) {
@@ -20,6 +20,7 @@ function buildSafeGitEnv(repoReal) {
     LANG: 'C.UTF-8',
     LC_ALL: 'C.UTF-8',
     GIT_TERMINAL_PROMPT: '0',
+    GIT_OPTIONAL_LOCKS: '0',
     GIT_CEILING_DIRECTORIES: dirname(repoReal),
   };
 }
@@ -40,9 +41,12 @@ async function runReadonlyGit(repoReal, args) {
 
 export async function inspectRepoDeliverySummary({
   repoReal,
+  repoId = null,
   storageRoot = null,
   homeDir = null,
   runtimeBaseDir = null,
+  runId = null,
+  includeCausalAcceptance = true,
 } = {}) {
   const absRepo = await realpath(resolve(String(repoReal || '.'))).catch(() => resolve(String(repoReal || '.')));
   const storageWorkspaceRoot = storageRoot || absRepo;
@@ -71,6 +75,7 @@ export async function inspectRepoDeliverySummary({
     dirtyCount: 0,
     stagedCount: 0,
     untrackedCount: 0,
+    untrackedFiles: [],
     changedFiles: [],
     changedFilesTruncated: false,
     recentCommits: [],
@@ -129,23 +134,50 @@ export async function inspectRepoDeliverySummary({
   }
 
   const statusOut = await runReadonlyGit(absRepo, ['status', '--porcelain']).catch(() => '');
+  const statusZOut = await runReadonlyGit(absRepo, ['status', '--porcelain', '-z', '-uall']).catch(() => '');
   const rawLines = statusOut.split('\n').filter(line => line.length >= 3);
+  const entries = parsePorcelainV1Z(statusZOut);
   let stagedCount = 0;
   let untrackedCount = 0;
+  const untrackedFiles = [];
   const changedFiles = [];
-  for (const line of rawLines) {
-    const xy = line.slice(0, 2);
-    const filePath = line.slice(3).trim();
-    if (xy === '??') untrackedCount += 1;
-    else if (xy[0] && xy[0] !== ' ') stagedCount += 1;
-    if (changedFiles.length < MAX_CHANGED_FILES && filePath) {
-      changedFiles.push({ status: xy.trim() || 'M', path: filePath.slice(0, 260) });
+  for (const entry of entries) {
+    const xy = String(entry.status || '').padEnd(2, ' ').slice(0, 2);
+    const filePath = String(entry.path || '').replace(/\\/g, '/').trim();
+    if (!filePath) continue;
+    const isUntracked = xy === '??';
+    if (isUntracked) {
+      untrackedCount += 1;
+      untrackedFiles.push(filePath);
+    } else if (xy[0] && xy[0] !== ' ') {
+      stagedCount += 1;
     }
+    changedFiles.push({
+      status: xy.trim() || 'M',
+      path: filePath,
+      ...(entry.sourcePath ? { originalPath: String(entry.sourcePath).replace(/\\/g, '/') } : {}),
+      ...(isUntracked ? { untracked: true } : {}),
+    });
   }
 
   const statusDigest = createHash('sha256')
     .update(`${branch}|${headSha || ''}|${statusOut}`)
     .digest('hex');
+
+  let causalAcceptance = null;
+  if (includeCausalAcceptance) {
+    try {
+      causalAcceptance = await buildCausalAcceptance({
+        repoReal: absRepo,
+        repoId,
+        homeDir,
+        runtimeBaseDir,
+        runId,
+      });
+    } catch {
+      causalAcceptance = null;
+    }
+  }
 
   return {
     ok: true,
@@ -158,10 +190,12 @@ export async function inspectRepoDeliverySummary({
     dirtyCount: rawLines.length,
     stagedCount,
     untrackedCount,
+    untrackedFiles,
     changedFiles,
-    changedFilesTruncated: rawLines.length > MAX_CHANGED_FILES,
+    changedFilesTruncated: false,
     recentCommits,
     openReturnCount: Number(returnRes?.openCount || 0),
     pendingConfirmCount,
+    ...(causalAcceptance ? { causalAcceptance } : {}),
   };
 }

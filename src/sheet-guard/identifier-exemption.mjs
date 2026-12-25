@@ -46,8 +46,8 @@ export const IDENTIFIER_EXEMPTION_POLICY = Object.freeze({
 
 const EXACT_SENSITIVE_SET = new Set(IDENTIFIER_EXEMPTION_POLICY.exactSensitiveWords);
 const COMPOUND_KEY_TOKENS = IDENTIFIER_EXEMPTION_POLICY.compoundKeyPrefixes.map(p => `${p}key`);
-const ARTIFACT_ID_KEY_NAME_RE = /^(?:id|code|uid|target|customid|spec|req|des|design|e2e|us|prd|adr|dec|feat|scen|scn|task|idea|ver|chg|tc)$/i;
-const STRICT_ARTIFACT_ID_RE = /^(?:D-ARCH|SPEC|REQ|E2E|DES|US|PRD|ADR|DEC|FEAT|SCEN|SCN|TASK|TC|IDEA|VER|CHG)-[A-Z0-9]{1,20}(?:-[A-Z0-9]{1,20}){0,6}$/;
+const ARTIFACT_ID_KEY_NAME_RE = /^(?:id|code|uid|target|customid|spec|specid|req|reqid|requirement|des|design|e2e|e2eid|us|story|scenario|prd|adr|dec|decision|feat|scen|scn|s|task|idea|ver|chg|tc|artifact|artifactid|targetref)$/i;
+const STRICT_ARTIFACT_ID_RE = /^(?:D-ARCH|SPEC|REQ|E2E|DES|US|PRD|ADR|DEC|FEAT|SCEN|SCN|S|TASK|TC|IDEA|VER|CHG)-[A-Z0-9]{1,20}(?:-[A-Z0-9]{1,20}){0,6}$/;
 const MAX_ARTIFACT_ID_LENGTH = 64;
 const EMBEDDED_CREDENTIAL_MARKER_RE = /(?:AKIA|ASIA)[0-9A-Z]{16}|(?:gh[pousr]_|github_pat_|glpat-|AIza|xox[baprs]-|npm_|pypi-|hf_|sk-)/i;
 const ARTIFACT_RIGHT_BOUNDARY_RE = /^[\r\n\s,;)\]}]$/;

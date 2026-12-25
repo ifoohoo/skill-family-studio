@@ -55,7 +55,7 @@ function runGit(repoReal, args, { raw = false } = {}) {
     cwd: repoReal,
     encoding: raw ? 'buffer' : 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' },
     maxBuffer: 16 * 1024 * 1024,
   });
   return raw ? stdout : String(stdout);

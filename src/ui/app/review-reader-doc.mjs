@@ -39,9 +39,24 @@ import { buildReaderDock } from './review-reader-dock.mjs';
 import { findNextPendingHumanItem } from './review-reader-core.mjs';
 
 let docReaderLoadSeq = 0;
+const readerAbortByContainer = new WeakMap();
+
+export function cancelActiveDocumentReaderRequest(container = null) {
+  if (!container || typeof container !== 'object') return;
+  const prev = readerAbortByContainer.get(container);
+  try { prev?.abort?.(); } catch {}
+  readerAbortByContainer.delete(container);
+}
 
 export async function mountDocumentReader(container, item, options = {}) {
   const myReaderLoadSeq = ++docReaderLoadSeq;
+  cancelActiveDocumentReaderRequest(container);
+  const loadAbortController = typeof AbortController === 'function' ? new AbortController() : null;
+  if (loadAbortController && container && typeof container === 'object') {
+    readerAbortByContainer.set(container, loadAbortController);
+  }
+  container.dataset.readerLoadSeq = String(myReaderLoadSeq);
+  container.dataset.readerLoading = '1';
   container.replaceChildren();
   if (!item) {
     container.dataset.readerEmpty = '1';
@@ -156,8 +171,35 @@ export async function mountDocumentReader(container, item, options = {}) {
   readerLayout.append(mainCol, dockCol);
   container.append(readerLayout);
 
+  const readerLoadingBanner = el('div', t('common.v018_stage2_reader_loading'), 'st-muted-xs');
+  readerLoadingBanner.setAttribute('data-testid', 'stage2-reader-loading');
+  dockCol.setAttribute('data-loading', '1');
+  if (typeof dockCol.prepend === 'function') dockCol.prepend(readerLoadingBanner);
+  else if (Array.isArray(dockCol.children)) dockCol.children.unshift(readerLoadingBanner);
+  else dockCol.append(readerLoadingBanner);
+  const clearReaderLoading = ({ allowStale = false } = {}) => {
+    if (!allowStale && String(container.dataset?.readerLoadSeq || '') !== String(myReaderLoadSeq)) return;
+    if (String(container.dataset?.readerLoadSeq || '') === String(myReaderLoadSeq)) {
+      container.dataset.readerLoading = '0';
+    }
+    container.setAttribute?.('data-reader-loading', '0');
+    dockCol.setAttribute('data-loading', '0');
+    if (typeof readerLoadingBanner.remove === 'function') readerLoadingBanner.remove();
+    else if (readerLoadingBanner.parentNode?.removeChild) readerLoadingBanner.parentNode.removeChild(readerLoadingBanner);
+    else if (Array.isArray(dockCol.children)) dockCol.children = dockCol.children.filter(c => c !== readerLoadingBanner);
+  };
+
   const activeRepoId = state.snap?.repoId || state.repoId;
-  const cacheKey = `${activeRepoId}::${item.uid}::${item.path}`;
+  const versionKey = String(
+    state.snap?.headSha
+      || state.snap?.version
+      || state.currentRelease?.releaseId
+      || state.currentRelease?.pointer?.releaseId
+      || state.lifecycleProgress?.activeSliceId
+      || '',
+  );
+  const baseCacheKey = `${activeRepoId}::${item.uid}::${item.path}`;
+  const cacheKey = versionKey ? `${baseCacheKey}::${versionKey}` : baseCacheKey;
   let doc = state.docCache.get(cacheKey);
   let fetchedAsync = false;
   if (!doc) {
@@ -166,18 +208,28 @@ export async function mountDocumentReader(container, item, options = {}) {
     for (const sb of statusSignoffBtns) sb.disabled = true;
     try {
       const q = new URLSearchParams({ repo: activeRepoId || '', path: item.path || '', uid: item.uid || '' });
-      doc = await apiJson(`/api/studio/doc?${q}`);
+      doc = await apiJson(`/api/studio/doc?${q}`, loadAbortController ? { signal: loadAbortController.signal } : undefined);
       state.docCache.set(cacheKey, doc);
     } catch (err) {
-      if (myReaderLoadSeq !== docReaderLoadSeq || !container.isConnected) return;
-      proseWrap.replaceChildren(el('p', t('requirements.read_original_failed_err_message', { message: resolveServerMessage(err, 'common.status.failed') }), 'st-muted-xs'));
+      if (loadAbortController?.signal?.aborted || myReaderLoadSeq !== docReaderLoadSeq || !container.isConnected) {
+        if (String(container.dataset?.readerLoadSeq || '') === String(myReaderLoadSeq)) clearReaderLoading({ allowStale: true });
+        return;
+      }
+      clearReaderLoading();
+      const errMsg = resolveServerMessage(err, 'common.status.failed');
+      proseWrap.replaceChildren(el('p', t('requirements.read_original_failed_err_message', { message: errMsg }), 'st-muted-xs'));
+      const dockErr = el('div', t('common.v018_stage2_reader_load_failed', { message: errMsg }), 'st-notice-banner is-warn');
+      dockErr.setAttribute('data-testid', 'stage2-reader-load-error');
+      dockCol.append(dockErr);
       return;
     }
   }
   // P0-1 + v11 B-P0-01 防竞态守卫：仅在异步拉取返回后检查 container.isConnected，避免同步缓存命中在宿主挂树前被误丢弃导致永久卡死加载态
-  if (myReaderLoadSeq !== docReaderLoadSeq || (!options.inModal && state.activeDocumentId !== item.uid) || (fetchedAsync && !container.isConnected)) {
+  if (loadAbortController?.signal?.aborted || myReaderLoadSeq !== docReaderLoadSeq || (!options.inModal && state.activeDocumentId !== item.uid) || (fetchedAsync && !container.isConnected)) {
+    if (String(container.dataset?.readerLoadSeq || '') === String(myReaderLoadSeq)) clearReaderLoading({ allowStale: true });
     return;
   }
+  clearReaderLoading();
   actionBar.dataset.activeTitle = itemHumanTitle;
   approveNextBtn.disabled = !state.writable;
 

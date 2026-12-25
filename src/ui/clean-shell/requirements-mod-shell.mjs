@@ -21,6 +21,10 @@ import {
   renderEmptyNoRepoPlaceholder,
   renderStage2InlineSubTabs,
 } from './shared-dom.mjs';
+import {
+  rememberStage2TabSelection,
+  resolveRepoStage2SubView,
+} from './stage2-tab-memory.mjs';
 import { ensureCleanShellState, syncRepoRequirementCountFromPayload } from './state-and-tree.mjs';
 import {
   normalizeRequirementsPayload,
@@ -193,6 +197,7 @@ export function renderRequirementsModuleHost(host, opts = {}, { remountRequireme
   const cleanState = ensureCleanShellState(state);
   const rq = cleanState.requirements;
   const curRepoId = repoId || state.repoId || 'default';
+  const activeSubView = resolveRepoStage2SubView(rq, curRepoId);
   const remountRequirementsIfActive = () => {
     if ((!state?.cleanTab || state.cleanTab === 'requirements') && (!state?.repoId || state.repoId === curRepoId)) {
       remountRequirements();
@@ -216,13 +221,13 @@ export function renderRequirementsModuleHost(host, opts = {}, { remountRequireme
       })
       .finally(() => {
         rq.loadingByRepo[curRepoId] = false;
-        if (state.cleanTab === 'requirements' && state.repoId === curRepoId && rq.subView === 'ledger') {
+        if (state.cleanTab === 'requirements' && state.repoId === curRepoId && resolveRepoStage2SubView(rq, curRepoId) === 'ledger') {
           remountRequirementsIfActive();
         }
       });
   };
 
-  if (rq.subView === 'ledger') {
+  if (activeSubView === 'ledger') {
     triggerLoadRequirements(false);
   }
   if (!state.wbSlicesBoard && !rq._slicesLoading && typeof apiJson === 'function' && snap?.configStatus !== 'unconfigured') {
@@ -236,7 +241,7 @@ export function renderRequirementsModuleHost(host, opts = {}, { remountRequireme
       .finally(() => {
         rq._slicesLoading = false;
         opts.onRefreshRail?.();
-        if (state.cleanTab === 'requirements' && state.repoId === curRepoId && rq.subView === 'slices') {
+        if (state.cleanTab === 'requirements' && state.repoId === curRepoId && resolveRepoStage2SubView(rq, curRepoId) === 'slices') {
           remountRequirementsIfActive();
         }
       });
@@ -300,7 +305,7 @@ export function renderRequirementsModuleHost(host, opts = {}, { remountRequireme
     const revDecided = revGate.humanDecided ?? ((revGate.activeApproved || 0) + (revGate.changesCount || 0) + (revGate.activeDeferred || 0));
     const inlineSubTabs = renderStage2InlineSubTabs(doc, {
       activeTab: 'requirements',
-      activeSubView: rq.subView || 'ledger',
+      activeSubView,
       reviewDecided: revDecided,
       reviewTotal: revGate.activeTotal || 0,
       reviewBaselineTotal: revGate.baselineTotal || 0,
@@ -309,12 +314,15 @@ export function renderRequirementsModuleHost(host, opts = {}, { remountRequireme
       reviewHumanPending: revGate.humanPending ?? 0,
       reviewMissingIndependentReceiptCount: revGate.missingIndependentReceiptCount || 0,
       onSwitchTab: nextTab => {
+        if (nextTab === 'graph') {
+          rememberStage2TabSelection(rq, curRepoId, { cleanTab: 'graph', subView: activeSubView });
+        }
         if (typeof opts.onOpenTab === 'function') opts.onOpenTab(nextTab);
         else appActions?.switchCleanTab?.(nextTab);
       },
       onSwitchSubView: svKey => {
         if (!svKey) return;
-        rq.subView = svKey;
+        rememberStage2TabSelection(rq, curRepoId, { cleanTab: 'requirements', subView: svKey });
         if (svKey === 'review') state._reviewUserSelected = false;
         remountRequirementsIfActive();
         const mc = doc?.querySelector?.('#st-main-canvas');
@@ -331,7 +339,7 @@ export function renderRequirementsModuleHost(host, opts = {}, { remountRequireme
 
     const primaryCanvas = mk('div', null, 'st-wb-section-stack st-page-primary-canvas');
 
-    if (rq.subView === 'slices') {
+    if (activeSubView === 'slices') {
       const slicesHost = mk('div');
       slicesHost.append(renderSlicesBoardView(doc, state, {
         repoId: curRepoId,
@@ -348,7 +356,7 @@ export function renderRequirementsModuleHost(host, opts = {}, { remountRequireme
       return;
     }
 
-    if (rq.subView === 'review') {
+    if (activeSubView === 'review') {
       const revSlot = mk('div', null, 'clean-req-review-slot');
       primaryCanvas.append(revSlot);
       wrap.append(primaryCanvas);

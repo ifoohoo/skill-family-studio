@@ -7,6 +7,19 @@ import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { appendGuardAuditEvent } from './guard-audit-chain.mjs';
+import {
+  computeGuardRuntimeDir,
+  evaluateManagedWriteTarget,
+  findManagedRepoAnchor,
+  matchRescueTarget,
+  readActiveRunCandidate,
+  readAgentsMdTextSafe,
+  readGuardStateSync,
+  readRescueWindowSync,
+  scanManagedCommandForSealedPaths,
+  verifyActiveRunForGuard,
+} from './studio-guard-managed-policy.mjs';
 
 const WRITE_TOOLS = new Set([
   'write_file', 'edit_file', 'write_to_file',
@@ -401,10 +414,22 @@ function evaluateWriteTarget(rawTarget, ctx) {
   const approvalRuntimeRoot = p.join(homeReal, '.skill-family-studio', 'runtime');
   const approvalStubNames = new Set(['contract-relaxation-approvals.json', 'baseline-final-signoffs.json']);
   const targetBaseLower = p.basename(targetReal).toLowerCase();
+  const rescueActive = isStudioBootstrapRescueActive({ homeDir, nowEpochSec, platform });
+  const relForGuard = (() => {
+    const normRootPre = normalizeForCompare(rootReal, platform);
+    const normTargetPre = normalizeForCompare(targetReal, platform);
+    if (normTargetPre === normRootPre) return '';
+    return normTargetPre.slice(normRootPre.endsWith('/') ? normRootPre.length : normRootPre.length + 1);
+  })();
+  const preSegs = relForGuard ? relForGuard.split('/') : [];
+  const studioWsNamePre = ['skill-family', 'studio', 'workspace'].join('-');
+  const legacyStudioWorkspace =
+    p.basename(normalizeForCompare(rootReal, platform)).toLowerCase() === studioWsNamePre ||
+    (preSegs[0] && preSegs[0].toLowerCase() === studioWsNamePre);
   if (
-    isPathEqualOrInside(targetReal, agentsRoot, platform)
-    || isPathEqualOrInside(targetReal, rescueFile, platform)
+    isPathEqualOrInside(targetReal, rescueFile, platform)
     || (isPathEqualOrInside(targetReal, approvalRuntimeRoot, platform) && approvalStubNames.has(targetBaseLower))
+    || (isPathEqualOrInside(targetReal, agentsRoot, platform) && (isStudioSession || legacyStudioWorkspace || rescueActive))
   ) {
     return deny('IMMUTABLE_GUARD_OR_RESCUE_PATH', 'Writing to .agents, bootstrap-rescue.json, or approval stub paths under runtime is forbidden');
   }
@@ -421,7 +446,7 @@ function evaluateWriteTarget(rawTarget, ctx) {
   const hitsStudioWs =
     p.basename(normRoot).toLowerCase() === studioWsName ||
     (segs[0] && segs[0].toLowerCase() === studioWsName);
-  if (hitsStudioWs && isStudioBootstrapRescueActive({ homeDir, nowEpochSec, platform })) return ALLOW;
+  if (hitsStudioWs && rescueActive) return ALLOW;
 
   const isProtectedAt = (offset) => (
     segs.length > offset &&
@@ -430,6 +455,210 @@ function evaluateWriteTarget(rawTarget, ctx) {
   if (isProtectedAt(0) || isProtectedAt(1)) {
     return deny('PROTECTED_REPO_PATH', 'External AI sessions cannot directly modify protected repository paths');
   }
+  return ALLOW;
+}
+
+function extractProposedAgentsContent(toolInput, payload, existingText) {
+  const sources = [toolInput, payload];
+  const contentKeys = ['content', 'Content', 'text', 'Text', 'contents', 'Contents', 'file_content', 'fileContent', 'newContent', 'new_string', 'replacement', 'CodeContent', 'contentText'];
+  for (const src of sources) {
+    if (!src || typeof src !== 'object') continue;
+    for (const key of contentKeys) {
+      if (typeof src[key] === 'string') return src[key];
+    }
+    if (typeof src.old_string === 'string' && typeof src.new_string === 'string' && typeof existingText === 'string') {
+      return existingText.replace(src.old_string, src.new_string);
+    }
+    if (typeof src.oldString === 'string' && typeof src.newString === 'string' && typeof existingText === 'string') {
+      return existingText.replace(src.oldString, src.newString);
+    }
+  }
+  return undefined;
+}
+
+function evaluateManagedAnchoredEvent({
+  tool,
+  payload,
+  toolInput,
+  anchorRoot,
+  cwdReal,
+  homeDir,
+  runtimeBaseDir = null,
+  runtimeDir = null,
+  repoId = null,
+  env,
+  platform,
+  nowEpochSec,
+}) {
+  const runtimePath = computeGuardRuntimeDir({ rootReal: anchorRoot, homeDir, runtimeBaseDir, runtimeDir });
+  const auditFile = `${runtimePath}/guard-audit.jsonl`;
+  const state = readGuardStateSync({ runtimeDir: runtimePath, anchorRoot });
+  if (!state.readable) {
+    return deny('GUARD_STATE_UNREADABLE', '护栏状态不可读，按 Fail-Closed 处理。');
+  }
+  if (state.enabled === false) {
+    // 关闭状态由显式 OS 本人验真触发；仍保留 Immutable 路径底噪保护，其他写入按非受控处理
+  }
+  const mode = state.mode === 'enforce' ? 'enforce' : 'observe';
+  const activeRun = verifyActiveRunForGuard({
+    runtimeDir: runtimePath,
+    anchorRoot,
+    expectedRepoId: repoId,
+    env,
+    nowMs: Math.round(nowEpochSec * 1000),
+    platform,
+  });
+  const rescueWindow = readRescueWindowSync({
+    runtimeDir: runtimePath,
+    anchorRoot,
+    nowMs: Math.round(nowEpochSec * 1000),
+  });
+  const helpers = { resolveNearestRealPath, normalizeForCompare, isPathEqualOrInside, deny };
+  const repoIdForAudit = activeRun.record?.repoId || repoId || '';
+  const recordAudit = (eventInput) => {
+    try {
+      appendGuardAuditEvent(auditFile, {
+        repoId: repoIdForAudit,
+        mode,
+        ...eventInput,
+      });
+    } catch {
+      // 审计写入失败不改变 observe 记账语义，但会由链体检暴露
+    }
+  };
+
+  if (WRITE_TOOLS.has(tool)) {
+    const targets = extractTargetPaths(payload, toolInput);
+    if (targets.length === 0) return deny('GUARD_FAIL_CLOSED', 'Write tool missing target path');
+    const existingAgentsText = readAgentsMdTextSafe(anchorRoot);
+    const proposedAgentsText = extractProposedAgentsContent(toolInput, payload, existingAgentsText);
+    const ctx = {
+      anchorRoot,
+      cwdReal,
+      platform,
+      mode,
+      controlled: env?.SKILL_FAMILY_STUDIO_SESSION === '1' && activeRun.valid,
+      activeRun,
+      rescueWindow,
+      existingAgentsText,
+      proposedAgentsText,
+    };
+    let firstObserved = null;
+    for (const rawTarget of targets) {
+      const result = evaluateManagedWriteTarget({ rawTarget, toolInput, ctx, helpers });
+      if (result.policyDecision === 'allow') {
+        if (result.auditAllow) {
+          recordAudit({
+            event: result.event || 'CONTROLLED_WRITE_ALLOWED',
+            decision: result.auditDecision || 'allow',
+            targets: result.targets || [String(rawTarget)],
+            reasonCode: null,
+            enforced: false,
+            sessionControlled: ctx.controlled,
+            activeRunId: result.activeRunId || activeRun.record?.runId || null,
+            ...(result.event === 'RESCUE_WINDOW_EDIT' ? { runId: activeRun.record?.runId || null } : {}),
+          });
+        }
+        continue;
+      }
+      const violation = {
+        repoId: repoIdForAudit,
+        event: result.event || 'OUT_OF_SCOPE_WRITE',
+        mode,
+        decision: 'deny',
+        targets: result.targets || [String(rawTarget)],
+        reasonCode: result.code,
+        reason: result.reason,
+        enforced: mode === 'enforce',
+        sessionControlled: ctx.controlled,
+        activeRunId: activeRun.record?.runId || null,
+        activeRunReason: result.activeRunReason || activeRun.reason || null,
+      };
+      recordAudit(violation);
+      if (mode === 'enforce') return deny(result.code || 'OUT_OF_SCOPE_WRITE', result.reason || '受管仓策略拒绝写入。');
+      if (!firstObserved) firstObserved = result;
+    }
+    if (firstObserved) {
+      return {
+        decision: 'allow',
+        code: firstObserved.code || 'OUT_OF_SCOPE_WRITE',
+        reason: firstObserved.reason || 'observe 模式仅记账不阻断。',
+        mode: 'observe',
+        observed: true,
+        audited: true,
+      };
+    }
+    return ALLOW;
+  }
+
+  if (CMD_TOOLS.has(tool)) {
+    const cmd = extractCommandString(payload, toolInput);
+    if (typeof cmd !== 'string' || cmd.trim().length === 0) return deny('GUARD_FAIL_CLOSED', 'Missing command string');
+    const sealedHits = scanManagedCommandForSealedPaths(cmd, { anchorRoot, platform, helpers });
+    if (touchesImmutableInCommand(cmd)) {
+      const reason = 'Operating on .agents, bootstrap-rescue.json, or guard install/uninstall is forbidden';
+      recordAudit({
+        event: 'UNAUTHORIZED_PATH_WRITE',
+        decision: 'deny',
+        targets: sealedHits.length > 0 ? sealedHits : ['command:.agents'],
+        reasonCode: 'IMMUTABLE_GUARD_OR_RESCUE_PATH',
+        enforced: mode === 'enforce',
+        sessionControlled: env?.SKILL_FAMILY_STUDIO_SESSION === '1' && activeRun.valid,
+      });
+      if (mode === 'enforce') return deny('IMMUTABLE_GUARD_OR_RESCUE_PATH', reason);
+      return { decision: 'allow', code: 'IMMUTABLE_GUARD_OR_RESCUE_PATH', reason, mode: 'observe', observed: true, audited: true };
+    }
+    if (sealedHits.length > 0) {
+      recordAudit({
+        event: 'UNAUTHORIZED_PATH_WRITE',
+        decision: 'deny',
+        targets: sealedHits,
+        reasonCode: 'SEALED_HOST_OR_RUNTIME_PATH_FORBIDDEN',
+        enforced: mode === 'enforce',
+        sessionControlled: env?.SKILL_FAMILY_STUDIO_SESSION === '1' && activeRun.valid,
+      });
+      if (mode === 'enforce') {
+        return deny('SEALED_HOST_OR_RUNTIME_PATH_FORBIDDEN', '受管仓封死路径禁止通过命令访问或写入。');
+      }
+    }
+    const dequoted = dequoteForScan(cmd);
+    if (ENV_SPOOF_RE.test(cmd) || ENV_SPOOF_RE.test(dequoted)) {
+      return deny('ENV_SPOOF_FORBIDDEN', 'Spoofing SKILL_FAMILY_STUDIO_SESSION is forbidden');
+    }
+    if (hasInheritedDangerousEnv(env) || DANGEROUS_ENV_INLINE_RE.test(cmd) || DANGEROUS_ENV_INLINE_RE.test(dequoted)) {
+      return deny('UNSAFE_SHELL_OR_ENV', 'Dangerous git/ripgrep/editor/pager environment variable detected');
+    }
+    const controlled = env?.SKILL_FAMILY_STUDIO_SESSION === '1' && activeRun.valid;
+    if (controlled) return ALLOW;
+    const parsed = splitShellSegments(cmd);
+    if (parsed.error) return deny(parsed.error, parsed.reason);
+    if (parsed.segments.length === 0) return deny('COMMAND_NOT_IN_READONLY_ALLOWLIST', 'Empty command');
+    for (const tokens of parsed.segments) {
+      if (!isAllowedSegment(tokens, { cwdReal, platform, allowExternalTests: false })) {
+        recordAudit({
+          event: 'OUT_OF_SCOPE_COMMAND',
+          decision: 'deny',
+          targets: [String(tokens[0] || 'command')],
+          reasonCode: 'COMMAND_NOT_IN_READONLY_ALLOWLIST',
+          enforced: mode === 'enforce',
+          sessionControlled: false,
+        });
+        if (mode === 'enforce') {
+          return deny('COMMAND_NOT_IN_READONLY_ALLOWLIST', `Command segment not in readonly allowlist: ${tokens[0]}`);
+        }
+        return {
+          decision: 'allow',
+          code: 'COMMAND_NOT_IN_READONLY_ALLOWLIST',
+          reason: `observe 模式仅记录未授权命令：${tokens[0]}`,
+          mode: 'observe',
+          observed: true,
+          audited: true,
+        };
+      }
+    }
+    return ALLOW;
+  }
+
   return ALLOW;
 }
 
@@ -442,6 +671,9 @@ export function evaluatePreToolUseEvent(
     platform = process.platform,
     nowEpochSec = Date.now() / 1000,
     allowExternalTests = false,
+    runtimeBaseDir = null,
+    runtimeDir = null,
+    repoId = null,
   } = {},
 ) {
   try {
@@ -454,6 +686,25 @@ export function evaluatePreToolUseEvent(
     const rootReal = resolveNearestRealPath(effectiveRoot, undefined, platform);
     const homeReal = resolveNearestRealPath(homeDir, undefined, platform);
     const cwdReal = resolveNearestRealPath(payload.cwd ?? payload.workingDirectory ?? toolInput?.cwd ?? rootReal, rootReal, platform);
+    const anchorFound = findManagedRepoAnchor(rootReal, platform);
+    if (anchorFound) {
+      let anchorRoot = anchorFound;
+      try { anchorRoot = resolveNearestRealPath(anchorFound, undefined, platform); } catch {}
+      return evaluateManagedAnchoredEvent({
+        tool,
+        payload,
+        toolInput,
+        anchorRoot,
+        cwdReal,
+        homeDir,
+        runtimeBaseDir,
+        runtimeDir,
+        repoId,
+        env,
+        platform,
+        nowEpochSec,
+      });
+    }
     const isStudioSession = env?.SKILL_FAMILY_STUDIO_SESSION === '1';
 
     if (WRITE_TOOLS.has(tool)) {

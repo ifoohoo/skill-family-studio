@@ -36,6 +36,8 @@ import {
 import { renderProfileConfigInvalidCard } from './profile-verify-facets.mjs';
 import { renderProfileDeliveryChecklistCard } from './profile-deliver-facets.mjs';
 import { renderReleaseGitAndWorkflowPanel } from './release-git-and-workflow-panel.mjs';
+import { renderCausalAcceptanceCard } from './causal-acceptance-card.mjs';
+import { renderStage5PendingCleanupCard } from './stage5-pending-cleanup-card.mjs';
 
 export function mountCleanReleaseModule(host, opts = {}) {
   const {
@@ -183,6 +185,19 @@ export function mountCleanReleaseModule(host, opts = {}) {
     opts,
     remountReleaseIfActive,
   });
+  relState.deliverySummaryByRepo = relState.deliverySummaryByRepo || {};
+  relState.deliverySummaryLoadingByRepo = relState.deliverySummaryLoadingByRepo || {};
+  const cachedDeliverySummary = resolvedRepoId ? (relState.deliverySummaryByRepo[resolvedRepoId] || null) : null;
+  if (isProfileMode && resolvedRepoId && !isReadOnlyConsumer && typeof apiJson === 'function' && !cachedDeliverySummary && !relState.deliverySummaryLoadingByRepo[resolvedRepoId]) {
+    relState.deliverySummaryLoadingByRepo[resolvedRepoId] = true;
+    void apiJson(`/api/studio/delivery/summary?repo=${encodeURIComponent(resolvedRepoId)}`)
+      .then(res => { relState.deliverySummaryByRepo[resolvedRepoId] = res; })
+      .catch(() => { relState.deliverySummaryByRepo[resolvedRepoId] = { ok: false, hasGit: false, openReturnCount: 0, pendingConfirmCount: 0 }; })
+      .finally(() => {
+        relState.deliverySummaryLoadingByRepo[resolvedRepoId] = false;
+        if (!state.repoId || state.repoId === resolvedRepoId) remountReleaseIfActive();
+      });
+  }
 
   preserveScrollAndFocus(host, () => {
     opts.onBeforeReplace?.();
@@ -207,6 +222,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
         testsState.needsStatusRefresh = true;
         relState.preflightLoaded = false;
         if (relState.deliverySummaryByRepo) delete relState.deliverySummaryByRepo[curRepoId];
+        if (relState.gitWorkflowByRepo?.[curRepoId]) relState.gitWorkflowByRepo[curRepoId].summary = null;
         await (opts.onRefreshRelease ? opts.onRefreshRelease() : opts.onRefreshEnvAndRail?.());
         remountReleaseIfActive();
       },
@@ -326,25 +342,6 @@ export function mountCleanReleaseModule(host, opts = {}) {
       }
 
       const profileExitGates = lp?.profileExitGates || null;
-      relState.deliverySummaryByRepo = relState.deliverySummaryByRepo || {};
-      relState.deliverySummaryLoadingByRepo = relState.deliverySummaryLoadingByRepo || {};
-      const cachedDeliverySummary = resolvedRepoId ? (relState.deliverySummaryByRepo[resolvedRepoId] || null) : null;
-      if (resolvedRepoId && !isReadOnlyConsumer && typeof apiJson === 'function' && !cachedDeliverySummary && !relState.deliverySummaryLoadingByRepo[resolvedRepoId]) {
-        relState.deliverySummaryLoadingByRepo[resolvedRepoId] = true;
-        void apiJson(`/api/studio/delivery/summary?repo=${encodeURIComponent(resolvedRepoId)}`)
-          .then(res => {
-            relState.deliverySummaryByRepo[resolvedRepoId] = res;
-          })
-          .catch(() => {
-            relState.deliverySummaryByRepo[resolvedRepoId] = { ok: false, hasGit: false, openReturnCount: 0, pendingConfirmCount: 0 };
-          })
-          .finally(() => {
-            relState.deliverySummaryLoadingByRepo[resolvedRepoId] = false;
-            if (!state.repoId || state.repoId === resolvedRepoId) {
-              remountReleaseIfActive();
-            }
-          });
-      }
       const openReturnCountNow = Number(cachedDeliverySummary?.openReturnCount || 0);
       const fallbackPendingConfirmCount = Number(lp?.threeTruthGate?.pendingConfirmCount || 0);
       const pendingConfirmCountNow = Math.max(
@@ -392,6 +389,14 @@ export function mountCleanReleaseModule(host, opts = {}) {
         fallbackPendingConfirmCount,
         isReadOnlyConsumer,
         writable,
+        apiPost,
+        relState,
+        onRefresh: async () => {
+          testsState.needsStatusRefresh = true;
+          delete relState.deliverySummaryByRepo[curRepoId];
+          await (opts.onRefreshRelease ? opts.onRefreshRelease() : opts.onRefreshEnvAndRail?.());
+          remountReleaseIfActive();
+        },
         onOpenTab: isReadOnlyConsumer ? null : onOpenTab,
         onOpenExecutionDrawer: isReadOnlyConsumer ? null : opts.onOpenExecutionDrawer,
         onOpenAnchorSession: isReadOnlyConsumer ? null : opts.onOpenAnchorSession,
@@ -493,6 +498,21 @@ export function mountCleanReleaseModule(host, opts = {}) {
     }
     const relDriftRow = renderReceiptDriftRemediation();
     if (relDriftRow) primaryCanvas.append(relDriftRow);
+    const relCausalCard = renderCausalAcceptanceCard({ mk, badge, causalAcceptance: cachedDeliverySummary?.causalAcceptance || null });
+    if (relCausalCard) primaryCanvas.append(relCausalCard);
+    const pendingConfirmForCleanup = Math.max(Number(cachedDeliverySummary?.pendingConfirmCount || 0), Number(lp?.threeTruthGate?.pendingConfirmCount || 0));
+    if (!isReadOnlyConsumer && pendingConfirmForCleanup > 0) {
+      const cleanupCard = renderStage5PendingCleanupCard({
+        mk, badge, testBtn, curRepoId, writable, apiPost, relState,
+        onRefresh: async () => {
+          testsState.needsStatusRefresh = true;
+          delete relState.deliverySummaryByRepo[curRepoId];
+          await (opts.onRefreshRelease ? opts.onRefreshRelease() : opts.onRefreshEnvAndRail?.());
+          remountReleaseIfActive();
+        },
+      });
+      if (cleanupCard) primaryCanvas.append(cleanupCard);
+    }
     wrap.append(primaryCanvas);
     host.append(wrap);
 

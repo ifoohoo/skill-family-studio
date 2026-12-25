@@ -41,6 +41,10 @@ import {
   showStudioToast,
 } from './api-and-feedback.mjs';
 import {
+  createGuardSwitchComponent,
+  maybeEnableGuardAfterRepoCreate,
+} from '../clean-shell/guard-ui.mjs';
+import {
   applyEcosystemUpdate,
   selectRepo,
 } from './topbar-repos-selection.mjs';
@@ -107,6 +111,19 @@ export function openAddRepoModal(opts = {}) {
   const errEl = el('div', '', 'st-guard-error');
   errEl.hidden = true;
 
+  let guardEnabledOnSubmit = true;
+  const guardBox = el('div', null, 'st-guard-modal-row');
+  const guardSwitchEl = createGuardSwitchComponent({
+    doc: document,
+    repoId: '',
+    writable: state.writable,
+    health: { guardEnabled: true, status: 'pass' },
+    deferAction: true,
+    onChange: ({ enabled }) => { guardEnabledOnSubmit = Boolean(enabled); },
+  });
+  if (guardSwitchEl) guardBox.append(guardSwitchEl);
+  guardBox.append(el('div', t('common.v018_guard_switch_disabled_notice'), 'st-muted-xs'));
+
   const browseBtn = el('button', t('shell.select_folder'), 'st-btn st-btn-xs');
   browseBtn.type = 'button';
   browseBtn.setAttribute('data-testid', 'repo-modal-browse-btn');
@@ -164,6 +181,18 @@ export function openAddRepoModal(opts = {}) {
         description: fDesc.inp.value.trim(),
         ...(allowUnconfigured ? { allowUnconfigured: true } : {}),
       });
+      const addedRepo = Array.isArray(res?.ecosystem?.repos) ? res.ecosystem.repos.find(r => r?.id === res.addedRepoId) : null;
+      const isUnconfiguredRepo = Boolean(allowUnconfigured || addedRepo?.configStatus === 'unconfigured' || addedRepo?.hasConfig === false);
+      if (guardEnabledOnSubmit && res?.addedRepoId && !isUnconfiguredRepo) {
+        const guardRes = await maybeEnableGuardAfterRepoCreate({
+          repoId: res.addedRepoId,
+          enabled: true,
+          apiPost: apiJsonWithSilentCsrf,
+        });
+        if (guardRes && guardRes.ok === false && guardRes.error) {
+          showStudioToast(t('common.v018_guard_switch_enable_failed', { message: guardRes.error }), { tone: 'warn' });
+        }
+      }
       backdrop.remove();
       await applyEcosystemUpdate(res.ecosystem, res.addedRepoId);
       if (appActions.isCleanShellActive() && res.addedRepoId) {
@@ -188,7 +217,7 @@ export function openAddRepoModal(opts = {}) {
     fGroup.box,
     fDesc.box,
   );
-  modal.append(head, desc, fPath.box, optionalDetails, errEl, actions);
+  modal.append(head, desc, fPath.box, guardBox, optionalDetails, errEl, actions);
   backdrop.append(modal);
   backdrop.addEventListener('click', ev => { if (ev.target === backdrop) backdrop.remove(); });
   document.body.append(backdrop);

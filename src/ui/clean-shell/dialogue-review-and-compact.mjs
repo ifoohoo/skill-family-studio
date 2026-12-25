@@ -590,13 +590,15 @@ export function renderReviewReceiptArchiveCard(doc, {
       externalAuthorAttestation = null,
     } = {}) => {
       try {
-        const baseSlug = pendingMeta?.slug || 'independent-review';
-        const slugToUse = partialOnly
-          ? `${baseSlug}-partial-${Date.now().toString(36).slice(-4)}`.slice(0, 80)
-          : baseSlug;
+        const explicitSlug = typeof pendingMeta?.slug === 'string' && pendingMeta.slug.trim()
+          ? pendingMeta.slug.trim()
+          : null;
+        const slugToUse = partialOnly && explicitSlug
+          ? `${explicitSlug}-partial-${Date.now().toString(36).slice(-4)}`.slice(0, 80)
+          : explicitSlug;
         const res = await apiPost('/api/studio/reviews/archive-receipt', {
           repo: curRepoId,
-          slug: slugToUse,
+          ...(slugToUse ? { slug: slugToUse } : {}),
           ...(sessionIdForCard ? { sessionId: sessionIdForCard } : {}),
           ...(targetSnaps.length > 0 ? { targetSnapshots: targetSnaps } : {}),
           reviewerHostId,

@@ -387,6 +387,7 @@ export async function analyzeSupersededPendingConfirms({
     mode: 'preview',
     superseded,
     supersededCount: superseded.length,
+    affectedCount: superseded.length,
     activeCount: activeTxnIds.length,
     unverifiableCount: unverifiableTxnIds.length,
     activeTxnIds,
@@ -454,6 +455,7 @@ export async function pruneSupersededPendingConfirms({
       mode: 'apply',
       prunedTxnIds,
       prunedCount: prunedTxnIds.length,
+      affectedCount: prunedTxnIds.length,
       skippedActiveTxnIds,
       rejectedActiveTxnIds: skippedActiveTxnIds,
       skippedUnverifiableTxnIds,
@@ -572,6 +574,7 @@ export async function analyzeStalePendingTransactions({ workspaceRoot = '.', hom
     stale, staleTxnIds, staleCount: stale.length, active, activeTxnIds, activeCount: active.length,
     unverifiable, unverifiableTxnIds, unverifiableCount: unverifiable.length,
     pendingConfirmCount: cur.pendingConfirmCount, superseded: stale, supersededCount: stale.length,
+    affectedCount: stale.length, wouldPruneCount: stale.length,
   };
 }
 
@@ -639,7 +642,7 @@ export async function pruneStalePendingTransactions({ workspaceRoot = '.', homeD
     const pendingItems = nextItems.filter(i => i && i.status === 'pending_confirm');
     return {
       ok: true, dryRun: false, mode: 'apply', previewDigest: currentPreviewDigest,
-      prunedTxnIds, prunedCount: prunedTxnIds.length, deletedTxnDirs,
+      prunedTxnIds, prunedCount: prunedTxnIds.length, affectedCount: prunedTxnIds.length, deletedTxnDirs,
       skippedActiveTxnIds, rejectedActiveTxnIds: skippedActiveTxnIds, skippedUnverifiableTxnIds,
       pendingConfirmCount: pendingItems.length, pendingItems, at: nowIso,
     };

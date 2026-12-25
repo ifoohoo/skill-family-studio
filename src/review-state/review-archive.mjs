@@ -30,6 +30,37 @@ import {
 const SLUG_RE = /^[a-z0-9][a-z0-9._-]{1,80}$/;
 const VALID_VERDICTS = new Set(['PASS', 'CONDITIONAL_PASS', 'REVISE', 'FAIL']);
 
+function sanitizeSlugPart(raw) {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\.[a-z0-9]+$/i, '')
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^[^a-z0-9]+/, '')
+    .replace(/[^a-z0-9]+$/, '');
+}
+
+/**
+ * 未显式传 slug 时按目标制品路径确定性派生唯一收据文件名：
+ * 单篇用目标文件名（如 REQ-STUDIO-039 -> req-studio-039.review.json），
+ * 多篇用 batch-cold-review-<n>-files-<hash>.review.json，杜绝互相覆写 independent-review.review.json。
+ */
+export function deriveArchiveReceiptSlug(targets = []) {
+  const list = (Array.isArray(targets) ? targets : [])
+    .map(t => String((typeof t === 'string' ? t : (t?.relPath ?? t?.path ?? '')) || '').replace(/\\/g, '/').replace(/^\.\//, ''))
+    .filter(Boolean);
+  if (list.length === 1) {
+    const base = sanitizeSlugPart(list[0].split('/').pop() || '');
+    if (base.length >= 2) return base.slice(0, 80);
+    const hash = createHash('sha256').update(list[0], 'utf8').digest('hex').slice(0, 12);
+    return `review-${base || 'file'}-${hash}`.replace(/-+/g, '-').slice(0, 80);
+  }
+  const sorted = [...new Set(list)].sort();
+  const hash = createHash('sha256').update(sorted.join('\n'), 'utf8').digest('hex').slice(0, 12);
+  return `batch-cold-review-${Math.max(1, sorted.length)}-files-${hash}`;
+}
+
 function makeArchiveErr(statusCode, code, message) {
   const err = new Error(message);
   err.statusCode = statusCode;
@@ -238,8 +269,9 @@ export async function archiveIndependentReviewReceipt({
   if (hitlConfirmed !== true) {
     throw makeArchiveErr(400, 'HITL_CONFIRMATION_REQUIRED', '归档独立审阅收据必须经人工显式确认（hitlConfirmed: true）。');
   }
-  const cleanSlug = String(slug || '').trim().toLowerCase();
-  if (!SLUG_RE.test(cleanSlug)) {
+  const rawSlug = String(slug ?? '').trim().toLowerCase();
+  const explicitSlug = rawSlug || null;
+  if (explicitSlug && !SLUG_RE.test(explicitSlug)) {
     throw makeArchiveErr(400, 'INVALID_REVIEW_SLUG', '审阅收据标识（slug）必须为小写英文、数字或连字符。');
   }
   if (boundSession) {
@@ -602,6 +634,10 @@ export async function archiveIndependentReviewReceipt({
     1,
   );
 
+  const cleanSlug = explicitSlug || deriveArchiveReceiptSlug(targetsForArchive);
+  if (!SLUG_RE.test(cleanSlug)) {
+    throw makeArchiveErr(400, 'INVALID_REVIEW_SLUG', '审阅收据标识（slug）必须为小写英文、数字或连字符。');
+  }
   const relOutPath = `artifacts/reviews/${cleanSlug}.review.json`;
   const receiptDoc = {
     schemaVersion: 1,

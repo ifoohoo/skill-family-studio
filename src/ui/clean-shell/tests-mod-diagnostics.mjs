@@ -27,6 +27,7 @@ import {
   summarizeShortCriterionTitle,
 } from './state-and-tree.mjs';
 import { formatDisambiguatedTestScriptDisplay } from './tests-mod-status.mjs';
+import { appendRemoteBindingBadge, isRemoteNonNodeTestFile } from './tests-remote-binding-label.mjs';
 
 const APPROVAL_FAILURE_KEY_MAP = Object.freeze({
   approval_stub_missing: 'tests.approvals.reason.stub_missing',
@@ -472,6 +473,7 @@ export function renderTestsDiagnosticsFold({
     fList.setAttribute('data-preserve-scroll', 'clean-test-scripts-scroll');
     testFiles.forEach((tf, idx) => {
       const filePath = tf.path || tf.name || '';
+      const isRemoteNonNode = isRemoteNonNodeTestFile(tf);
       const isPythonFile = tf.runtimeKind === 'python' || /\.py$/i.test(filePath);
       const tfIdentity = describeDocumentIdentity(filePath, tf.displayTitle || tf.title || '');
       const baseName = filePath.split('/').pop() || tf.name || filePath;
@@ -488,7 +490,8 @@ export function renderTestsDiagnosticsFold({
       );
       const right = mk('div', null, 'st-focus-title-row st-case-row-right');
       const vc = Number(tf.verifiersCount) || 0;
-      if (isPythonFile) {
+      if (isRemoteNonNode) {
+        appendRemoteBindingBadge({ badge, target: right, testFile: tf });
         const rr = statusPayload?.remoteReceipt || null;
         const rrFailed = Boolean(rr && (rr.status === 'failed' || Number(rr.failed || 0) > 0));
         const rrVerified = Boolean(rr && rr.verifiedIndirect === true);
@@ -518,12 +521,10 @@ export function renderTestsDiagnosticsFold({
             { withDot: true },
           ));
         }
-        right.append(
-          badge(t('tests.verify_lock_vc_items', { vc: vc }), vc > 0 ? 'emerald' : 'zinc'),
-          testBtn(t('tests.single_script_trial'), `tests-run-single-btn-${idx}`, 'st-btn st-btn-xs', () => {
-            void startTestRun({ mode: 'single', testFile: filePath });
-          }, tsState.runStatus === 'running' || !filePath || !writable),
-        );
+        right.append(badge(t('tests.verify_lock_vc_items', { vc: vc }), vc > 0 ? 'emerald' : 'zinc'));
+        right.append(testBtn(t('tests.trial_scriptitem_title', { title: tfLabel }), `tests-run-single-btn-${idx}`, 'st-btn st-btn-xs', () => {
+          void startTestRun({ mode: 'single', testFile: filePath });
+        }, tsState.runStatus === 'running' || !filePath || !writable));
       }
       row.append(left, right);
       fList.append(row);

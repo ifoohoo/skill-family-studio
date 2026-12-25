@@ -70,6 +70,7 @@ export function buildAugmentedToolEnv(
     NODE_ENV: baseEnv?.NODE_ENV || '',
     NO_COLOR: '1',
     GIT_TERMINAL_PROMPT: '0',
+    GIT_OPTIONAL_LOCKS: '0',
     SKILL_FAMILY_STUDIO_SESSION: '1',
   };
 

@@ -34,6 +34,10 @@ import {
   formatHumanDurationMs,
 } from './state-and-tree.mjs';
 import { formatDisambiguatedTestScriptDisplay, humanizeTestScriptTitle } from './tests-mod-status.mjs';
+import {
+  appendRemoteBindingBadge,
+  isRemoteNonNodeTestFile,
+} from './tests-remote-binding-label.mjs';
 
 export function renderTestsSampleTrialSection({
   doc,
@@ -163,6 +167,7 @@ export function renderTestsPrimacyScriptsCard({
     const quickList = mk('div', null, 'real-repo-case-list st-primacy-scripts-list');
     testFiles.slice(0, 4).forEach((tf, idx) => {
       const filePath = tf.path || tf.name || '';
+      const isRemoteNonNode = isRemoteNonNodeTestFile(tf);
       const isPythonFile = tf.runtimeKind === 'python' || /\.py$/i.test(filePath);
       const tfIdentity = describeDocumentIdentity(filePath, tf.displayTitle || tf.title || '');
       const baseName = filePath.split('/').pop() || filePath;
@@ -177,7 +182,8 @@ export function renderTestsPrimacyScriptsCard({
       );
       const right = mk('div', null, 'st-focus-title-row st-case-row-right');
       const singleRes = tsState.singleRunResults[filePath] || statusPayload?.scriptStatuses?.[filePath] || null;
-      if (isPythonFile) {
+      if (isRemoteNonNode) {
+        appendRemoteBindingBadge({ badge, target: right, testFile: tf });
         const rr = statusPayload?.remoteReceipt || null;
         const rrFailed = Boolean(rr && (rr.status === 'failed' || Number(rr.failed || 0) > 0));
         const rrVerified = Boolean(rr && rr.verifiedIndirect === true);

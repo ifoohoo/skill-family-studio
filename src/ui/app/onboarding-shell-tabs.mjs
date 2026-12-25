@@ -23,6 +23,10 @@
 import { t } from '../../i18n.mjs';
 import { ensureCleanShellState } from '../clean-shell-modules-ui.mjs';
 import {
+  rememberStage2TabSelection,
+  resolveRepoStage2SubView,
+} from '../clean-shell/stage2-tab-memory.mjs';
+import {
   appActions,
   countRepoProgress,
   runtimeRefs,
@@ -128,7 +132,7 @@ export function syncCleanModuleTabs() {
   const curTab = state.cleanTab || 'dialogue';
   document.documentElement.dataset.cleanTab = curTab;
   const cleanStateTabs = ensureCleanShellState(state);
-  const curReqSub = cleanStateTabs.requirements.subView || 'ledger';
+  const curReqSub = resolveRepoStage2SubView(cleanStateTabs.requirements, state.repoId);
   const { highlightTab, highlightReqSub } = resolveCleanNavHighlight(state, cleanStateTabs, curReqSub);
   appActions.syncLifecycleTabVisibility();
 
@@ -263,6 +267,9 @@ export function switchCleanTab(nextCleanTab, { skipScrollReset = false, fromOnbo
   if (targetTab === 'tests' || targetTab === 'release') {
     ensureCleanShellState(state).tests.needsStatusRefresh = true;
   }
+  if (state.repoId && (targetTab === 'requirements' || targetTab === 'graph')) {
+    rememberStage2TabSelection(ensureCleanShellState(state).requirements, state.repoId, { cleanTab: targetTab });
+  }
   syncCleanModuleTabs();
   const doRender = shellBridge.renderCleanShell || appActions.renderCleanShell;
   doRender?.();
@@ -271,7 +278,7 @@ export function switchCleanTab(nextCleanTab, { skipScrollReset = false, fromOnbo
 export function syncCleanReviewFocusClass() {
   if (typeof document === 'undefined') return;
   const activeClean = state.cleanTab || 'dialogue';
-  const reqSub = ensureCleanShellState(state).requirements?.subView || 'ledger';
+  const reqSub = resolveRepoStage2SubView(ensureCleanShellState(state).requirements, state.repoId);
   const isReviewFocus = Boolean(isCleanShellActive() && activeClean === 'requirements' && reqSub === 'review');
   document.documentElement.classList.toggle('is-clean-review-focus', isReviewFocus);
 }

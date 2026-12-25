@@ -17,6 +17,10 @@ import {
   evaluateReviewItemEffectiveStatus,
   hasValidIndependentReviewReceipt,
 } from '../server/http-security.mjs';
+import {
+  CHECK_GATES_SCHEMA_VERSION,
+  buildCausalAcceptance,
+} from './causal-acceptance.mjs';
 
 const SAFE_GIT_REF_RE = /^[A-Za-z0-9._/@~^+-]+$/;
 const SINGLE_PATH_KEYS = [
@@ -63,7 +67,10 @@ function decodeGitPathLine(line) {
 function collectGitChangedPaths(repoReal, baseRef) {
   const paths = new Set();
   const runGit = (args) => execFileSync('git', args, {
-    cwd: repoReal, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: repoReal,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' },
   });
   const addLines = (out) => {
     for (const line of String(out ?? '').split(/\r?\n/)) {
@@ -186,6 +193,7 @@ function selectTargetRepoRecord(discovery, repo) {
 
 function failGate(code, error, extras = {}) {
   return {
+    schemaVersion: CHECK_GATES_SCHEMA_VERSION,
     ok: false, exitCode: 2, code, error,
     repoId: null, repoTier: null, baseRef: null,
     blocked: true, blockingCount: 1, activeTotal: 0,
@@ -273,6 +281,7 @@ export async function runCheckGates({
   homeDir = undefined,
   runtimeBaseDir = null,
   env = process.env,
+  runId = null,
 } = {}) {
   const hasBaseRef = baseRef !== null && baseRef !== undefined && String(baseRef).trim() !== '';
   const cleanBaseRef = hasBaseRef ? String(baseRef).trim() : null;
@@ -369,19 +378,64 @@ export async function runCheckGates({
     unreviewedPaths, missingIndependentReceiptPaths, mockedReceiptPaths, summary,
     runtimeFreshness,
   };
-
-  if (mockedReceiptPaths.length > 0) {
-    return failGate(
-      'MOCKED_REVIEW_RECEIPT_FORBIDDEN',
-      `检测到覆盖活跃受审目标的沙箱模拟收据（mockedForTest=true），门禁拒绝放行：${mockedReceiptPaths.join(', ')}`,
-      { ...basePayload, blockingCount: Math.max(blockingCount, mockedReceiptPaths.length) },
-    );
+  let causalAcceptance;
+  try {
+    const repoRuntimeLayout = await resolveStudioRuntimeLayout({
+      workspaceRoot: repoReal,
+      homeDir: normalizedHomeDir,
+      runtimeBaseDir,
+    });
+    causalAcceptance = await buildCausalAcceptance({
+      repoReal,
+      repoId: record.id,
+      runtimeDir: repoRuntimeLayout.runtimeDir,
+      homeDir: normalizedHomeDir,
+      runtimeBaseDir,
+      runId: runId !== null && runId !== undefined && String(runId).trim() !== '' ? String(runId).trim() : null,
+    });
+  } catch {
+    causalAcceptance = null;
   }
+  const causalVerdict = causalAcceptance?.verdict || 'UNKNOWN';
+  const ordinaryBlocked = Boolean(summary.hasUnreviewedBlocking);
+  const mockedBlocked = mockedReceiptPaths.length > 0;
+  const effectiveBlockingCount = Math.max(blockingCount, mockedBlocked ? mockedReceiptPaths.length : 0);
 
-  const blocked = Boolean(summary.hasUnreviewedBlocking);
+  if (causalVerdict === 'UNMANAGED_EDITS') {
+    return {
+      schemaVersion: CHECK_GATES_SCHEMA_VERSION,
+      ok: false, exitCode: 20, code: 'UNMANAGED_EDITS',
+      blocked: true, blockingCount: Math.max(effectiveBlockingCount, 1),
+      error: '因果核收硬标 UNMANAGED_EDITS：发现受控会话区间外改动、越界写入或护栏不可读异常，独立退出码 20 优先于普通门禁失败。',
+      ...basePayload,
+      causalAcceptance,
+    };
+  }
+  if (mockedBlocked) {
+    return {
+      schemaVersion: CHECK_GATES_SCHEMA_VERSION,
+      ok: false, exitCode: 2, code: 'MOCKED_REVIEW_RECEIPT_FORBIDDEN',
+      error: `检测到覆盖活跃受审目标的沙箱模拟收据（mockedForTest=true），门禁拒绝放行：${mockedReceiptPaths.join(', ')}`,
+      blocked: true, blockingCount: effectiveBlockingCount,
+      ...basePayload,
+      causalAcceptance,
+    };
+  }
+  if (causalVerdict === 'UNKNOWN') {
+    return {
+      schemaVersion: CHECK_GATES_SCHEMA_VERSION,
+      ok: false, exitCode: 2, code: 'CAUSAL_ACCEPTANCE_UNKNOWN',
+      error: '因果核收证据不完整或不可判定（UNKNOWN），门禁不得放行。',
+      blocked: true, blockingCount: Math.max(effectiveBlockingCount, 1),
+      ...basePayload,
+      causalAcceptance,
+    };
+  }
   return {
-    ok: !blocked, exitCode: blocked ? 2 : 0,
-    code: blocked ? 'REVIEW_GATE_BLOCKED' : 'GATES_PASSED',
-    blocked, blockingCount, ...basePayload,
+    schemaVersion: CHECK_GATES_SCHEMA_VERSION,
+    ok: !ordinaryBlocked, exitCode: ordinaryBlocked ? 2 : 0,
+    code: ordinaryBlocked ? 'REVIEW_GATE_BLOCKED' : 'GATES_PASSED',
+    blocked: ordinaryBlocked, blockingCount: effectiveBlockingCount, ...basePayload,
+    causalAcceptance,
   };
 }

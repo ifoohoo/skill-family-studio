@@ -23,6 +23,7 @@
 import { t, resolveServerMessage } from '../../i18n.mjs';
 import { ensureCleanShellState } from '../clean-shell-modules-ui.mjs';
 import { isFrontendReviewDecisionStale } from '../clean-shell/shared-dom.mjs';
+import { renderStage2ReceiptArchiveCard } from '../clean-shell/stage2-receipt-archive.mjs';
 import { GLOSSARY } from '../tooltips.mjs';
 import { createStatusDotNode } from '../tri-shell-state.mjs';
 import {
@@ -32,6 +33,7 @@ import {
   state,
 } from './state-and-dom.mjs';
 import {
+  apiJson,
   apiJsonWithSilentCsrf,
   showStudioToast,
 } from './api-and-feedback.mjs';
@@ -569,6 +571,12 @@ export function buildReaderDock({
   } else {
     dockCol.append(quickStatusRow);
   }
+  const receiptsCard = renderStage2ReceiptArchiveCard(document, {
+    state,
+    repoId: state.repoId || '',
+    apiJson,
+  });
+  if (receiptsCard) dockCol.append(receiptsCard);
 
   return {
     dockCol,

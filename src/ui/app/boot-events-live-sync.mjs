@@ -222,6 +222,7 @@ export function setupRuntimeFreshnessMonitor() {
     const rf = h?.runtimeFreshness || null;
     latestFreshness = rf;
     state.runtimeFreshness = rf;
+    if (h && Object.hasOwn(h, 'guardHealth')) state.guardHealth = h.guardHealth;
     const isColleague = appActions.isCleanReadOnlyConsumer?.();
     if (!isColleague && typeof appActions.renderTopbarHealthLight === 'function') {
       appActions.renderTopbarHealthLight();

@@ -11,6 +11,8 @@ import { readFileContained } from 'skill-family-harness-node';
 import { describeDocumentIdentity, humanizeDocumentBaseTitle, stripLeadingMachineIdPrefix } from '../human-semantic-summary.mjs';
 import { cleanInlinePlain } from '../markdown-render.mjs';
 import { discoverRepoTestFilesDetailed, getRepoLiveTestStatus } from '../test-suite-runner.mjs';
+import { readStoredRemoteReceiptFileBindings } from '../test-suite-runner/remote-receipts.mjs';
+import { applyRemoteNonNodeBindings, attachBoundScriptsToE2eSpecs } from '../test-suite-runner/remote-binding.mjs';
 import { isRealTestFilePath } from './shared.mjs';
 
 function parseE2eCasesFromMarkdown(rawText) {
@@ -232,6 +234,16 @@ export async function buildRepoTestSuite(realPath, graphNodesOrLockData = [], op
     });
   }
   const testFiles = [...testFilesMap.values()].sort((a, b) => a.path.localeCompare(b.path));
+  let explicitRemoteMappings = {};
+  if (runtimeDir) {
+    explicitRemoteMappings = await readStoredRemoteReceiptFileBindings({ repoReal: realPath, runtimeDir }).catch(() => ({}));
+  }
+  const remoteBindingResult = await applyRemoteNonNodeBindings({
+    repoReal: realPath,
+    testFiles,
+    explicitMappings: explicitRemoteMappings,
+  });
+  attachBoundScriptsToE2eSpecs({ e2eSpecs, boundScripts: remoteBindingResult.boundScripts });
 
   // 3. 解析 artifacts/tests/sft-test-plan.json 与 sft-runs.json & latest-test-evidence.json
   const testPlans = [];

@@ -17,10 +17,23 @@ export {
 } from './test-suite-runner/discovery-and-status.mjs';
 export {
   REMOTE_RECOMMENDED_COMMAND,
+  extractJunitExplicitFileBindings,
+  normalizeExplicitFileBindings,
   parseRemoteReceiptPayload,
   readEvaluatedRemoteTestReceipt,
+  readStoredRemoteReceiptFileBindings,
   saveRemoteTestReceipt,
 } from './test-suite-runner/remote-receipts.mjs';
+export {
+  AMBIGUOUS_BINDING_LABEL,
+  REMOTE_ONLY_LABEL,
+  applyRemoteNonNodeBindings,
+  attachBoundScriptsToE2eSpecs,
+  isRemoteNonNodeTestFile,
+  parseExplicitTargetList,
+  parseSourceAnnotationTargets,
+  resolveRemoteNonNodeBinding,
+} from './test-suite-runner/remote-binding.mjs';
 export { StudioTestSuiteRunner } from './test-suite-runner/runner-class.mjs';
 export {
   computeUiSourceContentDigest,
