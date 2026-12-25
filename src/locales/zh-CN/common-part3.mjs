@@ -147,5 +147,6 @@ export default Object.freeze({
   "common.v019_approval_reason_placeholder": "可选单行审批理由（最多 500 字）",
   "common.v019_approval_reason_multiline": "审批理由必须是单行文本，不能包含换行符",
   "common.v019_approval_reason_too_long": "审批理由去除首尾空白后不能超过 500 字",
-  "common.v019_approval_reason_readback": "已存审批理由：{reason}"
+  "common.v019_approval_reason_readback": "已存审批理由：{reason}",
+  "common.v020_stage5_pending_cleanup_next_step": "清理已完成，下一步请核对闭环因果核收卡并点击刷新发布状态，确认无阻断后进入发布步骤。"
 });

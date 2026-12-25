@@ -351,14 +351,20 @@ export async function resolveVersionLockRefreshArgs(
     lockPath = 'artifacts/traceability-version-lock.json',
     rootFlagValue = '.',
     removeOrphans = false,
+    refreshAll = false,
   } = {},
 ) {
-  const [hasLock, hasGit] = await Promise.all([
-    isContainedNonSymlinkFile(repoReal, lockPath),
-    hasNonSymlinkGitRoot(repoReal),
-  ]);
-  const dirtyConfig = hasLock && hasGit ? await hasDirtyArtifactGraphConfigInGit(repoReal) : false;
-  const modeFlags = hasLock && hasGit && !dirtyConfig ? ['--changed-only', '--worktree'] : ['--all'];
+  let modeFlags;
+  if (refreshAll === true) {
+    modeFlags = ['--all'];
+  } else {
+    const [hasLock, hasGit] = await Promise.all([
+      isContainedNonSymlinkFile(repoReal, lockPath),
+      hasNonSymlinkGitRoot(repoReal),
+    ]);
+    const dirtyConfig = hasLock && hasGit ? await hasDirtyArtifactGraphConfigInGit(repoReal) : false;
+    modeFlags = hasLock && hasGit && !dirtyConfig ? ['--changed-only', '--worktree'] : ['--all'];
+  }
   const orphanFlags = removeOrphans === true ? ['--remove-orphans'] : [];
   return ['version-lock', 'refresh', ...modeFlags, ...orphanFlags, '--root', rootFlagValue];
 }

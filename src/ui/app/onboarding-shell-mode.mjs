@@ -26,6 +26,7 @@ import {
   ensureCleanShellState,
   hydrateSessionTurnsFromPayload,
 } from '../clean-shell-modules-ui.mjs';
+import { STUDIO_OBSERVATION_ATTRS } from '../clean-shell/stage-observation.mjs';
 import {
   appActions,
   isDemoMode,
@@ -116,6 +117,8 @@ const CONSUMER_ZERO_DOM_SELECTORS = Object.freeze([
   '[data-testid="topbar-runtime-restart-btn"]',
   '#topbarRuntimeStaleBadge',
   '[data-testid="topbar-runtime-stale-badge"]',
+  '[data-testid="stage-action-bar"]',
+  '[data-testid="stage-action-bar-popover"]',
 ]);
 
 const consumerZeroDomStash = new Map();
@@ -191,6 +194,12 @@ export function syncConsumerZeroDomGuard(doc = typeof document !== 'undefined' ?
       } else if (parent && typeof parent.removeChild === 'function') {
         parent.removeChild(node);
       }
+    }
+  }
+  const cleanHostEl = typeof doc.getElementById === 'function' ? doc.getElementById('cleanShellHost') : null;
+  if (cleanHostEl) {
+    for (const attr of STUDIO_OBSERVATION_ATTRS) {
+      cleanHostEl.removeAttribute?.(attr);
     }
   }
 }

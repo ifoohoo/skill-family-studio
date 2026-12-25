@@ -564,8 +564,12 @@ export function renderDialogueArtifactDraftCard(doc, {
           } else {
             turn._draftAppliedResult = res;
             if (state) {
-              delete ensureCleanShellState(state).requirements.dataByRepo[curRepoId];
+              const rqState = ensureCleanShellState(state).requirements;
+              if (rqState?.dataByRepo) delete rqState.dataByRepo[curRepoId];
+              if (rqState?.loadingByRepo) delete rqState.loadingByRepo[curRepoId];
               state.wbCodeBackfill = null;
+              state.wbSlicesBoard = null;
+              if (state.docCache && typeof state.docCache.clear === 'function') state.docCache.clear();
             }
             const resMutated = (res.updated || []).length + (res.deprecated || []).length;
             const resTotal = (res.created || []).length + resMutated;

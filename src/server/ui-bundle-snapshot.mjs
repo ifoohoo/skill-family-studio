@@ -15,7 +15,7 @@ import { lstat, readdir, readFile } from 'node:fs/promises';
 import { dirname, extname, join, posix, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { assertSafePathWithinBase } from '../runtime-store.mjs';
-import { MIME_TYPES, PKG_SRC_DIR, UI_DIR, VENDOR_ASSET_MAP } from './http-security.mjs';
+import { MIME_TYPES, PKG_SRC_DIR, SHARED_ASSET_MAP, UI_DIR, VENDOR_ASSET_MAP } from './http-security.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -40,6 +40,7 @@ export async function captureUiBundleSnapshot({
   uiDir = UI_DIR,
   pkgSrcDir = PKG_SRC_DIR,
   vendorAssetMap = VENDOR_ASSET_MAP,
+  sharedAssetMap = SHARED_ASSET_MAP,
 } = {}) {
   const entries = new Map();
   let totalBytes = 0;
@@ -140,6 +141,16 @@ export async function captureUiBundleSnapshot({
       const bytes = await readFile(vendor.file).catch(() => null);
       if (bytes) {
         put(routePath, bytes, vendor.type || MIME_TYPES[extname(vendor.file)] || 'application/octet-stream');
+      }
+    }
+  }
+
+  if (sharedAssetMap && typeof sharedAssetMap.entries === 'function') {
+    for (const [routePath, shared] of sharedAssetMap.entries()) {
+      if (!shared?.ok || !shared?.file) continue;
+      const bytes = await readFile(shared.file).catch(() => null);
+      if (bytes) {
+        put(routePath, bytes, shared.type || MIME_TYPES[extname(shared.file)] || 'application/octet-stream');
       }
     }
   }

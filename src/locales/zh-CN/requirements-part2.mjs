@@ -530,5 +530,13 @@ export default Object.freeze({
   "requirements.inbox_captured_at_label": "捕获时间：{captured_at}",
   "requirements.inbox_status_captured": "待转正",
   "requirements.inbox_status_promoted": "已转正",
-  "requirements.inbox_status_other": "状态：{status}"
+  "requirements.inbox_status_other": "状态：{status}",
+  "requirements.doc_load_timeout_error": "加载制品正文超时（超过 15 秒），请重试或切换其他文档。",
+  "requirements.doc_load_empty_or_not_found": "未找到该制品正文或返回内容为空，请确认文件是否已生成。",
+  "requirements.procedure_preview_failed": "获取规程参数预览摘要失败，请调整选项或重试。",
+  "requirements.procedure_preview_loading": "正在生成参数预览与确认摘要…",
+  "requirements.procedure_preview_ready": "预览就绪：{command}（确认摘要：{digest}）",
+  "requirements.procedure_preview_pending": "等待服务端生成确认摘要后方可执行。",
+  "requirements.procedure_refresh_all_label": "全量重算所有文档版本锁",
+  "requirements.procedure_refresh_all_desc": "清理已提交干净文件上的历史孤立锁，勾选或取消后会重置下方人工确认。"
 });

@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.20.0] - 2026-12-25
+
+- **全五阶段常驻行动条与单一派生只读状态（CHG-V020-01）**：在阶段①至⑤主区顶部新增单行紧凑行动条（高度不超过 48px、按钮原生命中区不小于 44×44px、严禁占用实心 `.st-btn-primary` 主按钮配额），并通过单一纯函数派生器同步驱动行动条文案、页签 5 对 3 标记与 `#cleanShellHost` 上 8 项只读 `data-studio-*` 语义属性（非法状态回退 `blocked` 与 `stale`，同事只读视角物理零 DOM）。支持全局健康灯五级优先、多阻塞计数与非 `title` 独占详情浮层，并收敛阶段②唯一「归档本次冷读收据」写入口（行动条与右侧协作栏仅聚焦定位）。
+- **长程受控会话具名心跳、降级轮询与幂等恢复（CHG-V020-02）**：服务端每不超过 5 秒发射含 `bootId`、`sessionId`、`stateRev` 与 `lastSeq` 的具名 `event: heartbeat` SSE 事件；15 秒停更或断线自动降级为 3 秒只读轮询（新增只读、不轮换 CSRF 的 `GET /api/studio/execution/runs/status` 与 `GET /api/studio/reviews/cold-read/status`），经连续 2 次轮询成功触发最多 3 次退避 SSE 试探重连、收到有效心跳后切回实时流。引入持久化 `turn-dedup.json`（24 小时 TTL、跨重启有效），严格区分请求未达复用的原 `turnId` 与已落非成功终态须携带 `retryOf` 的单次重派；补齐 `visibilitychange` 权威刷新、终态单次同步与同名会话稳定后缀。
+- **阶段①–②与阶段⑤衔接断点根治（CHG-V020-03）**：运行态 store 按仓字典统一以 `Object.create(null)` 初始化并经受控槽位访问；阶段②建立独立发流控制器与冷读单飞幂等；模型列表探测实施前后端 8 秒硬超时、进程树回收、single-flight 与异构模型提示；扩展文件监听黑名单（排除 `.skill-family-studio`、`.artifact-graph`、`fixtures`、`.evidence`、`coverage`、`test-results`）防止监听风暴；修复 `apply-draft` 后缓存失效与文档切换序列号取消（15 秒兜底），阶段⑤过期清理改用服务端时钟与 CSRF 并保持因果核收卡稳定渲染。
+- **规程抽屉全量版本锁与收件箱跨仓兼容（CHG-V020-04）**：阶段②「刷新追溯版本锁」规程抽屉新增默认不勾选的「全量重算所有文档版本锁」复选框、独立滚动参数区与吸底人工确认区，改参自动复位确认；新增 `POST /api/studio/execution/preview` 签发绑定 `repoId`/`procedureId`/规范化选项/一次性 `nonce` 的 `confirmDigest`，执行端经白名单 `execFile`、确认摘要与 L2 写租约校验。跨仓收件箱写端补齐标准 `id` 与 `text`，读端先全文件逐行 JSON 对象校验（损坏立返 422 `INBOX_JSONL_CORRUPT` 且不放宽），通过后再于展示层兼容历史 `title`/`body`、字素截断与重复 `id` 消歧且不改写原行。
+- **阶段⑤发布面板化简与防误操作（CHG-V020-05）**：步骤 1 自动只读回填 `planDigest` 与 `frozenPlanVersion`，步骤 3 保留默认空白、绝不预填的 `confirmVersionInput`，重跑 `prepare` 时同步置灰清空并由服务端重算比对；每步结束自动复位人工确认与 `workflowHitl`，明确区分 `PUBLISHED`（待核验）与 `VERIFIED`（已核验）并对缺失或未知主版本 `schemaVersion` fail-closed；高级选项默认收起并按常规文档流自然展开，前置「未完成」与「未知」状态拦截发布并提供防连击「重新检查」。
+- **共享纯 ESM 脱敏核心与分层规则收紧（CHG-V020-06，`skill-family-execution-driver@0.3.7`）**：新增并导出零 `node:*` 依赖的共享核心 `packages/execution-driver/src/redaction-core.mjs`（亦经子路径 `skill-family-execution-driver/redaction-core` 与只读静态路由 `/assets/shared/redaction-core.mjs` 提供），统一收口服务端、驱动与浏览器发送前确认的脱敏规则并执行 NFKC 归一化与零宽字符剥离。T1 永不豁免层先整串再逐段扫描（含带锚点或高熵 AWS 40 位含斜杠密钥、`sk_live_`、`github_pat_`、URL 鉴权/查询令牌与 GB 11643 校验位身份证/手机号）；T2 可豁免层修复路径边界与安全 `https` 模式地址豁免，采用「原子片段 + 整串兜底」信息量分级阈值（Base64/Base62 ≥ 84 比特、非白名单小写十六进制 ≥ 112 比特、大写 Base32 ≥ 104 比特），脱敏确认窗限制 80vh 内部滚动、吸底操作栏与超过 10 条先汇总。
+
 ## [0.19.0] - 2026-12-25
 
 - **阶段④报告内联阅读与安全流式位图端点（CHG-V019-01）**：阶段④仅消费收据或运行记录显式声明的 `.runs/` 相对 `reportPath`，声明缺失、为空或非法时不扫描目录、不调用接口、不生成默认摘要，也不增加无报告多余卡片。新增只读接口 `GET /api/runs-report`（双 `realpath` 与 `path.sep` 锚定、512 KB 上限、原始 HTML 实体转义、非法协议图片剥离为纯文本、相对图片按报告所在目录解析并改写为资产代理地址、最多 30 项 `assets`）与 `GET /api/runs-report-asset`（同句柄 `fstat` 大小校验、偏移 0 真实文件头魔数校验与 `start: 0` 流式输出、15 MB 上限、大小写归一化白名单扩展名与 `nosniff` / `default-src 'none'` / `same-origin` / `no-store` 响应头）；前端仅渲染服务端安全 Markdown，严格最多 30 张带 `loading="lazy"` 的图片，外部协议图片零请求零 DOM。

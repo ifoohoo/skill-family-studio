@@ -151,48 +151,138 @@ export async function loadStudioSessionsForRepo(repoId, { force = false } = {}) 
   }
 }
 
-export async function openStudioSessionById(sessionObjOrId) {
-  const repoId = state.repoId;
-  if (!repoId) return;
-  const nav = state.navState;
+export function deriveStableSessionSuffix(sess, { includeIdTail = false } = {}) {
+  const sid = String(sess?.sessionId || sess?.id || '').trim();
+  const idTail = sid ? sid.replace(/[^a-zA-Z0-9]/g, '').slice(-4).toLowerCase() : '0000';
+  const rawCreated = sess?.createdAt || sess?.updatedAt || '';
+  const ts = rawCreated ? Date.parse(String(rawCreated)) : NaN;
+  if (Number.isFinite(ts)) {
+    const d = new Date(ts);
+    const pad2 = n => String(n).padStart(2, '0');
+    const timePart = `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+    return includeIdTail ? `${timePart} #${idTail}` : timePart;
+  }
+  return `#${idTail || '0000'}`;
+}
+
+export function buildDisambiguatedSessionSuffixMap(sessions, resolveTitleFn) {
+  const map = new Map();
+  if (!Array.isArray(sessions) || sessions.length === 0) return map;
+  const groups = new Map();
+  for (const sess of sessions) {
+    if (!sess || typeof sess !== 'object') continue;
+    const sid = String(sess.sessionId || sess.id || '').trim();
+    if (!sid) continue;
+    const title = String(typeof resolveTitleFn === 'function' ? resolveTitleFn(sess) : (sess.title || '')).trim();
+    const list = groups.get(title) || [];
+    list.push({ sess, sid });
+    groups.set(title, list);
+  }
+  for (const [, items] of groups.entries()) {
+    if (items.length < 2) continue;
+    const firstPass = items.map(it => ({ ...it, suffix: deriveStableSessionSuffix(it.sess, { includeIdTail: false }) }));
+    const suffixCounts = new Map();
+    for (const it of firstPass) {
+      suffixCounts.set(it.suffix, (suffixCounts.get(it.suffix) || 0) + 1);
+    }
+    for (const it of firstPass) {
+      const needTail = (suffixCounts.get(it.suffix) || 0) > 1;
+      map.set(it.sid, needTail ? deriveStableSessionSuffix(it.sess, { includeIdTail: true }) : it.suffix);
+    }
+  }
+  return map;
+}
+
+export async function openStudioSessionById(sessionObjOrId, deps = {}) {
+  const activeState = deps.state || state;
+  const activeApiJson = deps.apiJson || apiJson;
+  const activeActions = deps.appActions || appActions;
+  const repoId = deps.repoId || activeState.repoId;
+  if (!repoId) return { switched: false };
+  const nav = activeState.navState;
   if (nav?.entryRole === 'colleague' || nav?.previewRole === 'colleague' || nav?.consumerLockMode === 'locked_consumer') {
-    return;
+    return { switched: false };
   }
   const sid = typeof sessionObjOrId === 'string' ? sessionObjOrId : sessionObjOrId?.sessionId;
-  if (!sid) return;
-  const dlg = ensureCleanShellState(state).dialogue;
+  if (!sid) return { switched: false };
+  const dlg = ensureCleanShellState(activeState).dialogue;
+
+  // 切换会话立即清理旧会话 SSE / streamMonitor / 轮询与在途切换请求
+  const prevSid = dlg.activeSessionByRepo?.[repoId] ?? dlg.activeSessionId ?? null;
+  if (prevSid && prevSid !== sid) {
+    const prevBucket = ensureSessionBucket(dlg, repoId, prevSid);
+    try { prevBucket.streamMonitor?.dispose?.(); } catch {}
+    try { prevBucket.eventSource?.close?.(); } catch {}
+    prevBucket.streamMonitor = null;
+    prevBucket.eventSource = null;
+    prevBucket.streamingActive = false;
+  }
+  if (dlg.eventSource) {
+    try { dlg.eventSource.close(); } catch {}
+    dlg.eventSource = null;
+  }
+  try { dlg._sseWatchdog?.stop?.(); } catch {}
+  dlg._sseWatchdog = null;
+  try { dlg._sessionSwitchAbort?.abort?.(); } catch {}
+  const switchAbort = typeof AbortController === 'function' ? new AbortController() : null;
+  dlg._sessionSwitchAbort = switchAbort;
+  const mySwitchSeq = (Number(dlg._sessionSwitchSeq) || 0) + 1;
+  dlg._sessionSwitchSeq = mySwitchSeq;
+
   dlg.activeToolDrawer = null;
   dlg.hydrateReqSeq = (Number(dlg.hydrateReqSeq) || 0) + 1;
   if (dlg.userClearedDraftByRepo) delete dlg.userClearedDraftByRepo[repoId];
   try { dlg._hydrateAbortByRepo?.[repoId]?.abort?.(); } catch {}
-  if (state.execDrawerOpen) {
-    state.execDrawerOpen = false;
-    appActions.renderExecDrawer?.();
+  if (activeState.execDrawerOpen) {
+    activeState.execDrawerOpen = false;
+    activeActions.renderExecDrawer?.();
   }
+
   let fullSess = typeof sessionObjOrId === 'object' && sessionObjOrId ? sessionObjOrId : null;
+  // 强制切换当前会话标识并先清空/骨架化旧正文，再拉取右侧权威内容
+  const skeletonMeta = { ...(fullSess || { sessionId: sid }), sessionId: sid, _loading: true };
+  activateSessionBucket(dlg, repoId, sid, {
+    turns: [],
+    meta: skeletonMeta,
+  });
+  dlg.sessionSwitching = true;
+  if (activeActions.isCleanShellActive?.()) {
+    if (typeof deps.onPresent === 'function') deps.onPresent();
+    else presentSessionInActiveStage();
+  }
+
   const alreadyHasLoadedTurns = Boolean(
-    fullSess && (Array.isArray(fullSess.turns) || Array.isArray(fullSess.messages)),
+    fullSess && !deps.forceFetch && (Array.isArray(fullSess.turns) || Array.isArray(fullSess.messages)),
   );
-  if (!alreadyHasLoadedTurns) {
-    const detail = await apiJson(
+  if (!alreadyHasLoadedTurns && typeof activeApiJson === 'function') {
+    const detail = await activeApiJson(
       `/api/studio/sessions/${encodeURIComponent(sid)}?repo=${encodeURIComponent(repoId)}`,
-      { cache: 'no-store' },
+      { cache: 'no-store', ...(switchAbort ? { signal: switchAbort.signal } : {}) },
     ).catch(() => null);
+    if (dlg._sessionSwitchSeq !== mySwitchSeq || switchAbort?.signal?.aborted) {
+      return { switched: false, stale: true, sessionId: sid };
+    }
     const fetched = detail?.session || (detail && detail.ok !== false ? detail : null);
     if (fetched && typeof fetched === 'object' && !Array.isArray(fetched)) {
       fullSess = fullSess ? { ...fullSess, ...fetched } : fetched;
     }
   }
+  if (dlg._sessionSwitchSeq !== mySwitchSeq) {
+    return { switched: false, stale: true, sessionId: sid };
+  }
 
-  const nextMeta = fullSess || { sessionId: sid };
-  const hydratedTurns = fullSess ? hydrateSessionTurnsFromPayload(fullSess) : undefined;
+  const nextMeta = { ...(fullSess || { sessionId: sid }), sessionId: sid, _loading: false };
+  const hydratedTurns = fullSess ? hydrateSessionTurnsFromPayload(fullSess) : [];
+  dlg.sessionSwitching = false;
   activateSessionBucket(dlg, repoId, sid, {
     turns: hydratedTurns,
     meta: nextMeta,
   });
-  if (appActions.isCleanShellActive()) {
-    presentSessionInActiveStage();
+  if (activeActions.isCleanShellActive?.()) {
+    if (typeof deps.onPresent === 'function') deps.onPresent();
+    else presentSessionInActiveStage();
   }
+  return { switched: true, stale: false, sessionId: sid, turns: hydratedTurns };
 }
 
 export function isCompletedHistoricalSession(sess) {

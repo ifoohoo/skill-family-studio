@@ -92,6 +92,7 @@ export async function prepareAndPersistTurnStart({
   sessionInitChains,
   maxEventsPerRun,
   maxRunsRetained,
+  bootId = null,
   driverLoader,
   hasCustomDriverLoader,
   defaultOnTxnCommitted,
@@ -434,6 +435,9 @@ export async function prepareAndPersistTurnStart({
   const run = {
     runId,
     sessionId: safeSessionId,
+    clientTurnId: typeof options?.turnId === 'string' && options.turnId.trim() ? options.turnId.trim() : null,
+    bootId: bootId || null,
+    stateRev: 1,
     rootDigest: layout.rootDigest,
     layout,
     turnIndex,

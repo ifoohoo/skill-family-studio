@@ -216,15 +216,30 @@ export function mountCleanReleaseModule(host, opts = {}) {
       ? t('release.go_run_script_tests_ui_2559')
       : t('release.go_tests_blind_eval_ui_2560');
     const refreshReleaseAction = {
-      label: isProfileMode ? t('release.refresh_gate_status') : t('release.refresh_release_status'),
+      label: relState._refreshBusy
+        ? t('release.refresh_release_status_loading')
+        : (isProfileMode ? t('release.refresh_gate_status') : t('release.refresh_release_status')),
       testId: 'page-primary-release-refresh-btn',
+      disabled: Boolean(relState._refreshBusy),
       onClick: async () => {
-        testsState.needsStatusRefresh = true;
-        relState.preflightLoaded = false;
-        if (relState.deliverySummaryByRepo) delete relState.deliverySummaryByRepo[curRepoId];
-        if (relState.gitWorkflowByRepo?.[curRepoId]) relState.gitWorkflowByRepo[curRepoId].summary = null;
-        await (opts.onRefreshRelease ? opts.onRefreshRelease() : opts.onRefreshEnvAndRail?.());
+        if (relState._refreshBusy) return;
+        relState._refreshBusy = true;
         remountReleaseIfActive();
+        try {
+          testsState.needsStatusRefresh = true;
+          relState.preflightLoaded = false;
+          const prevCausal = relState.deliverySummaryByRepo?.[curRepoId]?.causalAcceptance || null;
+          if (prevCausal) {
+            relState.lastCausalAcceptanceByRepo = relState.lastCausalAcceptanceByRepo || Object.create(null);
+            relState.lastCausalAcceptanceByRepo[curRepoId] = prevCausal;
+          }
+          if (relState.deliverySummaryByRepo) delete relState.deliverySummaryByRepo[curRepoId];
+          if (relState.gitWorkflowByRepo?.[curRepoId]) relState.gitWorkflowByRepo[curRepoId].summary = null;
+          await (opts.onRefreshRelease ? opts.onRefreshRelease() : opts.onRefreshEnvAndRail?.());
+        } finally {
+          relState._refreshBusy = false;
+          remountReleaseIfActive();
+        }
       },
     };
 
@@ -498,14 +513,27 @@ export function mountCleanReleaseModule(host, opts = {}) {
     }
     const relDriftRow = renderReceiptDriftRemediation();
     if (relDriftRow) primaryCanvas.append(relDriftRow);
-    const relCausalCard = renderCausalAcceptanceCard({ mk, badge, causalAcceptance: cachedDeliverySummary?.causalAcceptance || null });
+    const stableCausalAcceptance = cachedDeliverySummary?.causalAcceptance
+      || relState.lastCausalAcceptanceByRepo?.[curRepoId]
+      || null;
+    if (cachedDeliverySummary?.causalAcceptance) {
+      relState.lastCausalAcceptanceByRepo = relState.lastCausalAcceptanceByRepo || Object.create(null);
+      relState.lastCausalAcceptanceByRepo[curRepoId] = cachedDeliverySummary.causalAcceptance;
+    }
+    const relCausalCard = renderCausalAcceptanceCard({ mk, badge, causalAcceptance: stableCausalAcceptance });
     if (relCausalCard) primaryCanvas.append(relCausalCard);
     const pendingConfirmForCleanup = Math.max(Number(cachedDeliverySummary?.pendingConfirmCount || 0), Number(lp?.threeTruthGate?.pendingConfirmCount || 0));
-    if (!isReadOnlyConsumer && pendingConfirmForCleanup > 0) {
+    const hasStage5CleanupDone = Boolean(relState.stage5CleanupByRepo?.[curRepoId]?.done);
+    if (!isReadOnlyConsumer && (pendingConfirmForCleanup > 0 || hasStage5CleanupDone)) {
       const cleanupCard = renderStage5PendingCleanupCard({
         mk, badge, testBtn, curRepoId, writable, apiPost, relState,
         onRefresh: async () => {
           testsState.needsStatusRefresh = true;
+          const prevCausal = relState.deliverySummaryByRepo?.[curRepoId]?.causalAcceptance || null;
+          if (prevCausal) {
+            relState.lastCausalAcceptanceByRepo = relState.lastCausalAcceptanceByRepo || Object.create(null);
+            relState.lastCausalAcceptanceByRepo[curRepoId] = prevCausal;
+          }
           delete relState.deliverySummaryByRepo[curRepoId];
           await (opts.onRefreshRelease ? opts.onRefreshRelease() : opts.onRefreshEnvAndRail?.());
           remountReleaseIfActive();

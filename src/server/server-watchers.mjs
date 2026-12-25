@@ -47,6 +47,51 @@ import { join, resolve } from 'node:path';
 import { computePathDigest } from '../setup-advisor.mjs';
 import { isWatchBlacklistedPath, maskDeepStringsWithSecrets } from './http-security.mjs';
 
+const RUNTIME_WATCH_IGNORED_SEGMENTS = new Set([
+  'sessions',
+  'txn',
+  'txns',
+  'staging',
+  'review-traces',
+  'draft-worktrees',
+  'daemons',
+  'locks',
+  'logs',
+]);
+
+const RUNTIME_WATCH_IGNORED_LEAVES = new Set([
+  'studio.log',
+  'model-provenance.json',
+  'turn-dedup.json',
+  'pending-confirm.json',
+  'ui-state.json',
+]);
+
+/**
+ * 判定运行态根目录（rtBaseReal / rtDir）监听事件是否属于高频运行态噪声文件，
+ * 根治 IDEA-0114 写日志/会话/事务/去重账本触发缓存全清与 fs-change 无限反馈风暴。
+ */
+export function isRuntimeWatcherIgnoredPath(rawFilename = '') {
+  const norm = String(rawFilename ?? '').replace(/\\/g, '/').trim();
+  if (!norm) return true;
+  if (isWatchBlacklistedPath(norm)) return true;
+  const segs = norm.split('/').filter(Boolean);
+  if (segs.some(seg => RUNTIME_WATCH_IGNORED_SEGMENTS.has(seg))) return true;
+  const leaf = segs[segs.length - 1] || '';
+  if (RUNTIME_WATCH_IGNORED_LEAVES.has(leaf)) return true;
+  if (/\.log(?:\.\d+)?$|\.tmp$|\.lock$/i.test(leaf)) return true;
+  if (
+    leaf.startsWith('studio.log.')
+    || leaf.startsWith('model-provenance.json.')
+    || leaf.startsWith('turn-dedup.json.')
+    || leaf.startsWith('pending-confirm.json.')
+    || leaf.startsWith('ui-state.json.')
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function createStudioRealtimeController({
   getActiveRootReal,
   getActiveRootDigest,
@@ -90,11 +135,37 @@ export function createStudioRealtimeController({
   let activeWatchSignature = '';
   const runtimeDebounceTimers = new Map();
 
+  const pendingFsInvalidations = new Map();
+
   const clearAllWatchDebounceTimers = () => {
     for (const timer of runtimeDebounceTimers.values()) {
       clearTimeout(timer);
     }
     runtimeDebounceTimers.clear();
+    for (const entry of pendingFsInvalidations.values()) {
+      if (entry?.timer) clearTimeout(entry.timer);
+    }
+    pendingFsInvalidations.clear();
+  };
+
+  const scheduleCoalescedFsChange = (matchedRepoId, eventType) => {
+    if (serverClosed) return;
+    const key = matchedRepoId || '__global__';
+    const existing = pendingFsInvalidations.get(key);
+    if (existing?.timer) clearTimeout(existing.timer);
+    const timer = setTimeout(() => {
+      pendingFsInvalidations.delete(key);
+      if (serverClosed) return;
+      if (matchedRepoId) repoCache.delete(matchedRepoId);
+      else repoCache.clear();
+      lifecycleCache.clear();
+      triggerRuntimeBroadcast(matchedRepoId, {
+        action: 'fs-change',
+        eventType: String(eventType || 'change'),
+      });
+    }, 180);
+    timer.unref?.();
+    pendingFsInvalidations.set(key, { timer, eventType });
   };
 
   const triggerRuntimeBroadcast = (repoId = null, meta = {}) => {
@@ -181,6 +252,7 @@ export function createStudioRealtimeController({
         watchTargets.push({
           absDir: rtBaseReal,
           recursive: true,
+          isRuntimeWatch: true,
           key: `rtBase:${rtBaseReal}`,
           resolver: rel => {
             const seg = String(rel || '').replace(/\\/g, '/').split('/').filter(Boolean)[0] || '';
@@ -192,6 +264,7 @@ export function createStudioRealtimeController({
       watchTargets.push({
         absDir: activeLayout.runtimeDir,
         recursive: true,
+        isRuntimeWatch: true,
         key: `rtDir:${activeLayout.runtimeDir}`,
         resolver: () => catalogOrNull?.primaryRepoId ?? null,
       });
@@ -222,31 +295,38 @@ export function createStudioRealtimeController({
     }
     activeWatchSignature = nextWatchSignature;
 
-    const addWatchDir = (absDir, { recursive = true, resolver = null } = {}) => {
-      if (!absDir || !existsSync(absDir)) return;
+    const addWatchDir = (absDir, { recursive = true, resolver = null, isRuntimeWatch = false } = {}) => {
+      if (serverClosed || !absDir || !existsSync(absDir)) return;
       const onFsEvent = (eventType, filename) => {
+        if (serverClosed) return;
         const relStr = filename ? String(filename) : '';
-        if (isWatchBlacklistedPath(relStr)) return;
+        if (isRuntimeWatch) {
+          if (isRuntimeWatcherIgnoredPath(relStr)) return;
+        } else if (isWatchBlacklistedPath(relStr)) {
+          return;
+        }
         const matchedRepoId = typeof resolver === 'function' ? resolver(relStr) : null;
-        if (matchedRepoId) repoCache.delete(matchedRepoId);
-        else repoCache.clear();
-        lifecycleCache.clear();
-        triggerRuntimeBroadcast(matchedRepoId, {
-          action: 'fs-change',
-          eventType: String(eventType || 'change'),
-        });
+        scheduleCoalescedFsChange(matchedRepoId, eventType);
       };
       try {
         const w = watch(absDir, { recursive }, onFsEvent);
         w.on?.('error', () => {});
         w.unref?.();
+        if (serverClosed) {
+          try { w.close(); } catch {}
+          return;
+        }
         runtimeWatchers.push(w);
       } catch {
-        if (recursive) {
+        if (recursive && !serverClosed) {
           try {
             const w = watch(absDir, onFsEvent);
             w.on?.('error', () => {});
             w.unref?.();
+            if (serverClosed) {
+              try { w.close(); } catch {}
+              return;
+            }
             runtimeWatchers.push(w);
           } catch {}
         }
@@ -254,7 +334,11 @@ export function createStudioRealtimeController({
     };
 
     for (const target of watchTargets) {
-      addWatchDir(target.absDir, { recursive: target.recursive, resolver: target.resolver });
+      addWatchDir(target.absDir, {
+        recursive: target.recursive,
+        resolver: target.resolver,
+        isRuntimeWatch: Boolean(target.isRuntimeWatch),
+      });
     }
   };
 

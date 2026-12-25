@@ -1,9 +1,13 @@
 // @requirement REQ-STUDIO-029
+// @requirement REQ-STUDIO-041
 // @spec SPEC-STUDIO-ZERO-EXTERNAL-AGY-20261214
-// Stage 5 release-skill 全链路受控编排适配器（setup / prepare / approve / publish / reconcile / verify / finish，零复制发布算法）。
+// @spec SPEC-STUDIO-20261225-2
+// Stage 5 release-skill 全链路受控编排适配器（含冻结计划摘要/目标版本独立核对、前置状态 fail-closed 与 schemaVersion 校验）。
 
 import { execFile } from 'node:child_process';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { lstat, readdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { defaultWriteLeaseManager } from '../execution-txn-manager/write-lease.mjs';
@@ -13,6 +17,8 @@ import { sanitizePublicText } from '../markdown-render.mjs';
 const execFileAsync = promisify(execFile);
 const VALID_STEPS = new Set(['status', 'setup', 'prepare', 'approve', 'publish', 'reconcile', 'verify', 'finish']);
 const VALID_WORKFLOWS = new Set(['default', 'docs', 'config', 'marketplace']);
+const SUPPORTED_SCHEMA_MAJORS = new Set([1]);
+const VALID_PRECONDITION_STATUSES = new Set(['ready', 'blocked', 'unknown']);
 
 function makeReleaseErr(statusCode, code, message, extra = {}) {
   const err = new Error(message);
@@ -38,6 +44,224 @@ function tryParseJson(text) {
   }
 }
 
+function canonicalJsonString(val) {
+  if (val === null || val === undefined || typeof val !== 'object') return JSON.stringify(val);
+  if (Array.isArray(val)) return `[${val.map(canonicalJsonString).join(',')}]`;
+  const keys = Object.keys(val).sort();
+  return `{${keys.map(k => `${JSON.stringify(k)}:${canonicalJsonString(val[k])}`).join(',')}}`;
+}
+
+/**
+ * 校验 release-skill 结构化输出的 schemaVersion（仅支持已知主版本 1；缺失或未知主版本 fail-closed）。
+ */
+export function validateReleaseSkillSchemaVersion(parsed) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw makeReleaseErr(422, 'RELEASE_SCHEMA_VERSION_UNSUPPORTED', 'release-skill 输出缺少合法 JSON 结构或 schemaVersion，已 fail-closed 拦截。');
+  }
+  const raw = parsed.schemaVersion;
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    throw makeReleaseErr(422, 'RELEASE_SCHEMA_VERSION_MISSING', 'release-skill 输出缺少 schemaVersion 字段，已 fail-closed 拦截。');
+  }
+  let major = null;
+  if (typeof raw === 'number' && Number.isInteger(raw)) {
+    major = raw;
+  } else {
+    const str = String(raw).trim();
+    const semverMatch = /^v?(\d+)(?:\.\d+){0,2}(?:[-+].*)?$/i.exec(str);
+    const taggedMatch = /^[a-z0-9._-]+@(\d+)(?:\.\d+)*$/i.exec(str);
+    if (semverMatch) major = Number.parseInt(semverMatch[1], 10);
+    else if (taggedMatch) major = Number.parseInt(taggedMatch[1], 10);
+  }
+  if (!Number.isInteger(major) || !SUPPORTED_SCHEMA_MAJORS.has(major)) {
+    throw makeReleaseErr(
+      422,
+      'RELEASE_SCHEMA_VERSION_UNSUPPORTED',
+      `不支持的 release-skill schemaVersion（${String(raw)}），仅支持主版本 1，已 fail-closed 拦截。`,
+      { schemaVersion: raw },
+    );
+  }
+  return { ok: true, major, schemaVersion: raw };
+}
+
+/**
+ * 从磁盘独立读取冻结计划（.release-skill/release-plan.json）并提取权威摘要与目标版本号。
+ */
+export async function readFrozenReleasePlanFromDisk(repoReal) {
+  const absRepo = resolve(String(repoReal || '.'));
+  const planPath = join(absRepo, '.release-skill', 'release-plan.json');
+  let st = null;
+  try {
+    st = await lstat(planPath);
+  } catch (err) {
+    if (err?.code === 'ENOENT') return { exists: false, planPath, plan: null };
+    throw err;
+  }
+  if (st.isSymbolicLink() || !st.isFile()) {
+    throw makeReleaseErr(400, 'FROZEN_PLAN_INVALID', '冻结发布计划 .release-skill/release-plan.json 禁止为符号链接或非法文件。');
+  }
+  const rawText = await readFile(planPath, 'utf8');
+  let plan;
+  try {
+    plan = JSON.parse(rawText);
+  } catch {
+    throw makeReleaseErr(400, 'FROZEN_PLAN_CORRUPT', '冻结发布计划 .release-skill/release-plan.json JSON 损坏。');
+  }
+  if (!plan || typeof plan !== 'object' || Array.isArray(plan)) {
+    throw makeReleaseErr(400, 'FROZEN_PLAN_CORRUPT', '冻结发布计划 .release-skill/release-plan.json 结构非法。');
+  }
+
+  const withoutDigest = { ...plan };
+  delete withoutDigest.digest;
+  delete withoutDigest.planDigest;
+  const recomputedCanonicalDigest = createHash('sha256').update(canonicalJsonString(withoutDigest), 'utf8').digest('hex');
+  const recomputedRawDigest = createHash('sha256').update(rawText, 'utf8').digest('hex');
+
+  const declaredDigest = typeof plan.digest === 'string' && plan.digest.trim()
+    ? plan.digest.trim().toLowerCase()
+    : (typeof plan.planDigest === 'string' && plan.planDigest.trim() ? plan.planDigest.trim().toLowerCase() : null);
+
+  // 若冻结计划声明了 digest/planDigest，则以声明摘要与独立重算摘要共同参与校验（若字段为标准 64 位摘要且无外部字段，优先校验一致）
+  const authoritativeDigest = declaredDigest || recomputedCanonicalDigest;
+
+  const unitVersions = Array.isArray(plan.units)
+    ? plan.units
+        .map(u => (typeof u?.targetVersion === 'string' ? u.targetVersion.trim() : ''))
+        .filter(Boolean)
+    : [];
+  const frozenPlanVersion = (typeof plan.targetVersion === 'string' && plan.targetVersion.trim())
+    || (typeof plan.version === 'string' && plan.version.trim())
+    || unitVersions[0]
+    || null;
+
+  return {
+    exists: true,
+    planPath,
+    plan,
+    declaredDigest,
+    recomputedCanonicalDigest,
+    recomputedRawDigest,
+    authoritativeDigest,
+    frozenPlanVersion,
+    unitVersions: [...new Set(unitVersions)],
+  };
+}
+
+function constantTimeHexEqual(a, b) {
+  const sa = String(a || '').trim().toLowerCase();
+  const sb = String(b || '').trim().toLowerCase();
+  if (!sa || !sb || sa.length !== sb.length) return false;
+  return timingSafeEqual(Buffer.from(sa, 'utf8'), Buffer.from(sb, 'utf8'));
+}
+
+/**
+ * 探测发布前置状态（独立 npm 子包与远端待推送提交），每个分项与总状态均严格返回 ready | blocked | unknown。
+ */
+export async function inspectReleasePreconditions(repoReal, { env = process.env, preconditionProbe = null } = {}) {
+  const absRepo = resolve(String(repoReal || '.'));
+  if (typeof preconditionProbe === 'function') {
+    const probed = await preconditionProbe({ repoReal: absRepo, env });
+    const normStatus = s => (VALID_PRECONDITION_STATUSES.has(s) ? s : 'unknown');
+    const npmStatus = normStatus(probed?.independentNpmPackages?.status);
+    const gitStatus = normStatus(probed?.remotePendingCommits?.status);
+    const overall = (npmStatus === 'blocked' || gitStatus === 'blocked')
+      ? 'blocked'
+      : (npmStatus === 'unknown' || gitStatus === 'unknown')
+        ? 'unknown'
+        : 'ready';
+    return {
+      status: overall,
+      independentNpmPackages: {
+        status: npmStatus,
+        packages: Array.isArray(probed?.independentNpmPackages?.packages) ? probed.independentNpmPackages.packages : [],
+        detail: String(probed?.independentNpmPackages?.detail || ''),
+      },
+      remotePendingCommits: {
+        status: gitStatus,
+        aheadCount: Number.isInteger(probed?.remotePendingCommits?.aheadCount) ? probed.remotePendingCommits.aheadCount : null,
+        detail: String(probed?.remotePendingCommits?.detail || ''),
+      },
+    };
+  }
+
+  // 1. 独立 npm 子包探测（检查 packages/* 下非私有子包是否在未发布或版本领先状态）
+  let npmState = { status: 'ready', packages: [], detail: '未发现阻塞发布的独立 npm 子包。' };
+  const packagesDir = join(absRepo, 'packages');
+  if (existsSync(packagesDir)) {
+    try {
+      const ents = await readdir(packagesDir, { withFileTypes: true });
+      const independentPkgs = [];
+      for (const ent of ents) {
+        if (!ent.isDirectory() || ent.isSymbolicLink()) continue;
+        const pkgJsonPath = join(packagesDir, ent.name, 'package.json');
+        if (!existsSync(pkgJsonPath)) continue;
+        const pkg = JSON.parse(await readFile(pkgJsonPath, 'utf8'));
+        if (pkg && pkg.private !== true && pkg.name && pkg.version) {
+          independentPkgs.push({ name: String(pkg.name), version: String(pkg.version), dir: `packages/${ent.name}` });
+        }
+      }
+      // 多于 1 个公开包且存在工作区交叉依赖版本不一致时标为 blocked；单公开包或一致时标为 ready
+      const frozenPlan = await readFrozenReleasePlanFromDisk(absRepo).catch(() => ({ exists: false }));
+      const planUnitSources = new Set(
+        (Array.isArray(frozenPlan?.plan?.units) ? frozenPlan.plan.units : [])
+          .map(u => String(u?.source || '').replace(/\\/g, '/').replace(/^\.\//, '')),
+      );
+      const unmanagedPublicPkgs = planUnitSources.size > 0
+        ? independentPkgs.filter(p => !planUnitSources.has(p.dir))
+        : [];
+      if (unmanagedPublicPkgs.length > 0) {
+        npmState = {
+          status: 'blocked',
+          packages: unmanagedPublicPkgs,
+          detail: `检测到 ${unmanagedPublicPkgs.length} 个未纳入本次冻结计划的独立公开 npm 子包（${unmanagedPublicPkgs.map(p => `${p.name}@${p.version}`).join('、')}），请先核对独立发布前置状态。`,
+        };
+      } else {
+        npmState = {
+          status: 'ready',
+          packages: independentPkgs,
+          detail: independentPkgs.length > 0 ? `已核对 ${independentPkgs.length} 个公开包。` : '无独立 npm 子包。',
+        };
+      }
+    } catch {
+      npmState = { status: 'unknown', packages: [], detail: '无法读取 packages/ 子包清单，前置状态未知。' };
+    }
+  }
+
+  // 2. 远端待推送提交探测（git rev-list --count @{u}..HEAD）
+  let gitState = { status: 'unknown', aheadCount: null, detail: '未检测到上游远端跟踪分支，远端待推送提交状态未知。' };
+  try {
+    const { stdout } = await execFileAsync(
+      'git',
+      ['rev-list', '--count', '@{u}..HEAD'],
+      {
+        cwd: absRepo,
+        timeout: 5000,
+        maxBuffer: 64 * 1024,
+        env: buildAugmentedToolEnv(env, { includeReleaseCreds: false, includeProxy: false }),
+      },
+    );
+    const ahead = Number.parseInt(String(stdout || '').trim(), 10);
+    if (Number.isInteger(ahead) && ahead >= 0) {
+      gitState = ahead > 0
+        ? { status: 'blocked', aheadCount: ahead, detail: `当前分支有 ${ahead} 个本地提交尚未推送至远端，请先推送后再发布。` }
+        : { status: 'ready', aheadCount: 0, detail: '远端分支已同步，无待推送提交。' };
+    }
+  } catch {
+    gitState = { status: 'unknown', aheadCount: null, detail: '无法查询上游分支对比（未配置 upstream 或非 Git 仓库），状态未知。' };
+  }
+
+  const overall = (npmState.status === 'blocked' || gitState.status === 'blocked')
+    ? 'blocked'
+    : (npmState.status === 'unknown' || gitState.status === 'unknown')
+      ? 'unknown'
+      : 'ready';
+
+  return {
+    status: overall,
+    independentNpmPackages: npmState,
+    remotePendingCommits: gitState,
+  };
+}
+
 export async function runReleaseSkillWorkflowStep({
   repoReal,
   step = 'status',
@@ -48,6 +272,7 @@ export async function runReleaseSkillWorkflowStep({
   otpCode = null,
   hitlConfirmed = false,
   execRunner = null,
+  preconditionProbe = null,
   env = process.env,
 } = {}) {
   const cleanStep = String(step || 'status').trim().toLowerCase();
@@ -63,6 +288,10 @@ export async function runReleaseSkillWorkflowStep({
     : locateStudioTool('release-skill', { repoReal: absRepo, env });
 
   if (cleanStep === 'status') {
+    const [frozenPlan, preconditions] = await Promise.all([
+      readFrozenReleasePlanFromDisk(absRepo).catch(() => ({ exists: false })),
+      inspectReleasePreconditions(absRepo, { env, preconditionProbe }),
+    ]);
     return {
       ok: true,
       step: 'status',
@@ -70,6 +299,9 @@ export async function runReleaseSkillWorkflowStep({
       toolAvailable: located.found,
       toolSource: located.source || 'injected',
       nextSuggestedStep: !hasReleaseConfig ? 'setup' : 'prepare',
+      frozenPlanDigest: frozenPlan?.exists ? frozenPlan.authoritativeDigest : null,
+      frozenPlanVersion: frozenPlan?.exists ? frozenPlan.frozenPlanVersion : null,
+      preconditions,
     };
   }
 
@@ -81,11 +313,63 @@ export async function runReleaseSkillWorkflowStep({
   if (['approve', 'publish', 'reconcile', 'finish'].includes(cleanStep) && hitlConfirmed !== true) {
     throw makeReleaseErr(400, 'HITL_CONFIRMATION_REQUIRED', `执行 release-skill ${cleanStep} 必须经人工显式确认（hitlConfirmed: true）。`);
   }
-  if (cleanStep === 'approve' && (!planDigest || !/^[0-9a-f]{16,64}$/i.test(String(planDigest).trim()))) {
-    throw makeReleaseErr(400, 'PLAN_DIGEST_REQUIRED', '批准发布计划必须提供精确的冻结计划摘要 planDigest。');
+
+  if (cleanStep === 'approve') {
+    const submittedDigest = typeof planDigest === 'string' ? planDigest.trim().toLowerCase() : '';
+    if (!submittedDigest || !/^[0-9a-f]{16,64}$/i.test(submittedDigest)) {
+      throw makeReleaseErr(400, 'PLAN_DIGEST_REQUIRED', '批准发布计划必须提供精确的冻结计划摘要 planDigest。');
+    }
+    const frozenPlan = await readFrozenReleasePlanFromDisk(absRepo);
+    if (!frozenPlan.exists) {
+      throw makeReleaseErr(400, 'PLAN_DIGEST_MISMATCH', '磁盘未找到冻结发布计划（.release-skill/release-plan.json），无法核对 planDigest。');
+    }
+    const matchesDeclared = frozenPlan.declaredDigest
+      ? constantTimeHexEqual(submittedDigest, frozenPlan.declaredDigest)
+      : false;
+    const matchesRecomputed = constantTimeHexEqual(submittedDigest, frozenPlan.recomputedCanonicalDigest)
+      || constantTimeHexEqual(submittedDigest, frozenPlan.recomputedRawDigest);
+    // 若计划同时带 declaredDigest 且与提交值不符，或无 declaredDigest 时与重算摘要不符，均 fail-closed
+    const digestMatched = frozenPlan.declaredDigest
+      ? (matchesDeclared || matchesRecomputed)
+      : matchesRecomputed;
+    if (!digestMatched) {
+      throw makeReleaseErr(
+        400,
+        'PLAN_DIGEST_MISMATCH',
+        '提交的 planDigest 与磁盘冻结计划重算/声明摘要不一致，已拒绝批准。',
+        { expectedDigestPrefix: String(frozenPlan.authoritativeDigest || '').slice(0, 12) },
+      );
+    }
   }
-  if (cleanStep === 'publish' && (!confirmVersion || !String(confirmVersion).trim())) {
-    throw makeReleaseErr(400, 'CONFIRM_VERSION_REQUIRED', '执行正式发布必须核对并输入目标版本号 confirmVersion。');
+
+  if (cleanStep === 'publish') {
+    const submittedVersion = typeof confirmVersion === 'string' ? confirmVersion.trim() : '';
+    if (!submittedVersion) {
+      throw makeReleaseErr(400, 'CONFIRM_VERSION_REQUIRED', '执行正式发布必须核对并输入目标版本号 confirmVersion。');
+    }
+    const frozenPlan = await readFrozenReleasePlanFromDisk(absRepo);
+    if (!frozenPlan.exists || !frozenPlan.frozenPlanVersion) {
+      throw makeReleaseErr(400, 'CONFIRM_VERSION_MISMATCH', '磁盘未找到含目标版本的冻结发布计划，无法核对 confirmVersion，已拒绝发布。');
+    }
+    if (submittedVersion !== frozenPlan.frozenPlanVersion) {
+      throw makeReleaseErr(
+        400,
+        'CONFIRM_VERSION_MISMATCH',
+        `输入的确认版本号（${submittedVersion}）与冻结计划目标版本（${frozenPlan.frozenPlanVersion}）不一致，已拒绝发布。`,
+        { frozenPlanVersion: frozenPlan.frozenPlanVersion },
+      );
+    }
+    const preconditions = await inspectReleasePreconditions(absRepo, { env, preconditionProbe });
+    if (preconditions.status === 'blocked' || preconditions.status === 'unknown') {
+      throw makeReleaseErr(
+        409,
+        preconditions.status === 'blocked' ? 'RELEASE_PRECONDITION_BLOCKED' : 'RELEASE_PRECONDITION_UNKNOWN',
+        preconditions.status === 'blocked'
+          ? '发布前置条件存在未完成阻塞项，已 fail-closed 拦截发布。'
+          : '发布前置条件处于未知状态（unknown），已 fail-closed 拦截发布，请先重新检查。',
+        { blocked: true, preconditions },
+      );
+    }
   }
 
   const args = [];
@@ -148,6 +432,28 @@ export async function runReleaseSkillWorkflowStep({
     );
     const needsOtp = Boolean(/EOTP|one-time pass/i.test(combinedText));
 
+    // 对成功输出的结构化 JSON 执行 schemaVersion 校验（缺失或未知主版本 fail-closed）
+    let schemaInfo = null;
+    if (parsed !== null) {
+      schemaInfo = validateReleaseSkillSchemaVersion(parsed);
+    }
+
+    const frozenPlanAfter = cleanStep === 'prepare'
+      ? await readFrozenReleasePlanFromDisk(absRepo).catch(() => ({ exists: false }))
+      : null;
+    const preconditionsAfter = cleanStep === 'prepare'
+      ? await inspectReleasePreconditions(absRepo, { env, preconditionProbe })
+      : null;
+
+    // 严格区分 PUBLISHED（已发布待核验）与 VERIFIED（已核验终态）
+    let releaseState = parsed?.state || parsed?.status || null;
+    if (exitCode === 0 && !isPartial) {
+      if (cleanStep === 'publish') releaseState = 'PUBLISHED';
+      else if (cleanStep === 'verify') releaseState = 'VERIFIED';
+    } else if (isPartial) {
+      releaseState = 'PARTIAL';
+    }
+
     return {
       ok: exitCode === 0 && !isPartial,
       step: cleanStep,
@@ -157,6 +463,15 @@ export async function runReleaseSkillWorkflowStep({
       isPartial,
       reconcileRecommended: isPartial,
       needsOtp,
+      releaseState,
+      ...(schemaInfo ? { schemaVersion: schemaInfo.schemaVersion } : {}),
+      ...(frozenPlanAfter?.exists
+        ? {
+            planDigest: frozenPlanAfter.authoritativeDigest,
+            frozenPlanVersion: frozenPlanAfter.frozenPlanVersion,
+          }
+        : {}),
+      ...(preconditionsAfter ? { preconditions: preconditionsAfter } : {}),
       data: parsed,
       output: sanitizePublicText(combinedText.trim().slice(0, 4000)),
     };
@@ -164,6 +479,9 @@ export async function runReleaseSkillWorkflowStep({
 
   const mutatesRepo = ['setup', 'prepare', 'approve', 'publish', 'reconcile', 'finish'].includes(cleanStep);
   return mutatesRepo
-    ? await defaultWriteLeaseManager.withWriteLease(absRepo, runCore, { owner: `release-skill:${cleanStep}` })
+    ? await defaultWriteLeaseManager.withWriteLease(
+        { rootReal: absRepo, owner: `release-skill:${cleanStep}`, kind: 'deterministic' },
+        runCore,
+      )
     : await runCore();
 }

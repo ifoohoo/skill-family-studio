@@ -38,22 +38,140 @@ import { buildReaderTopBars } from './review-reader-header-bars.mjs';
 import { buildReaderDock } from './review-reader-dock.mjs';
 import { findNextPendingHumanItem } from './review-reader-core.mjs';
 
+export const STAGE2_DOC_LOAD_TIMEOUT_MS = 15000;
+
 let docReaderLoadSeq = 0;
 const readerAbortByContainer = new WeakMap();
 
 export function cancelActiveDocumentReaderRequest(container = null) {
   if (!container || typeof container !== 'object') return;
   const prev = readerAbortByContainer.get(container);
-  try { prev?.abort?.(); } catch {}
+  if (prev) {
+    try { prev.clearTimer?.(); } catch {}
+    try { prev.controller?.abort?.(); } catch {}
+    try { prev.abort?.(); } catch {}
+  }
   readerAbortByContainer.delete(container);
+}
+
+/**
+ * 阶段②文档加载协调器（独立可测）：分配递增序列号、取消前一请求并施加 <=15s 兜底超时，
+ * 拦截 404/空响应/超时/网络失败并确保旧响应晚到被丢弃。
+ */
+export function createStage2DocumentLoader({
+  apiJson: injectedApiJson = apiJson,
+  timeoutMs = STAGE2_DOC_LOAD_TIMEOUT_MS,
+  setTimeoutFn = setTimeout,
+  clearTimeoutFn = clearTimeout,
+} = {}) {
+  let seq = 0;
+  let activeAc = null;
+  let activeTimer = null;
+
+  const cancel = () => {
+    if (activeTimer !== null) {
+      try { clearTimeoutFn(activeTimer); } catch {}
+      activeTimer = null;
+    }
+    if (activeAc) {
+      try { activeAc.abort(); } catch {}
+      activeAc = null;
+    }
+  };
+
+  const load = async ({ repoId = '', path = '', uid = '' } = {}) => {
+    const mySeq = ++seq;
+    cancel();
+    const ac = typeof AbortController === 'function' ? new AbortController() : null;
+    activeAc = ac;
+    let timedOut = false;
+    let timeoutReject = null;
+    const timeoutPromise = new Promise((_, reject) => { timeoutReject = reject; });
+    if (typeof setTimeoutFn === 'function' && Number(timeoutMs) > 0) {
+      activeTimer = setTimeoutFn(() => {
+        timedOut = true;
+        try { ac?.abort?.(); } catch {}
+        const err = new Error('STAGE2_DOC_LOAD_TIMEOUT');
+        err.code = 'DOC_LOAD_TIMEOUT';
+        err.timedOut = true;
+        timeoutReject?.(err);
+      }, Math.min(STAGE2_DOC_LOAD_TIMEOUT_MS, Number(timeoutMs)));
+      if (activeTimer && typeof activeTimer.unref === 'function') activeTimer.unref();
+    }
+    try {
+      const q = new URLSearchParams({ repo: String(repoId || ''), path: String(path || ''), uid: String(uid || '') });
+      const fetchPromise = injectedApiJson(`/api/studio/doc?${q}`, ac ? { signal: ac.signal, cache: 'no-store' } : { cache: 'no-store' });
+      const doc = await Promise.race([fetchPromise, timeoutPromise]);
+      if (mySeq !== seq || (ac?.signal?.aborted && !timedOut)) {
+        return { ok: false, stale: true, seq: mySeq, doc: null };
+      }
+      if (!doc || typeof doc !== 'object' || doc.ok === false) {
+        return {
+          ok: false,
+          stale: false,
+          seq: mySeq,
+          code: doc?.code || 'DOC_NOT_FOUND',
+          error: resolveServerMessage(doc, 'requirements.doc_load_empty_or_not_found'),
+          doc: null,
+        };
+      }
+      const hasContent = Boolean(String(doc.html || '').trim() || String(doc.rawText || '').trim());
+      if (!hasContent) {
+        return {
+          ok: false,
+          stale: false,
+          seq: mySeq,
+          code: 'DOC_EMPTY_RESPONSE',
+          error: t('requirements.doc_load_empty_or_not_found'),
+          doc: null,
+        };
+      }
+      return { ok: true, stale: false, seq: mySeq, doc };
+    } catch (err) {
+      if (mySeq !== seq || (ac?.signal?.aborted && !timedOut)) {
+        return { ok: false, stale: true, seq: mySeq, doc: null };
+      }
+      const isTimeout = Boolean(timedOut || err?.timedOut || err?.code === 'DOC_LOAD_TIMEOUT');
+      return {
+        ok: false,
+        stale: false,
+        seq: mySeq,
+        timedOut: isTimeout,
+        code: isTimeout ? 'DOC_LOAD_TIMEOUT' : (err?.code || 'DOC_LOAD_FAILED'),
+        error: isTimeout
+          ? t('requirements.doc_load_timeout_error')
+          : resolveServerMessage(err, 'common.status.failed'),
+        doc: null,
+      };
+    } finally {
+      if (mySeq === seq) {
+        if (activeTimer !== null) {
+          try { clearTimeoutFn(activeTimer); } catch {}
+          activeTimer = null;
+        }
+        if (activeAc === ac) activeAc = null;
+      }
+    }
+  };
+
+  return { load, cancel, getSeq: () => seq };
 }
 
 export async function mountDocumentReader(container, item, options = {}) {
   const myReaderLoadSeq = ++docReaderLoadSeq;
   cancelActiveDocumentReaderRequest(container);
   const loadAbortController = typeof AbortController === 'function' ? new AbortController() : null;
+  const loadTimeoutMs = Math.min(STAGE2_DOC_LOAD_TIMEOUT_MS, Number(options.timeoutMs) || STAGE2_DOC_LOAD_TIMEOUT_MS);
+  let loadTimedOut = false;
+  let loadTimer = null;
+  const clearLoadTimer = () => {
+    if (loadTimer !== null) {
+      try { (options.clearTimeoutFn || clearTimeout)(loadTimer); } catch {}
+      loadTimer = null;
+    }
+  };
   if (loadAbortController && container && typeof container === 'object') {
-    readerAbortByContainer.set(container, loadAbortController);
+    readerAbortByContainer.set(container, { controller: loadAbortController, clearTimer: clearLoadTimer });
   }
   container.dataset.readerLoadSeq = String(myReaderLoadSeq);
   container.dataset.readerLoading = '1';
@@ -206,21 +324,53 @@ export async function mountDocumentReader(container, item, options = {}) {
     fetchedAsync = true;
     approveNextBtn.disabled = true;
     for (const sb of statusSignoffBtns) sb.disabled = true;
-    try {
-      const q = new URLSearchParams({ repo: activeRepoId || '', path: item.path || '', uid: item.uid || '' });
-      doc = await apiJson(`/api/studio/doc?${q}`, loadAbortController ? { signal: loadAbortController.signal } : undefined);
-      state.docCache.set(cacheKey, doc);
-    } catch (err) {
-      if (loadAbortController?.signal?.aborted || myReaderLoadSeq !== docReaderLoadSeq || !container.isConnected) {
-        if (String(container.dataset?.readerLoadSeq || '') === String(myReaderLoadSeq)) clearReaderLoading({ allowStale: true });
-        return;
-      }
+    const renderDocLoadError = errMsg => {
       clearReaderLoading();
-      const errMsg = resolveServerMessage(err, 'common.status.failed');
       proseWrap.replaceChildren(el('p', t('requirements.read_original_failed_err_message', { message: errMsg }), 'st-muted-xs'));
       const dockErr = el('div', t('common.v018_stage2_reader_load_failed', { message: errMsg }), 'st-notice-banner is-warn');
       dockErr.setAttribute('data-testid', 'stage2-reader-load-error');
       dockCol.append(dockErr);
+    };
+    try {
+      const q = new URLSearchParams({ repo: activeRepoId || '', path: item.path || '', uid: item.uid || '' });
+      const activeApiJson = typeof options.apiJson === 'function' ? options.apiJson : apiJson;
+      let timeoutReject = null;
+      const timeoutPromise = new Promise((_, reject) => { timeoutReject = reject; });
+      const setTimerFn = options.setTimeoutFn || setTimeout;
+      if (typeof setTimerFn === 'function' && loadTimeoutMs > 0) {
+        loadTimer = setTimerFn(() => {
+          loadTimedOut = true;
+          try { loadAbortController?.abort?.(); } catch {}
+          const err = new Error('STAGE2_DOC_LOAD_TIMEOUT');
+          err.timedOut = true;
+          timeoutReject?.(err);
+        }, loadTimeoutMs);
+        if (loadTimer && typeof loadTimer.unref === 'function') loadTimer.unref();
+      }
+      doc = await Promise.race([
+        activeApiJson(`/api/studio/doc?${q}`, loadAbortController ? { signal: loadAbortController.signal, cache: 'no-store' } : { cache: 'no-store' }),
+        timeoutPromise,
+      ]);
+      clearLoadTimer();
+      if (myReaderLoadSeq !== docReaderLoadSeq || (loadAbortController?.signal?.aborted && !loadTimedOut)) {
+        if (String(container.dataset?.readerLoadSeq || '') === String(myReaderLoadSeq)) clearReaderLoading({ allowStale: true });
+        return;
+      }
+      if (!doc || typeof doc !== 'object' || doc.ok === false || (!String(doc.html || '').trim() && !String(doc.rawText || '').trim())) {
+        renderDocLoadError(resolveServerMessage(doc, 'requirements.doc_load_empty_or_not_found'));
+        return;
+      }
+      state.docCache.set(cacheKey, doc);
+    } catch (err) {
+      clearLoadTimer();
+      if ((loadAbortController?.signal?.aborted && !loadTimedOut) || myReaderLoadSeq !== docReaderLoadSeq || !container.isConnected) {
+        if (String(container.dataset?.readerLoadSeq || '') === String(myReaderLoadSeq)) clearReaderLoading({ allowStale: true });
+        return;
+      }
+      const errMsg = (loadTimedOut || err?.timedOut)
+        ? t('requirements.doc_load_timeout_error')
+        : resolveServerMessage(err, 'common.status.failed');
+      renderDocLoadError(errMsg);
       return;
     }
   }

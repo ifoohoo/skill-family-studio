@@ -49,7 +49,7 @@ import {
   getEffectiveStatus,
   state,
 } from './state-and-dom.mjs';
-import { apiJsonWithSilentCsrf, showStudioToast } from './api-and-feedback.mjs';
+import { apiJson, apiJsonWithSilentCsrf, showStudioToast } from './api-and-feedback.mjs';
 import {
   findNextPendingHumanItem,
   focusColdReviewPanel,
@@ -67,13 +67,21 @@ export function renderStage2InlineColdReviewLauncher(host, stateArg = state, doc
   const inlineColdPanel = renderColdReviewLauncherPanel(docRef, {
     state: stateArg,
     dlg: cleanDlg,
-    opts: {},
+    opts: {
+      apiJson,
+      onSessionsChanged: () => {
+        if (stateArg.repoId) void appActions.loadStudioSessionsForRepo?.(stateArg.repoId, { force: true });
+      },
+      onRefreshEnvAndRail: async () => {
+        appActions.renderCleanCollabRail?.();
+      },
+    },
     curRepoId: stateArg.repoId || 'default',
     writable: Boolean(stateArg.writable && !stateArg.readonly && !stateArg.isReadOnlyConsumer && stateArg.repoAccessRole !== 'colleague'),
     treeEntries,
     apiPost: (url, bodyObj) => apiJsonWithSilentCsrf(url, bodyObj),
     onToast: showStudioToast,
-    rerenderDialogue: () => {},
+    rerenderDialogue: () => { appActions.renderCleanCollabRail?.(); },
   });
   if (!inlineColdPanel) return null;
   const inlineColdHost = docRef.createElement('div');

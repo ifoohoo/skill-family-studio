@@ -8,6 +8,7 @@ import { readStudioReviewStore, writeStudioReviewStore } from '../review-state.m
 import { getStudioNowIso } from '../runtime-store.mjs';
 import { previewStudioTemplateScaffold } from '../template-wizard.mjs';
 import { detectRepoTechSignals } from '../guided-workbench/profiles-stack.mjs';
+import { issueProcedurePreview } from '../guided-workbench/procedure-confirm.mjs';
 import { composeWorkbenchProfilesWithCustom, runSopReverseEngineering } from '../guided-workbench.mjs';
 import { maskDeepStringsWithSecrets, sendJson } from './http-security.mjs';
 import { handlePostArtifactLifecycleRoutes } from './routes-post-artifacts.mjs';
@@ -203,6 +204,38 @@ if (pathname === '/api/studio/agents/recheck') {
             probeResults: [],
             preEntryReadiness,
           });
+          return;
+  })();
+  return true;
+}
+
+if (pathname === '/api/studio/execution/preview') {
+  await (async () => {
+          if (reqMethod !== 'POST') {
+            sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {}, error: '仅支持 POST 请求。' });
+            return;
+          }
+          if (await mut.rejectIfConsumerLocked('预览官方规程执行参数')) return;
+          const catalog = await ctx.getCatalog(false);
+          const target = ctx.resolveWorkbenchRepo(catalog, mut.body.repo || mut.body.repoId);
+          if (target.notFoundId) {
+            sendJson(res, 404, {
+              ok: false,
+              i18nKey: 'server.error.skill_repo_not_found',
+              i18nParams: { repo: target.notFoundId },
+              error: `未找到指定的技能族仓库：${target.notFoundId}`,
+            });
+            return;
+          }
+          const procedureId = String(mut.body.procedureId || mut.body.actionId || '').trim();
+          const rawOptions = mut.body.options !== undefined ? mut.body.options : (mut.body.params || {});
+          const preview = await issueProcedurePreview({
+            repoId: target.record?.id || catalog.primaryRepoId || 'workspace',
+            repoReal: target.repoReal || ctx.activeRootReal,
+            procedureId,
+            options: rawOptions,
+          });
+          sendJson(res, 200, preview);
           return;
   })();
   return true;

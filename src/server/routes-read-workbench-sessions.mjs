@@ -46,7 +46,7 @@ export async function handleReadWorkbenchSessionRoutes(ctx, req, res, url, pathn
         ?? url.searchParams.get('lastEventId')
         ?? null;
       const sub = jobId
-        ? subscribeExecutionJob(jobId, res, { lastEventId })
+        ? subscribeExecutionJob(jobId, res, { lastEventId, req })
         : { ok: false, statusCode: 404, i18nKey: 'server.error.routes_read_workbench_sessions_2', i18nParams: {  }, error: '缺少执行任务编号 jobId。' };
       if (!sub.ok) {
         sendJson(res, sub.statusCode || 404, { ok: false, ...(sub.i18nKey ? { i18nKey: sub.i18nKey, i18nParams: sub.i18nParams || {} } : (sub.error ? { i18nKey: 'server.error.dynamic_detail', i18nParams: { detail: sub.error } } : { i18nKey: 'server.error.execution_job_not_found', i18nParams: { jobId } })), error: sub.error || `未找到指定的执行任务：${jobId}` });
@@ -71,7 +71,7 @@ export async function handleReadWorkbenchSessionRoutes(ctx, req, res, url, pathn
         ?? url.searchParams.get('lastEventId')
         ?? null;
       const sub = runId
-        ? ctx.sessionRegistry.subscribeStream({ sessionId, runId, res, lastEventId })
+        ? ctx.sessionRegistry.subscribeStream({ sessionId, runId, req, res, lastEventId })
         : { ok: false, statusCode: 404, i18nKey: 'server.error.routes_read_workbench_sessions_4', i18nParams: {  }, error: '缺少流式运行编号 runId。' };
       if (!sub.ok) {
         sendJson(res, sub.statusCode || 404, { ok: false, ...(sub.i18nKey ? { i18nKey: sub.i18nKey, i18nParams: sub.i18nParams || {} } : (sub.error ? { i18nKey: 'server.error.dynamic_detail', i18nParams: { detail: sub.error } } : { i18nKey: 'server.error.stream_run_not_found', i18nParams: { runId } })), error: sub.error || `未找到指定的流式运行：${runId}` });

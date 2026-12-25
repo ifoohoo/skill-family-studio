@@ -30,6 +30,12 @@ import { executeManagedTurnRun } from './session-registry-turn-runner.mjs';
  * - 每个流式运行维护最近 500 帧环形缓冲（支持 Last-Event-ID 断线重放）
  * - 支持进程树停机回收（abortRun）与基于任意轮次的无损原地分叉（forkSession）
  */
+let registryBootSeq = 0;
+function createDefaultBootId() {
+  registryBootSeq += 1;
+  return `${Date.now().toString(36).padStart(10, '0')}-${String(registryBootSeq).padStart(6, '0')}`;
+}
+
 export class WorkspaceSessionRegistry {
   #runs = new Map();
   #hostPool = new Map();
@@ -40,6 +46,7 @@ export class WorkspaceSessionRegistry {
   #maxEventsPerRun;
   #heartbeatIntervalMs;
   #maxRunsRetained;
+  #bootId;
   #driverLoader;
   #hasCustomDriverLoader;
   #onTransactionCommitted;
@@ -49,8 +56,9 @@ export class WorkspaceSessionRegistry {
     maxActivePerRoot = 4,
     idleTimeoutMs = 15 * 60 * 1000,
     maxEventsPerRun = 500,
-    heartbeatIntervalMs = 15000,
+    heartbeatIntervalMs = 5000,
     maxRunsRetained = 120,
+    bootId = null,
     driverLoader = null,
     onTransactionCommitted = null,
     onTurnFinalized = null,
@@ -58,16 +66,31 @@ export class WorkspaceSessionRegistry {
     this.#maxActivePerRoot = Math.max(1, maxActivePerRoot);
     this.#idleTimeoutMs = Math.max(1000, idleTimeoutMs);
     this.#maxEventsPerRun = Math.max(50, maxEventsPerRun);
-    this.#heartbeatIntervalMs = Math.max(1000, heartbeatIntervalMs);
+    this.#heartbeatIntervalMs = Math.max(20, heartbeatIntervalMs);
     this.#maxRunsRetained = Math.max(20, maxRunsRetained);
+    this.#bootId = (typeof bootId === 'string' && bootId.trim()) ? bootId.trim() : createDefaultBootId();
     this.#hasCustomDriverLoader = typeof driverLoader === 'function';
     this.#driverLoader = this.#hasCustomDriverLoader ? driverLoader : loadExecutionDriver;
     this.#onTransactionCommitted = typeof onTransactionCommitted === 'function' ? onTransactionCommitted : null;
     this.#onTurnFinalized = typeof onTurnFinalized === 'function' ? onTurnFinalized : null;
   }
 
+  get bootId() {
+    return this.#bootId;
+  }
+
   getRunSnapshot(runId) {
     return getRunSnapshotFromMap(this.#runs, runId);
+  }
+
+  getLatestRunForSession(sessionId) {
+    const cleanSid = sanitizeSegment(sessionId, '');
+    if (!cleanSid) return null;
+    let latest = null;
+    for (const run of this.#runs.values()) {
+      if (run && run.sessionId === cleanSid) latest = run;
+    }
+    return latest ? getRunSnapshotFromMap(this.#runs, latest.runId) : null;
   }
 
   async getSession({ workspaceRoot = '.', homeDir = null, runtimeBaseDir = null, sessionId }) {
@@ -97,6 +120,7 @@ export class WorkspaceSessionRegistry {
       sessionInitChains: this.#sessionInitChains,
       maxEventsPerRun: this.#maxEventsPerRun,
       maxRunsRetained: this.#maxRunsRetained,
+      bootId: this.#bootId,
       driverLoader: this.#driverLoader,
       hasCustomDriverLoader: this.#hasCustomDriverLoader,
       defaultOnTxnCommitted: this.#onTransactionCommitted,
@@ -335,13 +359,15 @@ export class WorkspaceSessionRegistry {
   /**
    * 订阅 SSE 7 类标准化流事件并支持 Last-Event-ID 环形缓存断线重放。
    */
-  subscribeStream({ sessionId = null, runId, res, lastEventId = null } = {}) {
+  subscribeStream({ sessionId = null, runId, req = null, res, lastEventId = null } = {}) {
     return subscribeRunStream(this.#runs, {
       sessionId,
       runId,
+      req,
       res,
       lastEventId,
       heartbeatIntervalMs: this.#heartbeatIntervalMs,
+      bootId: this.#bootId,
     });
   }
 

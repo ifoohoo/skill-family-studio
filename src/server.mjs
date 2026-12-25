@@ -111,6 +111,12 @@ export {
 } from './server/http-security.mjs';
 export { collectStudioSnapshot, runStudioDoctor } from './server/server-diagnostics.mjs';
 
+let serverBootCounter = 0;
+function createMonotonicBootId() {
+  serverBootCounter += 1;
+  return `${Date.now().toString(36).padStart(10, '0')}-${String(serverBootCounter).padStart(6, '0')}`;
+}
+
 export async function createStudioServer({
   root = '.',
   port = 0,
@@ -306,11 +312,16 @@ export async function createStudioServer({
     }
   };
 
+  const bootId = createMonotonicBootId();
   const webappSupervisors = new Map();
   const sessionRegistry = pipelineOverrides?.sessionRegistry || new WorkspaceSessionRegistry({
     driverLoader: typeof pipelineOverrides?.loadExecutionDriver === 'function' ? pipelineOverrides.loadExecutionDriver : null,
     onTransactionCommitted: handleL2TransactionCommitted,
     onTurnFinalized: handleL3TurnFinalized,
+    bootId,
+    ...(Number.isInteger(pipelineOverrides?.heartbeatIntervalMs) && pipelineOverrides.heartbeatIntervalMs > 0
+      ? { heartbeatIntervalMs: pipelineOverrides.heartbeatIntervalMs }
+      : {}),
   });
   const testRunner = new StudioTestSuiteRunner();
   const setupInstaller = pipelineOverrides?.setupInstaller || createSetupInstallerController({
@@ -513,6 +524,7 @@ export async function createStudioServer({
   realtime.refreshRuntimeWatchers(null);
 
   const ctx = {
+    bootId,
     root, port, writable, readonlyLocked, reviewsPath, runtimeRegistryPath, lockWarnMs,
     allowedRoots, workbenchUrl, scanRoots, defaultTab, defaultRepo, homeDir, runtimeBaseDir,
     hostHomeDir, hostTargetsRoot, mockRunner, pipelineOverrides, env,
@@ -688,6 +700,7 @@ export async function createStudioServer({
 
   return {
     server,
+    bootId,
     port: boundPort,
     get writable() { return activeWritable; },
     get root() { return activeRoot; },

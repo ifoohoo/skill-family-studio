@@ -207,17 +207,26 @@ export function renderRequirementsModuleHost(host, opts = {}, { remountRequireme
   const triggerLoadRequirements = (force = false) => {
     if (!force && (Object.hasOwn(rq.dataByRepo, curRepoId) || rq.loadingByRepo[curRepoId])) return;
     if (typeof apiJson !== 'function') return;
+    if (force) {
+      delete rq.dataByRepo[curRepoId];
+      if (state.docCache && typeof state.docCache.clear === 'function') state.docCache.clear();
+    }
     rq.loadingByRepo[curRepoId] = true;
-    void apiJson(`/api/studio/requirements?repo=${encodeURIComponent(curRepoId)}`)
-      .then(res => {
-        const normalized = normalizeRequirementsPayload(res, snap);
+    const reqUrl = `/api/studio/requirements?repo=${encodeURIComponent(curRepoId)}${force ? '&refresh=1' : ''}`;
+    void Promise.all([
+      apiJson(reqUrl, { cache: 'no-store' }),
+      force && typeof onRefreshRepo === 'function' ? Promise.resolve(onRefreshRepo()).catch(() => null) : Promise.resolve(null),
+    ])
+      .then(([res]) => {
+        const latestSnap = state.snap || snap;
+        const normalized = normalizeRequirementsPayload(res, latestSnap);
         rq.dataByRepo[curRepoId] = normalized;
         if (syncRepoRequirementCountFromPayload(state, curRepoId, normalized) !== null) {
           appActions?.renderV8Sidebar?.();
         }
       })
       .catch(() => {
-        rq.dataByRepo[curRepoId] = normalizeRequirementsPayload(null, snap);
+        rq.dataByRepo[curRepoId] = normalizeRequirementsPayload(null, state.snap || snap);
       })
       .finally(() => {
         rq.loadingByRepo[curRepoId] = false;

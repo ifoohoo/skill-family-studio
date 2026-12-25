@@ -18,13 +18,14 @@ import {
   writeStudioReviewStore,
 } from '../review-state.mjs';
 import { registerMonitorTarget, removeMonitorTarget, runSandboxExercise } from '../runtime-bridge.mjs';
-import { readUiState, resolveStudioRuntimeLayout } from '../runtime-store.mjs';
-import { disposeWebUsabilityFinding, runWebUsabilityCheck, skipWebUsabilityGate } from '../web-usability-bridge.mjs';
+import { readUiState } from '../runtime-store.mjs';
 import { inspectPublicChatSensitivity, maskSensitiveLiterals } from '../sheet-guard.mjs';
 import { runLiveStbAuditDemo, runSampleTrial } from '../stb-bridge.mjs';
 import { executeStudioTemplateScaffold } from '../template-wizard.mjs';
 import { ALLOWED_STAGE_ACTIONS, applyWorkbenchProfile, startStageExecutionJob } from '../guided-workbench.mjs';
+import { verifyAndConsumeProcedureConfirmDigest } from '../guided-workbench/procedure-confirm.mjs';
 import { maskDeepStringsWithSecrets, resolveEffectiveEndpointTier, sendJson } from './http-security.mjs';
+import { handlePostWebUsabilityRoutes } from './routes-post-web-usability.mjs';
 
 const REVIEW_GATED_EXECUTION_ACTIONS = new Set(['public_package_build', 'deps_install_controlled', 'dsh_headless_trial', 'sft_validate_plan']);
 
@@ -87,13 +88,30 @@ if (pathname === '/api/studio/execution/run') {
   await (async () => {
           if (!mut.requireV1Csrf()) return;
           if (await mut.rejectIfConsumerLocked('启动受控工序执行')) return;
-          if (mut.body.hitlConfirmed !== true) {
-            sendJson(res, 400, { ok: false, i18nKey: 'server.error.routes_post_workbench_misc_2', i18nParams: {  }, error: '缺少人工显式确认（hitlConfirmed: true），已拒绝启动受控工序执行。', ...mut.issueNextCsrfFields() });
+          const isStructuredProcedureContract = (
+            Object.hasOwn(mut.body, 'procedureId')
+            || Object.hasOwn(mut.body, 'options')
+            || Object.hasOwn(mut.body, 'confirmDigest')
+            || Object.hasOwn(mut.body, 'humanConfirmed')
+            || (mut.body.params && typeof mut.body.params === 'object' && Object.hasOwn(mut.body.params, 'refreshAll'))
+          );
+          const confirmed = isStructuredProcedureContract
+            ? (mut.body.humanConfirmed === true || (mut.body.humanConfirmed === undefined && mut.body.hitlConfirmed === true))
+            : mut.body.hitlConfirmed === true;
+          if (!confirmed) {
+            sendJson(res, 400, {
+              ok: false,
+              code: 'HUMAN_CONFIRMATION_REQUIRED',
+              i18nKey: 'server.error.routes_post_workbench_misc_2',
+              i18nParams: {},
+              error: '缺少人工显式确认（humanConfirmed: true / hitlConfirmed: true），已拒绝启动受控工序执行。',
+              ...mut.issueNextCsrfFields(),
+            });
             return;
           }
-          const actionId = cleanString(mut.body.actionId, 80);
+          const actionId = cleanString(mut.body.procedureId || mut.body.actionId, 80);
           if (!actionId || !Object.hasOwn(ALLOWED_STAGE_ACTIONS, actionId)) {
-            sendJson(res, 400, { ok: false, i18nKey: 'server.error.routes_post_workbench_misc_3', i18nParams: { p1: actionId || '' }, error: `不支持的受控工序动作：${actionId || ''}`, ...mut.issueNextCsrfFields() });
+            sendJson(res, 400, { ok: false, code: 'INVALID_PROCEDURE_ID', i18nKey: 'server.error.routes_post_workbench_misc_3', i18nParams: { p1: actionId || '' }, error: `不支持的受控工序动作：${actionId || ''}`, ...mut.issueNextCsrfFields() });
             return;
           }
           const catalog = await ctx.getCatalog(false);
@@ -102,9 +120,22 @@ if (pathname === '/api/studio/execution/run') {
             sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundId }, error: `未找到指定的技能族仓库：${target.notFoundId}`, ...mut.issueNextCsrfFields() });
             return;
           }
+          const effectiveRepoId = target.record?.id || catalog.primaryRepoId || 'workspace';
+          const effectiveRepoReal = target.repoReal || ctx.activeRootReal;
+          let effectiveParams = mut.body.params && typeof mut.body.params === 'object' ? mut.body.params : {};
+          if (isStructuredProcedureContract) {
+            const rawOptions = mut.body.options !== undefined ? mut.body.options : effectiveParams;
+            const verified = verifyAndConsumeProcedureConfirmDigest({
+              repoId: effectiveRepoId,
+              procedureId: actionId,
+              options: rawOptions,
+              confirmDigest: mut.body.confirmDigest,
+            });
+            effectiveParams = verified.options;
+          }
           const storageRoot = ctx.resolveStorageRootForRecord(target.record, Boolean(mut.body.repo || mut.body.repoId));
           if (REVIEW_GATED_EXECUTION_ACTIONS.has(actionId)) {
-            await ctx.assertReviewGateClear({ record: target.record, repoReal: target.repoReal || ctx.activeRootReal, storageRoot, actionLabel: `执行受控工序 ${actionId}` });
+            await ctx.assertReviewGateClear({ record: target.record, repoReal: effectiveRepoReal, storageRoot, actionLabel: `执行受控工序 ${actionId}` });
           }
           const draftCtx = await ctx.resolveActiveDraftContext({
             storageRoot,
@@ -138,7 +169,7 @@ if (pathname === '/api/studio/execution/run') {
             }
             return out;
           };
-          const combinedParamsText = collectParamStrings(mut.body.params).join('\n');
+          const combinedParamsText = collectParamStrings(effectiveParams).join('\n');
           if (combinedParamsText.trim()) {
             const sens = inspectPublicChatSensitivity(combinedParamsText, {
               endpointTier: effectiveTier,
@@ -162,9 +193,9 @@ if (pathname === '/api/studio/execution/run') {
           const draftOverlayDir = draftCtx.track === 'draft' ? (draftCtx.rawFilesDir || draftCtx.filesDir) : null;
           const job = await ctx.enqueueWrite(() => startStageExecutionJob({
             actionId,
-            repoReal: target.repoReal || ctx.activeRootReal,
+            repoReal: effectiveRepoReal,
             resolvedRoot: ctx.activeRootReal,
-            params: mut.body.params && typeof mut.body.params === 'object' ? mut.body.params : {},
+            params: effectiveParams,
             draftFilesOverlayDir: draftOverlayDir,
             extraSecrets,
             endpointTier: effectiveTier,
@@ -181,7 +212,11 @@ if (pathname === '/api/studio/execution/run') {
               ctx.lifecycleCache.clear();
               ctx.broadcast('catalog-change', { action: actionId, repoId: target.record?.id || null, at: new Date().toISOString() });
             },
-          }));
+          }), {
+            rootReal: effectiveRepoReal,
+            owner: `execution-run:${actionId}`,
+            rejectIfBusy: isStructuredProcedureContract,
+          });
           sendJson(res, 200, { ...maskDeepStringsWithSecrets(job, extraSecrets, effectiveTier), ...mut.issueNextCsrfFields() });
           return;
   })();
@@ -548,170 +583,7 @@ if (pathname === '/api/studio/driver/run-trial') {
   return true;
 }
 
-if (pathname === '/api/studio/web-usability/run') {
-  await (async () => {
-          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
-          if (!mut.requireV1Csrf()) return;
-          if (await mut.rejectIfConsumerLocked('运行 Web 体验盲测')) return;
-          const target = await ctx.resolveTargetRepoFromRequest({
-            bodyRepo: mut.body.repo || mut.body.repoId,
-            fallbackPrimaryWhenOmitted: true,
-          });
-          if (target.notFoundRepo) {
-            sendJson(res, 404, { ok: false, code: 'REPO_NOT_FOUND', i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
-            return;
-          }
-          await ctx.assertReviewGateClear({ record: target.targetRecord, repoReal: target.targetRepoReal, storageRoot: target.storageRoot, actionLabel: '运行 Web 体验盲测' });
-          const targetLayout = await resolveStudioRuntimeLayout({
-            workspaceRoot: target.storageRoot || ctx.activeRootReal,
-            homeDir: ctx.effectiveHomeDir,
-            runtimeBaseDir: ctx.runtimeBaseDir,
-          });
-          const runOut = await ctx.enqueueWrite(async () => runWebUsabilityCheck({
-            projectRoot: target.targetRepoReal,
-            runtimeDir: targetLayout.runtimeDir,
-            targetId: cleanString(mut.body.targetId || '', 120) || null,
-            scenarioId: cleanString(mut.body.scenarioId || '', 120) || null,
-            goalId: cleanString(mut.body.goalId || '', 120) || null,
-            stage: cleanString(mut.body.stage || '', 64) || null,
-            ackDataEgress: mut.body.ackDataEgress === true,
-            ackPrepareCommandDigest: cleanString(mut.body.ackPrepareCommandDigest || '', 128) || null,
-            walkerModulePath: ctx.resolvedWebUsabilityOpts.walkerModulePath || null,
-            blindwalkBin: ctx.resolvedWebUsabilityOpts.blindwalkBin || null,
-            webCaptureBin: ctx.resolvedWebUsabilityOpts.webCaptureBin || null,
-            hostEnv: ctx.resolvedWebUsabilityOpts.hostEnv || null,
-            env: ctx.env,
-          }), { rootReal: target.targetRepoReal, owner: 'web-usability-run' });
-          ctx.lifecycleCache.clear();
-          ctx.broadcast('runtime-change', {
-            action: 'web-usability-run',
-            repoId: target.targetRecord?.id || null,
-            stageDecision: runOut.stageDecision || null,
-            at: new Date().toISOString(),
-          });
-          sendJson(res, runOut.statusCode || (runOut.ok ? 200 : 400), {
-            ...runOut,
-            repoId: target.targetRecord?.id || null,
-            ...mut.issueNextCsrfFields(),
-          });
-          return;
-  })();
-  return true;
-}
-
-if (pathname === '/api/studio/web-usability/dispose') {
-  await (async () => {
-          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
-          if (!mut.requireV1Csrf()) return;
-          if (await mut.rejectIfConsumerLocked('处置 Web 体验盲测 P0 发现')) return;
-          if (typeof mut.body.approverIsAuthor !== 'boolean') {
-            sendJson(res, 400, {
-              ok: false,
-              errorCode: 'APPROVER_IS_AUTHOR_REQUIRED',
-              i18nKey: 'server.error.routes_post_workbench_misc_10', i18nParams: {  }, error: '必须显式传入布尔值 approverIsAuthor（true 或 false）。',
-              ...mut.issueNextCsrfFields(),
-            });
-            return;
-          }
-          const target = await ctx.resolveTargetRepoFromRequest({
-            bodyRepo: mut.body.repo || mut.body.repoId,
-            fallbackPrimaryWhenOmitted: true,
-          });
-          if (target.notFoundRepo) {
-            sendJson(res, 404, { ok: false, code: 'REPO_NOT_FOUND', i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
-            return;
-          }
-          await ctx.assertReviewGateClear({ record: target.targetRecord, repoReal: target.targetRepoReal, storageRoot: target.storageRoot, actionLabel: '处置 Web 体验盲测 P0 发现' });
-          const targetLayout = await resolveStudioRuntimeLayout({
-            workspaceRoot: target.storageRoot || ctx.activeRootReal,
-            homeDir: ctx.effectiveHomeDir,
-            runtimeBaseDir: ctx.runtimeBaseDir,
-          });
-          const dispOut = await ctx.enqueueWrite(async () => disposeWebUsabilityFinding({
-            projectRoot: target.targetRepoReal,
-            runtimeDir: targetLayout.runtimeDir,
-            runId: cleanString(mut.body.runId || '', 120),
-            findingId: cleanString(mut.body.findingId || '', 120),
-            status: cleanString(mut.body.status || '', 64),
-            reason: cleanString(mut.body.reason || '', 1000),
-            approver: cleanString(mut.body.approver || '', 120),
-            approverIsAuthor: mut.body.approverIsAuthor,
-            stage: cleanString(mut.body.stage || '', 64) || null,
-            blindwalkBin: ctx.resolvedWebUsabilityOpts.blindwalkBin || null,
-            env: ctx.env,
-          }), { rootReal: target.targetRepoReal, owner: 'web-usability-dispose' });
-          ctx.lifecycleCache.clear();
-          ctx.broadcast('runtime-change', {
-            action: 'web-usability-dispose',
-            repoId: target.targetRecord?.id || null,
-            stageDecision: dispOut.stageDecision || null,
-            at: new Date().toISOString(),
-          });
-          sendJson(res, dispOut.statusCode || (dispOut.ok ? 200 : 400), {
-            ...dispOut,
-            repoId: target.targetRecord?.id || null,
-            ...mut.issueNextCsrfFields(),
-          });
-          return;
-  })();
-  return true;
-}
-
-if (pathname === '/api/studio/web-usability/skip') {
-  await (async () => {
-          if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
-          if (!mut.requireV1Csrf()) return;
-          if (await mut.rejectIfConsumerLocked('跳过 Web 体验盲测环境阻断')) return;
-          if (typeof mut.body.approverIsAuthor !== 'boolean') {
-            sendJson(res, 400, {
-              ok: false,
-              errorCode: 'APPROVER_IS_AUTHOR_REQUIRED',
-              i18nKey: 'server.error.routes_post_workbench_misc_10', i18nParams: {  }, error: '必须显式传入布尔值 approverIsAuthor（true 或 false）。',
-              ...mut.issueNextCsrfFields(),
-            });
-            return;
-          }
-          const target = await ctx.resolveTargetRepoFromRequest({
-            bodyRepo: mut.body.repo || mut.body.repoId,
-            fallbackPrimaryWhenOmitted: true,
-          });
-          if (target.notFoundRepo) {
-            sendJson(res, 404, { ok: false, code: 'REPO_NOT_FOUND', i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
-            return;
-          }
-          await ctx.assertReviewGateClear({ record: target.targetRecord, repoReal: target.targetRepoReal, storageRoot: target.storageRoot, actionLabel: '跳过 Web 体验盲测环境阻断' });
-          const targetLayout = await resolveStudioRuntimeLayout({
-            workspaceRoot: target.storageRoot || ctx.activeRootReal,
-            homeDir: ctx.effectiveHomeDir,
-            runtimeBaseDir: ctx.runtimeBaseDir,
-          });
-          const skipOut = await ctx.enqueueWrite(async () => skipWebUsabilityGate({
-            projectRoot: target.targetRepoReal,
-            runtimeDir: targetLayout.runtimeDir,
-            runId: cleanString(mut.body.runId || '', 120),
-            reason: cleanString(mut.body.reason || '', 1000),
-            approver: cleanString(mut.body.approver || '', 120),
-            approverIsAuthor: mut.body.approverIsAuthor,
-            stage: cleanString(mut.body.stage || '', 64) || null,
-            blindwalkBin: ctx.resolvedWebUsabilityOpts.blindwalkBin || null,
-            env: ctx.env,
-          }), { rootReal: target.targetRepoReal, owner: 'web-usability-skip' });
-          ctx.lifecycleCache.clear();
-          ctx.broadcast('runtime-change', {
-            action: 'web-usability-skip',
-            repoId: target.targetRecord?.id || null,
-            stageDecision: skipOut.stageDecision || null,
-            at: new Date().toISOString(),
-          });
-          sendJson(res, skipOut.statusCode || (skipOut.ok ? 200 : 400), {
-            ...skipOut,
-            repoId: target.targetRecord?.id || null,
-            ...mut.issueNextCsrfFields(),
-          });
-          return;
-  })();
-  return true;
-}
+if (await handlePostWebUsabilityRoutes(ctx, mut, req, res, pathname, reqMethod)) return true;
 
 if (pathname === '/api/studio/wizard/scaffold') {
   await (async () => {

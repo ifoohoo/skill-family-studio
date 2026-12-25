@@ -452,5 +452,15 @@ export default Object.freeze({
   "dialogue.mock_itsm_text": "已加载 ITSM 工单 21,328 × 69 维全量索引，建议先在右栏复核 `#08412` 与 `#08488` 错位样本。\n\n- 规则 1：VPN 认证断开归入「网络与 VPN 异常」\n- 规则 2：工单正文缺失设备码时标为待补充而非硬驳回",
   "dialogue.wide_grid_matched_columns": "命中列 ({matched}/{total})：{columns}",
   "dialogue.stream_fallback_patch_chunk": "  return { ok: true };\n}\n```\n\n已同步挂出差异补丁供右栏核验。",
-  "dialogue.background_tasks_count": "{count} 项"
+  "dialogue.background_tasks_count": "{count} 项",
+  "dialogue.review_archive_locate_panel_btn": "定位面板归档按钮",
+  "dialogue.review_archive_in_progress": "正在归档收据…",
+  "dialogue.review_archive_collab_hint": "冷读收据归档仅在阶段②面板执行，点击按钮定位并聚焦归档入口。",
+  "dialogue.stream_degraded_polling_status": "连接已降级，改为定时只读刷新（上次更新 {seconds} 秒前，自动重试 {attempts}/{max}）",
+  "dialogue.stream_downgraded_readonly_notice": "当前已退回只读讨论，确认状态后可点击按钮恢复执行模式。",
+  "dialogue.stream_manual_reconnect_btn": "手动重连",
+  "dialogue.stream_restore_exec_mode_btn": "恢复执行模式",
+  "dialogue.stream_restore_keep_polling_hint": "暂未确认可重派状态，已保持定时只读刷新并避免重复派发。",
+  "dialogue.redaction_hits_over_limit_summary": "共命中 {count} 处敏感内容（涉及规则：{rules}），请先核对汇总再按需展开逐条查看。",
+  "dialogue.redaction_hits_expand_label": "展开逐条查看 {count} 处命中明细"
 });

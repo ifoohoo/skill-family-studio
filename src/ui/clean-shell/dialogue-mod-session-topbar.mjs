@@ -680,8 +680,12 @@ export function renderTxnDiffCard(doc, {
             dlg.txnsByRepo[curRepoId] = await apiJson(`/api/studio/txns?repo=${encodeURIComponent(curRepoId)}&limit=10`).catch(() => dlg.txnsByRepo[curRepoId]);
           }
           if (!staleAfterConfirm) {
-            await opts.onRefreshEnvAndRail?.();
-            opts.onSessionsChanged?.();
+            await Promise.all([
+              Promise.resolve(opts.onRefreshEnvAndRail?.()),
+              Promise.resolve(opts.onSessionsChanged?.()),
+            ]);
+          } else {
+            void opts.onSessionsChanged?.();
           }
           toastSpec = { message: t('dialogue.confirmed_accept_revision_txn'), opts: { tone: 'emerald' } };
         } catch (err) {
@@ -713,8 +717,12 @@ export function renderTxnDiffCard(doc, {
             dlg.txnsByRepo[curRepoId] = await apiJson(`/api/studio/txns?repo=${encodeURIComponent(curRepoId)}&limit=10`).catch(() => dlg.txnsByRepo[curRepoId]);
           }
           if (!staleAfterDiscard) {
-            await opts.onRefreshEnvAndRail?.();
-            opts.onSessionsChanged?.();
+            await Promise.all([
+              Promise.resolve(opts.onRefreshEnvAndRail?.()),
+              Promise.resolve(opts.onSessionsChanged?.()),
+            ]);
+          } else {
+            void opts.onSessionsChanged?.();
           }
           toastSpec = { message: t('dialogue.discard_revision_ui_1856'), opts: { tone: 'emerald' } };
         } catch (err) {

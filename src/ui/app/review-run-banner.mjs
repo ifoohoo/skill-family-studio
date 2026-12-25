@@ -143,7 +143,8 @@ export function renderStage2ReviewRunLiveStrip(doc, {
   if (writable) {
     const actionsGroup = mk(doc, 'div', 'st-graph-controls');
     const invokeAction = async (btn, url, pendingText, okMessage) => {
-      if (typeof apiPost !== 'function') return;
+      if (typeof apiPost !== 'function' || btn.dataset.inFlight === '1') return;
+      btn.dataset.inFlight = '1';
       const prevText = btn.textContent;
       btn.disabled = true;
       btn.textContent = pendingText;
@@ -156,6 +157,8 @@ export function renderStage2ReviewRunLiveStrip(doc, {
         btn.disabled = false;
         btn.textContent = prevText;
         onToast?.(resolveServerMessage(err, 'requirements.action_failed_retry'), { tone: 'warn' });
+      } finally {
+        delete btn.dataset.inFlight;
       }
     };
 
@@ -171,6 +174,7 @@ export function renderStage2ReviewRunLiveStrip(doc, {
       const archiveBtn = mk(doc, 'button', 'st-btn st-btn-xs st-btn-emerald', t('requirements.confirm_archive_receipt'));
       archiveBtn.type = 'button';
       archiveBtn.setAttribute('data-testid', 'review-run-archive-btn');
+      archiveBtn.setAttribute('data-action-kind', 'human_approval');
       archiveBtn.addEventListener('click', () => {
         void invokeAction(archiveBtn, '/api/studio/reviews/runs/archive', t('requirements.in_progress_archive'), t('requirements.confirmed_archive_independent_receipt'));
       });

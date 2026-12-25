@@ -116,6 +116,10 @@ export function renderStage5PendingCleanupCard({
       const doneEl = mk('div', t('common.v018_stage5_pending_cleanup_done', { count: cs.done.count }), 'st-muted-xs');
       doneEl.setAttribute('data-testid', 'stage5-pending-cleanup-done');
       container.append(doneEl);
+      const nextStepEl = mk('div', t('common.v020_stage5_pending_cleanup_next_step'), 'st-notice-banner is-info');
+      nextStepEl.setAttribute('data-testid', 'stage5-pending-cleanup-next-step');
+      nextStepEl.setAttribute('role', 'status');
+      container.append(nextStepEl);
     }
 
     if (!cs.preview || typeof cs.preview !== 'object') return;
@@ -184,8 +188,16 @@ export function renderStage5PendingCleanupCard({
           cs.preview = null;
           cs.confirmed = false;
           cs.done = { count: prunedCount };
+          cs.applying = false;
           onToast?.(t('common.v018_stage5_pending_cleanup_done', { count: prunedCount }), { tone: 'emerald' });
-          await Promise.resolve(onRefresh?.());
+          paint();
+          try {
+            await Promise.resolve(onRefresh?.());
+          } catch (refreshErr) {
+            const msg = resolveServerMessage(refreshErr, '') || (refreshErr?.message || '');
+            cs.error = t('common.v018_stage5_pending_cleanup_failed', { message: msg });
+            onToast?.(cs.error, { tone: 'warn' });
+          }
         } catch (err) {
           const msg = resolveServerMessage(err, '') || (err?.message || '');
           cs.error = t('common.v018_stage5_pending_cleanup_failed', { message: msg });

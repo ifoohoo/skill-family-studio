@@ -19,49 +19,32 @@ import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import {
-  BANK_CARD_RE,
-  ID_CARD_RE,
-  MOBILE_RE,
   SENSITIVE_HEADER_RE,
   SHEET_GUARD_ERROR_CODES,
   makeGuardError,
 } from './core.mjs';
-import {
-  IDENTIFIER_EXEMPTION_POLICY,
-  isExemptArtifactIdAssignment,
-  isExemptSourceIdentifierAssignment,
-} from './identifier-exemption.mjs';
 
-export {
+const localRedactionCorePath = fileURLToPath(new URL('../../../execution-driver/src/redaction-core.mjs', import.meta.url));
+const redactionCore = existsSync(localRedactionCorePath)
+  ? await import(pathToFileURL(localRedactionCorePath).href)
+  : await import('skill-family-execution-driver');
+
+export const {
   IDENTIFIER_EXEMPTION_POLICY,
+  computeShannonEntropy,
   isExemptArtifactIdAssignment,
   isExemptSourceIdentifierAssignment,
-};
+} = redactionCore;
+
+const { redactText } = redactionCore;
 
 const execFileAsync = promisify(execFile);
 
-const PEM_PRIVATE_KEY_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
-const CREDENTIAL_CONN_STR_RE = /(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|rediss|amqp):\/\/[^\s'"]+/gi;
-const KNOWN_PREFIX_SECRET_RE = /(?:github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9_]{16,}|glpat-[A-Za-z0-9_-]{14,}|(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|xox[baprs]-[A-Za-z0-9-]{12,}|npm_[A-Za-z0-9]{16,}|pypi-[A-Za-z0-9_-]{16,}|hf_[A-Za-z0-9]{16,}|\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b)/g;
-const SK_PREFIX_SECRET_RE = /\bsk-(?:proj|ant|svcacct|live|test)-[A-Za-z0-9_-]{12,}\b|\bsk-(?=[A-Za-z0-9_-]*(?:\d|[A-Z]|_))[A-Za-z0-9_-]{12,}\b|\bsk-[A-Za-z0-9]{12,}\b/g;
-const NONSTANDARD_PREFIX_TOKEN_RE = /\b([a-z][a-z0-9]{1,15}(?:[_-][a-z0-9]{1,12}){0,2}[_-])([A-Za-z0-9_=-]{16,})\b/g;
-const ASSIGNMENT_HEADER_TOKEN_RE = /(^|[\s,{([;"'])([A-Za-z0-9_.-]{2,64})\s*([:=])\s*((?:Bearer|Basic|Token)\s+)?(['"]?)([A-Za-z0-9._~+/=-]{24,})\5/g;
-const KEYWORD_SPACE_TOKEN_RE = /(^|[\s,{([;"'])(secret|token|apikey|api_key|api-key|password|passwd|pwd|credential|auth(?:orization)?)\s+(['"]?)([A-Za-z0-9._~+/=-]{24,})\3/gi;
-const BEARER_HEADER_RE = /\b(Bearer|Basic)\s+([A-Za-z0-9._~+/=-]{16,})/gi;
-const STANDARD_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const HEX_DIGEST_HASH_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64}|[0-9a-f]{128})$/i;
 const PROPRIETARY_PRICE_KW_RE = /(?:底价|协议价|成本价|内部折扣|高管薪资|毛利)/g;
 const VALID_THRESHOLD_COMPARATORS = new Set(['>', '>=', '<', '<=']);
-const MASK_PLACEHOLDER_SET = new Set([
-  '[已脱敏凭据]',
-  '[REDACTED_KEY]',
-  '[已脱敏数值]',
-  '[已涂黑]',
-  '[敏感字段已脱敏]',
-  '[已脱敏字段]',
-]);
 const NEGATION_AND_BOUNDARY_RE = /(?:不得|严禁|禁止|不允许|不可|不能|无权|不含税|含税|不超过|不低于|不高于|必须|仅限|除|must\s+not|no\s+more\s+than|at\s+least|never|not)/gi;
 const COMPARATOR_RE = /(?:>=|<=|!=|==|≥|≤|≠|>|<|=)/g;
 const NUMBER_TOKEN_RE = /\d[\d,]*(?:\.\d+)?%?/g;
@@ -78,197 +61,18 @@ const DEFAULT_HUMANIZE_RESOLVE = join(
   'resolve.mjs',
 );
 
-export function computeShannonEntropy(str) {
-  const s = String(str ?? '');
-  if (!s.length) return 0;
-  const counts = new Map();
-  for (let i = 0; i < s.length; i += 1) {
-    const ch = s[i];
-    counts.set(ch, (counts.get(ch) || 0) + 1);
-  }
-  let entropy = 0;
-  const len = s.length;
-  for (const cnt of counts.values()) {
-    const p = cnt / len;
-    entropy -= p * Math.log2(p);
-  }
-  return entropy;
-}
-
-function isNormalFilePathToken(tok) {
-  if (!tok || !tok.includes('/')) return false;
-  if (/^(?:\.{1,2}\/|~\/|\/(?:Users|home|var|tmp|etc|opt|usr|Volumes|Library|System|private)\/)/.test(tok)) {
-    return true;
-  }
-  if (/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+$/.test(tok)) {
-    if (/\.(?:mjs|cjs|js|ts|jsx|tsx|json|ya?ml|md|txt|py|sh|css|html|svg|png|jpg|jpeg|xlsx|csv|pdf|xml|bpmn|lock|log|bak)$/i.test(tok)) {
-      return true;
-    }
-    const segs = tok.split('/').filter(Boolean);
-    if (segs.length >= 2 && segs.every(s => /^[a-z0-9._-]+$/i.test(s) && !/[A-Z].*\d.*\d/.test(s))) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function isExcludedCredentialCandidate(candidate, keyName = '') {
-  if (!candidate) return true;
-  const trimmedKey = String(keyName || '').trim();
-  const rawCandidate = String(candidate);
-  if (/^sha(?:256|512)$/i.test(trimmedKey)) return true;
-  if (/^sha(?:256|512):/i.test(rawCandidate)) return true;
-  if (STANDARD_UUID_RE.test(rawCandidate)) return true;
-  if (HEX_DIGEST_HASH_RE.test(rawCandidate)) return true;
-  if (isNormalFilePathToken(rawCandidate)) return true;
-  return false;
-}
-
-function isNonStandardPrefixToken(fullToken, tail) {
-  if (!fullToken || !tail) return false;
-  if (STANDARD_UUID_RE.test(fullToken) || HEX_DIGEST_HASH_RE.test(fullToken)) return false;
-  if (fullToken.includes('/') || /^sha(?:256|512):/i.test(fullToken)) return false;
-  const hasDigits = /\d/.test(tail);
-  const hasUpper = /[A-Z]/.test(tail);
-  const hasLower = /[a-z]/.test(tail);
-  if (!hasDigits && !(hasUpper && hasLower)) return false;
-  if (!fullToken.includes('_')) {
-    const segs = fullToken.split('-');
-    if (segs.every(s => /^[a-z]{1,12}$/.test(s) || /^v\d+(?:\.\d+)*$/i.test(s))) return false;
-    if (!segs.some(s => s.length >= 14 && ((/[a-z]/.test(s) && /[A-Z0-9]/.test(s)) || (/\d/.test(s) && /[A-Za-z]/.test(s))))) {
-      return false;
-    }
-  }
-  return computeShannonEntropy(tail) >= 3.5 || computeShannonEntropy(fullToken) >= 3.8;
-}
-
-function buildExtraSecretVariants(extraSecrets) {
-  if (!extraSecrets) return [];
-  const variants = new Set();
-  for (const raw of extraSecrets) {
-    if (typeof raw !== 'string') continue;
-    if (raw.length < 4 || !raw.trim()) continue;
-    if (MASK_PLACEHOLDER_SET.has(raw)) continue;
-    variants.add(raw);
-    try {
-      const enc = encodeURIComponent(raw);
-      if (enc && enc.length >= 4 && !MASK_PLACEHOLDER_SET.has(enc)) {
-        variants.add(enc);
-        const low = enc.toLowerCase();
-        if (low !== enc) variants.add(low);
-      }
-    } catch {}
-  }
-  return [...variants].sort((a, b) => b.length - a.length);
-}
-
 function applyMaskSensitiveLiteralsDetailed(text, options = {}) {
   const opts = options && typeof options === 'object' ? options : {};
-  let out = String(text ?? '');
-  const reasons = new Set();
-
-  const extraVariants = buildExtraSecretVariants(opts.extraSecrets);
-  for (const variant of extraVariants) {
-    if (out.includes(variant)) {
-      reasons.add('extra_secret');
-      out = out.split(variant).join('[已脱敏凭据]');
-    }
-  }
-
-  out = out.replace(PEM_PRIVATE_KEY_RE, () => {
-    reasons.add('pem_private_key');
-    return '[已脱敏凭据]';
+  const res = redactText(text, {
+    mode: 'chat',
+    includePii: true,
+    includeT2: true,
+    includeHostPaths: false,
+    extraSecrets: opts.extraSecrets,
+    preserveDataUri: opts.preserveDataUri === true,
+    contextualIdCardFallback: true,
   });
-
-  out = out.replace(CREDENTIAL_CONN_STR_RE, () => {
-    reasons.add('connection_string');
-    return '[已脱敏凭据]';
-  });
-
-  out = out.replace(KNOWN_PREFIX_SECRET_RE, () => {
-    reasons.add('secret_token');
-    return '[已脱敏凭据]';
-  });
-
-  out = out.replace(SK_PREFIX_SECRET_RE, () => {
-    reasons.add('secret_token');
-    return '[REDACTED_KEY]';
-  });
-
-  out = out.replace(ASSIGNMENT_HEADER_TOKEN_RE, (full, prefix, keyName, sep, authScheme, quote, candidate, offset, wholeStr) => {
-    if (isExcludedCredentialCandidate(candidate, keyName)) return full;
-    const hasValidArtifactBound = typeof wholeStr === 'string'
-      && typeof full === 'string'
-      && (quote ? full.endsWith(quote) : full.endsWith(candidate));
-    if (hasValidArtifactBound && isExemptArtifactIdAssignment({
-      keyName,
-      candidate,
-      quote,
-      nextChar: wholeStr.charAt(offset + full.length),
-    })) {
-      return full;
-    }
-    if (isExemptSourceIdentifierAssignment({
-      keyName,
-      candidate,
-      quote,
-      authScheme,
-      full,
-      offset,
-      wholeStr,
-      computeEntropy: computeShannonEntropy,
-    })) {
-      return full;
-    }
-    if (candidate.length >= 24 && computeShannonEntropy(candidate) >= 4.0) {
-      reasons.add('high_entropy_credential');
-      return `${prefix}${keyName}${sep} ${authScheme || ''}${quote}[已脱敏凭据]${quote}`.replace(/\s{2,}/g, ' ');
-    }
-    return full;
-  });
-
-  out = out.replace(KEYWORD_SPACE_TOKEN_RE, (full, prefix, keyName, quote, candidate) => {
-    if (isExcludedCredentialCandidate(candidate, keyName)) return full;
-    if (candidate.length >= 24 && computeShannonEntropy(candidate) >= 4.0) {
-      reasons.add('high_entropy_credential');
-      return `${prefix}${keyName} ${quote}[已脱敏凭据]${quote}`;
-    }
-    return full;
-  });
-
-  out = out.replace(BEARER_HEADER_RE, (full, scheme, token) => {
-    if (isExcludedCredentialCandidate(token)) return full;
-    if (token.length >= 16) {
-      reasons.add('secret_token');
-      return `${scheme} [已脱敏凭据]`;
-    }
-    return full;
-  });
-
-  out = out.replace(NONSTANDARD_PREFIX_TOKEN_RE, (full, _prefix, tail, offset, wholeStr) => {
-    const before = wholeStr.slice(Math.max(0, offset - 8), offset);
-    if (/sha(?:256|512):$/i.test(before)) return full;
-    if (!isNonStandardPrefixToken(full, tail)) return full;
-    reasons.add('secret_token');
-    return '[已脱敏凭据]';
-  });
-
-  out = out.replace(ID_CARD_RE, m => {
-    reasons.add('pii_id_card');
-    return `${m.slice(0, 6)}********${m.slice(-4)}`;
-  });
-
-  out = out.replace(BANK_CARD_RE, m => {
-    reasons.add('pii_bank_card');
-    return `${m.slice(0, 6)}*********${m.slice(-4)}`;
-  });
-
-  out = out.replace(MOBILE_RE, m => {
-    reasons.add('pii_mobile');
-    return `${m.slice(0, 3)}****${m.slice(-4)}`;
-  });
-
-  return { maskedText: out, reasons: [...reasons] };
+  return { maskedText: res.maskedText, reasons: res.reasons, findings: res.findings, hitCount: res.hitCount };
 }
 
 export function maskSensitiveLiterals(text, options = {}) {

@@ -377,18 +377,60 @@ export function renderChatRedactionModal(doc, { dlg, onConfirmSend, onCancel }) 
 
   const backdrop = mk('div', null, 'st-modal-backdrop');
   backdrop.addEventListener('click', ev => { if (ev.target === backdrop) onCancel(); });
-  const box = mk('div', null, 'st-card st-modal st-blind-modal-card');
+  const box = mk('div', null, 'st-card st-modal st-blind-modal-card st-redaction-modal');
   box.setAttribute('data-testid', 'clean-chat-redaction-modal');
+  box.setAttribute('role', 'dialog');
 
-  const head = mk('div', null, 'st-focus-card-head');
+  const head = mk('div', null, 'st-focus-card-head st-redaction-modal-head');
   head.append(
     mk('strong', t('dialogue.send_sensitive_redact')),
     badge(t('dialogue.public_intercept'), 'amber', { withDot: true }),
   );
   box.append(head);
 
+  // 单一可滚内容区（严格配合 80vh 高度与吸底按钮栏，不产生双同轴滚动）
+  const scrollBody = mk('div', null, 'st-redaction-modal-body');
+  scrollBody.setAttribute('data-testid', 'redaction-modal-scroll-body');
+
   if (Array.isArray(modalState.reasonLabels) && modalState.reasonLabels.length > 0) {
-    box.append(mk('div', t('dialogue.item_modalstate_reasonlabels_join', { join: formatList(modalState.reasonLabels) }), 'st-notice-banner is-warn'));
+    scrollBody.append(mk('div', t('dialogue.item_modalstate_reasonlabels_join', { join: formatList(modalState.reasonLabels) }), 'st-notice-banner is-warn'));
+  }
+
+  const hitsList = Array.isArray(modalState.hits)
+    ? modalState.hits
+    : (Array.isArray(modalState.reasons) ? modalState.reasons.map((r, i) => ({ ruleId: String(r), index: i + 1 })) : []);
+  if (hitsList.length > 10) {
+    const ruleSet = [...new Set(hitsList.map(h => String(h?.ruleId || h?.category || 'sensitive')))];
+    const summaryEl = mk(
+      'div',
+      t('dialogue.redaction_hits_over_limit_summary', { count: hitsList.length, rules: ruleSet.join(', ') }),
+      'st-notice-banner is-info',
+    );
+    summaryEl.setAttribute('data-testid', 'redaction-hits-summary');
+    scrollBody.append(summaryEl);
+
+    const expandFold = mk('details', null, 'st-page-diagnostics-fold');
+    expandFold.setAttribute('data-testid', 'redaction-hits-expand');
+    expandFold.append(mk('summary', t('dialogue.redaction_hits_expand_label', { count: hitsList.length }), 'st-touch-target-44'));
+    const listWrap = mk('div', null, 'st-focus-stack');
+    for (let idx = 0; idx < hitsList.length; idx += 1) {
+      const hit = hitsList[idx];
+      const ruleText = String(hit?.ruleId || hit?.category || 'sensitive');
+      const posText = Number.isInteger(hit?.offset) ? `#${hit.offset}` : `#${idx + 1}`;
+      listWrap.append(mk('div', `${posText} - ${ruleText}`, 'st-muted-xs st-tabular'));
+    }
+    expandFold.append(listWrap);
+    scrollBody.append(expandFold);
+  } else if (hitsList.length > 0) {
+    const listWrap = mk('div', null, 'st-focus-stack');
+    listWrap.setAttribute('data-testid', 'redaction-hits-list');
+    for (let idx = 0; idx < hitsList.length; idx += 1) {
+      const hit = hitsList[idx];
+      const ruleText = String(hit?.ruleId || hit?.category || 'sensitive');
+      const posText = Number.isInteger(hit?.offset) ? `#${hit.offset}` : `#${idx + 1}`;
+      listWrap.append(mk('div', `${posText} - ${ruleText}`, 'st-muted-xs st-tabular'));
+    }
+    scrollBody.append(listWrap);
   }
 
   if (Array.isArray(modalState.tableColumns) && modalState.tableColumns.length > 0) {
@@ -396,7 +438,7 @@ export function renderChatRedactionModal(doc, { dlg, onConfirmSend, onCancel }) 
     colBox.append(mk('span', t('dialogue.sheet_column_redact'), 'st-muted-xs'));
     const selectedSet = new Set(modalState.selectedColKeys || []);
     for (const colMeta of modalState.tableColumns) {
-      const cLbl = mk('label', null, 'st-wb-check-label');
+      const cLbl = mk('label', null, 'st-wb-check-label st-touch-target-44');
       const chk = mk('input');
       chk.type = 'checkbox';
       chk.checked = selectedSet.has(colMeta.key);
@@ -411,20 +453,22 @@ export function renderChatRedactionModal(doc, { dlg, onConfirmSend, onCancel }) 
       cLbl.append(chk, mk('span', colMeta.colName || colMeta.key));
       colBox.append(cLbl);
     }
-    box.append(colBox);
+    scrollBody.append(colBox);
   }
 
-  box.append(mk('div', t('dialogue.model_dialogue_redact'), 'st-muted-xs'));
+  scrollBody.append(mk('div', t('dialogue.model_dialogue_redact'), 'st-muted-xs'));
   const previewPre = mk('pre', modalState.maskedText || '', 'st-code-block');
   previewPre.setAttribute('data-testid', 'clean-chat-redaction-preview');
-  box.append(previewPre);
+  scrollBody.append(previewPre);
+  box.append(scrollBody);
 
-  const actions = mk('div', null, 'st-graph-controls');
+  const actions = mk('div', null, 'st-graph-controls st-redaction-modal-actions');
+  actions.setAttribute('data-testid', 'redaction-modal-actions');
   actions.append(
-    testBtn(t('dialogue.redact_continue_send'), 'clean-chat-redaction-confirm-btn', 'st-btn st-btn-emerald st-btn-xs', () => {
+    testBtn(t('dialogue.redact_continue_send'), 'clean-chat-redaction-confirm-btn', 'st-btn st-btn-emerald st-btn-xs st-touch-target-44', () => {
       onConfirmSend(modalState.maskedText);
     }),
-    testBtn(t('dialogue.back_change'), 'clean-chat-redaction-cancel-btn', 'st-btn st-btn-xs', () => {
+    testBtn(t('dialogue.back_change'), 'clean-chat-redaction-cancel-btn', 'st-btn st-btn-xs st-touch-target-44', () => {
       onCancel();
     }),
   );

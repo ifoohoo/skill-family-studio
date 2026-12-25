@@ -306,8 +306,9 @@ export async function startStageExecutionJob({
   }
 
   const removeOrphans = actionId === 'version_lock_refresh' && params?.removeOrphans === true;
+  const refreshAll = actionId === 'version_lock_refresh' && params?.refreshAll === true;
   const versionLockRefreshCmd = actionId === 'version_lock_refresh'
-    ? `artifact-graph ${(await resolveVersionLockRefreshArgs(repoReal, { lockPath: VERSION_LOCK_PATH, rootFlagValue: '.', removeOrphans })).join(' ')}`
+    ? `artifact-graph ${(await resolveVersionLockRefreshArgs(repoReal, { lockPath: VERSION_LOCK_PATH, rootFlagValue: '.', removeOrphans, refreshAll })).join(' ')}`
     : undefined;
   const jobId = `job-${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
   const idePrompt = buildIdePromptForAction(actionId, basename(repoReal), { versionLockRefreshCmd });
@@ -384,7 +385,7 @@ export async function startStageExecutionJob({
         const runCliInsideExecRoot = async () => {
           const args = actionId === 'artifact_validate'
             ? [cliPath, 'validate', '--format', 'json', '--root', execRoot]
-            : [cliPath, ...(await resolveVersionLockRefreshArgs(execRoot, { lockPath: VERSION_LOCK_PATH, rootFlagValue: execRoot, removeOrphans }))];
+            : [cliPath, ...(await resolveVersionLockRefreshArgs(execRoot, { lockPath: VERSION_LOCK_PATH, rootFlagValue: execRoot, removeOrphans, refreshAll }))];
           const runProc = await resolveStreamingProcessRunner();
           const invokeCli = async cliArgs => {
             let captured = '';
@@ -467,7 +468,10 @@ export async function startStageExecutionJob({
         };
 
         const proc = actionId === 'version_lock_refresh'
-          ? await defaultVersionLockQueue.enqueue(computePathDigest(repoReal), runCliInsideExecRoot)
+          ? await defaultWriteLeaseManager.withWriteLease(
+              { rootReal: repoReal, owner: 'stage-execution:version_lock_refresh', kind: 'deterministic' },
+              () => defaultVersionLockQueue.enqueue(computePathDigest(repoReal), runCliInsideExecRoot),
+            )
           : await runCliInsideExecRoot();
         exitCode = proc.exitCode;
         summary = exitCode === 0 ? `${spec.title} 执行通过` : `${spec.title} 返回退出码 ${exitCode}`;
@@ -624,7 +628,7 @@ export async function startStageExecutionJob({
   return jobHandle;
 }
 
-export function subscribeExecutionJob(jobId, res, { lastEventId = null } = {}) {
+export function subscribeExecutionJob(jobId, res, { lastEventId = null, req = null } = {}) {
   const job = executionJobs.get(jobId);
   if (!job) {
     return { ok: false, statusCode: 404, error: `未找到指定的执行任务：${jobId}` };
@@ -649,7 +653,10 @@ export function subscribeExecutionJob(jobId, res, { lastEventId = null } = {}) {
   }
   job.subscribers.add(res);
   const cleanup = () => job.subscribers.delete(res);
+  req?.once?.('close', cleanup);
+  req?.once?.('aborted', cleanup);
   res.once('close', cleanup);
+  res.once('aborted', cleanup);
   res.once('error', cleanup);
   return { ok: true };
 }

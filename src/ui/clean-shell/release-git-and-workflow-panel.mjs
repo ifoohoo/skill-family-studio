@@ -4,18 +4,26 @@
 
 import { t, resolveServerMessage } from '../../i18n.mjs';
 import { createDom } from './shared-dom.mjs';
-import { extractErrorCodeAndStatus } from './state-and-tree.mjs';
+import { createRepoMap, extractErrorCodeAndStatus, getOrCreateRepoSlot } from './state-and-tree.mjs';
 
-const RELEASE_STEPS = [
-  { id: 'status', get label() { return t('release.check_mount_status'); }, hitl: false },
+const AUX_RELEASE_STEPS = [
   { id: 'setup', get label() { return t('release.first_mount_setup'); }, hitl: true },
-  { id: 'prepare', get label() { return t('release.prepare_release_prepare'); }, hitl: true },
-  { id: 'approve', get label() { return t('release.approve_release_approve'); }, hitl: true },
-  { id: 'publish', get label() { return t('release.execute_remote_release_publish'); }, hitl: true },
   { id: 'reconcile', get label() { return t('release.success_reconcile_restore_reconcile'); }, hitl: true },
-  { id: 'verify', get label() { return t('release.release_isolated_verify'); }, hitl: true },
   { id: 'finish', get label() { return t('release.host_update_finish'); }, hitl: true },
 ];
+
+export function countReleaseAdvancedCustomizations(gw = {}) {
+  let n = 0;
+  if (gw.workflowKind && gw.workflowKind !== 'default') n += 1;
+  if (String(gw.otpCode || '').trim() !== '') n += 1;
+  return n;
+}
+
+export function resolvePreconditionStatus(preconditions) {
+  const s = String(preconditions?.status || '').trim().toLowerCase();
+  if (s === 'ready' || s === 'blocked' || s === 'unknown') return s;
+  return 'unknown';
+}
 export function renderReleaseGitAndWorkflowPanel(doc, {
   curRepoId,
   curRepoName,
@@ -43,9 +51,12 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
     ? reviewLockTip
     : t('release.git_release_blocked_tip', { reason: releaseBlockedReasons?.[0] || t('release.git_release_blocked_default') });
   const GATED_RELEASE_STEPS = new Set(['prepare', 'approve', 'publish', 'finish']);
-  relState.gitWorkflowByRepo = relState.gitWorkflowByRepo || {};
-  const gw = relState.gitWorkflowByRepo[curRepoId] || (relState.gitWorkflowByRepo[curRepoId] = {
+  if (!relState.gitWorkflowByRepo || typeof relState.gitWorkflowByRepo !== 'object') {
+    relState.gitWorkflowByRepo = createRepoMap();
+  }
+  const gw = getOrCreateRepoSlot(relState.gitWorkflowByRepo, curRepoId, () => ({
     summary: null,
+    summaryPromise: null,
     branches: null,
     selectedFiles: {},
     diffPreviewByPath: {},
@@ -55,50 +66,63 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
     pushHitl: false,
     workflowKind: 'default',
     planDigest: '',
+    frozenPlanVersion: '',
     confirmVersion: '',
     otpCode: '',
     workflowHitl: false,
+    preparing: false,
+    approvedReceipt: null,
+    releaseState: null,
+    preconditions: null,
+    preconditionsChecking: false,
+    preconditionsError: null,
     lastCommitError: null,
     lastWorkflowRes: null,
     busy: false,
-  });
+  }));
 
   const repoQs = curRepoId && curRepoId !== 'default' ? `?repo=${encodeURIComponent(curRepoId)}` : '';
 
-  const refreshGitState = async () => {
-    try {
-      const sum = await apiJson(`/api/studio/delivery/summary${repoQs}`);
-      if (sum && !sum.hasGit) {
+  const refreshGitState = () => {
+    if (gw.summaryPromise) return gw.summaryPromise;
+    const pending = (async () => {
+      try {
+        const sum = await apiJson(`/api/studio/delivery/summary${repoQs}`);
         gw.summary = sum;
-        gw.branches = { ok: true, hasGit: false, current: null, branches: [], localBranches: [] };
-        gw.selectedFiles = {};
-        remountReleaseIfActive?.();
-        return;
+        if (sum && !sum.hasGit) {
+          gw.branches = { ok: true, hasGit: false, current: null, branches: [], localBranches: [] };
+          gw.selectedFiles = {};
+        } else {
+          if (!relState.deliverySummaryByRepo || typeof relState.deliverySummaryByRepo !== 'object') {
+            relState.deliverySummaryByRepo = createRepoMap();
+          }
+          relState.deliverySummaryByRepo[curRepoId] = sum;
+          if (sum?.hasGit) {
+            gw.branches = await apiJson(`/api/studio/delivery/git-branches${repoQs}`);
+          } else {
+            gw.branches = { ok: true, hasGit: false, current: null, branches: [], localBranches: [] };
+          }
+          const files = Array.isArray(sum?.changedFiles) ? sum.changedFiles : [];
+          const nextSel = {};
+          for (const f of files) {
+            if (f?.path) nextSel[f.path] = Object.hasOwn(gw.selectedFiles, f.path) ? gw.selectedFiles[f.path] : true;
+          }
+          gw.selectedFiles = nextSel;
+        }
+      } catch {
+        onToast?.(t('release.refresh_git_status_failed'), { tone: 'warn' });
+      } finally {
+        if (gw.summaryPromise === pending) gw.summaryPromise = null;
       }
-      gw.summary = sum;
-      relState.deliverySummaryByRepo = relState.deliverySummaryByRepo || {};
-      relState.deliverySummaryByRepo[curRepoId] = sum;
-      if (sum?.hasGit) {
-        gw.branches = await apiJson(`/api/studio/delivery/git-branches${repoQs}`);
-      } else {
-        gw.branches = { ok: true, hasGit: false, current: null, branches: [], localBranches: [] };
-      }
-      const files = Array.isArray(sum?.changedFiles) ? sum.changedFiles : [];
-      const nextSel = {};
-      for (const f of files) {
-        if (f?.path) nextSel[f.path] = Object.hasOwn(gw.selectedFiles, f.path) ? gw.selectedFiles[f.path] : true;
-      }
-      gw.selectedFiles = nextSel;
-    } catch {
-      onToast?.(t('release.refresh_git_status_failed'), { tone: 'warn' });
-    }
-    remountReleaseIfActive?.();
+      remountReleaseIfActive?.();
+    })();
+    gw.summaryPromise = pending;
+    return pending;
   };
 
   const ensureGitSummaryLoaded = () => {
-    if (gw.summary != null || gw._loadingInit) return;
-    gw._loadingInit = true;
-    void refreshGitState().finally(() => { gw._loadingInit = false; });
+    if (gw.summary != null || gw.summaryPromise) return gw.summaryPromise || null;
+    return refreshGitState();
   };
   ensureGitSummaryLoaded();
 
@@ -358,11 +382,243 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
   }
   body.append(gitCard);
 
-  // ── 区块 B：release-skill 公开发布状态机编排 ──
+  // ── 区块 B：release-skill 公开发布四步主流程（CHG-V020-05） ──
   const wfCard = mk('div', null, 'st-wb-subcard st-focus-stack');
   wfCard.setAttribute('data-testid', 'release-skill-workflow-card');
-  wfCard.append(mk('strong', t('release.release_skill_public_release_reconcile_workflow_fail_closed')));
-  const wfControls = mk('div', null, 'st-graph-controls');
+  const wfHead = mk('div', null, 'st-focus-card-head');
+  wfHead.append(mk('strong', t('release.release_skill_public_release_reconcile_workflow_fail_closed')));
+  if (gw.releaseState === 'VERIFIED') {
+    const stBadge = badge(t('release.workflow_state_verified'), 'emerald', { withDot: true });
+    stBadge.setAttribute('data-testid', 'release-workflow-state-badge');
+    stBadge.setAttribute('data-release-state', 'VERIFIED');
+    wfHead.append(stBadge);
+  } else if (gw.releaseState === 'PUBLISHED') {
+    const stBadge = badge(t('release.workflow_state_published_pending_verify'), 'amber', { withDot: true });
+    stBadge.setAttribute('data-testid', 'release-workflow-state-badge');
+    stBadge.setAttribute('data-release-state', 'PUBLISHED');
+    wfHead.append(stBadge);
+  } else if (gw.releaseState === 'PARTIAL') {
+    const stBadge = badge(t('release.workflow_state_partial'), 'rose', { withDot: true });
+    stBadge.setAttribute('data-testid', 'release-workflow-state-badge');
+    stBadge.setAttribute('data-release-state', 'PARTIAL');
+    wfHead.append(stBadge);
+  }
+  wfCard.append(wfHead);
+
+  const recheckPreconditions = async () => {
+    if (gw.preconditionsChecking || gw.busy) return;
+    gw.preconditionsChecking = true;
+    gw.preconditionsError = null;
+    remountReleaseIfActive?.();
+    try {
+      const res = await apiPost('/api/studio/release/workflow', {
+        repo: curRepoId,
+        step: 'status',
+        workflow: gw.workflowKind || 'default',
+        hitlConfirmed: false,
+      });
+      if (res?.preconditions) gw.preconditions = res.preconditions;
+      else gw.preconditions = { status: 'unknown' };
+      if (!gw.preparing) {
+        const nextDigest = String(res?.frozenPlanDigest || res?.planDigest || '').trim();
+        const nextVersion = String(res?.frozenPlanVersion || '').trim();
+        if (nextDigest && nextDigest !== gw.planDigest) {
+          gw.planDigest = nextDigest;
+          gw.workflowHitl = false;
+          gw.approvedReceipt = null;
+        }
+        if (nextVersion) gw.frozenPlanVersion = nextVersion;
+      }
+      gw.preconditionsError = null;
+    } catch (err) {
+      gw.preconditions = { status: 'unknown' };
+      gw.preconditionsError = resolveServerMessage(err, 'release.preconditions_recheck_failed');
+      onToast?.(gw.preconditionsError, { tone: 'warn' });
+    } finally {
+      gw.preconditionsChecking = false;
+      remountReleaseIfActive?.();
+    }
+  };
+
+  // 前置步骤状态区（已完成 / 未完成 / 未知，未知或未完成一律 fail-closed 禁用发布）
+  const preStatus = resolvePreconditionStatus(gw.preconditions);
+  const preBlockedOrUnknown = preStatus !== 'ready';
+  const preBox = mk('div', null, `st-wb-subcard st-focus-stack st-release-preconditions is-${preStatus}`);
+  preBox.setAttribute('data-testid', 'release-preconditions-panel');
+  preBox.setAttribute('data-precondition-status', preStatus);
+  const preHead = mk('div', null, 'st-focus-card-head');
+  const preLabel = preStatus === 'ready'
+    ? t('release.preconditions_status_ready')
+    : (preStatus === 'blocked' ? t('release.preconditions_status_blocked') : t('release.preconditions_status_unknown'));
+  const preTone = preStatus === 'ready' ? 'emerald' : (preStatus === 'blocked' ? 'rose' : 'amber');
+  const preBadge = badge(preLabel, preTone, { withDot: true });
+  preBadge.setAttribute('data-testid', 'release-preconditions-badge');
+  const recheckBtn = testBtn(
+    gw.preconditionsChecking ? t('release.preconditions_rechecking') : t('release.preconditions_recheck_btn'),
+    'release-preconditions-recheck-btn',
+    'st-btn st-btn-xs st-touch-target-44',
+    () => void recheckPreconditions(),
+    gw.preconditionsChecking || gw.busy,
+  );
+  preHead.append(
+    (() => {
+      const left = mk('div', null, 'st-graph-controls');
+      left.append(mk('strong', t('release.preconditions_title')), preBadge);
+      return left;
+    })(),
+    recheckBtn,
+  );
+  preBox.append(preHead);
+  if (gw.preconditions?.independentNpmPackages?.detail) {
+    preBox.append(mk('div', gw.preconditions.independentNpmPackages.detail, 'st-muted-xs'));
+  }
+  if (gw.preconditions?.remotePendingCommits?.detail) {
+    preBox.append(mk('div', gw.preconditions.remotePendingCommits.detail, 'st-muted-xs'));
+  }
+  if (gw.preconditionsError) {
+    preBox.append(mk('div', gw.preconditionsError, 'st-wb-inline-error'));
+  } else if (preBlockedOrUnknown) {
+    preBox.append(mk('div', t('release.preconditions_fail_closed_hint'), 'st-muted-xs'));
+  }
+  wfCard.append(preBox);
+
+  // 步骤 1：只读冻结计划摘要区（绝不使用 64 位手抄输入框；重跑 prepare 立即置灰清空）
+  const step1Box = mk('div', null, `st-wb-subcard st-focus-stack st-release-plan-summary${gw.preparing ? ' is-dimmed' : ''}`);
+  step1Box.setAttribute('data-testid', 'release-workflow-plan-summary');
+  const step1Head = mk('div', null, 'st-focus-card-head');
+  step1Head.append(mk('strong', t('release.workflow_step1_title')));
+  const prepareBtn = testBtn(
+    gw.preparing ? t('release.workflow_preparing') : t('release.prepare_release_prepare'),
+    'release-workflow-step-prepare',
+    'st-btn st-btn-xs st-touch-target-44',
+    () => void runWfStep('prepare'),
+    gw.busy || gw.preparing || wfBlocked,
+  );
+  if (wfBlocked) prepareBtn.title = wfLockTip;
+  step1Head.append(prepareBtn);
+  step1Box.append(step1Head);
+
+  const digestRow = mk('div', null, 'st-release-readonly-row');
+  digestRow.append(mk('span', t('release.workflow_plan_digest_label'), 'st-muted-xs'));
+  const digestVal = mk(
+    'code',
+    gw.preparing ? t('release.workflow_preparing') : (gw.planDigest || t('release.workflow_plan_not_prepared')),
+    'st-release-digest-value st-tabular',
+  );
+  digestVal.setAttribute('data-testid', 'release-workflow-plan-digest-readonly');
+  const copyDigestBtn = testBtn(
+    t('release.workflow_copy_digest_btn'),
+    'release-workflow-copy-digest-btn',
+    'st-btn st-btn-xs st-touch-target-44',
+    async () => {
+      if (!gw.planDigest || gw.preparing) return;
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(gw.planDigest);
+        }
+        onToast?.(t('release.workflow_copy_digest_done'), { tone: 'emerald' });
+      } catch {
+        onToast?.(t('release.workflow_copy_digest_failed'), { tone: 'warn' });
+      }
+    },
+    gw.preparing || !gw.planDigest,
+  );
+  digestRow.append(digestVal, copyDigestBtn);
+
+  const versionRow = mk('div', null, 'st-release-readonly-row');
+  versionRow.append(mk('span', t('release.workflow_frozen_version_label'), 'st-muted-xs'));
+  const frozenVerVal = mk(
+    'code',
+    gw.preparing ? t('release.workflow_preparing') : (gw.frozenPlanVersion || t('release.workflow_plan_not_prepared')),
+    'st-tabular',
+  );
+  frozenVerVal.setAttribute('data-testid', 'release-workflow-frozen-version-readonly');
+  versionRow.append(frozenVerVal);
+  step1Box.append(digestRow, versionRow);
+  wfCard.append(step1Box);
+
+  // 共享每步人工确认开关（每步完成或 planDigest 变化自动复位 false）
+  const wHitlLbl = mk('label', null, 'st-wb-check-label st-touch-target-44');
+  const wHitlChk = mk('input');
+  wHitlChk.type = 'checkbox';
+  wHitlChk.setAttribute('data-testid', 'release-workflow-hitl');
+  wHitlChk.checked = Boolean(gw.workflowHitl);
+  wHitlLbl.append(wHitlChk, mk('span', t('release.version_pre_gate_execute_release_skill_step')));
+  wfCard.append(wHitlLbl);
+
+  // 步骤 2：批准发布计划（绑定当前 planDigest + workflowHitl，批准后显示只读回执）
+  const step2Row = mk('div', null, 'st-graph-controls');
+  const approveBtn = testBtn(
+    t('release.approve_release_approve'),
+    'release-workflow-step-approve',
+    'st-btn st-btn-xs st-touch-target-44',
+    () => void runWfStep('approve'),
+    true,
+  );
+  if (wfBlocked) approveBtn.title = wfLockTip;
+  step2Row.append(approveBtn);
+  wfCard.append(step2Row);
+
+  if (gw.approvedReceipt && gw.approvedReceipt.planDigest === gw.planDigest && gw.planDigest) {
+    const receiptEl = mk(
+      'div',
+      t('release.workflow_approve_receipt', {
+        digest: String(gw.approvedReceipt.planDigest).slice(0, 12),
+        version: gw.approvedReceipt.frozenPlanVersion || '-',
+      }),
+      'st-notice-banner is-info',
+    );
+    receiptEl.setAttribute('data-testid', 'release-workflow-approve-receipt');
+    wfCard.append(receiptEl);
+  }
+
+  // 步骤 3：执行发布（保留默认空白、绝不预填的短版本号人工核对输入 + 前置 fail-closed）
+  const step3Row = mk('div', null, 'st-graph-controls');
+  const verInp = mk('input', null, 'st-input');
+  verInp.type = 'text';
+  verInp.setAttribute('data-testid', 'release-workflow-confirm-version-input');
+  verInp.placeholder = t('release.publish_required_version_confirmversion');
+  verInp.value = gw.confirmVersion || '';
+  verInp.disabled = Boolean(gw.preparing);
+  const publishBtn = testBtn(
+    t('release.execute_remote_release_publish'),
+    'release-workflow-step-publish',
+    'st-btn st-btn-xs st-touch-target-44',
+    () => void runWfStep('publish'),
+    true,
+  );
+  if (wfBlocked) publishBtn.title = wfLockTip;
+  step3Row.append(verInp, publishBtn);
+  wfCard.append(step3Row);
+
+  // 步骤 4：发布后核验（明确区分 PUBLISHED 待核验与 VERIFIED 已核验终态）
+  const step4Row = mk('div', null, 'st-graph-controls');
+  const verifyBtn = testBtn(
+    t('release.release_isolated_verify'),
+    'release-workflow-step-verify',
+    'st-btn st-btn-xs st-touch-target-44',
+    () => void runWfStep('verify'),
+    true,
+  );
+  step4Row.append(verifyBtn);
+  wfCard.append(step4Row);
+
+  // 折叠低频高级选项（仅含既有控件：workflowKind、otpCode、setup/reconcile/finish；自然文档流展开无同轴滚动）
+  const customCount = countReleaseAdvancedCustomizations(gw);
+  const advFold = mk('details', null, 'st-release-advanced-options');
+  advFold.setAttribute('data-testid', 'release-advanced-options');
+  advFold.setAttribute('data-preserve-key', 'release-advanced-options');
+  const advSummary = mk(
+    'summary',
+    customCount > 0
+      ? t('release.workflow_advanced_summary_customized', { count: customCount })
+      : t('release.workflow_advanced_summary'),
+    'st-touch-target-44',
+  );
+  advSummary.setAttribute('data-testid', 'release-advanced-options-summary');
+  const advBody = mk('div', null, 'st-release-advanced-body st-focus-stack');
+
+  const advControls = mk('div', null, 'st-graph-controls');
   const wfSel = mk('select', null, 'st-select');
   wfSel.setAttribute('data-testid', 'release-workflow-kind-select');
   for (const [v, l] of [
@@ -376,21 +632,16 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
     if (gw.workflowKind === v) o.selected = true;
     wfSel.append(o);
   }
-  wfSel.addEventListener('change', () => { gw.workflowKind = wfSel.value; });
-
-  const planInp = mk('input', null, 'st-input');
-  planInp.type = 'text';
-  planInp.setAttribute('data-testid', 'release-workflow-plan-digest-input');
-  planInp.placeholder = t('release.approve_required_freeze_plandigest');
-  planInp.value = gw.planDigest || '';
-  planInp.addEventListener('input', () => { gw.planDigest = planInp.value; });
-
-  const verInp = mk('input', null, 'st-input');
-  verInp.type = 'text';
-  verInp.setAttribute('data-testid', 'release-workflow-confirm-version-input');
-  verInp.placeholder = t('release.publish_required_version_confirmversion');
-  verInp.value = gw.confirmVersion || '';
-  verInp.addEventListener('input', () => { gw.confirmVersion = verInp.value; });
+  const syncAdvSummary = () => {
+    const n = countReleaseAdvancedCustomizations(gw);
+    advSummary.textContent = n > 0
+      ? t('release.workflow_advanced_summary_customized', { count: n })
+      : t('release.workflow_advanced_summary');
+  };
+  wfSel.addEventListener('change', () => {
+    gw.workflowKind = wfSel.value;
+    syncAdvSummary();
+  });
 
   const otpInp = mk('input', null, 'st-input');
   otpInp.type = 'password';
@@ -398,27 +649,67 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
   otpInp.setAttribute('data-testid', 'release-workflow-otp-input');
   otpInp.placeholder = t('release.optional_npm_2fa_publish');
   otpInp.value = gw.otpCode || '';
-  otpInp.addEventListener('input', () => { gw.otpCode = otpInp.value; });
-  wfControls.append(wfSel, planInp, verInp, otpInp);
-  wfCard.append(wfControls);
+  otpInp.addEventListener('input', () => {
+    gw.otpCode = otpInp.value;
+    syncAdvSummary();
+  });
+  advControls.append(wfSel, otpInp);
 
-  const wfStepButtons = [];
+  const auxStepButtons = [];
+  const auxBar = mk('div', null, 'st-graph-controls');
+  for (const st of AUX_RELEASE_STEPS) {
+    const isStepGateLocked = GATED_RELEASE_STEPS.has(st.id)
+      ? wfBlocked
+      : (st.id === 'reconcile' ? reviewBlocked : false);
+    const btn = testBtn(
+      st.label,
+      `release-workflow-step-${st.id}`,
+      'st-btn st-btn-xs st-touch-target-44',
+      () => void runWfStep(st.id),
+      true,
+    );
+    if (isStepGateLocked) btn.title = st.id === 'reconcile' ? reviewLockTip : wfLockTip;
+    auxStepButtons.push({ btn, st, locked: isStepGateLocked });
+    auxBar.append(btn);
+  }
+  advBody.append(advControls, auxBar);
+  advFold.append(advSummary, advBody);
+  wfCard.append(advFold);
+
   const syncWorkflowStepButtons = () => {
-    for (const entry of wfStepButtons) {
-      entry.btn.disabled = gw.busy || entry.locked || (entry.st.hitl && !gw.workflowHitl);
+    const hasDigest = Boolean(String(gw.planDigest || '').trim());
+    const hasConfirmVer = Boolean(String(gw.confirmVersion || '').trim());
+    const hitl = Boolean(gw.workflowHitl);
+    const busyOrPrep = Boolean(gw.busy || gw.preparing);
+    approveBtn.disabled = busyOrPrep || wfBlocked || !hasDigest || !hitl;
+    publishBtn.disabled = busyOrPrep || wfBlocked || !hasDigest || !hitl || !hasConfirmVer || preBlockedOrUnknown;
+    verifyBtn.disabled = busyOrPrep || !hitl;
+    for (const entry of auxStepButtons) {
+      entry.btn.disabled = busyOrPrep || entry.locked || (entry.st.hitl && !hitl);
     }
   };
-  const wHitlLbl = mk('label', null, 'st-wb-check-label');
-  const wHitlChk = mk('input');
-  wHitlChk.type = 'checkbox';
-  wHitlChk.setAttribute('data-testid', 'release-workflow-hitl');
-  wHitlChk.checked = Boolean(gw.workflowHitl);
-  wHitlChk.addEventListener('change', () => { gw.workflowHitl = wHitlChk.checked; syncWorkflowStepButtons(); });
-  wHitlLbl.append(wHitlChk, mk('span', t('release.version_pre_gate_execute_release_skill_step')));
-  wfCard.append(wHitlLbl);
+  wHitlChk.addEventListener('change', () => {
+    gw.workflowHitl = Boolean(wHitlChk.checked);
+    syncWorkflowStepButtons();
+  });
+  verInp.addEventListener('input', () => {
+    gw.confirmVersion = verInp.value;
+    syncWorkflowStepButtons();
+  });
+  syncWorkflowStepButtons();
 
-  const runWfStep = async stepId => {
+  async function runWfStep(stepId) {
+    if (gw.busy || gw.preparing) return;
     gw.busy = true;
+    if (stepId === 'prepare') {
+      // 重跑 prepare 立即置灰并清空旧摘要、旧目标版本与人工输入，防止误复制旧摘要
+      gw.preparing = true;
+      gw.planDigest = '';
+      gw.frozenPlanVersion = '';
+      gw.confirmVersion = '';
+      gw.approvedReceipt = null;
+      gw.workflowHitl = false;
+    }
     remountReleaseIfActive?.();
     try {
       const res = await apiPost('/api/studio/release/workflow', {
@@ -432,6 +723,25 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
       });
       gw.otpCode = '';
       gw.lastWorkflowRes = res;
+      // 每步结束强制复位 workflowHitl，防止跨步骤复用人工确认
+      gw.workflowHitl = false;
+      if (stepId === 'prepare' && res?.ok) {
+        gw.planDigest = String(res.planDigest || res.frozenPlanDigest || '').trim();
+        gw.frozenPlanVersion = String(res.frozenPlanVersion || '').trim();
+        if (res.preconditions) gw.preconditions = res.preconditions;
+      } else if (stepId === 'approve' && res?.ok) {
+        gw.approvedReceipt = {
+          planDigest: gw.planDigest,
+          frozenPlanVersion: gw.frozenPlanVersion,
+          at: new Date().toISOString(),
+        };
+      } else if (stepId === 'publish' && res?.ok && !(res.partial || res.isPartial)) {
+        gw.releaseState = res.releaseState === 'VERIFIED' ? 'PUBLISHED' : (res.releaseState || 'PUBLISHED');
+      } else if (stepId === 'verify' && res?.ok && !(res.partial || res.isPartial)) {
+        gw.releaseState = res.releaseState || 'VERIFIED';
+      } else if (res?.partial || res?.isPartial) {
+        gw.releaseState = 'PARTIAL';
+      }
       onToast?.(
         res.partial || res.isPartial
           ? t('release.remote_release_places_partial_success_safe_interrupt_execute_reconcile_restore_reconcile')
@@ -439,33 +749,15 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
         { tone: res.ok && !(res.partial || res.isPartial) ? 'emerald' : 'warn' },
       );
     } catch (err) {
+      gw.workflowHitl = false;
       gw.lastWorkflowRes = { ok: false, step: stepId, stderr: resolveServerMessage(err, 'release.failed') };
       onToast?.(resolveServerMessage(err, '') || t('release.release_skill_stepid_execute_failed', { step_id: stepId }), { tone: 'warn' });
     } finally {
       gw.busy = false;
+      gw.preparing = false;
       remountReleaseIfActive?.();
     }
-  };
-
-  const stepBar = mk('div', null, 'st-graph-controls');
-  for (const st of RELEASE_STEPS) {
-    const isStepGateLocked = GATED_RELEASE_STEPS.has(st.id)
-      ? wfBlocked
-      : (st.id === 'reconcile' ? reviewBlocked : false);
-    const btn = testBtn(
-      st.label,
-      `release-workflow-step-${st.id}`,
-      'st-btn st-btn-xs',
-      () => void runWfStep(st.id),
-      gw.busy || isStepGateLocked || (st.hitl && !gw.workflowHitl),
-    );
-    if (isStepGateLocked) {
-      btn.title = st.id === 'reconcile' ? reviewLockTip : wfLockTip;
-    }
-    wfStepButtons.push({ btn, st, locked: isStepGateLocked });
-    stepBar.append(btn);
   }
-  wfCard.append(stepBar);
 
   if (gw.lastWorkflowRes) {
     if (gw.lastWorkflowRes.partial || gw.lastWorkflowRes.isPartial) {
@@ -473,7 +765,7 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
       partBanner.setAttribute('data-testid', 'release-workflow-partial-banner');
       partBanner.append(
         mk('span', t('release.remote_release_places_partial_success_status_fail_closed_forbid_retry_publish_immediate_execute_reconcile')),
-        testBtn(t('release.immediate_execute_reconcile_restore_reconcile'), 'release-workflow-reconcile-cta', 'st-btn st-btn-emerald st-btn-xs', () => void runWfStep('reconcile'), gw.busy),
+        testBtn(t('release.immediate_execute_reconcile_restore_reconcile'), 'release-workflow-reconcile-cta', 'st-btn st-btn-emerald st-btn-xs st-touch-target-44', () => void runWfStep('reconcile'), gw.busy),
       );
       wfCard.append(partBanner);
     }

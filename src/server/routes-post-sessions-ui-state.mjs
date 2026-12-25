@@ -17,6 +17,7 @@ import { inspectPublicChatSensitivity } from '../sheet-guard.mjs';
 import { sanitizeBackfillModuleIds } from '../guided-workbench.mjs';
 import { snapshotReviewTargetHashes } from '../review-state/review-archive.mjs';
 import { inspectColdReviewRoundStates } from '../review-state/cold-review-rounds.mjs';
+import { computeTurnPayloadHash, dispatchWithTurnDedup } from '../stage-pipeline/turn-dedup-ledger.mjs';
 import { maskDeepStringsWithSecrets, resolveEffectiveEndpointTier, sendJson } from './http-security.mjs';
 
 export async function handlePostSessionsUiStateRoutes(ctx, mut, req, res, url, pathname, reqMethod) {
@@ -415,41 +416,71 @@ if (pathname === '/api/studio/explore/send' || pathname === '/api/studio/session
               };
             }
           }
-          const sent = await ctx.sessionRegistry.sendTurn({
-            workspaceRoot: target.storageRoot,
-            homeDir: ctx.effectiveHomeDir || ctx.homeDir,
-            runtimeBaseDir: ctx.runtimeBaseDir,
+          const reqTurnId = typeof mut.body.turnId === 'string' ? mut.body.turnId.trim() : '';
+          const reqRetryOf = typeof mut.body.retryOf === 'string' ? mut.body.retryOf.trim() : '';
+          const resolvedModelIdArg = typeof mut.body.modelId === 'string' && mut.body.modelId.trim()
+            ? mut.body.modelId.trim().slice(0, 120)
+            : null;
+          const resolvedHostIdArg = mut.body.hostId || ctx.activePreferredHostId || 'auto';
+          const payloadHash = computeTurnPayloadHash({
             sessionId: mut.body.sessionId || null,
             repoId: target.targetRecord?.id || null,
-            hostId: mut.body.hostId || ctx.activePreferredHostId || 'auto',
-            modelId: typeof mut.body.modelId === 'string' && mut.body.modelId.trim() ? mut.body.modelId.trim().slice(0, 120) : null,
-            addDirs: addDirsFromReadOnly,
+            hostId: resolvedHostIdArg,
+            modelId: resolvedModelIdArg,
             role: mut.body.role || null,
-            sliceTrack: mut.body.sliceTrack || draftCtx?.track || null,
-            anchor: mut.body.anchor || null,
-            title: mut.body.title || null,
+            dispatchTier: enforcedDispatchTier,
+            toolProfile: enforcedToolProfile,
             message: msgText,
             sampleText: smpText,
             mentions: Array.isArray(mut.body.mentions) ? mut.body.mentions : [],
             attachmentRefs: Array.isArray(mut.body.attachmentRefs) ? mut.body.attachmentRefs : [],
-            permissionMode: mut.body.permissionMode || 'sandbox_auto',
-            dispatchTier: enforcedDispatchTier,
-            toolProfile: enforcedToolProfile,
-            parentTxnId: mut.body.parentTxnId || null,
-            reviewTargets: Array.isArray(mut.body.reviewTargets) ? mut.body.reviewTargets : [],
-            sliceId: mut.body.clarifySliceId || 'default',
-            activeDraftOverlayDir,
-            draftSliceId,
-            readOnlySourceFiles: validatedReadOnlySources,
-            contextWindowTokens: mut.body.contextWindowTokens || null,
-            extraSecrets,
-            securityTier,
-            endpointTier: effectiveTier,
-            onTransactionCommitted: ctx.handleL2TransactionCommitted,
-            onTurnFinalized: ctx.handleL3TurnFinalized,
-            mockRunner: ctx.mockRunner,
-            coldReviewMeta: serverColdReviewMeta,
           });
+          const dedupOut = await dispatchWithTurnDedup({
+            workspaceRoot: target.storageRoot,
+            homeDir: ctx.effectiveHomeDir || ctx.homeDir,
+            runtimeBaseDir: ctx.runtimeBaseDir,
+            turnId: reqTurnId || null,
+            retryOf: reqRetryOf || null,
+            payloadHash,
+            bootId: ctx.bootId || null,
+            dispatchFn: () => ctx.sessionRegistry.sendTurn({
+              workspaceRoot: target.storageRoot,
+              homeDir: ctx.effectiveHomeDir || ctx.homeDir,
+              runtimeBaseDir: ctx.runtimeBaseDir,
+              sessionId: mut.body.sessionId || null,
+              turnId: reqTurnId || null,
+              repoId: target.targetRecord?.id || null,
+              hostId: resolvedHostIdArg,
+              modelId: resolvedModelIdArg,
+              addDirs: addDirsFromReadOnly,
+              role: mut.body.role || null,
+              sliceTrack: mut.body.sliceTrack || draftCtx?.track || null,
+              anchor: mut.body.anchor || null,
+              title: mut.body.title || null,
+              message: msgText,
+              sampleText: smpText,
+              mentions: Array.isArray(mut.body.mentions) ? mut.body.mentions : [],
+              attachmentRefs: Array.isArray(mut.body.attachmentRefs) ? mut.body.attachmentRefs : [],
+              permissionMode: mut.body.permissionMode || 'sandbox_auto',
+              dispatchTier: enforcedDispatchTier,
+              toolProfile: enforcedToolProfile,
+              parentTxnId: mut.body.parentTxnId || null,
+              reviewTargets: Array.isArray(mut.body.reviewTargets) ? mut.body.reviewTargets : [],
+              sliceId: mut.body.clarifySliceId || 'default',
+              activeDraftOverlayDir,
+              draftSliceId,
+              readOnlySourceFiles: validatedReadOnlySources,
+              contextWindowTokens: mut.body.contextWindowTokens || null,
+              extraSecrets,
+              securityTier,
+              endpointTier: effectiveTier,
+              onTransactionCommitted: ctx.handleL2TransactionCommitted,
+              onTurnFinalized: ctx.handleL3TurnFinalized,
+              mockRunner: ctx.mockRunner,
+              coldReviewMeta: serverColdReviewMeta,
+            }),
+          });
+          const sent = dedupOut.result;
           sendJson(res, 200, { ...maskDeepStringsWithSecrets(sent, extraSecrets, effectiveTier), ...mut.issueNextCsrfFields() });
           return;
   })();

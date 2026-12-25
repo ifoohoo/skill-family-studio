@@ -449,5 +449,10 @@ export default Object.freeze({
   "wizard_env.runtime_stale_confirm": "确认平滑重启当前工作台以加载最新代码？重启期间会短暂重连。",
   "wizard_env.runtime_stale_hint": "检测到工作台服务端源码较启动时已更新，建议立即平滑重启加载最新版本。",
   "wizard_env.runtime_stale_restart": "平滑重启加载新版",
-  "wizard_env.runtime_stale_title": "服务端源码已更新（{changed_cnt} 处变化）"
+  "wizard_env.runtime_stale_title": "服务端源码已更新（{changed_cnt} 处变化）",
+  "wizard_env.model_probe_timeout_degraded": "探测可用模型列表超时（已超过 8 秒），已降级为手动输入或默认模型，不影响启动冷读。",
+  "wizard_env.model_probe_failed_degraded": "探测可用模型列表失败，已降级为手动输入或默认模型，可点击重试。",
+  "wizard_env.model_probe_retry_btn": "重试探测模型",
+  "wizard_env.model_probe_heterogeneous_same_host_warn": "提示：当前所选审阅宿主（{host}）与主实现宿主相同，建议改选异构宿主以增强独立审阅效果。",
+  "wizard_env.model_probe_heterogeneous_ok_hint": "已选择异构审阅宿主（{host}），可独立开展零历史冷读。"
 });

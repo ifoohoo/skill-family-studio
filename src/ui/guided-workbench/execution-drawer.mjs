@@ -13,110 +13,16 @@ import {
   createResilientEventSource,
   createStatusBadgeNode,
 } from '../tri-shell-state.mjs';
+import {
+  ALLOWED_DRAWER_ACTION_IDS,
+  DRAWER_ACTION_META,
+  buildValidateSummarySection,
+  createExecDrawerRefreshCoordinator,
+  findDrawerIdePrompt,
+} from './execution-drawer-helpers.mjs';
 import { createDomHelpers } from './shared.mjs';
 
-const DRAWER_ACTION_META = [
-  { id: 'artifact_validate', get label() { return t('requirements.graph_validate_artifact_graph_validate'); }, get idePrompt() { return t('requirements.current_repo_dir_run_npx_artifact_graph_validate_root_items_graph'); } },
-  { id: 'version_lock_refresh', get label() { return t('requirements.refresh_traceability_version_lock_version_lock_refresh'); }, get idePrompt() { return t('requirements.current_repo_dir_run_npx_artifact_graph_version_lock_refresh_all_root_npx'); } },
-  { id: 'semantic_triage', get label() { return t('requirements.change_triage_semantic_triage'); }, get idePrompt() { return t('requirements.current_repo_run_npx_artifact_graph_triage_root_polish_auto_lock_sync_downstream'); } },
-  { id: 'sft_validate_plan', get label() { return t('requirements.test_proposal_receipt_verify_sft_test_plan_sft_runs'); }, get idePrompt() { return t('requirements.drawer_prompt_sft_validate'); } },
-  { id: 'sop_reverse_preview', get label() { return t('requirements.sop_draft_reverse_preview_sop_reverse'); }, get idePrompt() { return t('requirements.user_story_sop_reverse_mjs_current_dialogue_draft_reverse_spec_requirement_user_story'); } },
-  { id: 'dsh_headless_trial', get label() { return t('requirements.none_isolated_minimal_sample_trial_deepseek_harness'); }, get idePrompt() { return t('requirements.isolated_skill_family_execution_driver_execute_minimal_sample_trial_check_sessiontracebundle_summary'); } },
-  { id: 'foundation_core_check', get label() { return t('requirements.foundation_managed_file_lock_verify_corecheck'); }, get idePrompt() { return t('requirements.current_repo_foundation_managed_file_lock_items_done'); } },
-  { id: 'project_synth', get label() { return t('requirements.engineering_config_projen_synth'); }, get idePrompt() { return t('requirements.current_repo_check_projenrc_js_config_execute_synth_sync_file'); } },
-  { id: 'foundation_relock', get label() { return t('requirements.managed_file_summary_lock_runrelock'); }, get idePrompt() { return t('requirements.current_repo_check_managed_file_change_refresh_skill_family_managed_file_lock_json'); } },
-  { id: 'deps_install_controlled', get label() { return t('requirements.controlled_install_pnpm_npm_install_human_confirm'); }, get idePrompt() { return t('requirements.current_repo_check_package_json_lock_file_done_controlled_install'); }, requiresSecondaryHitl: true },
-  { id: 'public_package_build', get label() { return t('requirements.scripts_build'); }, get idePrompt() { return t('requirements.current_repo_verify_scripts_build_pass'); } },
-  { id: 'docs_site_check', get label() { return t('requirements.doc_items_readonly_check_isolated_dir_preview'); }, get idePrompt() { return t('requirements.skill_family_docs_check_site_doc_validate'); } },
-  { id: 'docs_site_refresh_lock', get label() { return t('requirements.refresh_doc_coverage_lock_human_confirm'); }, get idePrompt() { return t('requirements.done_doc_body_check_refresh_doc_coverage_lock'); }, requiresSecondaryHitl: true },
-  { id: 'skill_family_audit', get label() { return t('requirements.independent_spec_audit_skill_family_audit'); }, get idePrompt() { return t('requirements.items_check_skill_family_audit_spec_items'); } },
-];
-export const ALLOWED_DRAWER_ACTION_IDS = Object.freeze(DRAWER_ACTION_META.map(a => a.id));
-
-function findDrawerIdePrompt(actionId) {
-  return DRAWER_ACTION_META.find(a => a.id === actionId)?.idePrompt || '';
-}
-
-export function createExecDrawerRefreshCoordinator({ maxCompleted = 64 } = {}) {
-  const limit = Number.isInteger(maxCompleted) && maxCompleted > 0 ? maxCompleted : 64;
-  let refreshEpoch = 0;
-  const inFlightRefreshByRunId = new Map();
-  const refreshedRunIds = new Set();
-
-  function resetForRepoSwitch() {
-    refreshEpoch += 1;
-    inFlightRefreshByRunId.clear();
-    refreshedRunIds.clear();
-  }
-
-  function addCompleted(runId) {
-    if (refreshedRunIds.has(runId)) {
-      refreshedRunIds.delete(runId);
-    }
-    refreshedRunIds.add(runId);
-    if (refreshedRunIds.size > limit) {
-      const oldestKey = refreshedRunIds.values().next().value;
-      if (oldestKey !== undefined) refreshedRunIds.delete(oldestKey);
-    }
-  }
-
-  function triggerRefresh(runId, refreshFn) {
-    if (typeof runId !== 'string' || !runId.trim()) {
-      if (typeof refreshFn !== 'function') return Promise.resolve();
-      try {
-        return Promise.resolve(refreshFn());
-      } catch (err) {
-        return Promise.reject(err);
-      }
-    }
-    if (refreshedRunIds.has(runId)) {
-      return Promise.resolve({ skipped: true, reason: 'already_refreshed' });
-    }
-    if (inFlightRefreshByRunId.has(runId)) {
-      return inFlightRefreshByRunId.get(runId);
-    }
-    const capturedEpoch = refreshEpoch;
-    let p;
-    p = Promise.resolve()
-      .then(() => (typeof refreshFn === 'function' ? refreshFn() : undefined))
-      .then(result => {
-        if (capturedEpoch === refreshEpoch) {
-          addCompleted(runId);
-        }
-        return result;
-      })
-      .finally(() => {
-        if (capturedEpoch === refreshEpoch && inFlightRefreshByRunId.get(runId) === p) {
-          inFlightRefreshByRunId.delete(runId);
-        }
-      });
-    inFlightRefreshByRunId.set(runId, p);
-    return p;
-  }
-
-  function getInFlight(runId) {
-    return typeof runId === 'string' && runId.trim()
-      ? (inFlightRefreshByRunId.get(runId) || null)
-      : null;
-  }
-
-  function getState() {
-    return {
-      refreshEpoch,
-      inFlightCount: inFlightRefreshByRunId.size,
-      refreshedCount: refreshedRunIds.size,
-      hasRefreshed: id => refreshedRunIds.has(id),
-    };
-  }
-
-  return {
-    resetForRepoSwitch,
-    addCompleted,
-    triggerRefresh,
-    getInFlight,
-    getState,
-  };
-}
+export { ALLOWED_DRAWER_ACTION_IDS, createExecDrawerRefreshCoordinator };
 
 const defaultExecRefreshCoordinator = createExecDrawerRefreshCoordinator();
 const activeRepoByCoordinator = new WeakMap();
@@ -268,6 +174,117 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
   head.append(titleWrap, closeBtn);
   aside.append(head);
 
+  const argsRegion = mk('div', null, 'st-exec-drawer-args-region');
+  argsRegion.setAttribute('data-testid', 'procedure-args-region');
+
+  const isVersionLockProcedure = state.execActionId === 'version_lock_refresh';
+  const usedGlobalDoc = typeof globalThis.document !== 'undefined' && doc === globalThis.document;
+  const isHostAlive = () => {
+    if (!doc || !drawerHost) return false;
+    if (typeof drawerHost.isConnected === 'boolean' && !drawerHost.isConnected) return false;
+    if (usedGlobalDoc && typeof globalThis.document === 'undefined') return false;
+    return true;
+  };
+  const safeStateChange = () => {
+    if (!isHostAlive()) return;
+    onStateChange();
+  };
+  const buildStructuredProcedureOptions = () => {
+    if (state.execActionId !== 'version_lock_refresh') return {};
+    return {
+      refreshAll: Boolean(state.execRefreshAll),
+      ...(state.execRemoveOrphans ? { removeOrphans: true } : {}),
+    };
+  };
+  const buildPreviewCacheKey = () => JSON.stringify({
+    repoId: normalizedRepoId || '',
+    procedureId: state.execActionId,
+    options: buildStructuredProcedureOptions(),
+  });
+
+  let previewSummaryEl = null;
+  let syncConfirmControls = () => {};
+  let activePreviewPromise = null;
+  const updatePreviewSummaryDom = () => {
+    if (!previewSummaryEl || !isHostAlive()) return;
+    const needPreview = Boolean(isVersionLockProcedure && state.execRefreshAll);
+    previewSummaryEl.hidden = !needPreview;
+    if (!needPreview) return;
+    if (state.execPreviewLoading) {
+      previewSummaryEl.className = 'st-procedure-preview-summary st-muted-xs';
+      previewSummaryEl.textContent = t('requirements.procedure_preview_loading');
+    } else if (state.execPreviewError) {
+      previewSummaryEl.className = 'st-wb-inline-error';
+      previewSummaryEl.textContent = state.execPreviewError;
+    } else if (state.execConfirmDigest) {
+      previewSummaryEl.className = 'st-procedure-preview-summary st-muted-xs';
+      previewSummaryEl.textContent = t('requirements.procedure_preview_ready', {
+        command: state.execPreviewCommand || state.execActionId,
+        digest: String(state.execConfirmDigest).slice(0, 12),
+      });
+    } else {
+      previewSummaryEl.className = 'st-procedure-preview-summary st-muted-xs';
+      previewSummaryEl.textContent = t('requirements.procedure_preview_pending');
+    }
+  };
+
+  const requestProcedurePreview = () => {
+    if (state.execActionId !== 'version_lock_refresh' || !state.execRefreshAll || typeof apiJson !== 'function') return Promise.resolve(null);
+    const reqKey = buildPreviewCacheKey();
+    if (activePreviewPromise && state.execPreviewKey === reqKey) return activePreviewPromise;
+    const mySeq = (Number(state._execPreviewSeq) || 0) + 1;
+    state._execPreviewSeq = mySeq;
+    state.execPreviewLoading = true;
+    state.execPreviewError = null;
+    state.execConfirmDigest = null;
+    state.execPreviewCommand = null;
+    state.execPreviewKey = reqKey;
+    updatePreviewSummaryDom();
+    const p = (async () => {
+      try {
+        const res = await apiJson('/api/studio/execution/preview', {
+          method: 'POST',
+          body: JSON.stringify({
+            repo: normalizedRepoId || repoId,
+            procedureId: state.execActionId,
+            options: buildStructuredProcedureOptions(),
+          }),
+        });
+        if (state._execPreviewSeq !== mySeq) return null;
+        if (res && res.confirmDigest) {
+          state.execConfirmDigest = String(res.confirmDigest);
+          state.execPreviewCommand = String(res.commandPreview || '');
+          state.execPreviewError = null;
+        } else if (!res || res.ok === false) {
+          state.execConfirmDigest = null;
+          state.execPreviewCommand = null;
+          state.execPreviewError = resolveServerMessage(res, 'requirements.procedure_preview_failed');
+        } else {
+          state.execConfirmDigest = null;
+          state.execPreviewCommand = null;
+          state.execPreviewError = null;
+        }
+      } catch (err) {
+        if (state._execPreviewSeq !== mySeq) return null;
+        state.execConfirmDigest = null;
+        state.execPreviewCommand = null;
+        state.execPreviewError = resolveServerMessage(err, 'requirements.procedure_preview_failed');
+      } finally {
+        if (state._execPreviewSeq === mySeq) {
+          state.execPreviewLoading = false;
+          if (activePreviewPromise === p) activePreviewPromise = null;
+          if (isHostAlive()) {
+            updatePreviewSummaryDom();
+            syncConfirmControls();
+          }
+        }
+      }
+      return state.execConfirmDigest;
+    })();
+    activePreviewPromise = p;
+    return p;
+  };
+
   const actionBox = mk('div', null, 'st-wb-field');
   actionBox.append(label(t('requirements.select_controlled_step_command'), 'st-exec-action-select'));
   const sel = mk('select', null, 'st-select');
@@ -282,7 +299,12 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
   sel.addEventListener('change', () => {
     state.execActionId = sel.value;
     state.execHitl = false;
+    state.execRefreshAll = false;
     state.execRemoveOrphans = false;
+    state.execConfirmDigest = null;
+    state.execPreviewCommand = null;
+    state.execPreviewError = null;
+    state.execPreviewKey = null;
     state.execIdePrompt = findDrawerIdePrompt(sel.value);
     if (state.execStatus !== 'running') {
       state.execStatus = 'idle';
@@ -295,18 +317,49 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
     onStateChange();
   });
   actionBox.append(sel);
-  aside.append(actionBox);
+  argsRegion.append(actionBox);
   if (fallbackFromActionId) {
     const fallbackNotice = mk('div', t('requirements.unknown_exec_action_fallback', { action_id: fallbackFromActionId }), 'st-wb-inline-error');
     fallbackNotice.setAttribute('role', 'alert');
     fallbackNotice.setAttribute('data-testid', 'exec-action-fallback-notice');
-    aside.append(fallbackNotice);
+    argsRegion.append(fallbackNotice);
   }
 
   let orphanHintEl = null;
-  if (state.execActionId === 'version_lock_refresh') {
+  if (isVersionLockProcedure) {
+    const refreshAllBox = mk('div', null, 'st-wb-field st-procedure-option-card');
+    const refreshAllLabel = mk('label', null, 'st-wb-check-label st-touch-target-44');
+    const refreshAllChk = mk('input');
+    refreshAllChk.type = 'checkbox';
+    refreshAllChk.id = 'st-exec-refresh-all';
+    refreshAllChk.setAttribute('data-testid', 'procedure-refresh-all');
+    refreshAllChk.checked = Boolean(state.execRefreshAll);
+    refreshAllChk.disabled = !writable || state.execStatus === 'running';
+    refreshAllChk.addEventListener('change', () => {
+      state.execRefreshAll = Boolean(refreshAllChk.checked);
+      state.execHitl = false;
+      state.execConfirmDigest = null;
+      state.execPreviewCommand = null;
+      state.execPreviewError = null;
+      state.execPreviewKey = null;
+      syncConfirmControls();
+      if (state.execRefreshAll) {
+        void requestProcedurePreview();
+      } else {
+        updatePreviewSummaryDom();
+      }
+    });
+    const refreshAllTextWrap = mk('span', null, 'st-procedure-option-text');
+    refreshAllTextWrap.append(
+      mk('span', t('requirements.procedure_refresh_all_label')),
+      mk('span', t('requirements.procedure_refresh_all_desc'), 'st-muted-xs'),
+    );
+    refreshAllLabel.append(refreshAllChk, refreshAllTextWrap);
+    refreshAllBox.append(refreshAllLabel);
+    argsRegion.append(refreshAllBox);
+
     const orphanBox = mk('div', null, 'st-wb-field');
-    const orphanLabel = mk('label', null, 'st-wb-check-label');
+    const orphanLabel = mk('label', null, 'st-wb-check-label st-touch-target-44');
     const orphanChk = mk('input');
     orphanChk.type = 'checkbox';
     orphanChk.id = 'st-exec-remove-orphans';
@@ -314,15 +367,25 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
     orphanChk.checked = Boolean(state.execRemoveOrphans);
     orphanChk.disabled = !writable || state.execStatus === 'running';
     orphanChk.addEventListener('change', () => {
-      state.execRemoveOrphans = orphanChk.checked;
+      state.execRemoveOrphans = Boolean(orphanChk.checked);
+      state.execConfirmDigest = null;
+      state.execPreviewCommand = null;
+      state.execPreviewError = null;
+      state.execPreviewKey = null;
       if (orphanChk.checked) {
         orphanHintEl?.remove?.();
         orphanHintEl = null;
       }
+      if (state.execRefreshAll) {
+        state.execHitl = false;
+        void requestProcedurePreview();
+      }
+      updatePreviewSummaryDom();
+      syncConfirmControls();
     });
     orphanLabel.append(orphanChk, mk('span', t('requirements.sync_clean_delete_node_isolated_version_lock_remove_orphans')));
     orphanBox.append(orphanLabel);
-    aside.append(orphanBox);
+    argsRegion.append(orphanBox);
   }
   if (state.execActionId === 'skill_family_audit') {
     const modeBox = mk('div', null, 'st-wb-field');
@@ -338,29 +401,68 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
     }
     modeSel.addEventListener('change', () => {
       state.execAuditMode = modeSel.value;
+      state.execHitl = false;
+      syncConfirmControls();
+      onStateChange();
     });
     modeBox.append(modeSel);
-    aside.append(modeBox);
+    argsRegion.append(modeBox);
+  }
+
+  const confirmRegion = mk('div', null, 'st-exec-drawer-confirm-region');
+  confirmRegion.setAttribute('data-testid', 'procedure-confirm-region');
+  if (isVersionLockProcedure) {
+    previewSummaryEl = mk('div', null, 'st-procedure-preview-summary st-muted-xs');
+    previewSummaryEl.setAttribute('data-testid', 'procedure-preview-summary');
+    updatePreviewSummaryDom();
+    confirmRegion.append(previewSummaryEl);
   }
 
   const hitlBar = mk('div', null, 'st-wb-hitl-bar');
-  const chkWrap = mk('label', null, 'st-wb-check-label');
+  const chkWrap = mk('label', null, 'st-wb-check-label st-touch-target-44');
   const chk = mk('input');
   chk.type = 'checkbox';
   chk.id = 'st-exec-hitl';
+  chk.setAttribute('data-testid', 'procedure-confirm-execute');
   chk.checked = Boolean(state.execHitl);
   chk.disabled = !writable || state.execStatus === 'running';
-  chk.addEventListener('change', () => {
-    state.execHitl = chk.checked;
-    runBtn.disabled = !writable || !state.execHitl || state.execStatus === 'running';
-  });
-  chkWrap.append(chk, mk('span', t('requirements.confirmed_start_controlled_step_validate_csrf_token')));
 
-  const runBtn = mk('button', state.execStatus === 'running' ? t('requirements.execute_ui_4185') : t('requirements.confirm_execute'), 'st-btn st-btn-primary');
+  const isRunDisabled = () => !writable || !state.execHitl || state.execStatus === 'running';
+
+  const runBtn = mk('button', state.execStatus === 'running' ? t('requirements.execute_ui_4185') : t('requirements.confirm_execute'), 'st-btn st-btn-primary st-touch-target-44');
   runBtn.type = 'button';
   runBtn.id = 'st-exec-run-btn';
-  runBtn.disabled = !writable || !state.execHitl || state.execStatus === 'running';
+  runBtn.setAttribute('data-testid', 'procedure-run-execute-btn');
+  runBtn.disabled = isRunDisabled();
+  syncConfirmControls = () => {
+    chk.checked = Boolean(state.execHitl);
+    runBtn.disabled = isRunDisabled();
+  };
+  chk.addEventListener('change', () => {
+    state.execHitl = Boolean(chk.checked);
+    runBtn.disabled = isRunDisabled();
+    if (isVersionLockProcedure && state.execRefreshAll && state.execHitl && writable && !state.execConfirmDigest && state.execPreviewKey !== buildPreviewCacheKey()) {
+      void requestProcedurePreview();
+    }
+  });
+  chkWrap.append(chk, mk('span', t('requirements.confirmed_start_controlled_step_validate_csrf_token')));
   runBtn.addEventListener('click', async () => {
+    if (isRunDisabled()) return;
+    if (isVersionLockProcedure && state.execRefreshAll) {
+      const wantKey = buildPreviewCacheKey();
+      if (activePreviewPromise && state.execPreviewKey === wantKey) {
+        await activePreviewPromise;
+      } else if (!state.execConfirmDigest && state.execPreviewKey !== wantKey) {
+        await requestProcedurePreview();
+      }
+      if (state.execPreviewError || !state.execConfirmDigest) {
+        state.execStatus = 'failed';
+        state.execLogs.push(t('requirements.drawer_error_log', { message: state.execPreviewError || t('requirements.procedure_preview_failed') }));
+        onToast?.(state.execPreviewError || t('requirements.procedure_preview_failed'), { tone: 'warn' });
+        safeStateChange();
+        return;
+      }
+    }
     const currentRunId = `exec-run-${++execRunSeq}`;
     state.execRunId = currentRunId;
     state.execStatus = 'running';
@@ -368,25 +470,43 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
     state.execValidationSummary = null;
     state.execDeterministic = { status: 'running', label: t('requirements.validate_running'), detail: '' };
     state.execIndependentReview = { status: 'checking', label: t('requirements.pending_check_independent_review_receipt'), detail: '' };
-    onStateChange();
+    safeStateChange();
     try {
       const csrf = await apiJson('/api/studio/driver/csrf', { headers: { 'X-Studio-Request': '1' } });
+      const lockParams = state.execRemoveOrphans ? { removeOrphans: true } : {};
+      const runBody = isVersionLockProcedure && state.execRefreshAll && state.execConfirmDigest
+        ? {
+            repo: repoId,
+            procedureId: 'version_lock_refresh',
+            actionId: 'version_lock_refresh',
+            options: buildStructuredProcedureOptions(),
+            params: { ...lockParams, refreshAll: true },
+            humanConfirmed: true,
+            hitlConfirmed: true,
+            confirmDigest: state.execConfirmDigest,
+            csrfToken: csrf.token,
+          }
+        : {
+            repo: repoId,
+            actionId: state.execActionId,
+            csrfToken: csrf.token,
+            hitlConfirmed: true,
+            params: (() => {
+              const p = isVersionLockProcedure ? { ...lockParams } : {};
+              if (state.execActionId === 'deps_install_controlled' || state.execActionId === 'docs_site_refresh_lock') p.hitlConfirmed = true;
+              if (state.execActionId === 'skill_family_audit') p.auditMode = state.execAuditMode || 'conformance';
+              return p;
+            })(),
+          };
       const started = await apiJson('/api/studio/execution/run', {
         method: 'POST',
-        body: JSON.stringify({
-          repo: repoId,
-          actionId: state.execActionId,
-          csrfToken: csrf.token,
-          hitlConfirmed: true,
-          params: (() => {
-            const p = {};
-            if (state.execActionId === 'version_lock_refresh' && state.execRemoveOrphans) p.removeOrphans = true;
-            if (state.execActionId === 'deps_install_controlled' || state.execActionId === 'docs_site_refresh_lock') p.hitlConfirmed = true;
-            if (state.execActionId === 'skill_family_audit') p.auditMode = state.execAuditMode || 'conformance';
-            return p;
-          })(),
-        }),
+        body: JSON.stringify(runBody),
       });
+      if (isVersionLockProcedure) {
+        state.execHitl = false;
+        state.execConfirmDigest = null;
+        state.execPreviewKey = null;
+      }
       state.execJobId = started.jobId;
       state.execIdePrompt = started.idePrompt;
       if (typeof EventSource !== 'undefined') {
@@ -400,18 +520,18 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
             stdout: ev => {
               const d = parseSseJson(ev);
               if (d.text) state.execLogs.push(d.text);
-              onStateChange();
+              safeStateChange();
             },
             stderr: ev => {
               const d = parseSseJson(ev);
               if (d.text) state.execLogs.push(`[stderr] ${d.text}`);
-              onStateChange();
+              safeStateChange();
             },
             dual_check: ev => {
               const d = parseSseJson(ev);
               state.execDeterministic = d.deterministicCheck || state.execDeterministic;
               state.execIndependentReview = d.independentReview || state.execIndependentReview;
-              onStateChange();
+              safeStateChange();
             },
             done: async ev => {
               const d = parseSseJson(ev);
@@ -420,7 +540,7 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
               state.execDeterministic = d.deterministicCheck || state.execDeterministic;
               state.execIndependentReview = d.independentReview || state.execIndependentReview;
               state._execSse = null;
-              onStateChange();
+              safeStateChange();
               if (state.execStatus === 'succeeded') {
                 onToast?.(t('requirements.drawer_toast_done', { summary: d.summary || t('requirements.drawer_done_fallback') }), { tone: 'emerald' });
                 if (state.repoId && normalizedRepoId && state.repoId !== normalizedRepoId) {
@@ -435,12 +555,12 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
           },
           onReconnecting: ({ attempt, maxRetries }) => {
             state.execLogs.push(t('requirements.reconnect_attempt_maxretries_in_progress_step_log_n', { attempt: attempt, max_retries: maxRetries }));
-            onStateChange();
+            safeStateChange();
           },
           onExhausted: () => {
             if (state.execStatus === 'running') state.execStatus = 'failed';
             state._execSse = null;
-            onStateChange();
+            safeStateChange();
           },
         });
         state._execSse = es;
@@ -449,11 +569,11 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
       state.execStatus = 'failed';
       state.execLogs.push(t('requirements.drawer_error_log', { message: resolveServerMessage(err, 'requirements.drawer_start_failed') }));
       onToast?.(resolveServerMessage(err, 'requirements.drawer_start_failed'), { tone: 'warn' });
-      onStateChange();
+      safeStateChange();
     }
   });
   hitlBar.append(chkWrap, runBtn);
-  aside.append(hitlBar);
+  confirmRegion.append(hitlBar);
 
   // AI 双检状态卡片
   const dualStrip = mk('div', null, 'st-wb-dual-check');
@@ -472,7 +592,7 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
     mk('div', d2.detail || '', 'st-muted-xs'),
   );
   dualStrip.append(dc1, dc2);
-  aside.append(dualStrip);
+  argsRegion.append(dualStrip);
 
   const logsText = state.execLogs.join('');
   if (
@@ -489,94 +609,16 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
     hintBox.setAttribute('role', 'alert');
     hintBox.setAttribute('data-testid', 'exec-orphan-lock-hint');
     orphanHintEl = hintBox;
-    aside.append(hintBox);
+    argsRegion.append(hintBox);
   }
 
-  const rawValidationSummary = state.execActionId === 'artifact_validate' && state.execValidationSummary
-    && typeof state.execValidationSummary === 'object'
-    ? state.execValidationSummary
-    : null;
-  const validateBlocking = Array.isArray(rawValidationSummary?.blockingIssues)
-    ? rawValidationSummary.blockingIssues
-    : [];
-  const validateWarnings = Array.isArray(rawValidationSummary?.warningGroups)
-    ? rawValidationSummary.warningGroups
-    : [];
-  const validateParseError = rawValidationSummary?.parseError
-    ? String(rawValidationSummary.parseError)
-    : '';
-  const validateStderrText = rawValidationSummary?.stderrText
-    ? String(rawValidationSummary.stderrText)
-    : '';
-  const hasValidateSummary = Boolean(rawValidationSummary && (
-    Array.isArray(rawValidationSummary.blockingIssues)
-    || Array.isArray(rawValidationSummary.warningGroups)
-    || validateParseError
-    || validateStderrText
-    || Number.isFinite(rawValidationSummary.blockingCount)
-    || Number.isFinite(rawValidationSummary.warningCount)
-  ));
-
-  if (hasValidateSummary) {
-    const summaryBlock = mk('div', null, 'st-wb-subcard');
-    summaryBlock.setAttribute('data-testid', 'exec-validate-summary');
-    summaryBlock.append(mk('div', t('requirements.structured_validate_result'), 'st-muted-xs'));
-    const blockingLines = [];
-    for (const issue of validateBlocking) {
-      const code = String(issue?.code || 'UNKNOWN');
-      const loc = `${issue?.path || 'artifact-graph validate'}:${issue?.line || 1}`;
-      const msg = String(issue?.message || '');
-      blockingLines.push(`[ERROR] ${code} ${loc} ${msg}`.trim());
-    }
-    if (validateParseError && !blockingLines.some(line => line.includes(validateParseError))) {
-      blockingLines.push(`[ERROR] ARTIFACT_VALIDATE_PARSE_ERROR artifact-graph validate:1 ${validateParseError}`);
-    }
-    if (validateStderrText && !blockingLines.some(line => line.includes(validateStderrText))) {
-      blockingLines.push(`[ERROR] ARTIFACT_VALIDATE_STDERR stderr:1 ${validateStderrText}`);
-    }
-    if (blockingLines.length > 0) {
-      const blockingList = mk('div', null, 'st-wb-field');
-      blockingList.setAttribute('data-testid', 'exec-validate-blocking-list');
-      blockingList.setAttribute('role', 'alert');
-      blockingList.append(mk('div', t('requirements.blocking_error_blockinglines_length_items_default_all_expand', { length: blockingLines.length }), 'st-muted-xs'));
-      for (const line of blockingLines) {
-        blockingList.append(mk('div', line, 'st-muted-xs st-tabular'));
-      }
-      summaryBlock.append(blockingList);
-    }
-    if (validateWarnings.length > 0) {
-      const warningFold = mk('details', null, 'st-page-diagnostics-fold');
-      warningFold.setAttribute('data-testid', 'exec-validate-warnings-fold');
-      const warningTotal = validateWarnings.reduce((sum, group) => sum + (Number(group?.count) || 0), 0)
-        || (Number(rawValidationSummary.warningCount) || 0);
-      warningFold.append(mk('summary', t('requirements.blocking_warning_total_warningtotal_items_validatewarnings_length_default', { warning_total: warningTotal, length: validateWarnings.length })));
-      const warningBody = mk('div', null, 'st-page-diagnostics-body');
-      for (const group of validateWarnings) {
-        const code = String(group?.code || 'UNKNOWN');
-        const count = Number(group?.count) || 0;
-        const samples = Array.isArray(group?.samples) ? group.samples : [];
-        warningBody.append(mk('div', `${code} ×${count}`, 'st-muted-xs st-tabular'));
-        for (const sample of samples) {
-          warningBody.append(mk('div', `  ${sample}`, 'st-muted-xs'));
-        }
-      }
-      warningFold.append(warningBody);
-      summaryBlock.append(warningFold);
-    }
-    aside.append(summaryBlock);
-  }
+  const { summaryBlock, useRawLogFold } = buildValidateSummarySection(mk, state);
+  if (summaryBlock) argsRegion.append(summaryBlock);
 
   // 实时日志终端
   const logCard = mk('div', null, 'st-wb-log-wrap');
   logCard.append(mk('div', t('requirements.execute_log'), 'st-muted-xs'));
   const pre = mk('pre', state.execLogs.length > 0 ? state.execLogs.join('') : t('requirements.pending_confirm_start_stream_output'), 'st-exec-log');
-  const useRawLogFold = Boolean(
-    hasValidateSummary
-    && !validateParseError
-    && rawValidationSummary?.rawTruncated !== true
-    && Array.isArray(rawValidationSummary?.blockingIssues)
-    && Array.isArray(rawValidationSummary?.warningGroups),
-  );
   if (useRawLogFold) {
     const rawLogFold = mk('details', null, 'st-page-diagnostics-fold');
     rawLogFold.setAttribute('data-testid', 'exec-raw-log-fold');
@@ -586,7 +628,7 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
   } else {
     logCard.append(pre);
   }
-  aside.append(logCard);
+  argsRegion.append(logCard);
 
   // 底部协作续接入口（移除旧复制提示词断头路；只读模式给出清晰降级说明）
   const footer = mk('div', null, 'st-wb-action-bar');
@@ -620,7 +662,8 @@ export function mountExecutionDrawer(drawerHost, opts = {}) {
   } else {
     footer.append(mk('span', t('requirements.current_places_readonly_mode_readonly_log_remove_readonly_agent_execute_revision'), 'st-muted-xs'));
   }
-  aside.append(footer);
+  confirmRegion.append(footer);
+  aside.append(argsRegion, confirmRegion);
 
   drawerHost.append(aside);
   bindExecDrawerCloseHandlers(drawerHost, closeDrawer, doc);

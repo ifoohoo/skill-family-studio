@@ -20,6 +20,7 @@ import {
 } from '../review-state/review-archive.mjs';
 import { recordCompletedColdReviewRound } from '../review-state/cold-review-rounds.mjs';
 import { loadSessionFromDisk, saveSessionToDisk } from './session-registry-store.mjs';
+import { updateTurnDedupStatus } from './turn-dedup-ledger.mjs';
 
 async function applyGrillMeTailIfPresent({ run, layout, homeDir, runtimeBaseDir, sliceId }) {
   if (!run.assistantText || !/```studio-tail/i.test(run.assistantText)) return null;
@@ -290,6 +291,24 @@ export async function finalizeAndPersistTurn({
 
   if (run.status === 'running') {
     run.status = run.aborted ? 'aborted' : 'completed';
+  }
+  run.stateRev = (Number(run.stateRev) || 0) + 1;
+  if (run.clientTurnId) {
+    const lowStop = String(stopReason || '').toLowerCase();
+    const dedupFinalStatus = run.aborted
+      ? 'aborted'
+      : (lowStop === 'timeout' || lowStop.endsWith('_timeout'))
+        ? 'timeout'
+        : run.status === 'failed'
+          ? 'failed'
+          : 'completed';
+    await updateTurnDedupStatus({
+      workspaceRoot: layout.rootReal,
+      homeDir,
+      runtimeBaseDir,
+      turnId: run.clientTurnId,
+      status: dedupFinalStatus,
+    }).catch(() => {});
   }
   if (effectiveOnTurnFinalized) {
     await Promise.resolve(effectiveOnTurnFinalized({

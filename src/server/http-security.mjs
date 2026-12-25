@@ -116,13 +116,19 @@ export const MIME_TYPES = {
 
 export const UI_PACK_STATIC_EXTS = new Set(['.mjs', '.js', '.css', '.wasm', '.woff2', '.json', '.txt', '.svg']);
 export const MANUAL_ASSET_ALLOWED_EXTS = new Set(['.png', '.json', '.html', '.md', '.svg']);
-const WATCH_BLACKLIST_SEGMENTS = new Set([
+export const WATCH_BLACKLIST_SEGMENTS = new Set([
   '.git',
   'node_modules',
   'dist',
   '.cache',
   '.runs',
   '.release-skill',
+  '.skill-family-studio',
+  '.artifact-graph',
+  'fixtures',
+  '.evidence',
+  'coverage',
+  'test-results',
 ]);
 
 const PACK_BLACKLISTED_SEGMENTS = new Set([
@@ -584,6 +590,37 @@ function resolveVendorAssetEntry({ routePath, resolveCandidates, pkgDepthFromFil
     i18nKey: 'server.error.http_security_3', i18nParams: { p1: routePath }, error: `未能通过 import.meta.resolve 定位受管前端依赖资源：${routePath}`,
   };
 }
+
+function resolveSharedRedactionCoreAsset() {
+  const routePath = '/assets/shared/redaction-core.mjs';
+  const candidates = [];
+  try {
+    candidates.push(fileURLToPath(new URL('../../../execution-driver/src/redaction-core.mjs', import.meta.url)));
+  } catch {}
+  try {
+    const driverEntry = fileURLToPath(import.meta.resolve('skill-family-execution-driver'));
+    candidates.push(join(dirname(driverEntry), 'redaction-core.mjs'));
+  } catch {}
+  for (const cand of candidates) {
+    try {
+      const st = lstatSync(cand);
+      if (st.isSymbolicLink() || !st.isFile()) continue;
+      const realFile = realpathSync(cand);
+      return { ok: true, routePath, file: realFile, type: MIME_TYPES['.mjs'] };
+    } catch {}
+  }
+  return {
+    ok: false,
+    routePath,
+    i18nKey: 'server.error.http_security_3',
+    i18nParams: { p1: routePath },
+    error: `未能定位共享脱敏核心静态模块：${routePath}`,
+  };
+}
+
+export const SHARED_ASSET_MAP = new Map([
+  ['/assets/shared/redaction-core.mjs', resolveSharedRedactionCoreAsset()],
+]);
 
 export const VENDOR_ASSET_MAP = new Map([
   [

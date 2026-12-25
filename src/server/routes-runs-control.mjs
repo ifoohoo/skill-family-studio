@@ -1,13 +1,19 @@
 // @requirement REQ-STUDIO-039
+// @requirement REQ-STUDIO-041
 // @spec SPEC-STUDIO-20261224-2
-// 受控运行只读状态查询（免锁）与受控取消接口（不返回 409 于写锁冲突域之外保持既有契约）。
+// @spec SPEC-STUDIO-20261225-2
+// 受控运行与冷读会话只读轮询接口（免锁、严禁轮换 CSRF）与受控取消接口。
 
 import { cleanString } from '../review-state.mjs';
+import { getActiveReviewRun } from '../review-state/review-runs.mjs';
 import { cancelQueuedRun, getRunStatus } from '../runtime-store.mjs';
-import { sendJson } from './http-security.mjs';
-import { requireStrictHost, resolveGuardOrRunRepoRecord } from './routes-v018-shared.mjs';
+import { isSafeLoopbackOrigin, maskDeepStringsWithSecrets, sendJson } from './http-security.mjs';
+import { getExpectedLoopbackPort, requireStrictHost, resolveGuardOrRunRepoRecord } from './routes-v018-shared.mjs';
 
 const CANCEL_ROUTE_RE = /^\/api\/studio\/runs\/([^/]+)\/cancel$/;
+const TERMINAL_RUN_STATES = new Set([
+  'completed', 'succeeded', 'failed', 'aborted', 'canceled', 'cancelled', 'interrupted', 'timeout', 'archived',
+]);
 
 function safeDecodeRunId(raw) {
   try {
@@ -17,21 +23,63 @@ function safeDecodeRunId(raw) {
   }
 }
 
+/**
+ * SPEC §4.3 只读轮询来源校验（Host 白名单已由 requireStrictHost 校验）：
+ * - 携带 Origin 时强制同端口回环；
+ * - 省略 Origin 时强制 Sec-Fetch-Site 为 same-origin 或无此头；
+ * - 全程只读，严禁消费或轮换 CSRF。
+ */
+function requireReadOnlyPollingSource(ctx, req, res) {
+  const expectedPort = getExpectedLoopbackPort(ctx);
+  const hasOrigin = typeof req.headers.origin === 'string' && req.headers.origin.trim() !== '';
+  if (hasOrigin) {
+    if (!isSafeLoopbackOrigin(req, expectedPort)) {
+      sendJson(res, 403, {
+        ok: false,
+        code: 'FORBIDDEN_ORIGIN',
+        error: '已拒绝非同端口本地回环 Origin 来源的只读轮询请求。',
+      });
+      return false;
+    }
+    return true;
+  }
+  const rawFetchSite = req.headers['sec-fetch-site'];
+  if (rawFetchSite !== undefined && rawFetchSite !== null && String(rawFetchSite).trim() !== '') {
+    const val = String(rawFetchSite).trim().toLowerCase();
+    if (val !== 'same-origin') {
+      sendJson(res, 403, {
+        ok: false,
+        code: 'FORBIDDEN_FETCH_SITE',
+        error: '省略 Origin 的只读轮询请求仅允许 Sec-Fetch-Site 为 same-origin 或无此头。',
+      });
+      return false;
+    }
+  }
+  return true;
+}
+
+function deriveStateRevFromRecord(record, fallback = 1) {
+  if (Number.isInteger(record?.stateRev) && record.stateRev > 0) return record.stateRev;
+  const ts = Date.parse(String(record?.updatedAt || record?.finishedAt || record?.startedAt || record?.createdAt || ''));
+  if (Number.isFinite(ts) && ts > 0) return Math.max(1, Math.floor(ts / 1000));
+  return fallback;
+}
+
 export async function handleReadRunsControlRoutes(ctx, req, res, url, pathname, reqMethod) {
-  if (pathname !== '/api/studio/execution/runs/status') return false;
+  const isExecStatus = pathname === '/api/studio/execution/runs/status';
+  const isColdReadStatus = pathname === '/api/studio/reviews/cold-read/status';
+  if (!isExecStatus && !isColdReadStatus) return false;
+
   if (!requireStrictHost(ctx, req, res)) return true;
   if (reqMethod !== 'GET') {
     sendJson(res, 405, { ok: false, code: 'METHOD_GET_ONLY', error: '仅支持 GET 请求。' });
     return true;
   }
+  if (!requireReadOnlyPollingSource(ctx, req, res)) return true;
+
   const repoRaw = cleanString(url.searchParams.get('repo') || url.searchParams.get('repoId') || '', 240);
-  const runId = cleanString(url.searchParams.get('runId') || '', 240);
   if (!repoRaw) {
-    sendJson(res, 400, { ok: false, code: 'REPO_SCOPE_REQUIRED', error: '必须提供 repo 参数以限定仓库范围。' });
-    return true;
-  }
-  if (!runId) {
-    sendJson(res, 400, { ok: false, code: 'RUN_ID_REQUIRED', error: '必须提供 runId 参数。' });
+    sendJson(res, 400, { ok: false, code: 'REPO_SCOPE_REQUIRED', error: '必须提供 repo 或 repoId 参数以限定仓库范围。' });
     return true;
   }
   const repoRes = await resolveGuardOrRunRepoRecord(ctx, repoRaw);
@@ -40,22 +88,217 @@ export async function handleReadRunsControlRoutes(ctx, req, res, url, pathname, 
     return true;
   }
   const record = repoRes.record;
-  const result = await getRunStatus({
-    repoId: record.id,
-    repoRealpath: record.realPath,
-    homeDir: ctx.effectiveHomeDir,
-    runtimeBaseDir: ctx.runtimeBaseDir,
-    runId,
-  });
-  if (result.statusCode !== 200) {
-    sendJson(res, result.statusCode || 404, {
-      ok: false,
-      code: result.code || 'RUN_NOT_FOUND',
-      error: result.error || '未找到运行记录。',
+  const includeTranscript = String(url.searchParams.get('include') || '').trim().toLowerCase() === 'transcript';
+  const bootId = ctx.bootId || null;
+  const serverTime = new Date().toISOString();
+
+  if (isExecStatus) {
+    const runId = cleanString(url.searchParams.get('runId') || '', 240);
+    if (!runId) {
+      sendJson(res, 400, { ok: false, code: 'RUN_ID_REQUIRED', error: '必须提供 runId 参数。' });
+      return true;
+    }
+
+    // 1. 优先查询流式会话注册中心的实时/近期运行态
+    const liveSnap = ctx.sessionRegistry?.getRunSnapshot?.(runId) || null;
+    if (liveSnap) {
+      let snapshot = undefined;
+      if (includeTranscript && liveSnap.sessionId && typeof ctx.sessionRegistry?.getSession === 'function') {
+        const storageRoot = ctx.resolveStorageRootForRecord?.(record, true) || record.realPath;
+        const sess = await ctx.sessionRegistry.getSession({
+          workspaceRoot: storageRoot,
+          homeDir: ctx.effectiveHomeDir,
+          runtimeBaseDir: ctx.runtimeBaseDir,
+          sessionId: liveSnap.sessionId,
+        }).catch(() => null);
+        if (sess) {
+          const extraSecrets = await ctx.getExtraSecrets?.().catch(() => []) || [];
+          snapshot = maskDeepStringsWithSecrets({
+            sessionId: sess.sessionId,
+            turns: sess.turns || [],
+            messages: sess.messages || [],
+            assistantText: liveSnap.assistantText || '',
+            thoughtText: liveSnap.thoughtText || '',
+          }, extraSecrets, 'intranet_private');
+        }
+      }
+      sendJson(res, 200, {
+        ok: true,
+        repoId: record.id,
+        bootId: liveSnap.bootId || bootId,
+        stateRev: Number(liveSnap.stateRev) || 1,
+        runState: liveSnap.runState || liveSnap.status || 'running',
+        status: liveSnap.status || liveSnap.runState || 'running',
+        runId: liveSnap.runId,
+        sessionId: liveSnap.sessionId || null,
+        lastSeq: Number(liveSnap.lastSeq) || 0,
+        terminal: Boolean(liveSnap.terminal),
+        serverTime,
+        ...(snapshot ? { snapshot } : {}),
+      });
+      return true;
+    }
+
+    // 2. 兼容受控写锁队列运行记录（v0.18 契约 + v0.20 bootId/stateRev/terminal 字段）
+    const result = await getRunStatus({
+      repoId: record.id,
+      repoRealpath: record.realPath,
+      homeDir: ctx.effectiveHomeDir,
+      runtimeBaseDir: ctx.runtimeBaseDir,
+      runId,
+    });
+    if (result.statusCode !== 200) {
+      sendJson(res, result.statusCode || 404, {
+        ok: false,
+        code: result.code || 'RUN_NOT_FOUND',
+        error: result.error || '未找到运行记录。',
+      });
+      return true;
+    }
+    const runState = String(result.body?.status || result.status || 'running');
+    const stateRev = deriveStateRevFromRecord(result.body, TERMINAL_RUN_STATES.has(runState) ? 2 : 1);
+    sendJson(res, 200, {
+      ...result.body,
+      ok: true,
+      repoId: record.id,
+      bootId,
+      stateRev,
+      runState,
+      runId,
+      sessionId: result.body?.sessionId || null,
+      lastSeq: Number(result.body?.lastSeq) || 0,
+      terminal: TERMINAL_RUN_STATES.has(runState),
+      serverTime,
     });
     return true;
   }
-  sendJson(res, 200, result.body);
+
+  // GET /api/studio/reviews/cold-read/status
+  const sessionId = cleanString(url.searchParams.get('sessionId') || '', 240);
+  const runIdParam = cleanString(url.searchParams.get('runId') || '', 240);
+  if (!sessionId && !runIdParam) {
+    sendJson(res, 400, { ok: false, code: 'SESSION_ID_REQUIRED', error: '必须提供 sessionId 参数。' });
+    return true;
+  }
+
+  const liveRun = (runIdParam && ctx.sessionRegistry?.getRunSnapshot?.(runIdParam))
+    || (sessionId && ctx.sessionRegistry?.getLatestRunForSession?.(sessionId))
+    || null;
+  if (liveRun) {
+    let snapshot = undefined;
+    if (includeTranscript && liveRun.sessionId && typeof ctx.sessionRegistry?.getSession === 'function') {
+      const storageRoot = ctx.resolveStorageRootForRecord?.(record, true) || record.realPath;
+      const sess = await ctx.sessionRegistry.getSession({
+        workspaceRoot: storageRoot,
+        homeDir: ctx.effectiveHomeDir,
+        runtimeBaseDir: ctx.runtimeBaseDir,
+        sessionId: liveRun.sessionId,
+      }).catch(() => null);
+      if (sess) {
+        const extraSecrets = await ctx.getExtraSecrets?.().catch(() => []) || [];
+        snapshot = maskDeepStringsWithSecrets({
+          sessionId: sess.sessionId,
+          turns: sess.turns || [],
+          messages: sess.messages || [],
+        }, extraSecrets, 'intranet_private');
+      }
+    }
+    sendJson(res, 200, {
+      ok: true,
+      repoId: record.id,
+      bootId: liveRun.bootId || bootId,
+      stateRev: Number(liveRun.stateRev) || 1,
+      runState: liveRun.runState || liveRun.status || 'running',
+      runId: liveRun.runId || null,
+      sessionId: liveRun.sessionId || sessionId || null,
+      lastSeq: Number(liveRun.lastSeq) || 0,
+      terminal: Boolean(liveRun.terminal),
+      serverTime,
+      ...(snapshot ? { snapshot } : {}),
+    });
+    return true;
+  }
+
+  // 磁盘会话兜底（含守护进程重启后自愈终态）
+  if (sessionId && typeof ctx.sessionRegistry?.getSession === 'function') {
+    const storageRoot = ctx.resolveStorageRootForRecord?.(record, true) || record.realPath;
+    const diskSession = await ctx.sessionRegistry.getSession({
+      workspaceRoot: storageRoot,
+      homeDir: ctx.effectiveHomeDir,
+      runtimeBaseDir: ctx.runtimeBaseDir,
+      sessionId,
+    }).catch(() => null);
+    if (diskSession) {
+      const turns = Array.isArray(diskSession.turns) ? diskSession.turns : [];
+      const lastTurn = turns.length > 0 ? turns[turns.length - 1] : null;
+      const rawStop = String(lastTurn?.stopReason || '').trim().toLowerCase();
+      // 若磁盘记录仍标为 running 但内存已无活跃 run（守护进程重启），按自愈终态 interrupted 返回
+      const runState = !lastTurn
+        ? 'idle'
+        : rawStop === 'running'
+          ? 'interrupted'
+          : lastTurn.aborted
+            ? 'aborted'
+            : rawStop === 'end_turn' || rawStop === 'completed' || rawStop === 'permission_denied'
+              ? 'completed'
+              : 'failed';
+      const terminal = TERMINAL_RUN_STATES.has(runState);
+      const extraSecrets = includeTranscript ? (await ctx.getExtraSecrets?.().catch(() => []) || []) : [];
+      sendJson(res, 200, {
+        ok: true,
+        repoId: record.id,
+        bootId,
+        stateRev: Math.max(1, turns.length + (terminal ? 1 : 0)),
+        runState,
+        runId: lastTurn?.runId || null,
+        sessionId: diskSession.sessionId,
+        lastSeq: turns.length,
+        terminal,
+        serverTime,
+        ...(includeTranscript
+          ? {
+              snapshot: maskDeepStringsWithSecrets({
+                sessionId: diskSession.sessionId,
+                turns: diskSession.turns || [],
+                messages: diskSession.messages || [],
+              }, extraSecrets, 'intranet_private'),
+            }
+          : {}),
+      });
+      return true;
+    }
+  }
+
+  // 受管 ReviewRun 兜底
+  const activeReviewRun = await getActiveReviewRun({
+    rootReal: record.realPath,
+    repoId: record.id,
+    runtimeBaseDir: ctx.runtimeBaseDir,
+    homeDir: ctx.effectiveHomeDir,
+  }).catch(() => null);
+  if (activeReviewRun && (activeReviewRun.runId === sessionId || activeReviewRun.runId === runIdParam)) {
+    const runState = String(activeReviewRun.status || 'running');
+    const terminal = TERMINAL_RUN_STATES.has(runState);
+    sendJson(res, 200, {
+      ok: true,
+      repoId: record.id,
+      bootId,
+      stateRev: deriveStateRevFromRecord(activeReviewRun, 1),
+      runState,
+      runId: activeReviewRun.runId,
+      sessionId: sessionId || activeReviewRun.runId,
+      lastSeq: Array.isArray(activeReviewRun.attempts) ? activeReviewRun.attempts.length : 0,
+      terminal,
+      serverTime,
+    });
+    return true;
+  }
+
+  sendJson(res, 404, {
+    ok: false,
+    code: 'COLD_READ_SESSION_NOT_FOUND',
+    error: `未找到指定的冷读审阅会话：${sessionId || runIdParam}`,
+  });
   return true;
 }
 

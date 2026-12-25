@@ -64,6 +64,11 @@ import {
   syncCleanReviewFocusClass,
   syncTopbarBackgroundTestBadge,
 } from './onboarding-shell-tabs.mjs';
+import {
+  deriveStageObservation,
+  mountStageActionBarInHost,
+} from '../clean-shell/stage-observation.mjs';
+import { collectTopbarHealthIssues } from './topbar-repos-topbar.mjs';
 
 export async function selectCleanRepo(repoId, { preferredTab = null, refresh = false } = {}) {
   if (!repoId) return;
@@ -197,6 +202,28 @@ export function renderCleanShell() {
     if (typeof appActions.renderRepoPopover === 'function') appActions.renderRepoPopover();
     document.getElementById('st-repo-search')?.focus?.();
   };
+  const syncActionBarAndObservation = () => {
+    const hostNow = document.getElementById('cleanShellHost');
+    if (!hostNow) return;
+    const curRepoNow = state.repos.find(r => r.id === state.repoId) || null;
+    const isSyncingNow = Boolean(!state.bootLoaded || (curRepoNow && (!state.snap || state.snap.repoId !== curRepoNow.id)));
+    const roNow = Boolean(isCleanReadOnlyConsumer());
+    const globalHealthIssues = (roNow || isSyncingNow) ? [] : collectTopbarHealthIssues(curRepoNow);
+    const obs = deriveStageObservation({
+      cleanTab: state.cleanTab || 'dialogue',
+      state,
+      snap: state.snap,
+      repo: curRepoNow,
+      repoId: state.repoId,
+      lifecycleProgress: appActions.getEffectiveLifecycleProgress(),
+      globalHealthIssues,
+      isReadOnlyConsumer: roNow,
+    });
+    mountStageActionBarInHost(document, hostNow, obs, {
+      onOpenTab: nextTab => switchCleanTab(nextTab),
+    });
+  };
+
   const sharedCleanCtx = {
     isReadOnlyConsumer,
     lifecycleProgress: appActions.getEffectiveLifecycleProgress(),
@@ -219,6 +246,7 @@ export function renderCleanShell() {
       }
       appActions.updateTopbarSummary?.();
       syncTopbarBackgroundTestBadge();
+      syncActionBarAndObservation();
     },
     onOpenAnchorSession: appActions.openAnchorCollaborationSession,
     onSessionsChanged: () => {
@@ -502,6 +530,7 @@ export function renderCleanShell() {
       }, { doc: document });
     }
   } finally {
+    syncActionBarAndObservation();
     syncFirstRunOnboardingBar();
     syncConsumerZeroDomGuard(document);
   }

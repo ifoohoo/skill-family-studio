@@ -27,6 +27,10 @@ import {
   resolveRepoStage2SubView,
 } from '../clean-shell/stage2-tab-memory.mjs';
 import {
+  applyStageObservationAttributes,
+  deriveStageObservation,
+} from '../clean-shell/stage-observation.mjs';
+import {
   appActions,
   countRepoProgress,
   runtimeRefs,
@@ -78,10 +82,24 @@ export function syncModuleTabStageStates(lpOverride = null) {
   const tabRevProg = curRepoForTabs ? countRepoProgress(curRepoForTabs) : { hasUnreviewedBlocking: false, blockingCount: 0, unresolvedAnnotations: 0 };
   const isReviewGateLocked = Boolean(tabRevProg.hasUnreviewedBlocking);
   const lockedForwardStages = new Set(['build', 'verify', 'release']);
+  const observation = deriveStageObservation({
+    cleanTab: state.cleanTab || 'dialogue',
+    state,
+    snap: state.snap,
+    repo: curRepoForTabs,
+    repoId: state.repoId,
+    lifecycleProgress: lp,
+    isReadOnlyConsumer: isCleanReadOnlyConsumer(),
+  });
+  const cleanHostEl = document.getElementById('cleanShellHost');
+  if (cleanHostEl) applyStageObservationAttributes(cleanHostEl, observation);
   tabBar.querySelectorAll('[data-stage-id]').forEach(node => {
     const stageId = node.getAttribute('data-stage-id');
     const st = stagesById.get(stageId) || null;
-    const stState = st && (st.status === 'completed' || st.status === 'rework') ? st.status : 'pending';
+    const derivedStage = observation.stagesById?.[stageId] || null;
+    const stState = derivedStage
+      ? derivedStage.tabAttr
+      : (st && (st.status === 'completed' || st.status === 'rework') ? st.status : 'pending');
     node.setAttribute('data-stage-state', stState);
     const isForwardLocked = isReviewGateLocked && lockedForwardStages.has(stageId);
     if (isForwardLocked) {
@@ -91,10 +109,10 @@ export function syncModuleTabStageStates(lpOverride = null) {
     }
     const glyphEl = node.querySelector('.st-stage-glyph');
     const hasStepNum = Boolean(node.querySelector('.st-stage-tab-num'));
-    // P2-4 + F-07 + v0.13.0: 保留独立步骤数字徽标 1-5，状态图标同步展示 ✓ / ◉ / ○
-    const glyphTxt = stState === 'completed'
-      ? '✓'
-      : (stState === 'rework' ? '◉' : (hasStepNum ? '○' : (stageNumById[stageId] || '○')));
+    // P2-4 + F-07 + v0.13.0 + v0.20.0: 严格执行 5 对 3 映射（done->✓, running/awaiting_confirm/blocked->◉, idle->○）
+    const glyphTxt = derivedStage
+      ? (derivedStage.tabGlyph === '○' && !hasStepNum ? (stageNumById[stageId] || '○') : derivedStage.tabGlyph)
+      : (stState === 'completed' ? '✓' : (stState === 'rework' ? '◉' : (hasStepNum ? '○' : (stageNumById[stageId] || '○'))));
     let stateHuman = stState === 'completed' ? t('shell.completed') : (stState === 'rework' ? t('shell.pending_rework_check') : t('shell.pending'));
     if (stState === 'rework' && st?.reason) {
       stateHuman = t('shell.rework_st_reason', { reason: st.reason });

@@ -4,7 +4,9 @@
 
 import { t, getLocale } from '../../i18n.mjs';
 import { createDom } from './shared-dom.mjs';
-import { formatStudioHostLabel } from './state-and-tree.mjs';
+import { createRepoMap, formatStudioHostLabel, getOrCreateRepoSlot } from './state-and-tree.mjs';
+
+export const MODEL_PROBE_TIMEOUT_MS = 8000;
 
 const HOST_ALIASES = Object.freeze({
   agy: 'antigravity',
@@ -58,39 +60,108 @@ export async function loadColdReviewHostModels(dlg, {
   hostId = DEFAULT_REVIEW_HOST,
   force = false,
   fetchImpl = null,
+  timeoutMs = MODEL_PROBE_TIMEOUT_MS,
+  setTimeoutFn = setTimeout,
+  clearTimeoutFn = clearTimeout,
 } = {}) {
   const host = normalizeReviewHostId(hostId) || DEFAULT_REVIEW_HOST;
   const rid = String(repoId || 'default');
-  dlg.coldReviewModelsByHost = dlg.coldReviewModelsByHost || {};
-  const repoCache = dlg.coldReviewModelsByHost[rid] = dlg.coldReviewModelsByHost[rid] || {};
-  if (!force && Array.isArray(repoCache[host]?.models)) return repoCache[host];
+  if (!dlg.coldReviewModelsByHost || Object.getPrototypeOf(dlg.coldReviewModelsByHost) !== null) {
+    dlg.coldReviewModelsByHost = createRepoMap(dlg.coldReviewModelsByHost);
+  }
+  const repoCache = getOrCreateRepoSlot(dlg.coldReviewModelsByHost, rid, () => createRepoMap());
+  if (!force && Array.isArray(repoCache[host]?.models) && !repoCache[host]?.degraded) {
+    return repoCache[host];
+  }
   const fetcher = typeof fetchImpl === 'function'
     ? fetchImpl
     : (typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null);
   if (!fetcher) {
-    const empty = { models: [], warning: '', source: 'unavailable' };
+    const empty = { models: [], warning: t('wizard_env.model_probe_failed_degraded'), degraded: true, timedOut: false, source: 'unavailable' };
     repoCache[host] = empty;
     return empty;
   }
+
+  dlg._modelProbeCtrlByKey = dlg._modelProbeCtrlByKey || new Map();
+  dlg._modelProbeSeqByKey = dlg._modelProbeSeqByKey || new Map();
+  const reqKey = `${rid}::${host}`;
+  const prevCtrl = dlg._modelProbeCtrlByKey.get(reqKey);
+  if (prevCtrl) {
+    try { clearTimeoutFn(prevCtrl.timerId); } catch {}
+    try { prevCtrl.ac?.abort?.(); } catch {}
+    dlg._modelProbeCtrlByKey.delete(reqKey);
+  }
+  const mySeq = (dlg._modelProbeSeqByKey.get(reqKey) || 0) + 1;
+  dlg._modelProbeSeqByKey.set(reqKey, mySeq);
+
+  const ac = typeof AbortController === 'function' ? new AbortController() : null;
+  let timedOut = false;
+  let timerId = null;
+  let timeoutReject = null;
+  const timeoutPromise = new Promise((_, reject) => { timeoutReject = reject; });
+  if (typeof setTimeoutFn === 'function' && Number(timeoutMs) > 0) {
+    timerId = setTimeoutFn(() => {
+      timedOut = true;
+      try { ac?.abort?.(); } catch {}
+      const err = new Error('MODEL_PROBE_TIMEOUT');
+      err.name = 'AbortError';
+      err.timedOut = true;
+      timeoutReject?.(err);
+    }, Number(timeoutMs));
+    if (timerId && typeof timerId.unref === 'function') timerId.unref();
+  }
+  dlg._modelProbeCtrlByKey.set(reqKey, { ac, timerId, seq: mySeq });
+
   try {
-    const res = await fetcher(`/api/studio/env/models?hostId=${encodeURIComponent(host)}${force ? '&refresh=1' : ''}`, {
+    const fetchPromise = fetcher(`/api/studio/env/models?hostId=${encodeURIComponent(host)}${force ? '&refresh=1' : ''}`, {
       headers: { 'X-Studio-Locale': getLocale() },
+      ...(ac ? { signal: ac.signal } : {}),
     });
+    const res = await Promise.race([fetchPromise, timeoutPromise]);
+    if (dlg._modelProbeSeqByKey.get(reqKey) !== mySeq) {
+      return { stale: true, models: repoCache[host]?.models || [], warning: repoCache[host]?.warning || '', source: 'stale' };
+    }
     const payload = res && typeof res.json === 'function' ? await res.json() : null;
+    if (dlg._modelProbeSeqByKey.get(reqKey) !== mySeq) {
+      return { stale: true, models: repoCache[host]?.models || [], warning: repoCache[host]?.warning || '', source: 'stale' };
+    }
     const models = Array.isArray(payload?.models)
       ? payload.models.filter(m => m && typeof m === 'object' && String(m.id || '').trim() !== '')
       : [];
     const entry = {
       models,
       warning: payload?.warning || '',
+      degraded: Boolean(payload?.degraded || payload?.timedOut),
+      timedOut: Boolean(payload?.timedOut),
+      heterogeneousHint: payload?.heterogeneousHint || '',
       source: payload?.source || '',
+      stale: false,
     };
     repoCache[host] = entry;
     return entry;
-  } catch {
-    const entry = { models: [], warning: '', source: 'error' };
+  } catch (err) {
+    if (dlg._modelProbeSeqByKey.get(reqKey) !== mySeq) {
+      return { stale: true, models: repoCache[host]?.models || [], warning: repoCache[host]?.warning || '', source: 'stale' };
+    }
+    const isTimeout = Boolean(timedOut || err?.timedOut);
+    const entry = {
+      models: [],
+      warning: isTimeout ? t('wizard_env.model_probe_timeout_degraded') : t('wizard_env.model_probe_failed_degraded'),
+      degraded: true,
+      timedOut: isTimeout,
+      source: isTimeout ? 'timeout' : 'error',
+      stale: false,
+    };
     repoCache[host] = entry;
     return entry;
+  } finally {
+    if (timerId !== null) {
+      try { clearTimeoutFn(timerId); } catch {}
+    }
+    const activeCtrl = dlg._modelProbeCtrlByKey.get(reqKey);
+    if (activeCtrl && activeCtrl.seq === mySeq) {
+      dlg._modelProbeCtrlByKey.delete(reqKey);
+    }
   }
 }
 
@@ -133,26 +204,80 @@ export function renderColdReviewHostControls(doc, {
 
   const datalist = mk('datalist');
   datalist.id = `cold-review-model-list-${String(curRepoId || 'default').replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+  const modelsHintRow = mk('div', null, 'st-graph-controls st-model-probe-hint-row');
   const modelsHint = mk('div', '', 'st-muted-xs');
   modelsHint.setAttribute('data-testid', 'cold-review-models-hint');
+  const retryProbeBtn = mk('button', t('wizard_env.model_probe_retry_btn'), 'st-btn st-btn-xs st-touch-target-44');
+  retryProbeBtn.type = 'button';
+  retryProbeBtn.setAttribute('data-testid', 'cold-review-models-retry-btn');
+  retryProbeBtn.hidden = true;
+  const heteroHint = mk('div', '', 'st-muted-xs st-model-heterogeneous-hint');
+  heteroHint.setAttribute('data-testid', 'cold-review-heterogeneous-hint');
+  modelsHintRow.append(modelsHint, retryProbeBtn, heteroHint);
+
+  const primaryHost = normalizeReviewHostId(
+    state?.navState?.modelBindings?.exec?.hostId
+    || state?.navState?.modelBindings?.explore?.hostId
+    || envData?.preferredHostId
+    || '',
+  );
+  const updateHeteroHint = (hostId, resObj) => {
+    const cleanHost = normalizeReviewHostId(hostId);
+    const serverHint = String(resObj?.heterogeneousHint || '').trim();
+    if (serverHint) {
+      heteroHint.textContent = serverHint;
+      heteroHint.hidden = false;
+      return;
+    }
+    if (primaryHost && cleanHost && cleanHost === primaryHost) {
+      heteroHint.textContent = t('wizard_env.model_probe_heterogeneous_same_host_warn', { host: formatStudioHostLabel(cleanHost) });
+      heteroHint.hidden = false;
+      return;
+    }
+    if (primaryHost && cleanHost && cleanHost !== primaryHost) {
+      heteroHint.textContent = t('wizard_env.model_probe_heterogeneous_ok_hint', { host: formatStudioHostLabel(cleanHost) });
+      heteroHint.hidden = false;
+      return;
+    }
+    heteroHint.textContent = '';
+    heteroHint.hidden = true;
+  };
+
+  const applyProbeDisplay = (hostId, entry) => {
+    const count = populateModelDatalist(doc, datalist, entry?.models || []);
+    modelsHint.textContent = count > 0
+      ? t('wizard_env.list_length_count_model_item', { length: count })
+      : (entry?.warning || t('wizard_env.current_host_back_model_list_leave_blank_default_manual'));
+    const showRetry = Boolean(entry?.degraded || entry?.timedOut || entry?.source === 'timeout' || entry?.source === 'error' || count === 0);
+    retryProbeBtn.hidden = !showRetry;
+    retryProbeBtn.disabled = false;
+    updateHeteroHint(hostId, entry);
+  };
+
   const cached = dlg.coldReviewModelsByHost?.[curRepoId]?.[selectedHost];
-  populateModelDatalist(doc, datalist, cached?.models || []);
-  modelsHint.textContent = Array.isArray(cached?.models)
-    ? (cached.models.length > 0
-      ? t('wizard_env.list_length_count_model_item', { length: cached.models.length })
-      : (cached.warning || t('wizard_env.current_host_back_model_list_leave_blank_default_manual')))
-    : '';
+  if (cached) {
+    applyProbeDisplay(selectedHost, cached);
+  } else {
+    populateModelDatalist(doc, datalist, []);
+    modelsHint.textContent = t('wizard_env.in_progress_model_column');
+    updateHeteroHint(selectedHost, null);
+  }
 
   let modelInputRef = null;
   const runLoad = async (hostId, force = false) => {
+    retryProbeBtn.disabled = true;
+    modelsHint.textContent = t('wizard_env.in_progress_model_column');
     const res = await loadColdReviewHostModels(dlg, { repoId: curRepoId, hostId, force });
+    if (res?.stale) return;
     if (normalizeReviewHostId(hostSelect.value) !== normalizeReviewHostId(hostId)) return;
-    const count = populateModelDatalist(doc, datalist, res.models);
-    modelsHint.textContent = count > 0
-      ? t('wizard_env.list_length_count_model_item', { length: count })
-      : (res.warning || t('wizard_env.current_host_back_model_list_leave_blank_default_manual'));
+    applyProbeDisplay(hostId, res);
     onModelsUpdated?.(hostId, res);
   };
+
+  retryProbeBtn.addEventListener('click', () => {
+    const targetHost = normalizeReviewHostId(hostSelect.value) || DEFAULT_REVIEW_HOST;
+    void runLoad(targetHost, true);
+  });
 
   hostSelect.addEventListener('change', () => {
     const nextHost = normalizeReviewHostId(hostSelect.value) || DEFAULT_REVIEW_HOST;
@@ -160,14 +285,13 @@ export function renderColdReviewHostControls(doc, {
     dlg.coldReviewModelOverride = '';
     if (modelInputRef) modelInputRef.value = '';
     const cachedNow = dlg.coldReviewModelsByHost?.[curRepoId]?.[nextHost];
-    if (Array.isArray(cachedNow?.models)) {
-      const count = populateModelDatalist(doc, datalist, cachedNow.models);
-      modelsHint.textContent = count > 0
-        ? t('wizard_env.list_length_count_model_item', { length: count })
-        : (cachedNow.warning || t('wizard_env.current_host_back_model_list_leave_blank_default_manual'));
+    if (Array.isArray(cachedNow?.models) && !cachedNow?.degraded) {
+      applyProbeDisplay(nextHost, cachedNow);
     } else {
       populateModelDatalist(doc, datalist, []);
       modelsHint.textContent = t('wizard_env.in_progress_model_column');
+      retryProbeBtn.hidden = true;
+      updateHeteroHint(nextHost, null);
       void runLoad(nextHost, false);
     }
   });
@@ -193,5 +317,5 @@ export function renderColdReviewHostControls(doc, {
     void runLoad(selectedHost, false);
   }
 
-  return { hostSelect, modelInput, datalist, modelsHint, selectedHost };
+  return { hostSelect, modelInput, datalist, modelsHint: modelsHintRow, retryProbeBtn, heteroHint, selectedHost };
 }

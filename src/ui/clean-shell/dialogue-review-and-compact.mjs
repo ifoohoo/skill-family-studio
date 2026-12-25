@@ -4,17 +4,24 @@
 // @spec SPEC-STUDIO-P0P1-DOGFOOD-REMEDIATION-20261222
 // Stage 1 对话分层模型绑定解析、上下文压缩续聊、审阅结论带回主会话与零历史冷读审阅/归档卡片。
 
-import { t, formatList, getLocale, resolveServerMessage } from '../../i18n.mjs';
+import { t, getLocale, resolveServerMessage } from '../../i18n.mjs';
 import { computeActiveReviewGateState, createDom } from './shared-dom.mjs';
-import { renderExternalAuthorAttestationForm, resolveReviewerModelLineage } from './dialogue-review-attestation.mjs';
+import { launchIndependentColdReadSession } from './dialogue-send-controller.mjs';
 import { normalizeReviewHostId, renderColdReviewHostControls } from './dialogue-review-host-models.mjs';
-import { evaluatePartialArchiveEligibility } from './review-partial-archive-rules.mjs';
 import {
-  extractErrorCodeAndStatus,
   formatStudioHostLabel,
   hydrateSessionTurnsFromPayload,
   resolveEnvData,
+  setRepoSlot,
 } from './state-and-tree.mjs';
+export {
+  clearArchivedReviewReceipt,
+  extractReceiptBlockFromText,
+  focusStage2ArchivePanelButton,
+  recordArchivedReviewReceipt,
+  renderReviewReceiptArchiveCard,
+  resolveArchivedReviewReceipt,
+} from './stage2-receipt-archive.mjs';
 
 export function resolveBoundModelForTier(state, tier, fallbackHostId = 'auto') {
   const mb = state?.navState?.modelBindings || null;
@@ -24,19 +31,6 @@ export function resolveBoundModelForTier(state, tier, fallbackHostId = 'auto') {
     hostId: (slot?.hostId && slot.hostId !== 'auto') ? slot.hostId : fallbackHostId,
     modelId: (typeof slot?.modelId === 'string' && slot.modelId.trim()) ? slot.modelId.trim() : null,
   };
-}
-
-export function extractReceiptBlockFromText(text) {
-  const raw = String(text || '');
-  const m = /```studio-review-receipt\s*\r?\n([\s\S]*?)\r?\n```/i.exec(raw);
-  if (!m) return null;
-  try {
-    const parsed = JSON.parse(m[1].trim());
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
 }
 
 export function renderCompactAndCarryBackButtons(doc, {
@@ -377,6 +371,7 @@ export function renderColdReviewLauncherPanel(doc, {
     'session-start-cold-review-btn',
     'st-btn st-btn-xs',
     async () => {
+      if (dlg.coldReadInFlightByRepo?.[curRepoId]) return;
       const extraSingle = String(sel.value || dlg.coldReviewTargetPath || '').trim();
       const targetSet = new Set(selectedSet);
       if (extraSingle && targetSet.size < MAX_COLD_REVIEW_BATCH) {
@@ -389,6 +384,7 @@ export function renderColdReviewLauncherPanel(doc, {
         onToast?.(t('dialogue.select_1_independent_review_file'), { tone: 'warn' });
         return;
       }
+      startBtn.disabled = true;
       try {
         const revModel = String(modelInput.value || reviewSlot.modelId || '').trim() || undefined;
         const revHost = normalizeReviewHostId(hostSelect.value)
@@ -410,8 +406,8 @@ export function renderColdReviewLauncherPanel(doc, {
         if (dlg.eventSource) { try { dlg.eventSource.close(); } catch {} dlg.eventSource = null; }
         dlg.streamingActive = false;
         dlg.activeSessionId = null;
-        dlg.activeSessionByRepo[curRepoId] = null;
-        dlg.turnsByRepo[curRepoId] = [];
+        if (dlg.activeSessionByRepo) setRepoSlot(dlg.activeSessionByRepo, curRepoId, null);
+        if (dlg.turnsByRepo) setRepoSlot(dlg.turnsByRepo, curRepoId, []);
         const singleSlug = targetPaths[0].replace(/^.*\//, '').replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').slice(0, 60) || 'review-receipt';
         const batchSlug = targetPaths.length === 1
           ? singleSlug
@@ -432,25 +428,42 @@ export function renderColdReviewLauncherPanel(doc, {
           coldReadRound: prep.coldReadRound || 1,
           slug: batchSlug,
         };
-        dlg.activeSessionMetaByRepo[curRepoId] = {
-          sessionId: null,
-          hostId: revHost,
-          modelId: revModel || null,
-          role: 'review',
-          title: sessionTitle,
-        };
-        await dlg._triggerDialogueSend?.(prep.prompt, {
-          dispatchTier: 'think',
-          toolProfile: 'readonly',
-          hostId: revHost,
-          modelId: revModel,
-          role: 'review',
-          title: sessionTitle,
-          reviewTargets: targetPaths,
-          coldReviewTargetPaths: targetPaths,
+        if (dlg.activeSessionMetaByRepo) {
+          setRepoSlot(dlg.activeSessionMetaByRepo, curRepoId, {
+            sessionId: null,
+            hostId: revHost,
+            modelId: revModel || null,
+            role: 'review',
+            title: sessionTitle,
+          });
+        }
+        await launchIndependentColdReadSession({
+          state,
+          dlg,
+          curRepoId,
+          prompt: prep.prompt,
+          sendExtra: {
+            dispatchTier: 'think',
+            toolProfile: 'readonly',
+            hostId: revHost,
+            modelId: revModel,
+            role: 'review',
+            title: sessionTitle,
+            reviewTargets: targetPaths,
+            coldReviewTargetPaths: targetPaths,
+          },
+          apiPost,
+          apiJson: opts?.apiJson || null,
+          doc,
+          onToast,
+          onSessionsChanged: opts?.onSessionsChanged,
+          onRefreshEnvAndRail: opts?.onRefreshEnvAndRail,
+          onRerender: rerenderDialogue,
         });
       } catch (err) {
         onToast?.(resolveServerMessage(err, 'dialogue.start_cold_read_independent_review_failed'), { tone: 'warn' });
+      } finally {
+        startBtn.disabled = false;
       }
     },
   );
@@ -476,260 +489,6 @@ export function renderColdReviewLauncherPanel(doc, {
   body.append(sel, hostSelect, datalist, modelInput, modelsHint, row);
   fold.append(body);
   return fold;
-}
-
-export function renderReviewReceiptArchiveCard(doc, {
-  state,
-  dlg,
-  curRepoId,
-  writable,
-  activeMeta,
-  apiPost,
-  onToast,
-  opts,
-  rerenderDialogue,
-}, turn) {
-  if (!writable || state?.isReadOnlyConsumer || state?.repoAccessRole === 'colleague' || state?.navState?.consumerLockMode === 'locked_consumer') {
-    return null;
-  }
-  if (!turn || turn.role !== 'assistant' || turn.isStreaming) return null;
-  const receipt = extractReceiptBlockFromText(turn.text);
-  if (!receipt) return null;
-  const { mk, badge, testBtn } = createDom(doc);
-  const card = mk('div', null, 'st-wb-subcard st-focus-stack');
-  card.setAttribute('data-testid', 'review-receipt-archive-card');
-  const verdict = String(receipt.verdict || 'REVISE').toUpperCase();
-  const tone = verdict === 'PASS' ? 'emerald' : (verdict === 'FAIL' ? 'rose' : 'amber');
-  const sessionIdForCard = String(
-    turn.serverSessionId
-    || dlg.activeSessionId
-    || dlg.activeSessionByRepo?.[curRepoId]
-    || activeMeta?.sessionId
-    || '',
-  ).trim();
-  const metaForCold = activeMeta?.coldReviewMeta
-    ? activeMeta
-    : (dlg.activeSessionMetaByRepo?.[curRepoId]?.coldReviewMeta ? dlg.activeSessionMetaByRepo[curRepoId] : null);
-  const activeColdMeta = metaForCold?.coldReviewMeta && Array.isArray(metaForCold.coldReviewMeta.targetSnapshots)
-    ? {
-        repoId: curRepoId,
-        targetSnapshots: metaForCold.coldReviewMeta.targetSnapshots,
-        reviewMode: metaForCold.coldReviewMeta.reviewMode || 'full_cold_read',
-        reviewerHostId: metaForCold?.hostId || null,
-        reviewerModelId: metaForCold?.modelId || null,
-        slug: null,
-      }
-    : null;
-  const pendingMeta = dlg.coldReviewMetaBySessionId?.[sessionIdForCard]
-    || activeColdMeta
-    || (dlg.pendingColdReviewMeta?.repoId === curRepoId ? dlg.pendingColdReviewMeta : null);
-  const targetSnaps = Array.isArray(pendingMeta?.targetSnapshots) ? pendingMeta.targetSnapshots : [];
-  const elig = targetSnaps.length > 0
-    ? evaluatePartialArchiveEligibility({ receiptPayload: receipt, targetSnapshots: targetSnaps })
-    : null;
-  const reviewerHostId = turn.hostId || pendingMeta?.reviewerHostId || activeMeta?.hostId || 'antigravity';
-  const reviewerModelId = turn.modelId || pendingMeta?.reviewerModelId || activeMeta?.modelId || null;
-  const reviewerLineage = resolveReviewerModelLineage(reviewerHostId, reviewerModelId);
-
-  const head = mk('div', null, 'st-focus-card-head');
-  const modeSuffix = (pendingMeta?.reviewMode || activeMeta?.coldReviewMeta?.reviewMode) === 'verify_only' ? t('dialogue.x_4_round_review') : '';
-  head.append(
-    mk('strong', t('dialogue.structured_review_conclusion_receipt_modesuffix', { mode_suffix: modeSuffix })),
-    badge(verdict, tone, { withDot: true }),
-  );
-  card.append(head);
-  if (receipt.summary) {
-    card.append(mk('div', String(receipt.summary).slice(0, 300), 'st-muted-xs'));
-  }
-
-  if (elig && elig.canPartialArchive) {
-    const splitBox = mk('div', null, 'st-focus-stack');
-    splitBox.setAttribute('data-testid', 'review-partial-archive-breakdown');
-    splitBox.append(
-      mk('div', t('dialogue.approved_row_archive_elig_passedpaths_length_doc_count_elig_passedpaths_map_formatshortfilename_join', { length: elig.passedPaths.length, map: formatList(elig.passedPaths.map(formatShortFileName)) }), 'st-muted-xs'),
-      mk('div', t('dialogue.revision_continue_elig_deferredpaths_length_doc_count_elig_deferredpaths_map_formatshortfilename_join', { length: elig.deferredPaths.length, map: formatList(elig.deferredPaths.map(formatShortFileName)) }), 'st-muted-xs'),
-    );
-    card.append(splitBox);
-  }
-
-  const archivedInfo = dlg.archivedReceiptByTurnId?.[turn.id] || null;
-  if (archivedInfo) {
-    const resBox = mk('div', null, 'st-focus-stack');
-    resBox.setAttribute('data-testid', 'review-receipt-archived-result');
-    if (archivedInfo.isError) {
-      resBox.append(mk('div', archivedInfo.message, 'st-wb-inline-error'));
-    } else {
-      const headRow = mk('div', null, 'st-graph-controls');
-      const statusLabel = String(archivedInfo.independenceStatus || (archivedInfo.independent ? 'heterogeneous_verified' : 'same_family_self_review'));
-      const statusBadge = badge(statusLabel, archivedInfo.independent ? 'emerald' : 'amber', { withDot: true });
-      statusBadge.setAttribute('data-testid', 'review-archived-independence-badge');
-      headRow.append(mk('strong', t('dialogue.review_receipt_archived_title')), statusBadge);
-      resBox.append(
-        headRow,
-        mk(
-          'div',
-          archivedInfo.partialCount
-            ? t('dialogue.row_archive_archivedinfo_partialcount_doc_count_approved_doc_receipt_status_archivedinfo_independencestatus_remaining', { partial_count: archivedInfo.partialCount, independence_status: statusLabel })
-            : t('dialogue.archived_independent_review_receipt_status_archivedinfo_independencestatus', { independence_status: statusLabel }),
-          'st-muted-xs',
-        ),
-      );
-      if (archivedInfo.relPath) {
-        const pathEl = mk('div', t('dialogue.archived_receipt_file_relpath', { rel_path: archivedInfo.relPath }), 'st-muted-xs st-tabular');
-        pathEl.setAttribute('data-testid', 'review-archived-relpath');
-        resBox.append(pathEl);
-      }
-    }
-    card.append(resBox);
-  }
-
-  if (typeof apiPost === 'function' && (!archivedInfo || archivedInfo.isError)) {
-    const runArchiveCall = async ({
-      partialOnly = false,
-      expectedPaths = null,
-      externalAuthorAttestation = null,
-    } = {}) => {
-      try {
-        const explicitSlug = typeof pendingMeta?.slug === 'string' && pendingMeta.slug.trim()
-          ? pendingMeta.slug.trim()
-          : null;
-        const slugToUse = partialOnly && explicitSlug
-          ? `${explicitSlug}-partial-${Date.now().toString(36).slice(-4)}`.slice(0, 80)
-          : explicitSlug;
-        const res = await apiPost('/api/studio/reviews/archive-receipt', {
-          repo: curRepoId,
-          ...(slugToUse ? { slug: slugToUse } : {}),
-          ...(sessionIdForCard ? { sessionId: sessionIdForCard } : {}),
-          ...(targetSnaps.length > 0 ? { targetSnapshots: targetSnaps } : {}),
-          reviewerHostId,
-          reviewerModelId,
-          sessionReadOnlyVerified: turn.dispatchTier !== 'exec',
-          sessionZeroWriteVerified: !turn.txnId && !(Array.isArray(turn.changes) && turn.changes.length > 0),
-          receiptPayload: receipt,
-          partialPassedOnly: partialOnly,
-          ...(partialOnly && Array.isArray(expectedPaths) ? { expectedPassedPaths: expectedPaths } : {}),
-          ...(externalAuthorAttestation ? { externalAuthorAttestation } : {}),
-          hitlConfirmed: true,
-        });
-        if (dlg.attestationDraftByTurnId) {
-          delete dlg.attestationDraftByTurnId[turn.id];
-        }
-        dlg.archivedReceiptByTurnId = dlg.archivedReceiptByTurnId || {};
-        dlg.archivedReceiptByTurnId[turn.id] = {
-          isError: false,
-          needsAttestation: false,
-          relPath: res.relPath,
-          independent: res.independent,
-          independenceStatus: res.independenceStatus,
-          partialCount: res.partialArchive?.archivedTargetCount || null,
-        };
-        if (dlg.coldReviewRoundStatesKeyByRepo) {
-          delete dlg.coldReviewRoundStatesKeyByRepo[curRepoId];
-        }
-        onToast?.(
-          res.independent
-            ? (partialOnly
-              ? t('dialogue.row_archive_res_partialarchive_archivedtargetcount_expectedpaths_length_1_doc_count_approved_doc_receipt', { archived_target_count: res.partialArchive?.archivedTargetCount || expectedPaths?.length || 1 })
-              : t('dialogue.verify_heterogeneous_model_hash_review_receipt_archive_success'))
-            : t('dialogue.record_review_receipt_model_independent_review'),
-          { tone: res.independent ? 'emerald' : 'amber' },
-        );
-        rerenderDialogue?.();
-        void Promise.resolve()
-          .then(() => opts.onRefreshEnvAndRail?.())
-          .catch(() => {});
-        return;
-      } catch (err) {
-        const { code } = extractErrorCodeAndStatus(err);
-        dlg.archivedReceiptByTurnId = dlg.archivedReceiptByTurnId || {};
-        if (code === 'EXTERNAL_AUTHOR_ATTESTATION_REQUIRED') {
-          const wasNeedsAtt = Boolean(dlg.archivedReceiptByTurnId[turn.id]?.needsAttestation);
-          if (!wasNeedsAtt && dlg.attestationDraftByTurnId) {
-            delete dlg.attestationDraftByTurnId[turn.id];
-          }
-          const safeExpectedPaths = Array.isArray(expectedPaths) ? [...expectedPaths] : null;
-          const pendingIntent = {
-            partialOnly: Boolean(partialOnly),
-            expectedPaths: safeExpectedPaths,
-          };
-          dlg.archivedReceiptByTurnId[turn.id] = {
-            isError: true,
-            needsAttestation: true,
-            partialOnly: pendingIntent.partialOnly,
-            expectedPaths: safeExpectedPaths,
-            pendingIntent,
-            message: resolveServerMessage(err, 'dialogue.current_support_repo_file_none_l2_model_write_record_human_author_archive'),
-          };
-        } else {
-          dlg.archivedReceiptByTurnId[turn.id] = {
-            isError: true,
-            needsAttestation: false,
-            message: code === 'ARTIFACT_DRIFTED_SINCE_REVIEW'
-              ? t('dialogue.file_review_file_changed_archive_cold_read_review')
-              : (resolveServerMessage(err, 'dialogue.archive_review_receipt_failed')),
-          };
-        }
-        onToast?.(dlg.archivedReceiptByTurnId[turn.id].message, { tone: 'warn' });
-      }
-      rerenderDialogue?.();
-    };
-
-    if (archivedInfo?.needsAttestation) {
-      const pendingIntent = archivedInfo.pendingIntent || {
-        partialOnly: Boolean(archivedInfo.partialOnly),
-        expectedPaths: Array.isArray(archivedInfo.expectedPaths) ? archivedInfo.expectedPaths : null,
-      };
-      const attForm = renderExternalAuthorAttestationForm({
-        mk,
-        dlg,
-        turnId: turn.id,
-        pendingIntent,
-        reviewerHostId,
-        reviewerModelId,
-        reviewerLineage,
-        onSubmitAttestation: async (attestationPayload) => {
-          await runArchiveCall({
-            partialOnly: Boolean(pendingIntent.partialOnly),
-            expectedPaths: Array.isArray(pendingIntent.expectedPaths) ? pendingIntent.expectedPaths : null,
-            externalAuthorAttestation: attestationPayload,
-          });
-        },
-        onCancel: () => {
-          if (dlg.archivedReceiptByTurnId) delete dlg.archivedReceiptByTurnId[turn.id];
-          if (dlg.attestationDraftByTurnId) delete dlg.attestationDraftByTurnId[turn.id];
-          rerenderDialogue?.();
-        },
-      });
-      if (attForm) card.append(attForm);
-    } else {
-      const btnRow = mk('div', null, 'st-graph-controls');
-      if (elig && elig.canPartialArchive) {
-        const partialBtn = testBtn(
-          t('dialogue.archive_approved_elig_passedpaths_length_doc_count_receipt_review_json', { length: elig.passedPaths.length }),
-          'review-archive-partial-btn',
-          'st-btn st-btn-emerald st-btn-xs',
-          () => runArchiveCall({ partialOnly: true, expectedPaths: elig.passedPaths }),
-        );
-        btnRow.append(partialBtn);
-      }
-
-      const fullBtnLabel = verdict === 'PASS'
-        ? t('dialogue.confirm_archive_review_receipt_review_json')
-        : t('dialogue.record_batch_review_json');
-      const fullBtnClass = verdict === 'PASS'
-        ? 'st-btn st-btn-emerald st-btn-xs'
-        : 'st-btn st-btn-xs';
-      const archiveBtn = testBtn(
-        fullBtnLabel,
-        'review-archive-receipt-btn',
-        fullBtnClass,
-        () => runArchiveCall({ partialOnly: false }),
-      );
-      btnRow.append(archiveBtn);
-      card.append(btnRow);
-    }
-  }
-  return card;
 }
 
 export function renderCrossRepoInboxFold(doc, {

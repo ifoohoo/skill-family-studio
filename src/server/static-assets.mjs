@@ -12,6 +12,7 @@ import { resolveUiPacksBaseDir } from '../ui-packs-manager.mjs';
 import {
   MIME_TYPES,
   PKG_SRC_DIR,
+  SHARED_ASSET_MAP,
   UI_DIR,
   UI_PACK_STATIC_EXTS,
   VENDOR_ASSET_MAP,
@@ -74,14 +75,36 @@ export async function handleStaticAssetRequest(ctx, req, res, pathname, url = nu
   }
   const snapEntry = ctx?.uiBundleSnapshot?.entries?.get(pathname) || null;
   if (snapEntry) {
-    const isVendor = pathname.startsWith('/assets/vendor/');
+    const isVendorOrShared = pathname.startsWith('/assets/vendor/') || pathname.startsWith('/assets/shared/');
     res.writeHead(200, {
       'Content-Type': snapEntry.type,
-      'Cache-Control': isVendor ? 'public, max-age=3600' : 'no-cache',
+      'Cache-Control': isVendorOrShared ? 'public, max-age=3600' : 'no-cache',
       'X-Content-Type-Options': 'nosniff',
-      ...(isVendor ? { 'Cross-Origin-Resource-Policy': 'same-origin' } : {}),
+      ...(isVendorOrShared ? { 'Cross-Origin-Resource-Policy': 'same-origin' } : {}),
     });
     res.end(req.method === 'HEAD' ? undefined : snapEntry.bytes);
+    return;
+  }
+  if (SHARED_ASSET_MAP.has(pathname)) {
+    const shared = SHARED_ASSET_MAP.get(pathname);
+    if (!shared.ok) {
+      sendLocalizedJson(res, 500, {
+        ok: false,
+        code: 'SHARED_ASSET_NOT_RESOLVED',
+        i18nKey: 'server.error.vendor_asset_unresolved_path',
+        i18nParams: { routePath: shared.routePath || pathname },
+        locale,
+      });
+      return;
+    }
+    const bytes = await readFile(shared.file);
+    res.writeHead(200, {
+      'Content-Type': shared.type,
+      'Cache-Control': 'public, max-age=3600',
+      'X-Content-Type-Options': 'nosniff',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+    });
+    res.end(req.method === 'HEAD' ? undefined : bytes);
     return;
   }
   if (VENDOR_ASSET_MAP.has(pathname)) {

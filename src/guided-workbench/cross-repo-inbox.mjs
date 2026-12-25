@@ -74,7 +74,7 @@ export async function addCrossRepoInboxIdea({
   const relInboxPath = '.artifact-inbox/ideas.jsonl';
 
   return await defaultWriteLeaseManager.withWriteLease(
-    absTarget,
+    { rootReal: absTarget, owner: 'inbox:cross-repo-add', kind: 'deterministic' },
     async () => {
       const inboxDir = join(absTarget, '.artifact-inbox');
       await mkdir(inboxDir, { recursive: true });
@@ -100,12 +100,14 @@ export async function addCrossRepoInboxIdea({
       }
 
       const nextId = `IDEA-${String(maxNum + 1).padStart(4, '0')}`;
+      const standardText = safeBody ? `${safeTitle}\n\n${safeBody}` : safeTitle;
       const record = {
         id: nextId,
         kind: ['bug', 'feature', 'improvement', 'gap'].includes(String(kind)) ? String(kind) : 'bug',
         status: 'open',
         title: safeTitle,
         body: safeBody,
+        text: standardText,
         sourceRepo: sourceRepoId ? String(sourceRepoId).slice(0, 120) : null,
         createdAt: new Date().toISOString(),
       };
@@ -114,6 +116,5 @@ export async function addCrossRepoInboxIdea({
       await writeFileAtomic(absTarget, relInboxPath, nextContent);
       return { ok: true, id: nextId, relPath: relInboxPath, record };
     },
-    { owner: 'inbox:cross-repo-add' },
   );
 }

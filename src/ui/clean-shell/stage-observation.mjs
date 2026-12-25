@@ -1,0 +1,791 @@
+// @requirement REQ-STUDIO-041
+// @spec SPEC-STUDIO-20261225-2
+// @design design-studio-ui-architecture
+// CHG-V020-01 单一纯函数派生器：统一派生五阶段页签状态、顶部单行行动条与 #cleanShellHost 八项只读属性。
+
+import { t } from '../../i18n.mjs';
+import { computeActiveReviewGateState, createDom } from './shared-dom.mjs';
+
+export const VALID_STAGE_STATES = Object.freeze(['idle', 'running', 'awaiting_confirm', 'blocked', 'done']);
+export const VALID_FRESHNESS_VALUES = Object.freeze(['live', 'loading', 'stale']);
+export const VALID_ACTION_KINDS = Object.freeze(['auto', 'human_approval']);
+export const STUDIO_OBSERVATION_ATTRS = Object.freeze([
+  'data-studio-stage-state', 'data-studio-freshness', 'data-studio-state-rev', 'data-studio-active-run-id',
+  'data-studio-next-blocker', 'data-studio-next-blocker-code', 'data-studio-next-action', 'data-studio-next-action-kind',
+]);
+
+export const CLEAN_TAB_TO_STAGE = Object.freeze({
+  dialogue: Object.freeze({ stageNum: 1, stageId: 'clarify' }),
+  requirements: Object.freeze({ stageNum: 2, stageId: 'design' }),
+  graph: Object.freeze({ stageNum: 2, stageId: 'design' }),
+  orchestration: Object.freeze({ stageNum: 3, stageId: 'build' }),
+  tests: Object.freeze({ stageNum: 4, stageId: 'verify' }),
+  release: Object.freeze({ stageNum: 5, stageId: 'release' }),
+});
+
+const STAGE_ID_TO_NUM = Object.freeze({ clarify: 1, design: 2, build: 3, verify: 4, release: 5 });
+
+const HUMAN_APPROVAL_ACTION_IDS = new Set([
+  'draft-card-accept-btn', 'review-archive-receipt-btn', 'review-run-archive-btn', 'review-archive-partial-btn',
+  'session-start-cold-review-btn', 'txn-confirm-btn', 'orch-launch-impl-session-btn', 'tests-run-all-btn',
+  'tests-signoff-confirm-btn', 'release-workflow-prepare-btn', 'release-workflow-approve-btn',
+  'release-workflow-publish-btn', 'release-workflow-verify-btn', 'procedure-confirm-execute',
+]);
+
+const ACTION_BAR_I18N_KEYS = Object.freeze({
+  regionLabel: 'shell.action_bar_region_label', stateIdle: 'shell.action_bar_state_idle',
+  stateRunning: 'shell.action_bar_state_running', stateAwaiting: 'shell.action_bar_state_awaiting_confirm',
+  stateBlocked: 'shell.action_bar_state_blocked', stateDone: 'shell.action_bar_state_done',
+  detailsBtn: 'shell.action_bar_details_btn', popoverTitle: 'shell.action_bar_popover_title',
+  popoverClose: 'shell.action_bar_popover_close', sourceGlobal: 'shell.action_bar_popover_source_global',
+  sourceStage: 'shell.action_bar_popover_source_stage', kindAuto: 'shell.action_bar_popover_kind_auto',
+  kindHuman: 'shell.action_bar_popover_kind_human', globalCtaDefault: 'shell.action_bar_global_cta_default',
+  invalidStateBlocker: 'shell.action_bar_invalid_state_blocker',
+  s1Idle: 'shell.action_bar_s1_idle', s1Running: 'shell.action_bar_s1_running',
+  s1Awaiting: 'shell.action_bar_s1_awaiting_confirm', s1Blocked: 'shell.action_bar_s1_blocked',
+  s1Done: 'shell.action_bar_s1_done', s1CtaIdle: 'shell.action_bar_s1_cta_idle',
+  s1CtaRunning: 'shell.action_bar_s1_cta_running', s1CtaAwaiting: 'shell.action_bar_s1_cta_awaiting',
+  s1CtaBlocked: 'shell.action_bar_s1_cta_blocked', s1CtaDone: 'shell.action_bar_s1_cta_done',
+  s2Idle: 'shell.action_bar_s2_idle', s2Running: 'shell.action_bar_s2_running',
+  s2Awaiting: 'shell.action_bar_s2_awaiting_confirm', s2Blocked: 'shell.action_bar_s2_blocked',
+  s2Done: 'shell.action_bar_s2_done', s2CtaIdle: 'shell.action_bar_s2_cta_idle',
+  s2CtaRunning: 'shell.action_bar_s2_cta_running', s2CtaAwaiting: 'shell.action_bar_s2_cta_awaiting',
+  s2CtaBlocked: 'shell.action_bar_s2_cta_blocked', s2CtaDone: 'shell.action_bar_s2_cta_done',
+  s3Idle: 'shell.action_bar_s3_idle', s3Running: 'shell.action_bar_s3_running',
+  s3Awaiting: 'shell.action_bar_s3_awaiting_confirm', s3Blocked: 'shell.action_bar_s3_blocked',
+  s3Done: 'shell.action_bar_s3_done', s3DoneProfile: 'shell.action_bar_s3_done_profile',
+  s3CtaIdle: 'shell.action_bar_s3_cta_idle', s3CtaRunning: 'shell.action_bar_s3_cta_running',
+  s3CtaAwaiting: 'shell.action_bar_s3_cta_awaiting', s3CtaBlocked: 'shell.action_bar_s3_cta_blocked',
+  s3CtaDone: 'shell.action_bar_s3_cta_done', s3CtaDoneProfile: 'shell.action_bar_s3_cta_done_profile',
+  s4Idle: 'shell.action_bar_s4_idle', s4IdleProfile: 'shell.action_bar_s4_idle_profile',
+  s4Running: 'shell.action_bar_s4_running', s4RunningProfile: 'shell.action_bar_s4_running_profile',
+  s4Awaiting: 'shell.action_bar_s4_awaiting_confirm', s4Blocked: 'shell.action_bar_s4_blocked',
+  s4BlockedProfile: 'shell.action_bar_s4_blocked_profile', s4Done: 'shell.action_bar_s4_done',
+  s4DoneProfile: 'shell.action_bar_s4_done_profile', s4CtaIdle: 'shell.action_bar_s4_cta_idle',
+  s4CtaRunning: 'shell.action_bar_s4_cta_running', s4CtaAwaiting: 'shell.action_bar_s4_cta_awaiting',
+  s4CtaBlocked: 'shell.action_bar_s4_cta_blocked', s4CtaDone: 'shell.action_bar_s4_cta_done',
+  s4CtaDoneProfile: 'shell.action_bar_s4_cta_done_profile',
+  s5Idle: 'shell.action_bar_s5_idle', s5IdleProfile: 'shell.action_bar_s5_idle_profile',
+  s5Running: 'shell.action_bar_s5_running', s5RunningProfile: 'shell.action_bar_s5_running_profile',
+  s5Awaiting: 'shell.action_bar_s5_awaiting_confirm', s5AwaitingProfile: 'shell.action_bar_s5_awaiting_confirm_profile',
+  s5PublishedVerify: 'shell.action_bar_s5_published_awaiting_verify',
+  s5Blocked: 'shell.action_bar_s5_blocked', s5BlockedProfile: 'shell.action_bar_s5_blocked_profile',
+  s5Done: 'shell.action_bar_s5_done', s5DoneProfile: 'shell.action_bar_s5_done_profile',
+  s5CtaIdle: 'shell.action_bar_s5_cta_idle', s5CtaIdleProfile: 'shell.action_bar_s5_cta_idle_profile',
+  s5CtaRunning: 'shell.action_bar_s5_cta_running', s5CtaAwaiting: 'shell.action_bar_s5_cta_awaiting',
+  s5CtaVerify: 'shell.action_bar_s5_cta_verify', s5CtaBlocked: 'shell.action_bar_s5_cta_blocked',
+  s5CtaDone: 'shell.action_bar_s5_cta_done',
+});
+
+const GLOBAL_ISSUE_SPECS = Object.freeze({
+  1: Object.freeze({ code: 'GLOBAL_ENGINE_UNAVAILABLE', action: 'topbar-health-jump-engine' }),
+  2: Object.freeze({ code: 'GLOBAL_STAGE2_REVIEW_PENDING', action: 'topbar-health-jump-review' }),
+  3: Object.freeze({ code: 'GLOBAL_REWORK_ALERT', action: 'topbar-health-jump-rework' }),
+  4: Object.freeze({ code: 'GLOBAL_STAGE4_SEVERE_BLOCKER', action: 'topbar-health-jump-tests' }),
+  5: Object.freeze({ code: 'GLOBAL_VERSION_LOCK_DRIFT', action: 'topbar-health-jump-version-lock' }),
+});
+
+export function mapStageStateToTabGlyph(stageState) {
+  if (stageState === 'done') return '✓';
+  if (stageState === 'running' || stageState === 'awaiting_confirm' || stageState === 'blocked') return '◉';
+  return '○';
+}
+
+export function mapStageStateToTabAttr(stageState) {
+  if (stageState === 'done') return 'completed';
+  if (stageState === 'running' || stageState === 'awaiting_confirm' || stageState === 'blocked') return 'rework';
+  return 'pending';
+}
+
+export function resolveActionKindForControl(controlTestId) {
+  const clean = String(controlTestId || '').trim();
+  if (!clean) return '';
+  return HUMAN_APPROVAL_ACTION_IDS.has(clean) ? 'human_approval' : 'auto';
+}
+
+export function sanitizeBlockerText(raw, maxLen = 120) {
+  const cleaned = String(raw || '')
+    .replace(/\u00b7/g, ' ')
+    .replace(/(?:\/Users|\/Volumes|\/home)\/[^\s,;'"()]+/g, '[path]')
+    .replace(/[A-Za-z]:\\Users\\[^\s,;'"()]+/g, '[path]')
+    .replace(/\b(?:sk-[A-Za-z0-9_-]{6,}|gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,}|(?:AKIA|ASIA)[0-9A-Z]{12,}|Bearer\s+[A-Za-z0-9._~+/=-]{6,}|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,})/gi, '[redacted]')
+    .replace(/\s+at\s+\S+\s+\([^)]+\)/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned;
+}
+
+export function isColleagueOrLockedConsumer(input = {}) {
+  const st = input?.state || null;
+  const nav = st?.navState || null;
+  return Boolean(
+    input?.isReadOnlyConsumer || st?.isReadOnlyConsumer || st?.repoAccessRole === 'colleague'
+    || nav?.consumerLockMode === 'locked_consumer' || nav?.entryRole === 'colleague' || nav?.previewRole === 'colleague'
+  );
+}
+
+function isNonSkillFamilyProfile(state, snap, lp) {
+  const profileContext = snap?.profileContext || state?.snap?.profileContext || null;
+  const exitGatePolicy = lp?.exitGatePolicy || profileContext?.exitGatePolicy || '';
+  if (exitGatePolicy && exitGatePolicy !== 'skill-family-three-truth') return true;
+  if (profileContext?.hasSkillFamilyPack === false) return true;
+  const declaredSpecs = Array.isArray(profileContext?.declaredSpecs) ? profileContext.declaredSpecs : [];
+  return declaredSpecs.length > 0 && !declaredSpecs.some(s => String(s || '').startsWith('skill-family'));
+}
+
+function normalizeStateAndFreshness(rawState, rawFreshness) {
+  let stageState = rawState;
+  let freshness = rawFreshness;
+  let invalidEnum = false;
+  if (!VALID_STAGE_STATES.includes(stageState)) {
+    stageState = 'blocked';
+    freshness = 'stale';
+    invalidEnum = true;
+  }
+  if (!VALID_FRESHNESS_VALUES.includes(freshness)) freshness = 'stale';
+  return { stageState, freshness, invalidEnum };
+}
+
+function detectColdReceiptStatusInSession(dlg, repoId) {
+  let unarchivedPass = false;
+  let failedCold = false;
+  if (!dlg || typeof dlg !== 'object') return { unarchivedPass, failedCold };
+  const sid = String(dlg.activeSessionByRepo?.[repoId] ?? dlg.activeSessionId ?? '').trim();
+  const turns = Array.isArray(dlg.turnsByRepo?.[repoId]) ? dlg.turnsByRepo[repoId] : [];
+  for (let i = turns.length - 1; i >= 0; i -= 1) {
+    const turn = turns[i];
+    if (!turn || turn.role !== 'assistant' || turn.isStreaming) continue;
+    const m = /```studio-review-receipt\s*\r?\n([\s\S]*?)\r?\n```/i.exec(String(turn.text || ''));
+    if (!m) continue;
+    try {
+      const verdict = String(JSON.parse(m[1].trim())?.verdict || '').toUpperCase();
+      if (verdict === 'FAIL' || verdict === 'REVISE') {
+        failedCold = true;
+      } else if (verdict === 'PASS') {
+        const cardSid = String(turn.serverSessionId || sid || '').trim();
+        const archived = cardSid
+          ? (dlg.archivedReviewReceiptBySessionId?.[cardSid]?.[turn.id] || dlg.archivedReviewReceipt?.[cardSid] || null)
+          : (dlg.archivedReceiptByTurnId?.[turn.id] || null);
+        if (!archived || archived.isError) unarchivedPass = true;
+      }
+    } catch {}
+  }
+  return { unarchivedPass, failedCold };
+}
+
+function normalizeGlobalHealthIssues(rawIssues, { state, snap, repo, lifecycleProgress } = {}) {
+  if (Array.isArray(rawIssues)) {
+    return rawIssues
+      .filter(it => it && typeof it === 'object')
+      .map(it => {
+        const priority = Math.max(1, Math.min(5, Number(it.priority) || 5));
+        const spec = GLOBAL_ISSUE_SPECS[priority] || GLOBAL_ISSUE_SPECS[5];
+        const code = String(it.code || spec.code).trim();
+        const action = String(it.nextAction || it.actionTestId || (it.id ? `topbar-health-jump-${it.id}` : spec.action)).trim();
+        return {
+          priority, source: 'global', code,
+          title: sanitizeBlockerText(it.title || it.message || code),
+          detail: sanitizeBlockerText(it.detail || it.title || ''),
+          ctaLabel: String(it.ctaLabel || t(ACTION_BAR_I18N_KEYS.globalCtaDefault)).trim(),
+          nextAction: action, nextActionKind: resolveActionKindForControl(action),
+          onJump: typeof it.onJump === 'function' ? it.onJump : null,
+        };
+      })
+      .sort((a, b) => a.priority - b.priority);
+  }
+
+  const out = [];
+  const envData = state?.env || state?.envState || null;
+  const authStatus = Number(envData?.lastAuthStatus || envData?.authStatus || 0);
+  if (envData?.authError || envData?.authExpired || authStatus === 401 || envData?.quotaExhausted || envData?.rateLimited || envData?.preEntryReadiness?.hasAvailableCli === false) {
+    out.push({
+      priority: 1, source: 'global', code: GLOBAL_ISSUE_SPECS[1].code,
+      title: sanitizeBlockerText(envData?.authError || t('shell.engine_error_alert')),
+      detail: sanitizeBlockerText(t('shell.go_engine_check_connect_switch_engine')),
+      ctaLabel: t('shell.switch_engine_topbar_repos_topbar'),
+      nextAction: GLOBAL_ISSUE_SPECS[1].action, nextActionKind: 'auto', onJump: null,
+    });
+  }
+
+  const curRepoId = repo?.id || state?.repoId || snap?.repoId || '';
+  if (curRepoId && snap && (!snap.repoId || snap.repoId === curRepoId)) {
+    const revGate = computeActiveReviewGateState(state, snap, curRepoId);
+    if (revGate.blocked) {
+      out.push({
+        priority: 2, source: 'global', code: GLOBAL_ISSUE_SPECS[2].code,
+        title: sanitizeBlockerText(
+          revGate.missingIndependentReceiptCount > 0 && revGate.humanPending === 0
+            ? t('shell.stage2_missing_independent_receipts_only', { missing_indep: revGate.missingIndependentReceiptCount })
+            : t('shell.stage_countnum_doc_count_doc_human_review', { count_num: revGate.humanPending || revGate.blockingCount || 1 }),
+        ),
+        detail: sanitizeBlockerText(t('shell.not_yet_complete_human_review_doc_requirement_row_verify_progress_separate')),
+        ctaLabel: t('shell.go_stage_review'),
+        nextAction: GLOBAL_ISSUE_SPECS[2].action, nextActionKind: 'auto', onJump: null,
+      });
+    }
+  }
+
+  const reworkStages = Array.isArray(lifecycleProgress?.macroStages)
+    ? lifecycleProgress.macroStages.filter(s => s && s.status === 'rework')
+    : [];
+  const pendingConfirmCount = Number(lifecycleProgress?.threeTruthGate?.pendingConfirmCount || 0);
+  if (pendingConfirmCount > 0 || reworkStages.length > 0) {
+    out.push({
+      priority: 3, source: 'global', code: GLOBAL_ISSUE_SPECS[3].code,
+      title: sanitizeBlockerText(
+        pendingConfirmCount > 0
+          ? t('shell.pending_confirm_revision_pendingconfirmcount', { pending_confirm_count: pendingConfirmCount })
+          : t('shell.reworkstages_length_count_stage_pending_rework_review', { length: reworkStages.length }),
+      ),
+      detail: sanitizeBlockerText(t('shell.upstream_content_updated_check_stage_confirm')),
+      ctaLabel: t('shell.rework'), nextAction: GLOBAL_ISSUE_SPECS[3].action, nextActionKind: 'auto', onJump: null,
+    });
+  }
+
+  const ts = state?._cleanShell?.tests || null;
+  const severeBlockers = Number(ts?.severeBlockerCount ?? snap?.testSummary?.severeBlockerCount ?? lifecycleProgress?.threeTruthGate?.severeBlockerCount ?? 0);
+  if (severeBlockers > 0 || ts?.runStatus === 'failed' || snap?.testSummary?.verdict === 'FAIL') {
+    out.push({
+      priority: 4, source: 'global', code: GLOBAL_ISSUE_SPECS[4].code,
+      title: sanitizeBlockerText(severeBlockers > 0 ? t('shell.stage_severe_blocker_severeblockers', { severe_blockers: severeBlockers }) : t('shell.stage_verify_failed_item')),
+      detail: sanitizeBlockerText(t('shell.go_stage_failed_details_row_review')),
+      ctaLabel: t('shell.go_stage_topbar_repos_topbar'), nextAction: GLOBAL_ISSUE_SPECS[4].action, nextActionKind: 'auto', onJump: null,
+    });
+  }
+
+  const vl = snap?.versionLock || null;
+  if (curRepoId && vl && (vl.status === 'stale' || Number(vl.issueCount || 0) > 0)) {
+    const issueCount = Number(vl.issueCount || 0);
+    out.push({
+      priority: 5, source: 'global', code: GLOBAL_ISSUE_SPECS[5].code,
+      title: sanitizeBlockerText(issueCount > 0 ? t('shell.version_lock_pending_sync_alignment_issuecount', { issue_count: issueCount }) : t('shell.version_lock')),
+      detail: sanitizeBlockerText(t('shell.doc_and_code_trace_lock_refresh_lock_restore_sync')),
+      ctaLabel: t('shell.sync'), nextAction: GLOBAL_ISSUE_SPECS[5].action, nextActionKind: 'auto', onJump: null,
+    });
+  }
+  return out.sort((a, b) => a.priority - b.priority);
+}
+
+function buildStageCopyAndAction(stageNum, stageState, { nonSf = false, publishedAwaitingVerify = false, hasRunArchive = false } = {}) {
+  const K = ACTION_BAR_I18N_KEYS;
+  if (stageNum === 1) {
+    if (stageState === 'running') return { text: t(K.s1Running), ctaLabel: t(K.s1CtaRunning), nextAction: 'clean-dialogue-stream', focusTarget: 'clean-dialogue-stream' };
+    if (stageState === 'awaiting_confirm') return { text: t(K.s1Awaiting), ctaLabel: t(K.s1CtaAwaiting), nextAction: 'draft-card-accept-btn', focusTarget: 'draft-card-accept-btn' };
+    if (stageState === 'blocked') return { text: t(K.s1Blocked), ctaLabel: t(K.s1CtaBlocked), nextAction: 'clean-clarify-health-bar', focusTarget: 'clean-clarify-health-bar' };
+    if (stageState === 'done') return { text: t(K.s1Done), ctaLabel: t(K.s1CtaDone), nextAction: 'module-tab-requirements', focusTarget: 'module-tab-requirements', navTab: 'requirements' };
+    return { text: t(K.s1Idle), ctaLabel: t(K.s1CtaIdle), nextAction: 'clean-acp-composer-input', focusTarget: 'clean-acp-composer-input' };
+  }
+  if (stageNum === 2) {
+    if (stageState === 'running') return { text: t(K.s2Running), ctaLabel: t(K.s2CtaRunning), nextAction: 'stage2-review-run-live-strip', focusTarget: 'stage2-review-run-live-strip' };
+    if (stageState === 'awaiting_confirm') {
+      const targetBtn = hasRunArchive ? 'review-run-archive-btn' : 'review-archive-receipt-btn';
+      return { text: t(K.s2Awaiting), ctaLabel: t(K.s2CtaAwaiting), nextAction: targetBtn, focusTarget: targetBtn };
+    }
+    if (stageState === 'blocked') return { text: t(K.s2Blocked), ctaLabel: t(K.s2CtaBlocked), nextAction: 'reader-missing-independent-review-strip', focusTarget: 'reader-missing-independent-review-strip' };
+    if (stageState === 'done') return { text: t(K.s2Done), ctaLabel: t(K.s2CtaDone), nextAction: 'module-tab-orchestration', focusTarget: 'module-tab-orchestration', navTab: 'orchestration' };
+    return { text: t(K.s2Idle), ctaLabel: t(K.s2CtaIdle), nextAction: 'dialogue-cold-review-fold', focusTarget: 'dialogue-cold-review-fold' };
+  }
+  if (stageNum === 3) {
+    if (stageState === 'running') return { text: t(K.s3Running), ctaLabel: t(K.s3CtaRunning), nextAction: 'collab-rail-stream', focusTarget: 'collab-rail-stream' };
+    if (stageState === 'awaiting_confirm') return { text: t(K.s3Awaiting), ctaLabel: t(K.s3CtaAwaiting), nextAction: 'txn-confirm-btn', focusTarget: 'txn-confirm-btn' };
+    if (stageState === 'blocked') return { text: t(K.s3Blocked), ctaLabel: t(K.s3CtaBlocked), nextAction: 'clean-panel-orchestration', focusTarget: 'clean-panel-orchestration' };
+    if (stageState === 'done') return { text: t(nonSf ? K.s3DoneProfile : K.s3Done), ctaLabel: t(nonSf ? K.s3CtaDoneProfile : K.s3CtaDone), nextAction: 'module-tab-tests', focusTarget: 'module-tab-tests', navTab: 'tests' };
+    return { text: t(K.s3Idle), ctaLabel: t(K.s3CtaIdle), nextAction: 'orch-derive-from-req-panel', focusTarget: 'orch-derive-from-req-panel' };
+  }
+  if (stageNum === 4) {
+    if (stageState === 'running') return { text: t(nonSf ? K.s4RunningProfile : K.s4Running), ctaLabel: t(K.s4CtaRunning), nextAction: 'clean-panel-tests', focusTarget: 'clean-panel-tests' };
+    if (stageState === 'awaiting_confirm') return { text: t(K.s4Awaiting), ctaLabel: t(K.s4CtaAwaiting), nextAction: 'tests-signoff-confirm-btn', focusTarget: 'tests-signoff-confirm-btn' };
+    if (stageState === 'blocked') return { text: t(nonSf ? K.s4BlockedProfile : K.s4Blocked), ctaLabel: t(K.s4CtaBlocked), nextAction: 'clean-panel-tests', focusTarget: 'clean-panel-tests' };
+    if (stageState === 'done') return { text: t(nonSf ? K.s4DoneProfile : K.s4Done), ctaLabel: t(nonSf ? K.s4CtaDoneProfile : K.s4CtaDone), nextAction: 'module-tab-release', focusTarget: 'module-tab-release', navTab: 'release' };
+    return { text: t(nonSf ? K.s4IdleProfile : K.s4Idle), ctaLabel: t(K.s4CtaIdle), nextAction: 'clean-panel-tests', focusTarget: 'clean-panel-tests' };
+  }
+  if (stageState === 'running') return { text: t(nonSf ? K.s5RunningProfile : K.s5Running), ctaLabel: t(K.s5CtaRunning), nextAction: 'release-git-and-workflow-fold', focusTarget: 'release-git-and-workflow-fold' };
+  if (stageState === 'awaiting_confirm') {
+    return publishedAwaitingVerify
+      ? { text: t(K.s5PublishedVerify), ctaLabel: t(K.s5CtaVerify), nextAction: 'release-workflow-verify-btn', focusTarget: 'release-workflow-verify-btn' }
+      : { text: t(nonSf ? K.s5AwaitingProfile : K.s5Awaiting), ctaLabel: t(K.s5CtaAwaiting), nextAction: 'release-workflow-approve-btn', focusTarget: 'release-workflow-approve-btn' };
+  }
+  if (stageState === 'blocked') return { text: t(nonSf ? K.s5BlockedProfile : K.s5Blocked), ctaLabel: t(K.s5CtaBlocked), nextAction: 'page-primary-release-refresh-btn', focusTarget: 'page-primary-release-refresh-btn' };
+  if (stageState === 'done') return { text: t(nonSf ? K.s5DoneProfile : K.s5Done), ctaLabel: t(K.s5CtaDone), nextAction: 'clean-panel-release', focusTarget: 'clean-panel-release' };
+  return { text: t(nonSf ? K.s5IdleProfile : K.s5Idle), ctaLabel: t(nonSf ? K.s5CtaIdleProfile : K.s5CtaIdle), nextAction: 'release-git-and-workflow-fold', focusTarget: 'release-git-and-workflow-fold' };
+}
+
+function deriveSingleStageRaw(stageNum, { state, snap, repoId, lp, nonSf, releaseStateOverride }) {
+  const cs = state?._cleanShell || {};
+  const dlg = cs.dialogue || {};
+  const rq = cs.requirements || {};
+  const ts = cs.tests || {};
+  const rel = cs.release || {};
+  const macroMap = new Map((Array.isArray(lp?.macroStages) ? lp.macroStages : []).map(s => [s.id, s]));
+  const blockers = [];
+
+  if (stageNum === 1) {
+    const m = macroMap.get('clarify');
+    const turns = Array.isArray(dlg.turnsByRepo?.[repoId]) ? dlg.turnsByRepo[repoId] : [];
+    if (dlg.clarifyErrorByRepo?.[repoId]) blockers.push({ code: 'STAGE1_CLARIFY_ERROR', title: sanitizeBlockerText(dlg.clarifyErrorByRepo[repoId]) || t(ACTION_BAR_I18N_KEYS.s1Blocked) });
+    if (m?.status === 'rework') blockers.push({ code: 'STAGE1_REWORK_REQUIRED', title: sanitizeBlockerText(m.reason) || t(ACTION_BAR_I18N_KEYS.s1Blocked) });
+    if (blockers.length > 0) return { stageState: 'blocked', blockers };
+    const hasPending = turns.some(tr => tr?.role === 'assistant' && !tr.isStreaming && ((tr.artifactDraft && !tr.artifactDraftApplied) || (tr.stopReason === 'permission_denied' && !tr.permissionResolved)));
+    if (hasPending || Number(lp?.threeTruthGate?.pendingConfirmCount || 0) > 0) return { stageState: 'awaiting_confirm', blockers };
+    if (dlg.streamingActive || turns.some(tr => tr?.isStreaming)) return { stageState: 'running', blockers };
+    if (m?.status === 'completed' && snap?.configStatus !== 'unconfigured') return { stageState: 'done', blockers };
+    return { stageState: 'idle', blockers };
+  }
+
+  if (stageNum === 2) {
+    const m = macroMap.get('design');
+    const revGate = computeActiveReviewGateState(state, snap, repoId);
+    const activeRun = state?.activeReviewRunByRepo?.[repoId] || null;
+    const { unarchivedPass, failedCold } = detectColdReceiptStatusInSession(dlg, repoId);
+    const runStatus = String(activeRun?.status || '');
+    const reqList = rq.dataByRepo?.[repoId]?.requirements || snap?.requirements || [];
+    const hasReqs = (Array.isArray(reqList) && reqList.length > 0) || revGate.activeTotal > 0;
+    if (revGate.changesCount > 0) blockers.push({ code: 'STAGE2_CHANGES_REQUESTED', title: t(ACTION_BAR_I18N_KEYS.s2Blocked) });
+    if (revGate.unresolvedAnnotations > 0) blockers.push({ code: 'STAGE2_UNRESOLVED_ANNOTATIONS', title: t(ACTION_BAR_I18N_KEYS.s2Blocked) });
+    if (runStatus === 'failed' || failedCold) blockers.push({ code: 'STAGE2_COLD_READ_FAILED', title: t(ACTION_BAR_I18N_KEYS.s2Blocked) });
+    if (m?.status === 'rework') blockers.push({ code: 'STAGE2_REWORK_REQUIRED', title: sanitizeBlockerText(m.reason) || t(ACTION_BAR_I18N_KEYS.s2Blocked) });
+    if (blockers.length > 0) return { stageState: 'blocked', blockers };
+    if (runStatus === 'awaiting_confirmation' || unarchivedPass) return { stageState: 'awaiting_confirm', blockers, hasRunArchive: runStatus === 'awaiting_confirmation' };
+    if (['queued', 'running', 'fallback_retrying'].includes(runStatus)) return { stageState: 'running', blockers };
+    if (revGate.blocked && hasReqs) {
+      blockers.push({ code: revGate.missingIndependentReceiptCount > 0 ? 'STAGE2_MISSING_INDEPENDENT_RECEIPT' : 'STAGE2_REVIEW_PENDING', title: t(ACTION_BAR_I18N_KEYS.s2Blocked) });
+      return { stageState: 'blocked', blockers };
+    }
+    if (m?.status === 'completed' || (hasReqs && !revGate.blocked && revGate.activeTotal > 0)) return { stageState: 'done', blockers };
+    return { stageState: 'idle', blockers };
+  }
+
+  if (stageNum === 3) {
+    const m = macroMap.get('build');
+    const orch = state?.realOrchestration || state?.realOrchestrationByRepo?.[repoId] || null;
+    const sessions = Array.isArray(orch?.sessions) ? orch.sessions : [];
+    if (sessions.some(s => ['failed', 'blocked', 'error', 'interrupted'].includes(String(s?.status || '').toLowerCase()))) blockers.push({ code: 'STAGE3_EXEC_BLOCKED', title: t(ACTION_BAR_I18N_KEYS.s3Blocked) });
+    if (m?.status === 'rework') blockers.push({ code: 'STAGE3_REWORK_REQUIRED', title: sanitizeBlockerText(m.reason) || t(ACTION_BAR_I18N_KEYS.s3Blocked) });
+    if (blockers.length > 0) return { stageState: 'blocked', blockers };
+    if (sessions.some(s => ['awaiting_confirm', 'awaiting_approval', 'permission_denied'].includes(String(s?.status || '').toLowerCase()))) return { stageState: 'awaiting_confirm', blockers };
+    if (sessions.some(s => ['running', 'active', 'streaming'].includes(String(s?.status || '').toLowerCase())) || dlg.streamingActive) return { stageState: 'running', blockers };
+    if (m?.status === 'completed') return { stageState: 'done', blockers };
+    return { stageState: 'idle', blockers };
+  }
+
+  if (stageNum === 4) {
+    const m = macroMap.get('verify');
+    const statusPayload = ts.statusByRepo?.[repoId] || null;
+    const running = ts.runStatus === 'running' || Boolean(state?._bgTestRunInfo?.running);
+    const failed = ts.runStatus === 'failed' || snap?.testSummary?.verdict === 'FAIL' || Number(ts.severeBlockerCount || snap?.testSummary?.severeBlockerCount || 0) > 0;
+    const awaitingSignoff = Boolean(ts.awaitingSignoff || statusPayload?.awaitingSignoff || lp?.threeTruthGate?.awaitingManualSignoff);
+    if (failed) blockers.push({ code: 'STAGE4_TESTS_FAILED', title: t(nonSf ? ACTION_BAR_I18N_KEYS.s4BlockedProfile : ACTION_BAR_I18N_KEYS.s4Blocked) });
+    if (m?.status === 'rework') blockers.push({ code: 'STAGE4_REWORK_REQUIRED', title: sanitizeBlockerText(m.reason) || t(nonSf ? ACTION_BAR_I18N_KEYS.s4BlockedProfile : ACTION_BAR_I18N_KEYS.s4Blocked) });
+    if (blockers.length > 0) return { stageState: 'blocked', blockers };
+    if (awaitingSignoff) return { stageState: 'awaiting_confirm', blockers };
+    if (running) return { stageState: 'running', blockers };
+    if (m?.status === 'completed') return { stageState: 'done', blockers };
+    if (nonSf && lp?.profileExitGates?.allPassed !== true) {
+      blockers.push({ code: 'STAGE4_PROFILE_GATES_UNSATISFIED', title: t(ACTION_BAR_I18N_KEYS.s4BlockedProfile) });
+      return { stageState: 'blocked', blockers };
+    }
+    return { stageState: 'idle', blockers };
+  }
+
+  const m = macroMap.get('release');
+  const gw = rel.gitWorkflowByRepo?.[repoId] || null;
+  const rawReleaseState = String(releaseStateOverride || gw?.lastWorkflowRes?.releaseState || snap?.releaseState || state?.currentRelease?.releaseState || lp?.releaseState || '').trim().toUpperCase();
+  const isPublished = rawReleaseState === 'PUBLISHED';
+  const isVerified = rawReleaseState === 'VERIFIED';
+  const isRunning = Boolean(rel.dryRunBusy || rel.draftBusy || rel.syncBusy || rel.skillpackBusy || gw?.busy);
+  const preStatus = String(gw?.lastWorkflowRes?.preconditions?.status || '').toLowerCase();
+  const deliverySummary = rel.deliverySummaryByRepo?.[repoId] || gw?.summary || null;
+
+  if (isPublished) return { stageState: 'awaiting_confirm', blockers, publishedAwaitingVerify: true };
+  if (preStatus === 'blocked' || preStatus === 'unknown' || gw?.lastWorkflowRes?.ok === false) {
+    blockers.push({ code: 'STAGE5_RELEASE_PRECONDITION_BLOCKED', title: t(nonSf ? ACTION_BAR_I18N_KEYS.s5BlockedProfile : ACTION_BAR_I18N_KEYS.s5Blocked) });
+  }
+  if (m?.status === 'rework') blockers.push({ code: 'STAGE5_REWORK_REQUIRED', title: sanitizeBlockerText(m.reason) || t(nonSf ? ACTION_BAR_I18N_KEYS.s5BlockedProfile : ACTION_BAR_I18N_KEYS.s5Blocked) });
+  if (blockers.length > 0) return { stageState: 'blocked', blockers };
+  if (isRunning) return { stageState: 'running', blockers };
+  if (gw?.planDigest && !isVerified) return { stageState: 'awaiting_confirm', blockers, publishedAwaitingVerify: false };
+  if (isVerified || m?.status === 'completed') return { stageState: 'done', blockers };
+  if (nonSf && !(deliverySummary?.allPassed || deliverySummary?.ready === true)) {
+    blockers.push({ code: 'STAGE5_DELIVERY_UNREADY', title: t(ACTION_BAR_I18N_KEYS.s5BlockedProfile) });
+    return { stageState: 'blocked', blockers };
+  }
+  return { stageState: 'idle', blockers };
+}
+
+function resolveActiveRunId(input, state, repoId) {
+  if (typeof input?.activeRunId === 'string') return input.activeRunId.trim();
+  const cs = state?._cleanShell || {};
+  const revRun = state?.activeReviewRunByRepo?.[repoId] || null;
+  const cand = cs.dialogue?.activeRunId
+    || (revRun && ['queued', 'running', 'fallback_retrying'].includes(revRun.status) ? (revRun.runId || revRun.id) : '')
+    || (cs.tests?.runStatus === 'running' ? cs.tests.activeJobId : '')
+    || '';
+  return String(cand || '').trim();
+}
+
+function resolveFreshness(input, state, snap, repo) {
+  if (input && Object.hasOwn(input, 'freshnessOverride') && input.freshnessOverride !== undefined) return input.freshnessOverride;
+  if (state?.streamDegraded || state?.connectionState === 'degraded' || state?.runtimeFreshness?.stale) return 'stale';
+  if (state?.realRepoLoading || state?.repoSyncing || (state && state.bootLoaded === false)) return 'loading';
+  if (repo && snap && snap.repoId && repo.id && snap.repoId !== repo.id) return 'loading';
+  return 'live';
+}
+
+function computeMonotonicStateRev(state, signature, explicitRev) {
+  const prevRev = Number.isInteger(state?._studioObservationRev) && state._studioObservationRev >= 0 ? state._studioObservationRev : 0;
+  if (explicitRev !== undefined && explicitRev !== null) {
+    const n = Number(explicitRev);
+    const next = Number.isInteger(n) && n >= 0 ? Math.max(prevRev, n) : prevRev;
+    if (state && typeof state === 'object') {
+      state._studioObservationRev = next;
+      state._studioObservationSig = signature;
+    }
+    return next;
+  }
+  if (!state || typeof state !== 'object') return prevRev;
+  if (state._studioObservationSig === undefined) {
+    state._studioObservationSig = signature;
+    state._studioObservationRev = prevRev;
+    return prevRev;
+  }
+  if (state._studioObservationSig !== signature) {
+    state._studioObservationSig = signature;
+    state._studioObservationRev = prevRev + 1;
+  }
+  return state._studioObservationRev;
+}
+
+export function deriveStageObservation(input = {}) {
+  const state = input.state || null;
+  const snap = input.snap || state?.snap || null;
+  const repoId = String(input.repoId || state?.repoId || snap?.repoId || '').trim();
+  const repo = input.repo || (Array.isArray(state?.repos) ? state.repos.find(r => r && r.id === repoId) : null) || null;
+  const lp = input.lifecycleProgress || snap?.lifecycleProgress || state?.lifecycleProgress || null;
+  const cleanTab = String(input.cleanTab || state?.cleanTab || 'dialogue').trim();
+  const stageMeta = CLEAN_TAB_TO_STAGE[cleanTab] || null;
+  const nonSf = isNonSkillFamilyProfile(state, snap, lp);
+  const roConsumer = isColleagueOrLockedConsumer(input);
+
+  const stagesById = {};
+  for (const [sid, sNum] of Object.entries(STAGE_ID_TO_NUM)) {
+    const raw = deriveSingleStageRaw(sNum, { state, snap, repoId, lp, nonSf, releaseStateOverride: sNum === 5 ? input.releaseState : undefined });
+    const norm = normalizeStateAndFreshness(raw.stageState, 'live');
+    stagesById[sid] = {
+      stageId: sid, stageNum: sNum, stageState: norm.stageState,
+      tabGlyph: mapStageStateToTabGlyph(norm.stageState), tabAttr: mapStageStateToTabAttr(norm.stageState),
+      blockers: raw.blockers, publishedAwaitingVerify: Boolean(raw.publishedAwaitingVerify), hasRunArchive: Boolean(raw.hasRunArchive),
+    };
+  }
+
+  const globalIssues = normalizeGlobalHealthIssues(input.globalHealthIssues, { state, snap, repo, lifecycleProgress: lp });
+  const activeStageNum = stageMeta ? stageMeta.stageNum : null;
+  const activeStageId = stageMeta ? stageMeta.stageId : null;
+  const activeStageRaw = activeStageId ? stagesById[activeStageId] : null;
+  const rawStageState = Object.hasOwn(input, 'stageStateOverride') && input.stageStateOverride !== undefined
+    ? input.stageStateOverride
+    : (activeStageRaw ? activeStageRaw.stageState : 'idle');
+  const { stageState, freshness, invalidEnum } = normalizeStateAndFreshness(rawStageState, resolveFreshness(input, state, snap, repo));
+
+  const stageBlockers = [
+    ...(invalidEnum ? [{ code: 'STAGE_STATE_INVALID_ENUM', title: t(ACTION_BAR_I18N_KEYS.invalidStateBlocker), source: 'stage' }] : []),
+    ...((activeStageRaw?.blockers || []).map(b => ({ ...b, source: 'stage' }))),
+  ];
+
+  const seenCodes = new Set();
+  const allBlockers = [];
+  for (const item of [...globalIssues, ...stageBlockers]) {
+    if (!item || !item.code || seenCodes.has(item.code)) continue;
+    seenCodes.add(item.code);
+    allBlockers.push(item);
+  }
+
+  const stageCopy = activeStageNum
+    ? buildStageCopyAndAction(activeStageNum, stageState, {
+        nonSf, publishedAwaitingVerify: Boolean(activeStageRaw?.publishedAwaitingVerify), hasRunArchive: Boolean(activeStageRaw?.hasRunArchive),
+      })
+    : { text: '', ctaLabel: '', nextAction: '', focusTarget: '' };
+
+  const topGlobal = globalIssues[0] || null;
+  const globalAlertActive = Boolean(topGlobal);
+  let displayMessage = stageCopy.text;
+  let ctaLabel = stageCopy.ctaLabel;
+  let ctaFocusTarget = stageCopy.focusTarget || stageCopy.nextAction || '';
+  let nextBlocker = '';
+  let nextBlockerCode = '';
+  let nextAction = stageCopy.nextAction || '';
+
+  if (globalAlertActive) {
+    displayMessage = topGlobal.title;
+    ctaLabel = topGlobal.ctaLabel || t(ACTION_BAR_I18N_KEYS.globalCtaDefault);
+    ctaFocusTarget = topGlobal.nextAction;
+    nextBlocker = topGlobal.title;
+    nextBlockerCode = topGlobal.code;
+    nextAction = topGlobal.nextAction;
+  } else if (stageBlockers.length > 0) {
+    nextBlocker = stageBlockers[0].title;
+    nextBlockerCode = stageBlockers[0].code;
+    if (invalidEnum) displayMessage = stageBlockers[0].title;
+  }
+
+  const nextActionKind = resolveActionKindForControl(nextAction);
+  const extraPendingCount = allBlockers.length > 1 ? (allBlockers.length - 1) : 0;
+  const activeRunId = resolveActiveRunId(input, state, repoId);
+  const signature = [cleanTab, stageState, freshness, activeRunId, nextBlockerCode, nextAction, nextActionKind, String(extraPendingCount)].join('|');
+  const stateRev = computeMonotonicStateRev(state, signature, input.stateRev);
+
+  const attributes = Object.freeze({
+    'data-studio-stage-state': stageState,
+    'data-studio-freshness': freshness,
+    'data-studio-state-rev': String(stateRev),
+    'data-studio-active-run-id': activeRunId,
+    'data-studio-next-blocker': sanitizeBlockerText(nextBlocker),
+    'data-studio-next-blocker-code': nextBlockerCode,
+    'data-studio-next-action': nextAction,
+    'data-studio-next-action-kind': nextActionKind,
+  });
+
+  return {
+    visible: Boolean(!roConsumer && stageMeta !== null),
+    mountAttributes: Boolean(!roConsumer),
+    isReadOnlyConsumer: roConsumer,
+    cleanTab, stageNum: activeStageNum, stageId: activeStageId, stageState,
+    tabGlyph: mapStageStateToTabGlyph(stageState), tabAttr: mapStageStateToTabAttr(stageState),
+    freshness, stateRev, activeRunId, nextBlocker: attributes['data-studio-next-blocker'],
+    nextBlockerCode, nextAction, nextActionKind, displayMessage, ctaLabel, ctaFocusTarget,
+    ctaActionKind: 'auto', navTab: globalAlertActive ? null : (stageCopy.navTab || null),
+    globalAlertActive, topGlobalIssue: topGlobal, allBlockers, extraPendingCount, stagesById, attributes,
+  };
+}
+
+export function applyStageObservationAttributes(hostEl, observation) {
+  if (!hostEl) return;
+  if (!observation || observation.mountAttributes !== true) {
+    for (const attr of STUDIO_OBSERVATION_ATTRS) hostEl.removeAttribute?.(attr);
+    return;
+  }
+  for (const attr of STUDIO_OBSERVATION_ATTRS) {
+    hostEl.setAttribute?.(attr, String(observation.attributes?.[attr] ?? ''));
+  }
+}
+
+export function expandAncestorDetails(node) {
+  let cur = node?.parentNode || null;
+  while (cur) {
+    if (String(cur.tagName || '').toLowerCase() === 'details') cur.open = true;
+    cur = cur.parentNode || null;
+  }
+}
+
+const STAGE_TARGET_FALLBACK_SELECTORS = Object.freeze([
+  '[data-testid="stage-primary-cta"]',
+  '[data-testid="raw-req-add-btn"]',
+  '[data-testid="page-primary-cta"]',
+  'button.st-btn-primary:not([disabled])',
+]);
+
+function isVisibleActionTarget(el) {
+  if (!el || el.hidden || el.disabled) return false;
+  if (el.offsetParent === null) return false;
+  if (el.closest?.('[hidden]')) return false;
+  return el.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) !== false;
+}
+
+export function focusStageTargetElement(doc, targetTestId, { navTab = null, onOpenTab = null, onGlobalJump = null, onFallbackPopover = null } = {}) {
+  if (typeof onGlobalJump === 'function') { onGlobalJump(); return true; }
+  if (navTab && typeof onOpenTab === 'function') { onOpenTab(navTab); return true; }
+  if (!doc) return false;
+  let target = targetTestId
+    ? (doc.querySelector?.(`[data-testid="${targetTestId}"]`) || doc.getElementById?.(targetTestId) || null)
+    : null;
+  if (!target) {
+    const host = doc.getElementById?.('cleanShellHost') || doc.querySelector?.('#cleanShellHost') || null;
+    if (host) {
+      for (const sel of STAGE_TARGET_FALLBACK_SELECTORS) {
+        const list = host.querySelectorAll?.(sel) || [];
+        const hit = [...list].find(isVisibleActionTarget) || null;
+        if (hit) { target = hit; break; }
+      }
+    }
+  }
+  if (!target) {
+    if (typeof onFallbackPopover === 'function') {
+      onFallbackPopover();
+      return true;
+    }
+    return false;
+  }
+  expandAncestorDetails(target);
+  if (String(target.tagName || '').toLowerCase() === 'details') target.open = true;
+  target.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+  target.setAttribute?.('data-action-bar-located', String(Date.now()));
+  const focusable = target.querySelector?.('button:not([disabled]), input:not([disabled]), textarea:not([disabled]), summary') || target;
+  const fTag = String(focusable.tagName || '').toLowerCase();
+  const isNativeFocusable = (
+    (['button', 'input', 'textarea', 'select', 'summary'].includes(fTag) && !focusable.disabled)
+    || (fTag === 'a' && Boolean(focusable.getAttribute?.('href')))
+  );
+  const hasTabIndex = focusable.getAttribute?.('tabindex') !== null && focusable.getAttribute?.('tabindex') !== undefined;
+  if (!isNativeFocusable && !hasTabIndex) focusable.setAttribute?.('tabindex', '-1');
+  focusable.focus?.({ preventScroll: false });
+  return true;
+}
+
+function getStateBadgeMeta(stageState) {
+  const K = ACTION_BAR_I18N_KEYS;
+  if (stageState === 'done') return { label: t(K.stateDone), tone: 'emerald' };
+  if (stageState === 'blocked') return { label: t(K.stateBlocked), tone: 'rose' };
+  if (stageState === 'awaiting_confirm') return { label: t(K.stateAwaiting), tone: 'amber' };
+  if (stageState === 'running') return { label: t(K.stateRunning), tone: 'indigo' };
+  return { label: t(K.stateIdle), tone: 'zinc' };
+}
+
+export function renderStageActionBar(doc, observation, { onOpenTab = null, onLocateTarget = null } = {}) {
+  if (!doc || !observation || !observation.visible) return null;
+  const { mk, badge } = createDom(doc);
+  const K = ACTION_BAR_I18N_KEYS;
+  const barDisplayState = observation.globalAlertActive
+    ? (observation.topGlobalIssue?.priority === 3 ? 'awaiting_confirm' : 'blocked')
+    : observation.stageState;
+  const bar = mk('div', null, `st-stage-action-bar is-${barDisplayState}`);
+  bar.setAttribute('data-testid', 'stage-action-bar');
+  bar.setAttribute('data-stage-num', String(observation.stageNum || ''));
+  bar.setAttribute('role', 'region');
+  bar.setAttribute('aria-label', t(K.regionLabel));
+
+  const badgeMeta = getStateBadgeMeta(barDisplayState);
+  const statusBadge = badge(badgeMeta.label, badgeMeta.tone, { withDot: true });
+  statusBadge.classList?.add?.('st-stage-action-badge');
+  statusBadge.setAttribute('data-testid', 'stage-action-bar-badge');
+
+  const textEl = mk('span', observation.displayMessage || '', 'st-stage-action-text');
+  textEl.setAttribute('data-testid', 'stage-action-bar-text');
+  if (observation.displayMessage) textEl.title = observation.displayMessage;
+
+  const controls = mk('div', null, 'st-stage-action-controls');
+  const popoverId = 'st-stage-action-bar-popover';
+  const detailsLabel = observation.extraPendingCount > 0
+    ? t('shell.action_bar_more_pending', { count: observation.extraPendingCount })
+    : t(K.detailsBtn);
+  const detailsBtn = mk('button', detailsLabel, 'st-btn st-btn-xs st-stage-action-details-btn');
+  detailsBtn.type = 'button';
+  detailsBtn.setAttribute('data-testid', 'stage-action-bar-details-btn');
+  detailsBtn.setAttribute('data-action-kind', 'auto');
+  detailsBtn.setAttribute('aria-expanded', 'false');
+  detailsBtn.setAttribute('aria-controls', popoverId);
+
+  const ctaBtn = mk('button', observation.ctaLabel || t(K.globalCtaDefault), 'st-btn st-btn-xs st-stage-action-cta');
+  ctaBtn.type = 'button';
+  ctaBtn.setAttribute('data-testid', 'stage-action-bar-cta');
+  ctaBtn.setAttribute('data-action-kind', 'auto');
+  if (observation.ctaFocusTarget) ctaBtn.setAttribute('data-target-testid', observation.ctaFocusTarget);
+  ctaBtn.addEventListener('click', () => {
+    if (typeof onLocateTarget === 'function') { onLocateTarget(observation); return; }
+    focusStageTargetElement(doc, observation.ctaFocusTarget, {
+      navTab: observation.navTab, onOpenTab,
+      onGlobalJump: observation.globalAlertActive ? observation.topGlobalIssue?.onJump : null,
+      onFallbackPopover: () => {
+        if (popover.hidden) togglePopover();
+        closeBtn.focus?.();
+      },
+    });
+  });
+  controls.append(detailsBtn, ctaBtn);
+
+  const liveEl = mk('span', observation.displayMessage || '', 'st-sr-only');
+  liveEl.setAttribute('aria-live', 'polite');
+  liveEl.setAttribute('aria-atomic', 'true');
+  liveEl.setAttribute('data-testid', 'stage-action-bar-live');
+
+  const popover = mk('div', null, 'st-stage-action-popover');
+  popover.id = popoverId;
+  popover.setAttribute('data-testid', 'stage-action-bar-popover');
+  popover.setAttribute('role', 'dialog');
+  popover.setAttribute('aria-label', t(K.popoverTitle));
+  popover.hidden = true;
+
+  const popHead = mk('div', null, 'st-stage-action-popover-head');
+  popHead.append(mk('strong', t(K.popoverTitle)));
+  const closeBtn = mk('button', t(K.popoverClose), 'st-btn st-btn-xs st-stage-action-popover-close');
+  closeBtn.type = 'button';
+  closeBtn.setAttribute('data-testid', 'stage-action-bar-popover-close');
+  closeBtn.setAttribute('data-action-kind', 'auto');
+  popHead.append(closeBtn);
+  popover.append(popHead);
+
+  const sourceLine = mk('div', t(observation.globalAlertActive ? K.sourceGlobal : K.sourceStage), 'st-muted-xs');
+  sourceLine.setAttribute('data-testid', 'stage-action-bar-popover-source');
+  const fullMsg = mk('div', observation.displayMessage || '', 'st-stage-action-popover-msg');
+  fullMsg.setAttribute('data-testid', 'stage-action-bar-popover-message');
+  popover.append(sourceLine, fullMsg);
+
+  if (observation.nextBlockerCode) {
+    const codeLine = mk('div', t('shell.action_bar_popover_code_label', { code: observation.nextBlockerCode }), 'st-muted-xs st-tabular');
+    codeLine.setAttribute('data-testid', 'stage-action-bar-popover-code');
+    popover.append(codeLine);
+  }
+  if (observation.nextActionKind) {
+    const kindLine = mk('div', t(observation.nextActionKind === 'human_approval' ? K.kindHuman : K.kindAuto), 'st-muted-xs');
+    kindLine.setAttribute('data-testid', 'stage-action-bar-popover-kind');
+    popover.append(kindLine);
+  }
+  if (observation.allBlockers.length > 1) {
+    const listWrap = mk('div', null, 'st-stage-action-popover-list');
+    listWrap.setAttribute('data-testid', 'stage-action-bar-popover-blockers');
+    listWrap.append(mk('div', t('shell.action_bar_popover_more_heading', { count: observation.allBlockers.length - 1 }), 'st-muted-xs'));
+    for (const item of observation.allBlockers.slice(1)) {
+      const row = mk('div', `${item.title} (${item.code})`, 'st-stage-action-popover-item');
+      row.setAttribute('data-blocker-code', item.code);
+      listWrap.append(row);
+    }
+    popover.append(listWrap);
+  }
+
+  const closePopover = (restoreFocus = true) => {
+    popover.hidden = true;
+    detailsBtn.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) detailsBtn.focus?.();
+  };
+  const togglePopover = () => {
+    const nextOpen = Boolean(popover.hidden);
+    popover.hidden = !nextOpen;
+    detailsBtn.setAttribute('aria-expanded', String(nextOpen));
+    if (!nextOpen) detailsBtn.focus?.();
+  };
+  detailsBtn.addEventListener('click', togglePopover);
+  detailsBtn.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape' && !popover.hidden) { ev.preventDefault?.(); closePopover(true); }
+    else if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault?.(); togglePopover(); }
+  });
+  popover.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape') { ev.preventDefault?.(); closePopover(true); }
+  });
+  closeBtn.addEventListener('click', () => closePopover(true));
+
+  bar.append(statusBadge, textEl, controls, liveEl, popover);
+  return bar;
+}
+
+export function mountStageActionBarInHost(doc, cleanHost, observation, handlers = {}) {
+  if (!doc || !cleanHost) return null;
+  applyStageObservationAttributes(cleanHost, observation);
+  const existingBars = cleanHost.querySelectorAll?.('[data-testid="stage-action-bar"]') || [];
+  for (const old of [...existingBars]) old.remove?.();
+  if (!observation?.visible) return null;
+  const bar = renderStageActionBar(doc, observation, handlers);
+  if (!bar) return null;
+  const pageStack = cleanHost.querySelector?.('.st-clean-page-stack') || cleanHost;
+  const anchor = pageStack.querySelector?.('.st-stage2-s1-header')
+    || pageStack.querySelector?.('[data-testid="clean-page-inline-subtitle"]')
+    || null;
+  if (anchor && anchor.parentNode === pageStack && typeof pageStack.insertBefore === 'function') {
+    pageStack.insertBefore(bar, anchor.nextSibling || null);
+  } else if (typeof pageStack.prepend === 'function') {
+    pageStack.prepend(bar);
+  } else if (typeof pageStack.insertBefore === 'function') {
+    pageStack.insertBefore(bar, pageStack.firstChild || null);
+  } else {
+    pageStack.append?.(bar);
+  }
+  return bar;
+}

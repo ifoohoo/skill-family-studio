@@ -27,6 +27,7 @@ export function createRunEmitter(run, { rootReal, maxEventsPerRun }) {
     }
 
     run.nextSeq += 1;
+    run.stateRev = (Number(run.stateRev) || 0) + 1;
     const seq = run.nextSeq;
     const cleanRawPayload = { ...rawPayload };
     delete cleanRawPayload.__finalized;
@@ -108,30 +109,42 @@ export function createRunEmitter(run, { rootReal, maxEventsPerRun }) {
   return { scrubWithWorktree, emitFrame };
 }
 
+const TERMINAL_STREAM_STATUSES = new Set([
+  'completed', 'succeeded', 'failed', 'aborted', 'canceled', 'cancelled', 'interrupted', 'timeout',
+]);
+
 export function getRunSnapshotFromMap(runs, runId) {
   const run = runs.get(String(runId ?? '').trim());
   if (!run) return null;
+  const runState = String(run.status || 'running');
   return {
     runId: run.runId,
     sessionId: run.sessionId,
+    bootId: run.bootId || null,
+    stateRev: Number(run.stateRev) || 1,
+    lastSeq: Number(run.nextSeq) || 0,
+    runState,
+    terminal: TERMINAL_STREAM_STATUSES.has(runState),
     turnIndex: run.turnIndex,
     hostId: run.hostId,
     track: run.track,
-    status: run.status,
+    status: runState,
     aborted: run.aborted,
     processGroupQuiescent: run.processGroupQuiescent,
     eventsCount: run.events.length,
+    assistantText: run.assistantText || '',
+    thoughtText: run.thoughtText || '',
     createdAt: run.createdAt,
     finishedAt: run.finishedAt,
   };
 }
 
 /**
- * 订阅 SSE 7 类标准化流事件并支持 Last-Event-ID 环形缓存断线重放。
+ * 订阅 SSE 标准化流事件并支持 Last-Event-ID 环形缓存断线重放，每 heartbeatIntervalMs（默认 5000ms）发射具名 event: heartbeat。
  */
 export function subscribeRunStream(
   runs,
-  { sessionId = null, runId, res, lastEventId = null, heartbeatIntervalMs = 15000 } = {},
+  { sessionId = null, runId, req = null, res, lastEventId = null, heartbeatIntervalMs = 5000, bootId = null } = {},
 ) {
   const cleanRunId = String(runId ?? '').trim();
   const run = cleanRunId ? runs.get(cleanRunId) : null;
@@ -165,24 +178,42 @@ export function subscribeRunStream(
   }
 
   run.subscribers.add(res);
+  if (!run.pingTimers) run.pingTimers = new Set();
   const pingTimer = setInterval(() => {
     if (run.status !== 'running' || !run.subscribers.has(res)) {
       clearInterval(pingTimer);
+      run.pingTimers?.delete(pingTimer);
       return;
     }
     try {
-      res.write(': ping\n\n');
+      const hbPayload = {
+        schemaVersion: 1,
+        bootId: run.bootId || bootId || null,
+        runId: run.runId,
+        sessionId: run.sessionId,
+        lastSeq: Number(run.nextSeq) || 0,
+        runState: String(run.status || 'running'),
+        stateRev: Number(run.stateRev) || 1,
+        serverTime: new Date().toISOString(),
+      };
+      // 具名 event: heartbeat 为前端权威存活信号；: ping 注释仅作代理保活不计入存活判定
+      res.write(`event: heartbeat\ndata: ${JSON.stringify(hbPayload)}\n\n: ping\n\n`);
     } catch {
       clearInterval(pingTimer);
+      run.pingTimers?.delete(pingTimer);
       run.subscribers.delete(res);
     }
   }, heartbeatIntervalMs);
   pingTimer.unref?.();
+  run.pingTimers.add(pingTimer);
 
   const cleanup = () => {
     clearInterval(pingTimer);
+    run.pingTimers?.delete(pingTimer);
     run.subscribers.delete(res);
   };
+  req?.once?.('close', cleanup);
+  req?.once?.('aborted', cleanup);
   res.once('close', cleanup);
   res.once('aborted', cleanup);
   res.once('error', cleanup);
@@ -292,6 +323,7 @@ export async function abortActiveRun({ runs, hostPool, driverLoader, sessionId, 
 
   targetRun.aborted = true;
   targetRun.status = 'aborted';
+  targetRun.stateRev = (Number(targetRun.stateRev) || 0) + 1;
   try {
     targetRun.abortController.abort(Object.assign(new Error('已被用户中止'), { code: 'ABORTED_BY_USER' }));
   } catch {}
@@ -324,10 +356,16 @@ export async function abortActiveRun({ runs, hostPool, driverLoader, sessionId, 
   }
 
   if (targetRun.completionPromise) {
+    let waitTimer = null;
     await Promise.race([
       targetRun.completionPromise,
-      new Promise(r => setTimeout(r, 1500)),
-    ]).catch(() => {});
+      new Promise(r => {
+        waitTimer = setTimeout(r, 1500);
+        waitTimer.unref?.();
+      }),
+    ]).catch(() => {}).finally(() => {
+      if (waitTimer) clearTimeout(waitTimer);
+    });
   }
 
   if (!targetRun.turnCompleteEmitted && typeof targetRun.emitFrame === 'function') {
@@ -360,9 +398,16 @@ export async function abortActiveRun({ runs, hostPool, driverLoader, sessionId, 
 }
 
 export async function closeAllRunsAndPool({ runs, hostPool }) {
+  const pendingCompletions = [];
   for (const run of runs.values()) {
+    if (run.pingTimers) {
+      for (const timer of run.pingTimers) clearInterval(timer);
+      run.pingTimers.clear();
+    }
     if (run.status === 'running') {
+      run.aborted = true;
       try { run.abortController.abort(); } catch {}
+      if (run.completionPromise) pendingCompletions.push(run.completionPromise);
     }
     for (const subRes of [...run.subscribers]) {
       try { subRes.end(); } catch {}
@@ -371,5 +416,17 @@ export async function closeAllRunsAndPool({ runs, hostPool }) {
   }
   for (const key of [...hostPool.keys()]) {
     await evictHostPoolEntry(hostPool, key);
+  }
+  if (pendingCompletions.length > 0) {
+    let drainTimer = null;
+    await Promise.race([
+      Promise.allSettled(pendingCompletions),
+      new Promise(r => {
+        drainTimer = setTimeout(r, 1500);
+        drainTimer.unref?.();
+      }),
+    ]).catch(() => {}).finally(() => {
+      if (drainTimer) clearTimeout(drainTimer);
+    });
   }
 }

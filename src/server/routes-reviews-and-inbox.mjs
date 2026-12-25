@@ -2,11 +2,8 @@
 // @spec SPEC-STUDIO-ZERO-EXTERNAL-AGY-20261214
 // 独立路由模块：模型目录懒探测、零历史冷读异构审阅归档、物理隔离盲测/可用性归档与跨仓收件箱直录。
 
-import { lstat, readFile, realpath } from 'node:fs/promises';
-import { isAbsolute, join, relative, resolve } from 'node:path';
 import { loadExecutionDriver } from '../stage-pipeline/environment.mjs';
 import { addCrossRepoInboxIdea } from '../guided-workbench/cross-repo-inbox.mjs';
-import { maskSensitiveLiterals } from '../sheet-guard.mjs';
 import {
   prepareIsolatedUsabilityWorkspace,
   recordIsolatedUsabilityRun,
@@ -28,9 +25,12 @@ import {
 import { readFileModelProvenance } from '../execution-txn-manager.mjs';
 import { readUiState } from '../runtime-store.mjs';
 import { maskDeepStringsWithSecrets, sendJson } from './http-security.mjs';
+import { readManagedRepoInboxItems } from './inbox-read-helpers.mjs';
 
 const recoveredRoots = new Set();
 const recoveringPromises = new Map();
+const envModelsInFlight = new Map();
+const DEFAULT_ENV_MODEL_PROBE_TIMEOUT_MS = 8_000;
 
 async function ensureRecoveredForRoot(ctx, repoReal) {
   const key = `${ctx.runtimeBaseDir || ''}::${repoReal}`;
@@ -81,75 +81,6 @@ function invalidateRepoCache(ctx, repoReal) {
 
 async function getSafeExtraSecrets(ctx) {
   return typeof ctx.getExtraSecrets === 'function' ? await ctx.getExtraSecrets().catch(() => []) : [];
-}
-
-function isPathWithinBase(baseReal, candidateReal) {
-  const rel = relative(baseReal, candidateReal);
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
-}
-
-function redactInboxTextForPublicTier(raw, extraSecrets = []) {
-  let out = String(raw ?? '').replace(/\u0000/g, '');
-  out = maskSensitiveLiterals(out, { extraSecrets, endpointTier: 'public_cloud' });
-  return out.replace(/\/Volumes\/[^/\n"']+(?:\/[^\s"']*)?|\/Users\/[^\s"']+|\/home\/[^\s"']+|[A-Za-z]:\\[^\s"']+|~\/[^\s"']+/g, '<PATH>').trim();
-}
-
-function mapInboxIdeaForRead(item, { publicTier = true, extraSecrets = [] } = {}) {
-  const cleanText = (val, maxLen) => {
-    const raw = String(val ?? '').replace(/\s+/g, ' ').trim();
-    return (publicTier ? redactInboxTextForPublicTier(raw, extraSecrets) : raw).slice(0, maxLen);
-  };
-  const id = cleanText(item.id ?? item.ideaId ?? '', 80);
-  const title = cleanText(item.title ?? item.text ?? item.summary ?? '', 240);
-  const summary = cleanText(item.summary ?? item.context ?? item.body ?? item.description ?? item.text ?? '', 1200);
-  const status = cleanText(item.status ?? 'captured', 40) || 'captured';
-  const capturedRaw = item.capturedAt ?? item.createdAt ?? item.at ?? null;
-  const capturedAt = capturedRaw === null || capturedRaw === undefined ? null : cleanText(capturedRaw, 64) || null;
-  const source = cleanText(item.source ?? '', 120) || null;
-  const tags = Array.isArray(item.tags) ? item.tags.map(tag => cleanText(tag, 80)).filter(Boolean).slice(0, 24) : [];
-  return {
-    id, title, summary, status, capturedAt, source, tags,
-    ...(item.promotedTo ? { promotedTo: cleanText(item.promotedTo, 120) } : {}),
-    ...(item.resolution ? { resolution: cleanText(item.resolution, 80) } : {}),
-    ...(item.kind ? { kind: cleanText(item.kind, 40) } : {}),
-  };
-}
-
-function inboxPathError(message, statusCode, code) {
-  return Object.assign(new Error(message), { statusCode, code });
-}
-
-async function readManagedRepoInboxItems({ ctx, repoRecord, extraSecrets = [], securityTier = 'public' }) {
-  const rawRoot = typeof repoRecord?.realPath === 'string' ? repoRecord.realPath.trim() : '';
-  if (!rawRoot) throw inboxPathError('未找到指定的受管仓库。', 404, 'REPO_NOT_FOUND');
-  const rootStat = await lstat(rawRoot).catch(() => null);
-  if (!rootStat || !rootStat.isDirectory()) throw inboxPathError('未找到指定的受管仓库。', 404, 'REPO_NOT_FOUND');
-  if (rootStat.isSymbolicLink()) throw inboxPathError('收件箱路径禁止符号链接。', 403, 'SYMLINK_FORBIDDEN');
-  const rootReal = await realpath(rawRoot);
-  const inboxDir = join(rootReal, '.artifact-inbox');
-  const inboxDirStat = await lstat(inboxDir).catch(err => { if (err?.code === 'ENOENT') return null; throw err; });
-  if (!inboxDirStat) return { missing: true, items: [] };
-  if (inboxDirStat.isSymbolicLink()) throw inboxPathError('收件箱路径禁止符号链接。', 403, 'SYMLINK_FORBIDDEN');
-  if (!inboxDirStat.isDirectory()) return { missing: true, items: [] };
-  const ideasPath = join(inboxDir, 'ideas.jsonl');
-  const ideasStat = await lstat(ideasPath).catch(err => { if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') return null; throw err; });
-  if (!ideasStat) return { missing: true, items: [] };
-  if (ideasStat.isSymbolicLink()) throw inboxPathError('收件箱文件禁止为符号链接。', 403, 'SYMLINK_FORBIDDEN');
-  if (!ideasStat.isFile()) throw inboxPathError('收件箱 JSONL 存在损坏内容，已拒绝读取。', 422, 'INBOX_JSONL_CORRUPT');
-  const ideasReal = await realpath(ideasPath);
-  if (!isPathWithinBase(rootReal, ideasReal)) throw inboxPathError('收件箱路径越出受管仓库边界。', 403, 'SYMLINK_FORBIDDEN');
-  const rawText = await readFile(ideasReal, 'utf8');
-  const publicTier = !['intranet', 'intranet_private'].includes(String(securityTier || 'public'));
-  const items = [];
-  for (const line of rawText.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    let parsed;
-    try { parsed = JSON.parse(trimmed); } catch { throw inboxPathError('收件箱 JSONL 存在任意损坏行，已整份 fail-closed 拒止读取。', 422, 'INBOX_JSONL_CORRUPT'); }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw inboxPathError('收件箱 JSONL 存在任意损坏行，已整份 fail-closed 拒止读取。', 422, 'INBOX_JSONL_CORRUPT');
-    items.push(mapInboxIdeaForRead(parsed, { publicTier, extraSecrets }));
-  }
-  return { missing: false, items, publicTier };
 }
 
 async function sendMaskedRunError(ctx, mut, res, err) {
@@ -237,6 +168,7 @@ export async function handleReadReviewsAndModelsRoutes(ctx, req, res, url, pathn
           readonly: true,
           items: result.items,
           count: result.items.length,
+          skippedMalformedCount: result.skippedMalformedCount || 0,
           missing: result.missing === true,
           upstreamGap: 'artifact-graph inbox resolve/reject',
         });
@@ -270,11 +202,60 @@ export async function handleReadReviewsAndModelsRoutes(ctx, req, res, url, pathn
       }
       const hostId = String(url.searchParams.get('hostId') || 'antigravity').trim();
       const forceRefresh = url.searchParams.get('refresh') === '1';
-      const driver = await loadExecutionDriver();
-      const out = typeof driver?.listHostModels === 'function'
-        ? await driver.listHostModels(hostId, { forceRefresh, env: process.env })
-        : { ok: true, hostId, models: [], degraded: true, i18nKey: 'server.error.routes_reviews_and_inbox_2', i18nParams: {  }, note: '当前驱动不支持模型目录探测' };
-      sendJson(res, out.ok ? 200 : 400, out);
+      const timeoutMs = Number.isInteger(ctx.pipelineOverrides?.modelProbeTimeoutMs) && ctx.pipelineOverrides.modelProbeTimeoutMs > 0
+        ? ctx.pipelineOverrides.modelProbeTimeoutMs
+        : DEFAULT_ENV_MODEL_PROBE_TIMEOUT_MS;
+      const flightKey = `${ctx.bootId || 'studio'}:${hostId}`;
+      let inflight = envModelsInFlight.get(flightKey);
+      if (!inflight) {
+        inflight = (async () => {
+          const customListFn = typeof ctx.ops?.listHostModels === 'function' ? ctx.ops.listHostModels : null;
+          const driver = customListFn ? null : await loadExecutionDriver();
+          const listFn = customListFn || (typeof driver?.listHostModels === 'function' ? driver.listHostModels : null);
+          if (!listFn) {
+            return {
+              ok: true,
+              hostId,
+              models: [],
+              degraded: true,
+              timedOut: false,
+              i18nKey: 'server.error.routes_reviews_and_inbox_2',
+              i18nParams: {},
+              note: '当前驱动不支持模型目录探测',
+            };
+          }
+          let timer = null;
+          try {
+            return await Promise.race([
+              Promise.resolve().then(() => listFn(hostId, { forceRefresh, env: ctx.env || process.env, timeoutMs })),
+              new Promise(resolveTimeout => {
+                timer = setTimeout(() => {
+                  resolveTimeout({
+                    ok: true,
+                    hostId,
+                    source: 'probe_timeout',
+                    degraded: true,
+                    timedOut: true,
+                    models: [{ id: '', label: '跟随宿主默认模型', family: null, tierHint: 'default' }],
+                    warning: `模型列表探测超过 ${timeoutMs}ms 硬超时，已降级返回默认模型选项。`,
+                  });
+                }, timeoutMs);
+                timer.unref?.();
+              }),
+            ]);
+          } finally {
+            if (timer) clearTimeout(timer);
+          }
+        })();
+        envModelsInFlight.set(flightKey, inflight);
+        inflight.finally(() => {
+          if (envModelsInFlight.get(flightKey) === inflight) {
+            envModelsInFlight.delete(flightKey);
+          }
+        });
+      }
+      const out = await inflight;
+      sendJson(res, out?.ok === false ? 400 : 200, out);
     })();
     return true;
   }
@@ -723,45 +704,7 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
   }
 
   if (pathname === '/api/studio/reviews/round-states') {
-    await (async () => {
-      if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {  }, error: '仅支持 GET 请求。' }); return; }
-      const uiStateCheck = await readUiState({
-        workspaceRoot: ctx.activeRootReal,
-        homeDir: ctx.effectiveHomeDir,
-        runtimeBaseDir: ctx.runtimeBaseDir,
-      }).catch(() => null);
-      if (uiStateCheck?.state?.consumerLockMode === 'locked_consumer') {
-        sendJson(res, 403, { ok: false, code: 'CONSUMER_LOCKED_READONLY', i18nKey: 'server.error.routes_reviews_and_inbox_4', i18nParams: {  }, error: '只读锁定消费态（locked_consumer）禁止查询冷读轮次账本。' });
-        return;
-      }
-      const target = await ctx.resolveTargetRepoFromRequest({
-        queryRepo: url.searchParams.get('repo') ?? url.searchParams.get('repoId'),
-        bodyRepo: null,
-      });
-      if (target.notFoundRepo) {
-        sendJson(res, 404, { ok: false, i18nKey: 'server.error.repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定仓库：${target.notFoundRepo}` });
-        return;
-      }
-      const targetRepoReal = target.targetRepoReal || ctx.activeRootReal;
-      const rawPaths = url.searchParams.getAll('path').flatMap(v => String(v || '').split(',')).map(s => s.trim()).filter(Boolean);
-      if (rawPaths.length === 0) {
-        sendJson(res, 200, { ok: true, mixedModes: false, batchReviewMode: 'full_cold_read', statesByPath: {}, orderedStates: [] });
-        return;
-      }
-      try {
-        const snapshots = await snapshotReviewTargetHashes(targetRepoReal, rawPaths);
-        const roundStates = await inspectColdReviewRoundStates({
-          repoReal: targetRepoReal,
-          targetSnapshots: snapshots,
-          runtimeBaseDir: ctx.runtimeBaseDir,
-          homeDir: ctx.effectiveHomeDir,
-        });
-        sendJson(res, 200, { ok: true, ...roundStates });
-      } catch (err) {
-        const status = Number.isInteger(err?.statusCode) ? err.statusCode : 400;
-        sendJson(res, status, { ok: false, code: err?.code || 'ROUND_STATES_FAILED', ...(err?.i18nKey ? { i18nKey: err.i18nKey, i18nParams: err.i18nParams || {} } : (err?.message ? { i18nKey: 'server.error.dynamic_detail', i18nParams: { detail: err.message } } : { i18nKey: 'server.error.round_states_failed', i18nParams: {} })), error: err?.message || '查询冷读轮次失败' });
-      }
-    })();
+    sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {}, error: '仅支持 GET 请求。' });
     return true;
   }
 

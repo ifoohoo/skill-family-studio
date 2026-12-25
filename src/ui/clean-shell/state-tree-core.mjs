@@ -11,41 +11,121 @@
 // Clean Shell 统一状态树、澄清维度元数据、CLI 宿主池与基础格式化工具
 
 import { t } from '../../i18n.mjs';
+
+const FORBIDDEN_REPO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+export function createRepoMap(seed = null) {
+  const map = Object.create(null);
+  if (seed && typeof seed === 'object') {
+    for (const [k, v] of Object.entries(seed)) {
+      if (!FORBIDDEN_REPO_KEYS.has(k)) map[k] = v;
+    }
+  }
+  return map;
+}
+
+export function isForbiddenRepoKey(repoId) {
+  return FORBIDDEN_REPO_KEYS.has(String(repoId ?? '').trim());
+}
+
+export function normalizeSafeRepoKey(repoId) {
+  const key = String(repoId ?? '').trim();
+  if (FORBIDDEN_REPO_KEYS.has(key)) {
+    throw new TypeError(`Forbidden repo key: ${key}`);
+  }
+  return key || 'default';
+}
+
+export function getOrCreateRepoSlot(map, repoId, factory = null) {
+  const key = normalizeSafeRepoKey(repoId);
+  if (!map || typeof map !== 'object') {
+    return typeof factory === 'function' ? factory(key) : Object.create(null);
+  }
+  if (!Object.hasOwn(map, key) || map[key] === undefined) {
+    map[key] = typeof factory === 'function' ? factory(key) : Object.create(null);
+  }
+  return map[key];
+}
+
+export function getRepoSlot(map, repoId, fallback = undefined) {
+  const key = normalizeSafeRepoKey(repoId);
+  if (!map || typeof map !== 'object') return fallback;
+  return Object.hasOwn(map, key) ? map[key] : fallback;
+}
+
+export function setRepoSlot(map, repoId, value) {
+  const key = normalizeSafeRepoKey(repoId);
+  if (!map || typeof map !== 'object') return value;
+  map[key] = value;
+  return value;
+}
+
+export function deleteRepoSlot(map, repoId) {
+  const key = normalizeSafeRepoKey(repoId);
+  if (!map || typeof map !== 'object') return false;
+  if (Object.hasOwn(map, key)) {
+    delete map[key];
+    return true;
+  }
+  return false;
+}
+
+function ensureNullProtoRepoMap(container, propName) {
+  const cur = container[propName];
+  if (!cur || typeof cur !== 'object' || Object.getPrototypeOf(cur) !== null) {
+    container[propName] = createRepoMap(cur);
+  }
+  return container[propName];
+}
+
 export function ensureCleanShellState(state) {
   if (!state._cleanShell) {
     state._cleanShell = {
       dialogue: {
-        treeByRepo: {},
-        treeLoadingByRepo: {},
+        treeByRepo: createRepoMap(),
+        treeLoadingByRepo: createRepoMap(),
         treeFilter: '',
-        selectedPathByRepo: {},
+        selectedPathByRepo: createRepoMap(),
         selectedFile: null,
-        previewDismissedByRepo: {},
-        previewAutoSelectedByRepo: {},
-        previewByKey: {},
+        previewDismissedByRepo: createRepoMap(),
+        previewAutoSelectedByRepo: createRepoMap(),
+        previewByKey: createRepoMap(),
         previewLoadingKey: null,
         previewCollapsed: true,
         previewManualOpen: false,
         toolsExpanded: false,
         readinessExpanded: false,
         activeToolDrawer: null,
-        handoffByRepo: {},
-        handoffLoadingByRepo: {},
-        sessionHydratedByRepo: {},
-        sessionHydratingByRepo: {},
-        activeSessionByRepo: {},
-        userClearedDraftByRepo: {},
+        handoffByRepo: createRepoMap(),
+        handoffLoadingByRepo: createRepoMap(),
+        sessionHydratedByRepo: createRepoMap(),
+        sessionHydratingByRepo: createRepoMap(),
+        activeSessionByRepo: createRepoMap(),
+        activeSessionMetaByRepo: createRepoMap(),
+        userClearedDraftByRepo: createRepoMap(),
         hydrateReqSeq: 0,
-        streamingBySessionId: {},
-        execProfileByRepo: {},
+        streamingBySessionId: createRepoMap(),
+        execProfileByRepo: createRepoMap(),
         lastStreamActivityAt: 0,
-        clarifyDraftByRepo: {},
-        clarifyEditsByRepo: {},
-        clarifyErrorByRepo: {},
-        clarifyBusyByRepo: {},
+        clarifyStateByRepo: createRepoMap(),
+        clarifyDraftByRepo: createRepoMap(),
+        clarifyEditsByRepo: createRepoMap(),
+        clarifyErrorByRepo: createRepoMap(),
+        clarifyBusyByRepo: createRepoMap(),
+        clarifyScopeByRepo: createRepoMap(),
+        clarifyAssumptionsByRepo: createRepoMap(),
+        txnStatusByRepo: createRepoMap(),
+        txnsByRepo: createRepoMap(),
+        historyBannerDismissedByRepo: createRepoMap(),
+        otherSessionsPendingOpenByRepo: createRepoMap(),
+        otherSessionsPendingPageByRepo: createRepoMap(),
+        treePrefixGroupOpenByRepo: createRepoMap(),
+        coldReadInFlightByRepo: createRepoMap(),
+        coldReviewModelsByHost: createRepoMap(),
+        connectionStatusByRepo: createRepoMap(),
         distillBusy: false,
         distillTitle: '',
-        sheetPreviewByPath: {},
+        sheetPreviewByPath: createRepoMap(),
         envRecheckBusy: false,
         credFormOpen: null,
         credProfileId: '',
@@ -59,16 +139,16 @@ export function ensureCleanShellState(state) {
         credProbeMessage: null,
         redactionModal: null,
         blindEval: {
-          casesByRepo: {},
-          digestByRepo: {},
-          loadingByRepo: {},
+          casesByRepo: createRepoMap(),
+          digestByRepo: createRepoMap(),
+          loadingByRepo: createRepoMap(),
           sampleInput: '',
           title: '',
           verdict: 'block',
           isNumericRule: false,
           busy: false,
           error: null,
-          lastRunByRepo: {},
+          lastRunByRepo: createRepoMap(),
         },
         thresholdModal: null,
         sheetGuard: {
@@ -80,7 +160,7 @@ export function ensureCleanShellState(state) {
           loading: false,
           error: null,
         },
-        turnsByRepo: {},
+        turnsByRepo: createRepoMap(),
         composerText: '',
         streamingActive: false,
         activeRunId: null,
@@ -92,8 +172,9 @@ export function ensureCleanShellState(state) {
       },
       requirements: {
         subView: 'ledger',
-        dataByRepo: {},
-        loadingByRepo: {},
+        dataByRepo: createRepoMap(),
+        loadingByRepo: createRepoMap(),
+        subViewByRepo: createRepoMap(),
         filterQuery: '',
         statusFilter: 'all',
         createFormOpen: false,
@@ -144,16 +225,16 @@ export function ensureCleanShellState(state) {
         downstreamBusy: false,
         downstreamError: null,
         decomposeOpenReqId: null,
-        decomposeDraftByReqId: {},
-        decomposeBusyByReqId: {},
-        statusSavingByReqId: {},
-        statusValueByReqId: {},
+        decomposeDraftByReqId: createRepoMap(),
+        decomposeBusyByReqId: createRepoMap(),
+        statusSavingByReqId: createRepoMap(),
+        statusValueByReqId: createRepoMap(),
       },
       tests: {
-        statusByRepo: {},
-        loadingByRepo: {},
-        statusByKey: {},
-        loadingByKey: {},
+        statusByRepo: createRepoMap(),
+        loadingByRepo: createRepoMap(),
+        statusByKey: createRepoMap(),
+        loadingByKey: createRepoMap(),
         needsStatusRefresh: false,
         activeJobId: null,
         runningMode: null,
@@ -163,7 +244,7 @@ export function ensureCleanShellState(state) {
         runStatus: 'idle',
         exitCode: null,
         durationMs: null,
-        singleRunResults: {},
+        singleRunResults: createRepoMap(),
         sampleTrialOpen: false,
         trialRunning: false,
         trialError: null,
@@ -179,20 +260,25 @@ export function ensureCleanShellState(state) {
       release: {
         preflight: null,
         preflightLoaded: false,
-        returnSamplesByRepo: {},
+        returnSamplesByRepo: createRepoMap(),
         dryRunResult: null,
         dryRunBusy: false,
         lockRules: true,
         skillpackBusy: false,
         syncBusy: false,
-        skillpackByRepo: {},
-        selectedTrackByRepo: {},
-        draftStartedSliceByRepo: {},
+        skillpackByRepo: createRepoMap(),
+        selectedTrackByRepo: createRepoMap(),
+        draftStartedSliceByRepo: createRepoMap(),
         draftBusy: false,
         draftError: null,
-        draftEvalByRepo: {},
-        lcByRepo: {},
-        lcLoadingByRepo: {},
+        draftEvalByRepo: createRepoMap(),
+        lcByRepo: createRepoMap(),
+        lcLoadingByRepo: createRepoMap(),
+        deliverySummaryByRepo: createRepoMap(),
+        deliverySummaryLoadingByRepo: createRepoMap(),
+        gitWorkflowByRepo: createRepoMap(),
+        stage5CleanupByRepo: createRepoMap(),
+        lastCausalAcceptanceByRepo: createRepoMap(),
         feedbackImportOpen: false,
         feedbackReturnId: '',
         feedbackSampleId: '',
@@ -201,91 +287,104 @@ export function ensureCleanShellState(state) {
         feedbackBusy: false,
       },
       webUsability: {
-        statusByKey: {},
-        loadingByKey: {},
-        runningByKey: {},
-        ackByRepo: {},
-        prepareCmdAckDigestByRepo: {},
-        disposeDraftByKey: {},
-        skipDraftByKey: {},
-        errorByRepo: {},
+        statusByKey: createRepoMap(),
+        loadingByKey: createRepoMap(),
+        runningByKey: createRepoMap(),
+        ackByRepo: createRepoMap(),
+        prepareCmdAckDigestByRepo: createRepoMap(),
+        disposeDraftByKey: createRepoMap(),
+        skipDraftByKey: createRepoMap(),
+        errorByRepo: createRepoMap(),
       },
     };
   }
   const cs = state._cleanShell;
   cs.webUsability ??= {
-    statusByKey: {},
-    loadingByKey: {},
-    runningByKey: {},
-    ackByRepo: {},
-    prepareCmdAckDigestByRepo: {},
-    disposeDraftByKey: {},
-    skipDraftByKey: {},
-    errorByRepo: {},
+    statusByKey: createRepoMap(),
+    loadingByKey: createRepoMap(),
+    runningByKey: createRepoMap(),
+    ackByRepo: createRepoMap(),
+    prepareCmdAckDigestByRepo: createRepoMap(),
+    disposeDraftByKey: createRepoMap(),
+    skipDraftByKey: createRepoMap(),
+    errorByRepo: createRepoMap(),
   };
-  cs.dialogue.sessionHydratedByRepo ??= {};
-  cs.dialogue.sessionHydratingByRepo ??= {};
-  cs.dialogue.activeSessionByRepo ??= {};
-  cs.dialogue.userClearedDraftByRepo ??= {};
+  for (const key of [
+    'treeByRepo', 'treeLoadingByRepo', 'selectedPathByRepo', 'previewDismissedByRepo',
+    'previewAutoSelectedByRepo', 'handoffByRepo', 'handoffLoadingByRepo',
+    'sessionHydratedByRepo', 'sessionHydratingByRepo', 'activeSessionByRepo',
+    'activeSessionMetaByRepo', 'userClearedDraftByRepo', 'execProfileByRepo',
+    'clarifyStateByRepo', 'clarifyDraftByRepo', 'clarifyEditsByRepo',
+    'clarifyErrorByRepo', 'clarifyBusyByRepo', 'clarifyScopeByRepo',
+    'clarifyAssumptionsByRepo', 'txnStatusByRepo', 'txnsByRepo',
+    'historyBannerDismissedByRepo', 'otherSessionsPendingOpenByRepo',
+    'otherSessionsPendingPageByRepo', 'treePrefixGroupOpenByRepo',
+    'coldReadInFlightByRepo', 'connectionStatusByRepo', 'turnsByRepo',
+  ]) {
+    ensureNullProtoRepoMap(cs.dialogue, key);
+  }
   cs.dialogue.hydrateReqSeq = Number(cs.dialogue.hydrateReqSeq) || 0;
-  cs.dialogue.streamingBySessionId ??= {};
-  cs.dialogue.execProfileByRepo ??= {};
+  cs.dialogue.streamingBySessionId ??= createRepoMap();
   cs.dialogue.lastStreamActivityAt = Number(cs.dialogue.lastStreamActivityAt) || 0;
-  cs.dialogue.clarifyDraftByRepo ??= {};
-  cs.dialogue.clarifyEditsByRepo ??= {};
-  cs.dialogue.clarifyErrorByRepo ??= {};
-  cs.dialogue.clarifyBusyByRepo ??= {};
-  cs.dialogue.sheetPreviewByPath ??= {};
-  cs.dialogue.previewDismissedByRepo ??= {};
-  cs.dialogue.previewAutoSelectedByRepo ??= {};
+  cs.dialogue.sheetPreviewByPath ??= createRepoMap();
+  cs.dialogue.coldReviewModelsByHost ??= createRepoMap();
   cs.dialogue.previewManualOpen ??= false;
   cs.dialogue.toolsExpanded ??= false;
   cs.dialogue.readinessExpanded ??= false;
-  cs.dialogue.treePrefixGroupOpenByRepo ??= {};
   if (!('selectedFile' in cs.dialogue)) cs.dialogue.selectedFile = null;
   if (!(cs.requirements.expandedQuotes instanceof Set)) {
     cs.requirements.expandedQuotes = new Set(Array.isArray(cs.requirements.expandedQuotes) ? cs.requirements.expandedQuotes : []);
   }
+  for (const key of ['dataByRepo', 'loadingByRepo', 'subViewByRepo']) {
+    ensureNullProtoRepoMap(cs.requirements, key);
+  }
   cs.dialogue.blindEval ??= {
-    casesByRepo: {},
-    digestByRepo: {},
-    loadingByRepo: {},
+    casesByRepo: createRepoMap(),
+    digestByRepo: createRepoMap(),
+    loadingByRepo: createRepoMap(),
     sampleInput: '',
     title: '',
     verdict: 'block',
     isNumericRule: false,
     busy: false,
     error: null,
-    lastRunByRepo: {},
+    lastRunByRepo: createRepoMap(),
   };
-  cs.tests.statusByKey ??= {};
-  cs.tests.loadingByKey ??= {};
+  for (const key of ['casesByRepo', 'digestByRepo', 'loadingByRepo', 'lastRunByRepo']) {
+    ensureNullProtoRepoMap(cs.dialogue.blindEval, key);
+  }
+  for (const key of ['statusByRepo', 'loadingByRepo']) {
+    ensureNullProtoRepoMap(cs.tests, key);
+  }
+  cs.tests.statusByKey ??= createRepoMap();
+  cs.tests.loadingByKey ??= createRepoMap();
   cs.tests.e2eFilterQuery ??= '';
   cs.tests.rawLogOpen ??= false;
   cs.graph ??= { initBusy: false };
-  cs.release.skillpackByRepo ??= {};
-  cs.release.selectedTrackByRepo ??= {};
-  cs.release.draftStartedSliceByRepo ??= {};
-  cs.release.draftEvalByRepo ??= {};
-  cs.release.lcByRepo ??= {};
-  cs.release.lcLoadingByRepo ??= {};
+  for (const key of [
+    'returnSamplesByRepo', 'skillpackByRepo', 'selectedTrackByRepo',
+    'draftStartedSliceByRepo', 'draftEvalByRepo', 'lcByRepo', 'lcLoadingByRepo',
+    'deliverySummaryByRepo', 'deliverySummaryLoadingByRepo',
+    'gitWorkflowByRepo', 'stage5CleanupByRepo', 'lastCausalAcceptanceByRepo',
+  ]) {
+    ensureNullProtoRepoMap(cs.release, key);
+  }
+  for (const key of ['ackByRepo', 'prepareCmdAckDigestByRepo', 'errorByRepo']) {
+    ensureNullProtoRepoMap(cs.webUsability, key);
+  }
   return cs;
 }
 
 export function getReleaseSkillpackState(relState, repoId, { defaultPackId = '', defaultVersion = '1.0.0' } = {}) {
   const target = relState && typeof relState === 'object' ? relState : {};
-  target.skillpackByRepo ??= {};
-  const key = String(repoId || '__primary__');
-  if (!target.skillpackByRepo[key]) {
-    target.skillpackByRepo[key] = {
-      packId: defaultPackId,
-      packVersion: defaultVersion,
-      packVersionUserEdited: false,
-      skillpackResult: null,
-      syncResult: null,
-    };
-  }
-  const entry = target.skillpackByRepo[key];
+  ensureNullProtoRepoMap(target, 'skillpackByRepo');
+  const entry = getOrCreateRepoSlot(target.skillpackByRepo, repoId || '__primary__', () => ({
+    packId: defaultPackId,
+    packVersion: defaultVersion,
+    packVersionUserEdited: false,
+    skillpackResult: null,
+    syncResult: null,
+  }));
   if (!entry.packId && defaultPackId) {
     entry.packId = defaultPackId;
   }
