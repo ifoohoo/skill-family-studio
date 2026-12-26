@@ -25,23 +25,33 @@ function defaultTestBtn(mk) {
 }
 
 function getCleanupState(relState, state, repoId) {
+  const initBucket = () => ({
+    loading: false,
+    applying: false,
+    preview: null,
+    confirmed: false,
+    error: null,
+    done: null,
+    signoffLoading: false,
+    signoffApplying: false,
+    signoffPreview: null,
+    signoffConfirmed: false,
+    signoffError: null,
+    signoffDone: null,
+  });
   const bucket = relState && typeof relState === 'object'
     ? (relState.stage5CleanupByRepo = relState.stage5CleanupByRepo || {})
     : null;
   if (bucket) {
-    if (!bucket[repoId]) {
-      bucket[repoId] = { loading: false, applying: false, preview: null, confirmed: false, error: null, done: null };
-    }
+    if (!bucket[repoId]) bucket[repoId] = initBucket();
     return bucket[repoId];
   }
   if (state && typeof state === 'object') {
     state._stage5CleanupByRepo = state._stage5CleanupByRepo || {};
-    if (!state._stage5CleanupByRepo[repoId]) {
-      state._stage5CleanupByRepo[repoId] = { loading: false, applying: false, preview: null, confirmed: false, error: null, done: null };
-    }
+    if (!state._stage5CleanupByRepo[repoId]) state._stage5CleanupByRepo[repoId] = initBucket();
     return state._stage5CleanupByRepo[repoId];
   }
-  return { loading: false, applying: false, preview: null, confirmed: false, error: null, done: null };
+  return initBucket();
 }
 
 export function renderStage5PendingCleanupCard({
@@ -122,7 +132,161 @@ export function renderStage5PendingCleanupCard({
       container.append(nextStepEl);
     }
 
-    if (!cs.preview || typeof cs.preview !== 'object') return;
+    const renderManualSignoffSection = () => {
+      const signSec = mk('div', null, 'st-focus-stack st-stage5-manual-signoff');
+      signSec.setAttribute('data-testid', 'stage5-pending-signoff-section');
+      signSec.append(mk('strong', t('common.v022_stage5_signoff_title'), 'st-muted-xs'));
+      const signPreviewBtn = testBtn(
+        t('common.v022_stage5_signoff_preview_btn'),
+        'stage5-pending-signoff-preview-btn',
+        'st-btn st-btn-xs',
+        async () => {
+          if (typeof apiPost !== 'function' || !writable || cs.signoffLoading || cs.signoffApplying) return;
+          cs.signoffLoading = true;
+          cs.signoffError = null;
+          cs.signoffDone = null;
+          cs.signoffPreview = null;
+          cs.signoffConfirmed = false;
+          paint();
+          try {
+            const res = await apiPost('/api/studio/txns/manual-batch-signoff', { repo: curRepoId, dryRun: true });
+            cs.signoffPreview = res || {};
+          } catch (err) {
+            const msg = resolveServerMessage(err, '') || (err?.message || '');
+            cs.signoffError = t('common.v018_stage5_pending_cleanup_failed', { message: msg });
+            onToast?.(cs.signoffError, { tone: 'warn' });
+          } finally {
+            cs.signoffLoading = false;
+            paint();
+          }
+        },
+        !writable || cs.signoffLoading || cs.signoffApplying || typeof apiPost !== 'function',
+      );
+      signSec.append(signPreviewBtn);
+
+      if (cs.signoffError) {
+        const errEl = mk('div', cs.signoffError, 'st-notice-banner is-danger');
+        errEl.setAttribute('data-testid', 'stage5-pending-signoff-error');
+        errEl.setAttribute('role', 'alert');
+        signSec.append(errEl);
+      }
+      if (cs.signoffDone) {
+        const doneEl = mk(
+          'div',
+          t('common.v022_stage5_signoff_done', { count: cs.signoffDone.count, event_id: cs.signoffDone.eventId || '-' }),
+          'st-notice-banner is-info',
+        );
+        doneEl.setAttribute('data-testid', 'stage5-pending-signoff-done');
+        signSec.append(doneEl);
+      }
+      const sp = cs.signoffPreview;
+      if (sp && typeof sp === 'object') {
+        const head = sp.headSummary || null;
+        const headText = head?.shortSha
+          ? t('common.v022_stage5_signoff_head_summary', { head: head.shortSha, subject: head.subject || '-' })
+          : t('common.v022_stage5_signoff_head_unavailable');
+        const headEl = mk('div', headText, 'st-muted-xs st-tabular');
+        headEl.setAttribute('data-testid', 'stage5-pending-signoff-head');
+        signSec.append(headEl);
+
+        const zeroCount = Number(sp.zeroPathJunkCount || 0) || 0;
+        if (zeroCount > 0) {
+          const junkEl = mk('div', t('common.v022_stage5_signoff_zero_junk_note', { count: zeroCount }), 'st-muted-xs');
+          junkEl.setAttribute('data-testid', 'stage5-pending-signoff-junk-note');
+          signSec.append(junkEl);
+        }
+
+        const realItems = Array.isArray(sp.realPendingItems) ? sp.realPendingItems : [];
+        const aggPaths = Array.isArray(sp.aggregatedPaths) ? sp.aggregatedPaths : [];
+        const realCount = Number(sp.realPendingCount ?? realItems.length) || 0;
+        if (realCount === 0 && zeroCount === 0) {
+          const noneEl = mk('div', t('common.v022_stage5_signoff_none'), 'st-muted-xs');
+          noneEl.setAttribute('data-testid', 'stage5-pending-signoff-none');
+          signSec.append(noneEl);
+        } else {
+          if (aggPaths.length > 0) {
+            signSec.append(mk(
+              'div',
+              t('common.v022_stage5_signoff_files_heading', { file_count: aggPaths.length, txn_count: realCount }),
+              'st-muted-xs',
+            ));
+            const fileList = mk('div', null, 'st-focus-stack');
+            fileList.setAttribute('data-testid', 'stage5-pending-signoff-files');
+            for (const p of aggPaths) {
+              fileList.append(mk('div', String(p), 'st-muted-xs st-tabular'));
+            }
+            signSec.append(fileList);
+          }
+          const signCheckLbl = mk('label', null, 'st-graph-controls');
+          const signCheck = mk('input');
+          signCheck.type = 'checkbox';
+          signCheck.checked = Boolean(cs.signoffConfirmed);
+          signCheck.setAttribute('data-testid', 'stage5-pending-signoff-confirm-checkbox');
+          signCheck.addEventListener('change', ev => {
+            cs.signoffConfirmed = Boolean(ev?.target && 'checked' in ev.target ? ev.target.checked : signCheck.checked);
+            paint();
+          });
+          signCheckLbl.append(signCheck, mk('span', t('common.v022_stage5_signoff_confirm_label'), 'st-muted-xs'));
+          signSec.append(signCheckLbl);
+
+          const signoffDigest = typeof sp.signoffDigest === 'string' ? sp.signoffDigest.trim() : '';
+          const signApplyBtn = testBtn(
+            t('common.v022_stage5_signoff_apply_btn', { count: realCount }),
+            'stage5-pending-signoff-apply-btn',
+            'st-btn st-btn-xs st-btn-emerald',
+            async () => {
+              if (typeof apiPost !== 'function' || !writable || cs.signoffApplying) return;
+              if (!cs.signoffConfirmed || !signoffDigest) {
+                const msg = t('common.v018_stage5_pending_cleanup_requires_confirm');
+                cs.signoffError = msg;
+                onToast?.(msg, { tone: 'warn' });
+                paint();
+                return;
+              }
+              cs.signoffApplying = true;
+              cs.signoffError = null;
+              cs.signoffDone = null;
+              paint();
+              try {
+                const res = await apiPost('/api/studio/txns/manual-batch-signoff', {
+                  repo: curRepoId,
+                  dryRun: false,
+                  hitlConfirmed: true,
+                  signoffDigest,
+                });
+                const signedCount = Number(res?.signedOffCount ?? 0) || 0;
+                const eventId = String(res?.auditEventId || res?.auditEvent?.eventId || '');
+                cs.signoffPreview = null;
+                cs.signoffConfirmed = false;
+                cs.signoffDone = { count: signedCount, eventId };
+                cs.signoffApplying = false;
+                onToast?.(t('common.v022_stage5_signoff_done', { count: signedCount, event_id: eventId || '-' }), { tone: 'emerald' });
+                paint();
+                await Promise.resolve(onRefresh?.()).catch(() => {});
+              } catch (err) {
+                const msg = resolveServerMessage(err, '') || (err?.message || '');
+                cs.signoffError = t('common.v018_stage5_pending_cleanup_failed', { message: msg });
+                cs.signoffPreview = null;
+                cs.signoffConfirmed = false;
+                onToast?.(cs.signoffError, { tone: 'warn' });
+              } finally {
+                cs.signoffApplying = false;
+                paint();
+              }
+            },
+            !writable || !cs.signoffConfirmed || cs.signoffApplying || !signoffDigest,
+          );
+          signApplyBtn.setAttribute('data-dispatch', 'exec');
+          signSec.append(signApplyBtn);
+        }
+      }
+      container.append(signSec);
+    };
+
+    if (!cs.preview || typeof cs.preview !== 'object') {
+      renderManualSignoffSection();
+      return;
+    }
     const preview = cs.preview;
     const staleList = Array.isArray(preview.stale) ? preview.stale : [];
     const count = Number(preview.affectedCount ?? preview.staleCount ?? staleList.length) || 0;
@@ -134,6 +298,7 @@ export function renderStage5PendingCleanupCard({
       const noneEl = mk('div', t('common.v018_stage5_pending_cleanup_none'), 'st-muted-xs');
       noneEl.setAttribute('data-testid', 'stage5-pending-cleanup-none');
       container.append(noneEl);
+      renderManualSignoffSection();
       return;
     }
 
@@ -213,6 +378,7 @@ export function renderStage5PendingCleanupCard({
     );
     applyBtn.setAttribute('data-dispatch', 'exec');
     container.append(applyBtn);
+    renderManualSignoffSection();
   };
 
   paint();

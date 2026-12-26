@@ -147,3 +147,63 @@ export function applyGraphAutoFitIfNeeded(state, layout, viewport, zoomBadgeBtn 
   if (zoomBadgeBtn) zoomBadgeBtn.textContent = `${Math.round(state.zoom * 100)}%`;
   return true;
 }
+
+export function resolveGraphLayerPendingLabel({ band, layerList = [], snap = null, getEffectiveStatus, t }) {
+  const reviewItems = Array.isArray(snap?.reviewItems) ? snap.reviewItems : [];
+  const itemByKey = new Map();
+  let hasBaselineScope = false;
+  for (const it of reviewItems) {
+    if (!it || typeof it !== 'object') continue;
+    if (it.reviewScope === 'baseline') hasBaselineScope = true;
+    const normPath = String(it.path || it.relPath || '').trim().replace(/\\/g, '/');
+    if (it.target) itemByKey.set(String(it.target), it);
+    if (it.uid) itemByKey.set(String(it.uid), it);
+    if (normPath) itemByKey.set(normPath, it);
+  }
+  let pendingCnt = 0;
+  let activePendingCnt = 0;
+  let baselinePendingCnt = 0;
+  for (const nd of layerList) {
+    if (!nd) continue;
+    if (getEffectiveStatus(nd.target || nd.uid) !== 'pending') continue;
+    pendingCnt += 1;
+    const normPath = String(nd.path || '').trim().replace(/\\/g, '/');
+    const matched = itemByKey.get(String(nd.target || ''))
+      || itemByKey.get(String(nd.uid || ''))
+      || (normPath ? itemByKey.get(normPath) : null)
+      || null;
+    let isActive = false;
+    if (matched) {
+      isActive = !matched.isMachineContract
+        && !matched.isTestSpec
+        && matched.reviewScope !== 'reference'
+        && matched.reviewScope !== 'baseline';
+    } else if (nd.reviewScope) {
+      isActive = nd.reviewScope === 'active';
+    } else {
+      isActive = !hasBaselineScope;
+    }
+    if (isActive) activePendingCnt += 1;
+    else baselinePendingCnt += 1;
+  }
+  const allPending = layerList.length >= 2 && pendingCnt === layerList.length;
+  const dualScope = Boolean(baselinePendingCnt > 0 || (hasBaselineScope && pendingCnt > 0));
+  let labelTxt;
+  if (allPending) {
+    labelTxt = dualScope
+      ? t('graph.layer_label_pending_dual_scope', { label: band.label, total: band.total, active: activePendingCnt })
+      : t('graph.layer_label_pending', { label: band.label, total: band.total });
+  } else if (dualScope) {
+    labelTxt = t('graph.layer_label_mixed_dual_scope', { label: band.label, total: band.total, pending: pendingCnt, active: activePendingCnt });
+  } else {
+    labelTxt = t('graph.layer_label', { label: band.label, total: band.total });
+  }
+  return {
+    allPending,
+    dualScope,
+    totalPending: pendingCnt,
+    activePending: activePendingCnt,
+    baselinePending: baselinePendingCnt,
+    labelTxt,
+  };
+}

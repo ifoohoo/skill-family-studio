@@ -16,7 +16,12 @@ import { t, resolveServerMessage } from '../../i18n.mjs';
 import { computeActiveReviewGateState, createDom } from './shared-dom.mjs';
 import { inspectClientChatSensitivity } from './sensitivity-guard.mjs';
 import { extractErrorCodeAndStatus, resolveEnvData } from './state-and-tree.mjs';
-import { renderChatRedactionModal, renderClarifyHealthBar } from './dialogue-clarify-eval-cards.mjs';
+import {
+  isSensitiveInterceptError,
+  openSharedRedactionModal,
+  renderClarifyHealthBar,
+  renderSharedRedactionModalWithBinding,
+} from './dialogue-clarify-eval-cards.mjs';
 import { scrollDialogueStreamToBottom } from './dialogue-mod-runtime.mjs';
 import { resolveBoundModelForTier } from './dialogue-review-and-compact.mjs';
 import { renderMentionsListInPlace } from './dialogue-mod-tree-and-mentions.mjs';
@@ -120,17 +125,14 @@ export function renderDialogueComposerAndClarify(doc, {
   const isViewingBucket = b => String(dlg._activeRepoId || curRepoId) === curRepoId
     && normalizeSessionSlotId(dlg.activeSessionByRepo?.[curRepoId] ?? dlg.activeSessionId) === b.sessionId;
   const openRedactionModal = (rawText, check, sendExtra, fromOverride, errPayload = null) => {
-    dlg.redactionModal = {
+    openSharedRedactionModal(dlg, {
       rawText,
-      maskedText: errPayload?.maskedText || check.maskedText,
-      reasons: errPayload?.reasons || check.reasons,
-      reasonLabels: check.reasonLabels,
-      tableColumns: check.tableColumns,
-      sensitiveColumns: check.sensitiveColumns,
-      selectedColKeys: check.sensitiveColumns.map(c => c.key),
-      ...captureBoundRedactionSendExtra(sendExtra, curRepoId, dlg),
-      fromOverride: Boolean(fromOverride),
-    };
+      check,
+      sendExtra,
+      curRepoId,
+      fromOverride,
+      errPayload,
+    });
   };
 
   const dispatchSendPrompt = async (safePrompt, sendExtra = {}, { fromOverride = false } = {}) => {
@@ -307,7 +309,7 @@ export function renderDialogueComposerAndClarify(doc, {
         if (isActiveErr) rerenderDialogue();
         return;
       }
-      if (status === 409 && code === 'PUBLIC_SENSITIVE_INPUT_INTERCEPTED') {
+      if (isSensitiveInterceptError(status, code, err?.payload)) {
         dropPendingPair();
         const clientCheck = inspectClientChatSensitivity(safePrompt);
         if (!fromOverride) setSessionDraftText(dlg, curRepoId, targetSid, safePrompt);
@@ -612,25 +614,17 @@ export function renderDialogueComposerAndClarify(doc, {
 
   const nodes = [...(connBannerEl ? [connBannerEl] : []), mPop, compWrap, clarifyFoldCardEl];
   if (dlg.redactionModal) {
-    const redModal = renderChatRedactionModal(doc, {
+    const redModal = renderSharedRedactionModalWithBinding(doc, {
       dlg,
-      onConfirmSend: maskedText => {
-        const modalSnap = dlg.redactionModal;
-        dlg.redactionModal = null;
-        const currentSessionId = dlg.activeSessionByRepo?.[curRepoId] || dlg.activeSessionId || null;
-        const boundRepoId = modalSnap?.boundRepoId ?? null;
-        const boundSessionId = modalSnap?.boundSessionId ?? null;
-        if (!modalSnap || boundRepoId !== (curRepoId ?? null) || boundSessionId !== currentSessionId) {
-          onToast?.(t('dialogue.session_switched_cancel_send'), { tone: 'warn' });
-          rerenderDialogue();
-          return;
-        }
+      curRepoId,
+      onToast,
+      rerender: rerenderDialogue,
+      onConfirmSend: (maskedText, modalSnap) => {
         void dispatchSendPrompt(maskedText, modalSnap.boundSendExtra || {}, {
           fromOverride: Boolean(modalSnap.fromOverride),
         });
       },
       onCancel: () => {
-        dlg.redactionModal = null;
         rerenderDialogue();
       },
     });

@@ -208,11 +208,22 @@ export function renderPermissionInterruptedCard(doc, {
   const activeMeta = dlg?.activeSessionMetaByRepo?.[curRepoId] || {};
   const origToolProfile = String(turn.toolProfile || '').trim().toLowerCase();
   const continueProfile = resolveContinueToolProfile({ originalToolProfile: origToolProfile, reviewGateBlocked: blocked });
+  const isNoopContinue = Boolean(origToolProfile) && continueProfile === origToolProfile;
+  authCard.setAttribute('data-orig-tool-profile', origToolProfile);
+  authCard.setAttribute('data-continue-tool-profile', continueProfile);
+  const messageText = origToolProfile === 'doc_edit'
+    ? (deniedList ? t('dialogue.stream_permission_denied_doc_edit_with_list', { denied: deniedList }) : t('dialogue.stream_permission_denied_doc_edit'))
+    : (origToolProfile === 'readonly'
+      ? (deniedList ? t('dialogue.stream_permission_denied_with_list', { denied: deniedList }) : t('dialogue.stream_permission_denied'))
+      : (deniedList ? t('dialogue.stream_permission_denied_exec_with_list', { denied: deniedList }) : t('dialogue.stream_permission_denied_exec')));
   const authBtnLabel = (blocked && continueProfile === 'doc_edit' && origToolProfile !== 'doc_edit')
     ? t('dialogue.doc_revision')
     : t('dialogue.text_ui_1910');
+  const noopHintText = blocked
+    ? t('dialogue.stream_permission_noop_review_gate_hint')
+    : t('dialogue.stream_permission_noop_same_profile_hint');
   const authBtn = testBtn(authBtnLabel, 'session-authorize-continue-btn', 'st-btn st-btn-emerald st-btn-xs', async () => {
-    if (typeof apiPost !== 'function' || !writable || dlg?.streamingActive) return;
+    if (isNoopContinue || typeof apiPost !== 'function' || !writable || dlg?.streamingActive) return;
     const payload = buildAuthorizeContinuePayload({
       turn,
       dlg,
@@ -237,14 +248,21 @@ export function renderPermissionInterruptedCard(doc, {
       onToast?.(resolveServerMessage(err, 'dialogue.failed_ui_1917'), { tone: 'warn' });
       rerender?.();
     }
-  }, !writable || Boolean(dlg?.streamingActive));
+  }, isNoopContinue || !writable || Boolean(dlg?.streamingActive));
   authBtn.setAttribute('data-dispatch', 'exec');
-  authBtn.title = blocked
-    ? t('dialogue.stream_permission_denied')
-    : t('dialogue.text_ui_1910');
-  authCard.append(
-    mk('span', deniedList ? t('dialogue.stream_permission_denied_with_list', { denied: deniedList }) : t('dialogue.stream_permission_denied')),
-    authBtn,
-  );
+  if (isNoopContinue) {
+    authBtn.setAttribute('data-noop-continue', '1');
+    authBtn.title = noopHintText;
+  } else {
+    authBtn.title = blocked ? messageText : t('dialogue.text_ui_1910');
+  }
+  authCard.append(mk('span', messageText));
+  if (isNoopContinue) {
+    const hintEl = mk('span', noopHintText, 'st-muted-xs');
+    hintEl.setAttribute('data-testid', 'session-permission-noop-hint');
+    authCard.append(hintEl, authBtn);
+  } else {
+    authCard.append(authBtn);
+  }
   return authCard;
 }

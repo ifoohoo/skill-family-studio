@@ -5476,6 +5476,8 @@ button.st-wb-slice-cell.is-danger {
   flex-direction: column;
   align-items: stretch;
   gap: 6px;
+  flex: 0 0 auto;
+  overflow: visible;
 }
 .st-composer-footer-bar {
   display: flex;
@@ -5484,6 +5486,9 @@ button.st-wb-slice-cell.is-danger {
   justify-content: space-between;
   gap: 8px;
   padding-top: 2px;
+  padding-bottom: 4px;
+  flex: 0 0 auto;
+  overflow: visible;
 }
 .st-focus-chat-ta {
   min-height: 48px;
@@ -14759,3 +14764,28 @@ html[data-shell-mode="clean"] .st-graph-inspector .st-reader-dock .st-reader-doc
 .st-v019-action-bar { flex-wrap: wrap; }
 .st-v019-root-cause-result { display: flex; flex-direction: column; gap: 6px; }
 .st-tests-runs-report-body img { max-width: 100%; height: auto; border-radius: var(--r-sm); border: 1px solid var(--st-border); }
+
+/* === v0.22.0 批次 2B：只读锁态提示可读、跨页阻断去重紧凑态、阶段①辅助行防裁与阶段② Toast 避让发送按钮 === */
+.st-btn.is-readonly-locked:disabled,
+.st-btn[data-readonly-locked="1"]:disabled,
+html[data-shell-mode="clean"] .st-btn.is-readonly-locked:disabled,
+html[data-shell-mode="clean"] .st-btn[data-readonly-locked="1"]:disabled {
+  opacity: 1;
+  background: var(--st-disabled-bg);
+  color: var(--st-disabled-fg);
+  border-color: var(--st-disabled-bd);
+  border-style: dashed;
+  pointer-events: auto;
+  cursor: not-allowed;
+}
+.st-notice-banner.is-compact-deduped {
+  padding: 6px 10px;
+}
+html[data-shell-mode="clean"][data-clean-tab="dialogue"] .st-clean-center-pane {
+  padding-bottom: 12px;
+}
+html[data-shell-mode="clean"]:has(#cleanCollabRail:not([hidden]):not(.is-collapsed)) #st-toast-host,
+html[data-shell-mode="clean"]:has(#cleanCollabRail:not([hidden]):not(.is-collapsed)) .st-toast-host {
+  right: calc(var(--st-collab-rail-w, 380px) + 20px);
+  bottom: 24px;
+}

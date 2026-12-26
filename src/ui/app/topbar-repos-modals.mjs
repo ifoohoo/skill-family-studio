@@ -96,6 +96,10 @@ export function openAddRepoModal(opts = {}) {
     true,
   );
   fPath.inp.setAttribute('data-testid', 'repo-modal-path-input');
+  fPath.inp.spellcheck = false;
+  fPath.inp.setAttribute('spellcheck', 'false');
+  fPath.inp.setAttribute('autocapitalize', 'off');
+  fPath.inp.setAttribute('autocorrect', 'off');
   const fTitle = mkField(
     t('shell.custom_name'),
     allowUnconfigured ? t('shell.leave_blank_auto_project_config_dir_name') : t('shell.leave_blank_auto_package_json_studio_workspace_json_name'),

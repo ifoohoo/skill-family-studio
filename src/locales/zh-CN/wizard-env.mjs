@@ -358,8 +358,6 @@ export default Object.freeze({
   "wizard_env.project": "② 填写项目标识和空目录位置",
   "wizard_env.project_dir": "项目目录标识（小写英文和连字符）*",
   "wizard_env.text_ui_5014": "产品短标识（小写英文和连字符）*",
-  "wizard_env.order_portal": "例如：order-portal",
-  "wizard_env.cost_audit_helper": "例如：cost-audit-helper",
   "wizard_env.dir_folder": "会在父目录下创建同名空文件夹",
   "wizard_env.workspace": "只填产品短标识，不加 -workspace 后缀",
   "wizard_env.dir_folder_auto_write_skeleton_trace_config": "系统会在指定的父目录下创建同名空文件夹，并自动写入对应技术栈的骨架和领域追溯配置。",
@@ -454,5 +452,6 @@ export default Object.freeze({
   "wizard_env.model_probe_failed_degraded": "探测可用模型列表失败，已降级为手动输入或默认模型，可点击重试。",
   "wizard_env.model_probe_retry_btn": "重试探测模型",
   "wizard_env.model_probe_heterogeneous_same_host_warn": "提示：当前所选审阅宿主（{host}）与主实现宿主相同，建议改选异构宿主以增强独立审阅效果。",
-  "wizard_env.model_probe_heterogeneous_ok_hint": "已选择异构审阅宿主（{host}），可独立开展零历史冷读。"
+  "wizard_env.model_probe_heterogeneous_ok_hint": "已选择异构审阅宿主（{host}），可独立开展零历史冷读。",
+  "wizard_env.project_id_example": "例如：{id}"
 });

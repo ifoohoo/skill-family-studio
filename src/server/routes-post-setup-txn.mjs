@@ -30,6 +30,8 @@ import {
 } from '../runtime-store.mjs';
 import {
   analyzeStalePendingTransactions,
+  applyManualBatchSignoff,
+  previewManualBatchSignoff,
   pruneStalePendingTransactions,
 } from '../runtime-store/confirm-samples.mjs';
 import { refreshRepoVersionLockIfPresent } from '../requirements-manager/mutations.mjs';
@@ -430,6 +432,119 @@ export async function handlePostSetupTxnRoutes(ctx, mut, req, res, url, pathname
         ctx.broadcast('runtime-change', { action: 'txns-prune-stale', prunedTxnIds: pruneRes.prunedTxnIds, at: new Date().toISOString() });
       }
       sendJson(res, 200, { ...pruneRes, ...mut.issueNextCsrfFields() });
+      return;
+    })();
+    return true;
+  }
+
+  if (pathname === '/api/studio/txns/manual-batch-signoff') {
+    await (async () => {
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
+      const uiRoleRes = await readUiState({
+        workspaceRoot: ctx.activeRootReal,
+        homeDir: ctx.effectiveHomeDir,
+        runtimeBaseDir: ctx.runtimeBaseDir,
+      }).catch(() => null);
+      const uiRoleState = uiRoleRes?.state || {};
+      const isReadOnlyConsumerRole = uiRoleState.consumerLockMode === 'locked_consumer'
+        || uiRoleState.entryRole === 'colleague'
+        || uiRoleState.previewRole === 'colleague';
+      if (isReadOnlyConsumerRole) {
+        sendJson(res, 403, {
+          ok: false,
+          code: 'CONSUMER_LOCKED_READONLY',
+          i18nKey: 'server.error.prune_stale_readonly_role', i18nParams: {  },
+          error: '当前为只读消费或同事视角，禁止签收历史待办事务。',
+        });
+        return;
+      }
+      if (!mut.requireV1Csrf()) return;
+      const dryRun = mut.body?.dryRun;
+      if (dryRun !== true && dryRun !== false) {
+        sendJson(res, 400, {
+          ok: false,
+          code: 'DRY_RUN_REQUIRED',
+          i18nKey: 'server.error.routes_post_setup_txn_5', i18nParams: {  },
+          error: '逐批人工签收必须显式声明 dryRun: true（预览）或 dryRun: false（签收）。',
+          ...mut.issueNextCsrfFields(),
+        });
+        return;
+      }
+      const target = await ctx.resolveTargetRepoFromRequest({
+        queryRepo: url.searchParams.get('repo') ?? url.searchParams.get('repoId'),
+        bodyRepo: mut.body.repo ?? mut.body.repoId,
+      });
+      if (target.notFoundRepo) {
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+        return;
+      }
+      const storageRoot = target.storageRoot || ctx.activeRootReal;
+      const repoRecord = target.targetRecord
+        || (target.catalog?.primaryRepoId ? target.catalog.byId?.get(target.catalog.primaryRepoId) : null)
+        || null;
+      const repoId = repoRecord?.id
+        || target.catalog?.primaryRepoId
+        || cleanString(url.searchParams.get('repo') ?? url.searchParams.get('repoId') ?? mut.body.repo ?? mut.body.repoId ?? '', 240)
+        || null;
+      const repoRealPath = repoRecord?.realPath || target.targetRepoReal || ctx.activeRootReal;
+      const rootDigest = computePathDigest(repoRealPath);
+      const txnIds = Array.isArray(mut.body?.txnIds) ? mut.body.txnIds : null;
+      if (dryRun === true) {
+        const previewRes = await previewManualBatchSignoff({
+          workspaceRoot: storageRoot,
+          homeDir: ctx.effectiveHomeDir,
+          runtimeBaseDir: ctx.runtimeBaseDir,
+          repoReal: repoRealPath,
+          repoId,
+          rootDigest,
+          txnIds,
+        });
+        sendJson(res, 200, { ...previewRes, ...mut.issueNextCsrfFields() });
+        return;
+      }
+      if (mut.body?.hitlConfirmed !== true) {
+        sendJson(res, 400, {
+          ok: false,
+          code: 'HITL_CONFIRM_REQUIRED',
+          i18nKey: 'server.error.routes_post_setup_txn_6', i18nParams: {  },
+          error: '缺少人工显式确认（hitlConfirmed: true），已拒绝逐批签收历史待确认修订。',
+          ...mut.issueNextCsrfFields(),
+        });
+        return;
+      }
+      const signoffDigest = typeof mut.body?.signoffDigest === 'string' ? mut.body.signoffDigest.trim() : '';
+      const operator = cleanString(mut.body?.operator || 'local-author', 120) || 'local-author';
+      const reason = cleanString(mut.body?.reason || 'manual_batch_signoff', 240) || 'manual_batch_signoff';
+      const signoffRes = await defaultWriteLeaseManager.withWriteLease(
+        { rootReal: storageRoot, owner: 'txns:manual-batch-signoff' },
+        () => applyManualBatchSignoff({
+          workspaceRoot: storageRoot,
+          homeDir: ctx.effectiveHomeDir,
+          runtimeBaseDir: ctx.runtimeBaseDir,
+          repoReal: repoRealPath,
+          repoId,
+          rootDigest,
+          signoffDigest,
+          txnIds,
+          operator,
+          reason,
+        }),
+      );
+      if (!signoffRes.ok) {
+        const status = Number.isInteger(signoffRes.statusCode) ? signoffRes.statusCode : 409;
+        const { statusCode: _drop, ...bodyOut } = signoffRes;
+        sendJson(res, status, { ...bodyOut, ...mut.issueNextCsrfFields() });
+        return;
+      }
+      ctx.repoCache.clear();
+      ctx.lifecycleCache.clear();
+      ctx.broadcast('runtime-change', {
+        action: 'txns-manual-batch-signoff',
+        signedOffTxnIds: signoffRes.signedOffTxnIds,
+        auditEventId: signoffRes.auditEventId,
+        at: new Date().toISOString(),
+      });
+      sendJson(res, 200, { ...signoffRes, ...mut.issueNextCsrfFields() });
       return;
     })();
     return true;

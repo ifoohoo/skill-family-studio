@@ -540,5 +540,7 @@ export default Object.freeze({
   "orchestration.artifact_kind_spec": "规格",
   "orchestration.artifact_kind_design": "设计",
   "orchestration.artifact_kind_feature": "特性",
-  "orchestration.artifact_kind_requirement": "需求"
+  "orchestration.artifact_kind_requirement": "需求",
+  "orchestration.readonly_locked_action_tip": "只读模式（--readonly）下已锁定，不可发起写操作或变更归属",
+  "orchestration.readonly_locked_dev_hint": "只读模式（--readonly）：开发派发与写操作按钮已锁定，仅支持查阅当前任务与会话"
 });

@@ -4,7 +4,8 @@
 // CHG-V020-01 单一纯函数派生器：统一派生五阶段页签状态、顶部单行行动条与 #cleanShellHost 八项只读属性。
 
 import { t } from '../../i18n.mjs';
-import { computeActiveReviewGateState, createDom } from './shared-dom.mjs';
+import { evaluateGuardHealthAlert } from './guard-ui.mjs';
+import { computeActiveReviewGateState, createDom, syncInPageReviewGateBannerDedup } from './shared-dom.mjs';
 
 export const VALID_STAGE_STATES = Object.freeze(['idle', 'running', 'awaiting_confirm', 'blocked', 'done']);
 export const VALID_FRESHNESS_VALUES = Object.freeze(['live', 'loading', 'stale']);
@@ -80,8 +81,9 @@ const ACTION_BAR_I18N_KEYS = Object.freeze({
 const GLOBAL_ISSUE_SPECS = Object.freeze({
   1: Object.freeze({ code: 'GLOBAL_ENGINE_UNAVAILABLE', action: 'topbar-health-jump-engine' }),
   2: Object.freeze({ code: 'GLOBAL_STAGE2_REVIEW_PENDING', action: 'topbar-health-jump-review' }),
-  3: Object.freeze({ code: 'GLOBAL_REWORK_ALERT', action: 'topbar-health-jump-rework' }),
   4: Object.freeze({ code: 'GLOBAL_STAGE4_SEVERE_BLOCKER', action: 'topbar-health-jump-tests' }),
+  4.2: Object.freeze({ code: 'GLOBAL_REWORK_ALERT', action: 'topbar-health-jump-rework' }),
+  4.5: Object.freeze({ code: 'GLOBAL_GUARD_NOT_ACTIVE', action: 'topbar-health-jump-guard' }),
   5: Object.freeze({ code: 'GLOBAL_VERSION_LOCK_DRIFT', action: 'topbar-health-jump-version-lock' }),
 });
 
@@ -174,13 +176,18 @@ function detectColdReceiptStatusInSession(dlg, repoId) {
   return { unarchivedPass, failedCold };
 }
 
-function normalizeGlobalHealthIssues(rawIssues, { state, snap, repo, lifecycleProgress } = {}) {
+function normalizeGlobalHealthIssues(rawIssues, { state, snap, repo, lifecycleProgress, isReadOnlyConsumer } = {}) {
   if (Array.isArray(rawIssues)) {
     return rawIssues
       .filter(it => it && typeof it === 'object')
       .map(it => {
-        const priority = Math.max(1, Math.min(5, Number(it.priority) || 5));
-        const spec = GLOBAL_ISSUE_SPECS[priority] || GLOBAL_ISSUE_SPECS[5];
+        const isGuard = it.id === 'guard' || it.code === 'GLOBAL_GUARD_NOT_ACTIVE';
+        const isRework = it.code === 'GLOBAL_REWORK_ALERT' || it.id === 'pending-confirm' || it.id === 'rework' || String(it.id || '').startsWith('rework-') || Number(it.priority) === 3;
+        const rawPriority = Number(it.priority);
+        const priority = isGuard
+          ? 4.5
+          : (isRework ? 4.2 : Math.max(1, Math.min(5, rawPriority || 5)));
+        const spec = (isGuard ? GLOBAL_ISSUE_SPECS[4.5] : (isRework ? GLOBAL_ISSUE_SPECS[4.2] : GLOBAL_ISSUE_SPECS[priority])) || GLOBAL_ISSUE_SPECS[5];
         const code = String(it.code || spec.code).trim();
         const action = String(it.nextAction || it.actionTestId || (it.id ? `topbar-health-jump-${it.id}` : spec.action)).trim();
         return {
@@ -232,14 +239,14 @@ function normalizeGlobalHealthIssues(rawIssues, { state, snap, repo, lifecyclePr
   const pendingConfirmCount = Number(lifecycleProgress?.threeTruthGate?.pendingConfirmCount || 0);
   if (pendingConfirmCount > 0 || reworkStages.length > 0) {
     out.push({
-      priority: 3, source: 'global', code: GLOBAL_ISSUE_SPECS[3].code,
+      priority: 4.2, source: 'global', code: GLOBAL_ISSUE_SPECS[4.2].code,
       title: sanitizeBlockerText(
         pendingConfirmCount > 0
           ? t('shell.pending_confirm_revision_pendingconfirmcount', { pending_confirm_count: pendingConfirmCount })
           : t('shell.reworkstages_length_count_stage_pending_rework_review', { length: reworkStages.length }),
       ),
       detail: sanitizeBlockerText(t('shell.upstream_content_updated_check_stage_confirm')),
-      ctaLabel: t('shell.rework'), nextAction: GLOBAL_ISSUE_SPECS[3].action, nextActionKind: 'auto', onJump: null,
+      ctaLabel: t('shell.rework'), nextAction: GLOBAL_ISSUE_SPECS[4.2].action, nextActionKind: 'auto', onJump: null,
     });
   }
 
@@ -252,6 +259,11 @@ function normalizeGlobalHealthIssues(rawIssues, { state, snap, repo, lifecyclePr
       detail: sanitizeBlockerText(t('shell.go_stage_failed_details_row_review')),
       ctaLabel: t('shell.go_stage_topbar_repos_topbar'), nextAction: GLOBAL_ISSUE_SPECS[4].action, nextActionKind: 'auto', onJump: null,
     });
+  }
+
+  const guardAlert = evaluateGuardHealthAlert({ state, snap, repo, repoId: curRepoId, isReadOnlyConsumer });
+  if (guardAlert) {
+    out.push({ ...guardAlert, source: 'global', title: sanitizeBlockerText(guardAlert.title), detail: sanitizeBlockerText(guardAlert.detail), nextAction: guardAlert.action, nextActionKind: 'auto', onJump: null });
   }
 
   const vl = snap?.versionLock || null;
@@ -327,7 +339,7 @@ function deriveSingleStageRaw(stageNum, { state, snap, repoId, lp, nonSf, releas
     if (m?.status === 'rework') blockers.push({ code: 'STAGE1_REWORK_REQUIRED', title: sanitizeBlockerText(m.reason) || t(ACTION_BAR_I18N_KEYS.s1Blocked) });
     if (blockers.length > 0) return { stageState: 'blocked', blockers };
     const hasPending = turns.some(tr => tr?.role === 'assistant' && !tr.isStreaming && ((tr.artifactDraft && !tr.artifactDraftApplied) || (tr.stopReason === 'permission_denied' && !tr.permissionResolved)));
-    if (hasPending || Number(lp?.threeTruthGate?.pendingConfirmCount || 0) > 0) return { stageState: 'awaiting_confirm', blockers };
+    if (hasPending) return { stageState: 'awaiting_confirm', blockers };
     if (dlg.streamingActive || turns.some(tr => tr?.isStreaming)) return { stageState: 'running', blockers };
     if (m?.status === 'completed' && snap?.configStatus !== 'unconfigured') return { stageState: 'done', blockers };
     return { stageState: 'idle', blockers };
@@ -478,7 +490,7 @@ export function deriveStageObservation(input = {}) {
     };
   }
 
-  const globalIssues = normalizeGlobalHealthIssues(input.globalHealthIssues, { state, snap, repo, lifecycleProgress: lp });
+  const globalIssues = normalizeGlobalHealthIssues(input.globalHealthIssues, { state, snap, repo, lifecycleProgress: lp, isReadOnlyConsumer: roConsumer });
   const activeStageNum = stageMeta ? stageMeta.stageNum : null;
   const activeStageId = stageMeta ? stageMeta.stageId : null;
   const activeStageRaw = activeStageId ? stagesById[activeStageId] : null;
@@ -492,9 +504,14 @@ export function deriveStageObservation(input = {}) {
     ...((activeStageRaw?.blockers || []).map(b => ({ ...b, source: 'stage' }))),
   ];
 
+  const topGlobal = globalIssues[0] || null;
+  const deferReworkForStageBlocker = Boolean(
+    topGlobal && topGlobal.code === 'GLOBAL_REWORK_ALERT' && activeStageNum >= 1 && activeStageNum <= 4 && stageBlockers.length > 0,
+  );
+  const orderedSourceBlockers = deferReworkForStageBlocker ? [...stageBlockers, ...globalIssues] : [...globalIssues, ...stageBlockers];
   const seenCodes = new Set();
   const allBlockers = [];
-  for (const item of [...globalIssues, ...stageBlockers]) {
+  for (const item of orderedSourceBlockers) {
     if (!item || !item.code || seenCodes.has(item.code)) continue;
     seenCodes.add(item.code);
     allBlockers.push(item);
@@ -506,8 +523,7 @@ export function deriveStageObservation(input = {}) {
       })
     : { text: '', ctaLabel: '', nextAction: '', focusTarget: '' };
 
-  const topGlobal = globalIssues[0] || null;
-  const globalAlertActive = Boolean(topGlobal);
+  const globalAlertActive = Boolean(topGlobal && !deferReworkForStageBlocker);
   let displayMessage = stageCopy.text;
   let ctaLabel = stageCopy.ctaLabel;
   let ctaFocusTarget = stageCopy.focusTarget || stageCopy.nextAction || '';
@@ -564,30 +580,22 @@ export function applyStageObservationAttributes(hostEl, observation) {
     for (const attr of STUDIO_OBSERVATION_ATTRS) hostEl.removeAttribute?.(attr);
     return;
   }
-  for (const attr of STUDIO_OBSERVATION_ATTRS) {
-    hostEl.setAttribute?.(attr, String(observation.attributes?.[attr] ?? ''));
-  }
+  for (const attr of STUDIO_OBSERVATION_ATTRS) hostEl.setAttribute?.(attr, String(observation.attributes?.[attr] ?? ''));
 }
 
 export function expandAncestorDetails(node) {
-  let cur = node?.parentNode || null;
-  while (cur) {
+  for (let cur = node?.parentNode || null; cur; cur = cur.parentNode || null) {
     if (String(cur.tagName || '').toLowerCase() === 'details') cur.open = true;
-    cur = cur.parentNode || null;
   }
 }
 
 const STAGE_TARGET_FALLBACK_SELECTORS = Object.freeze([
-  '[data-testid="stage-primary-cta"]',
-  '[data-testid="raw-req-add-btn"]',
-  '[data-testid="page-primary-cta"]',
-  'button.st-btn-primary:not([disabled])',
+  '[data-testid="stage-primary-cta"]', '[data-testid="raw-req-add-btn"]',
+  '[data-testid="page-primary-cta"]', 'button.st-btn-primary:not([disabled])',
 ]);
 
 function isVisibleActionTarget(el) {
-  if (!el || el.hidden || el.disabled) return false;
-  if (el.offsetParent === null) return false;
-  if (el.closest?.('[hidden]')) return false;
+  if (!el || el.hidden || el.disabled || el.offsetParent === null || el.closest?.('[hidden]')) return false;
   return el.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) !== false;
 }
 
@@ -595,24 +603,21 @@ export function focusStageTargetElement(doc, targetTestId, { navTab = null, onOp
   if (typeof onGlobalJump === 'function') { onGlobalJump(); return true; }
   if (navTab && typeof onOpenTab === 'function') { onOpenTab(navTab); return true; }
   if (!doc) return false;
-  let target = targetTestId
-    ? (doc.querySelector?.(`[data-testid="${targetTestId}"]`) || doc.getElementById?.(targetTestId) || null)
-    : null;
+  let target = targetTestId ? (doc.querySelector?.(`[data-testid="${targetTestId}"]`) || doc.getElementById?.(targetTestId) || null) : null;
+  if (!target && targetTestId === 'topbar-health-jump-guard') {
+    target = doc.querySelector?.('[data-testid="guard-repair-btn"]:not([hidden])') || doc.getElementById?.('topbar-guard-health-panel') || doc.getElementById?.('st-topbar-health-btn') || null;
+  }
   if (!target) {
     const host = doc.getElementById?.('cleanShellHost') || doc.querySelector?.('#cleanShellHost') || null;
     if (host) {
       for (const sel of STAGE_TARGET_FALLBACK_SELECTORS) {
-        const list = host.querySelectorAll?.(sel) || [];
-        const hit = [...list].find(isVisibleActionTarget) || null;
+        const hit = [...(host.querySelectorAll?.(sel) || [])].find(isVisibleActionTarget) || null;
         if (hit) { target = hit; break; }
       }
     }
   }
   if (!target) {
-    if (typeof onFallbackPopover === 'function') {
-      onFallbackPopover();
-      return true;
-    }
+    if (typeof onFallbackPopover === 'function') { onFallbackPopover(); return true; }
     return false;
   }
   expandAncestorDetails(target);
@@ -645,7 +650,7 @@ export function renderStageActionBar(doc, observation, { onOpenTab = null, onLoc
   const { mk, badge } = createDom(doc);
   const K = ACTION_BAR_I18N_KEYS;
   const barDisplayState = observation.globalAlertActive
-    ? (observation.topGlobalIssue?.priority === 3 ? 'awaiting_confirm' : 'blocked')
+    ? (observation.topGlobalIssue?.code === 'GLOBAL_REWORK_ALERT' ? 'awaiting_confirm' : 'blocked')
     : observation.stageState;
   const bar = mk('div', null, `st-stage-action-bar is-${barDisplayState}`);
   bar.setAttribute('data-testid', 'stage-action-bar');
@@ -769,23 +774,16 @@ export function renderStageActionBar(doc, observation, { onOpenTab = null, onLoc
 export function mountStageActionBarInHost(doc, cleanHost, observation, handlers = {}) {
   if (!doc || !cleanHost) return null;
   applyStageObservationAttributes(cleanHost, observation);
-  const existingBars = cleanHost.querySelectorAll?.('[data-testid="stage-action-bar"]') || [];
-  for (const old of [...existingBars]) old.remove?.();
-  if (!observation?.visible) return null;
+  for (const old of [...(cleanHost.querySelectorAll?.('[data-testid="stage-action-bar"]') || [])]) old.remove?.();
+  if (!observation?.visible) { syncInPageReviewGateBannerDedup(cleanHost, observation); return null; }
   const bar = renderStageActionBar(doc, observation, handlers);
-  if (!bar) return null;
+  if (!bar) { syncInPageReviewGateBannerDedup(cleanHost, observation); return null; }
   const pageStack = cleanHost.querySelector?.('.st-clean-page-stack') || cleanHost;
-  const anchor = pageStack.querySelector?.('.st-stage2-s1-header')
-    || pageStack.querySelector?.('[data-testid="clean-page-inline-subtitle"]')
-    || null;
-  if (anchor && anchor.parentNode === pageStack && typeof pageStack.insertBefore === 'function') {
-    pageStack.insertBefore(bar, anchor.nextSibling || null);
-  } else if (typeof pageStack.prepend === 'function') {
-    pageStack.prepend(bar);
-  } else if (typeof pageStack.insertBefore === 'function') {
-    pageStack.insertBefore(bar, pageStack.firstChild || null);
-  } else {
-    pageStack.append?.(bar);
-  }
+  const anchor = pageStack.querySelector?.('.st-stage2-s1-header') || pageStack.querySelector?.('[data-testid="clean-page-inline-subtitle"]') || null;
+  if (anchor && anchor.parentNode === pageStack && typeof pageStack.insertBefore === 'function') pageStack.insertBefore(bar, anchor.nextSibling || null);
+  else if (typeof pageStack.prepend === 'function') pageStack.prepend(bar);
+  else if (typeof pageStack.insertBefore === 'function') pageStack.insertBefore(bar, pageStack.firstChild || null);
+  else pageStack.append?.(bar);
+  syncInPageReviewGateBannerDedup(cleanHost, observation);
   return bar;
 }

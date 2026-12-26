@@ -14,6 +14,7 @@
 
 import { t } from '../../i18n.mjs';
 import {
+  applyReadOnlyLockToButton,
   areModuleExitAssertionsAllPassed,
   computeActiveReviewGateState,
   createDom,
@@ -164,10 +165,12 @@ export function renderRequirementLedgerToolbarActions(doc, {
     if (!rq.createFormOpen) rq.createFormPrefilled = false;
     remountRequirementsIfActive();
   };
-  const createTopBtn = testBtn(null, 'req-create-open-btn', 'st-btn st-btn-xs', toggleCreateForm, hideNaturalChange);
+  // 只读模式下 req-create-open-btn 用于打开只读转交文稿生成器（不直接落盘写文件），不得将其 disabled
+  const createLocked = hideNaturalChange;
+  const createTopBtn = testBtn(null, 'req-create-open-btn', 'st-btn st-btn-xs', () => { if (!createLocked) toggleCreateForm(); }, createLocked);
   const createTopLabel = mk('span', rq.createFormOpen ? t('requirements.collapse_add') : t('requirements.add_requirement'));
   createTopLabel.setAttribute('data-testid', 'req-toolbar-create-btn');
-  createTopLabel.addEventListener('click', ev => { ev?.stopPropagation?.(); if (hideNaturalChange) return; toggleCreateForm(); });
+  createTopLabel.addEventListener('click', ev => { ev?.stopPropagation?.(); if (createLocked) return; toggleCreateForm(); });
   createTopBtn.append(createTopLabel);
   actions.append(
     createTopBtn,

@@ -8,7 +8,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
-import { basename, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import {
   computePathDigest,
   normalizeSliceId,
@@ -276,10 +276,15 @@ export async function computeRepoCompositeFingerprintDetails({
   const cleanTrack = track === 'draft' ? 'draft' : 'release';
   const normSliceId = sliceId ? normalizeSliceId(sliceId) : null;
 
+  const resolvedRuntimeBase = runtimeBaseDir || (
+    !homeDir && runtimeDir
+      ? (basename(resolve(String(runtimeDir))) === targetRepoDigest ? dirname(resolve(String(runtimeDir))) : resolve(String(runtimeDir)))
+      : null
+  );
   const layout = await resolveStudioRuntimeLayout({
     workspaceRoot: repoReal,
     homeDir,
-    runtimeBaseDir,
+    runtimeBaseDir: resolvedRuntimeBase,
   });
 
   let effectiveOverlayDir = draftFilesOverlayDir ? resolve(String(draftFilesOverlayDir)) : null;

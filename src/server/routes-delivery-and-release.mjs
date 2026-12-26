@@ -211,7 +211,7 @@ export async function handlePostDeliveryAndReleaseRoutes(ctx, mut, req, res, url
           actionLabel: `执行 release-skill 步骤 (${stepId})`,
         });
       }
-      if (stepId === 'reconcile') {
+      if (['prepare', 'approve', 'publish', 'finish', 'reconcile'].includes(stepId)) {
         const pc = await readPendingConfirmStore({
           workspaceRoot: target.storageRoot || ctx.activeRootReal,
           homeDir: ctx.effectiveHomeDir,
@@ -222,12 +222,14 @@ export async function handlePostDeliveryAndReleaseRoutes(ctx, mut, req, res, url
             ok: false,
             blocked: true,
             code: 'PENDING_CONFIRM_UNRESOLVED',
-            i18nKey: 'server.error.routes_delivery_and_release_4', i18nParams: { p1: pc.pendingConfirmCount }, error: `当前仓库尚有 ${pc.pendingConfirmCount} 项待人工确认改动事务，请先处理后再执行对账恢复（reconcile）。`,
+            pendingConfirmCount: Number(pc.pendingConfirmCount),
+            i18nKey: 'server.error.routes_delivery_and_release_4', i18nParams: { p1: pc.pendingConfirmCount }, error: `当前仓库尚有 ${pc.pendingConfirmCount} 项待人工确认改动事务，请先处理后再执行发布步骤（${stepId}）。`,
             ...mut.issueNextCsrfFields(),
           });
           return;
         }
-      } else if (['prepare', 'approve', 'publish', 'finish'].includes(stepId)) {
+      }
+      if (['prepare', 'approve', 'publish', 'finish'].includes(stepId)) {
         const gateBundle = await ctx.computeTargetLifecycleBundle({
           record: target.targetRecord,
           repoReal: target.targetRepoReal,

@@ -67,6 +67,40 @@ function writePreferredReviewerHostId(val) {
   } catch {}
 }
 
+function normalizeEnvHostOptionId(raw) {
+  const clean = String(raw || '').trim();
+  if (!clean || clean === 'auto') return 'auto';
+  if (clean === 'claude') return 'claude-code';
+  if (clean === 'dsh') return 'deepseek-harness';
+  if (clean === 'agy') return 'antigravity';
+  return clean;
+}
+
+function mountSelectOptionsAndAssignValue(mk, selectEl, options, rawTargetValue, fallbackLabelFn) {
+  const targetValue = String(rawTargetValue ?? '').trim() || 'auto';
+  const mountedValues = new Set();
+  for (const item of options) {
+    const val = String(item?.value ?? '');
+    if (mountedValues.has(val)) continue;
+    mountedValues.add(val);
+    const opt = mk('option', item?.label ?? val);
+    opt.value = val;
+    selectEl.append(opt);
+  }
+  if (targetValue && !mountedValues.has(targetValue)) {
+    mountedValues.add(targetValue);
+    const fbOpt = mk('option', typeof fallbackLabelFn === 'function' ? fallbackLabelFn(targetValue) : targetValue);
+    fbOpt.value = targetValue;
+    fbOpt.setAttribute('data-fallback-option', '1');
+    selectEl.append(fbOpt);
+  }
+  for (const child of (selectEl.children || [])) {
+    if (String(child?.value ?? '') === targetValue) child.selected = true;
+  }
+  selectEl.value = targetValue;
+  return selectEl;
+}
+
 export function captureEnvPopoverDraft(host) {
   const out = { modelFoldOpen: false, modelDraft: null };
   if (!host || typeof host.querySelector !== 'function') return out;
@@ -77,12 +111,13 @@ export function captureEnvPopoverDraft(host) {
   for (const tier of ['explore', 'exec', 'review']) {
     const hSel = host.querySelector(`[data-testid="env-model-host-${tier}"]`);
     const mInp = host.querySelector(`[data-testid="env-model-id-${tier}"]`);
-    if (hSel || mInp) {
+    const hVal = hSel ? String(hSel.value ?? '') : '';
+    const mVal = mInp ? String(mInp.value ?? '') : '';
+    const hDirty = Boolean(hSel?.dataset?.userDirty === '1' || (hSel && typeof hSel.dataset?.initialValue === 'string' && hVal !== hSel.dataset.initialValue));
+    const mDirty = Boolean(mInp?.dataset?.userDirty === '1' || (mInp && typeof mInp.dataset?.initialValue === 'string' && mVal !== mInp.dataset.initialValue));
+    if (hDirty || mDirty) {
       hasDraft = true;
-      draft[tier] = {
-        hostId: hSel ? String(hSel.value ?? '') : null,
-        modelId: mInp ? String(mInp.value ?? '') : null,
-      };
+      draft[tier] = { hostId: hDirty ? hVal : null, modelId: mDirty ? mVal : null };
     }
   }
   if (hasDraft) out.modelDraft = draft;
@@ -290,17 +325,18 @@ export function mountEnvironmentPopover(host, opts = {}) {
   const reviewerSel = mk('select', null, 'st-select');
   reviewerSel.setAttribute('data-testid', 'env-popover-reviewer-select');
   reviewerSel.setAttribute('aria-label', t('wizard_env.select_default_independent_review_cli'));
-  const revAutoOpt = mk('option', t('wizard_env.auto_heterogeneous_cli_recommended'));
-  revAutoOpt.value = 'auto';
-  if (preferredReviewer === 'auto') revAutoOpt.selected = true;
-  reviewerSel.append(revAutoOpt);
-  for (const h of readyHosts) {
-    const opt = mk('option', `${h.label}（${formatHostShortName(h.id)}）`);
-    opt.value = h.id;
-    if (preferredReviewer === h.id) opt.selected = true;
-    reviewerSel.append(opt);
-  }
-  reviewerSel.disabled = readyHosts.length === 0 || !canMutateEnv;
+  const normPreferredReviewer = normalizeEnvHostOptionId(preferredReviewer);
+  mountSelectOptionsAndAssignValue(
+    mk,
+    reviewerSel,
+    [
+      { value: 'auto', label: t('wizard_env.auto_heterogeneous_cli_recommended') },
+      ...readyHosts.map(h => ({ value: h.id, label: `${h.label}（${formatHostShortName(h.id)}）` })),
+    ],
+    normPreferredReviewer,
+    id => formatHostShortName(id),
+  );
+  reviewerSel.disabled = (readyHosts.length === 0 && normPreferredReviewer === 'auto') || !canMutateEnv;
   reviewerSel.addEventListener('change', () => {
     if (!canMutateEnv) return;
     writePreferredReviewerHostId(reviewerSel.value);
@@ -318,21 +354,45 @@ export function mountEnvironmentPopover(host, opts = {}) {
     const mbBody = mk('div', null, 'st-env-section');
     const curBindings = modelBindings && typeof modelBindings === 'object' ? modelBindings : {};
     const draft = {
-      explore: { hostId: curBindings.explore?.hostId || preferred || 'auto', modelId: curBindings.explore?.modelId || '' },
-      exec: { hostId: curBindings.exec?.hostId || preferred || 'auto', modelId: curBindings.exec?.modelId || '' },
-      review: { hostId: curBindings.review?.hostId || preferredReviewer || 'auto', modelId: curBindings.review?.modelId || '' },
+      explore: { hostId: normalizeEnvHostOptionId(curBindings.explore?.hostId || preferred || 'auto'), modelId: String(curBindings.explore?.modelId || '').trim() },
+      exec: { hostId: normalizeEnvHostOptionId(curBindings.exec?.hostId || preferred || 'auto'), modelId: String(curBindings.exec?.modelId || '').trim() },
+      review: { hostId: normalizeEnvHostOptionId(curBindings.review?.hostId || preferredReviewer || 'auto'), modelId: String(curBindings.review?.modelId || '').trim() },
     };
     if (initialModelDraft && typeof initialModelDraft === 'object') {
       for (const tier of ['explore', 'exec', 'review']) {
         const saved = initialModelDraft[tier];
         if (!saved || typeof saved !== 'object') continue;
-        if (typeof saved.hostId === 'string' && saved.hostId.trim()) draft[tier].hostId = saved.hostId;
+        if (typeof saved.hostId === 'string' && saved.hostId.trim()) draft[tier].hostId = normalizeEnvHostOptionId(saved.hostId);
         if (typeof saved.modelId === 'string') draft[tier].modelId = saved.modelId;
       }
     }
     const modelDatalistId = 'st-env-detected-models-list';
     const datalist = mk('datalist');
     datalist.id = modelDatalistId;
+    const syncDatalistOptions = (detectedModels = []) => {
+      const seenIds = new Set();
+      datalist.replaceChildren();
+      for (const m of detectedModels) {
+        const id = String(m?.id || '').trim();
+        if (!id || seenIds.has(id)) continue;
+        seenIds.add(id);
+        const opt = mk('option');
+        opt.value = id;
+        opt.label = m.label || id;
+        datalist.append(opt);
+      }
+      for (const tier of ['explore', 'exec', 'review']) {
+        const savedModel = String(draft[tier]?.modelId || '').trim();
+        if (!savedModel || seenIds.has(savedModel)) continue;
+        seenIds.add(savedModel);
+        const fbOpt = mk('option');
+        fbOpt.value = savedModel;
+        fbOpt.label = savedModel;
+        fbOpt.setAttribute('data-fallback-option', '1');
+        datalist.append(fbOpt);
+      }
+    };
+    syncDatalistOptions([]);
     mbBody.append(datalist);
     const loadModelsHint = mk('div', t('wizard_env.expand_auto_current_host_model_manual_model'), 'st-muted-xs');
     const populateModels = async (targetHostId, forceRefresh = false) => {
@@ -366,13 +426,7 @@ export function mountEnvironmentPopover(host, opts = {}) {
         };
         pushList(primaryRes?.models);
         pushList(agyRes);
-        datalist.replaceChildren();
-        for (const m of combined) {
-          const opt = mk('option');
-          opt.value = m.id || '';
-          opt.label = m.label || m.id || '';
-          datalist.append(opt);
-        }
+        syncDatalistOptions(combined);
         loadModelsHint.textContent = combined.length > 0
           ? t('wizard_env.list_length_count_model_item', { length: combined.length })
           : (primaryRes?.note || t('wizard_env.current_host_back_model_list_leave_blank_default_manual'));
@@ -407,18 +461,20 @@ export function mountEnvironmentPopover(host, opts = {}) {
       const inputsRow = mk('div', null, 'st-env-input-row');
       const hSel = mk('select', null, 'st-select');
       hSel.setAttribute('data-testid', `env-model-host-${tierKey}`);
-      const hAuto = mk('option', t('wizard_env.auto'));
-      hAuto.value = 'auto';
-      if (draft[tierKey].hostId === 'auto') hAuto.selected = true;
-      hSel.append(hAuto);
-      for (const h of readyHosts) {
-        const o = mk('option', formatHostShortName(h.id));
-        o.value = h.id;
-        if (draft[tierKey].hostId === h.id) o.selected = true;
-        hSel.append(o);
-      }
+      mountSelectOptionsAndAssignValue(
+        mk,
+        hSel,
+        [
+          { value: 'auto', label: t('wizard_env.auto') },
+          ...readyHosts.map(h => ({ value: h.id, label: formatHostShortName(h.id) })),
+        ],
+        draft[tierKey].hostId,
+        id => formatHostShortName(id),
+      );
+      if (hSel.dataset) hSel.dataset.initialValue = String(hSel.value ?? '');
       hSel.disabled = !canMutateEnv;
       hSel.addEventListener('change', () => {
+        if (hSel.dataset) hSel.dataset.userDirty = '1';
         draft[tierKey].hostId = hSel.value;
       });
       const mInp = mk('input', null, 'st-input');
@@ -427,8 +483,10 @@ export function mountEnvironmentPopover(host, opts = {}) {
       mInp.setAttribute('data-testid', `env-model-id-${tierKey}`);
       mInp.placeholder = t('wizard_env.default_leave_blank_select_input_model');
       mInp.value = draft[tierKey].modelId;
+      if (mInp.dataset) mInp.dataset.initialValue = String(mInp.value ?? '');
       mInp.disabled = !canMutateEnv;
       mInp.addEventListener('input', () => {
+        if (mInp.dataset) mInp.dataset.userDirty = '1';
         draft[tierKey].modelId = mInp.value.trim();
         syncQuotaHint();
       });

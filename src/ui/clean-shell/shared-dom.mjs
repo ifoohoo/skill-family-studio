@@ -697,3 +697,61 @@ export function renderCanonicalPageSummaryStrip(doc, {
 
   return sub;
 }
+
+export function applyReadOnlyLockToButton(btn, tipText) {
+  if (!btn) return btn;
+  btn.disabled = true;
+  btn.setAttribute?.('data-readonly-locked', '1');
+  btn.setAttribute?.('aria-disabled', 'true');
+  if (typeof btn.classList?.add === 'function') btn.classList.add('is-readonly-locked');
+  else if (!String(btn.className || '').split(/\s+/).includes('is-readonly-locked')) {
+    btn.className = `${String(btn.className || '').trim()} is-readonly-locked`.trim();
+  }
+  if (tipText) btn.title = String(tipText);
+  return btn;
+}
+
+export function syncInPageReviewGateBannerDedup(cleanHost, observation) {
+  if (!cleanHost || typeof cleanHost.querySelectorAll !== 'function') return;
+  const dedupActive = Boolean(
+    observation?.visible
+    && observation?.globalAlertActive
+    && ['GLOBAL_STAGE2_REVIEW_PENDING', 'GLOBAL_REVIEW_GATE_BLOCKED'].includes(String(observation?.topGlobalIssue?.code || ''))
+    && [3, 4, 5].includes(Number(observation?.stageNum)),
+  );
+  const banners = cleanHost.querySelectorAll('[data-testid="stage-review-gate-blocker"]') || [];
+  for (const banner of banners) {
+    if (!banner) continue;
+    const kids = Array.isArray(banner.children) ? banner.children : (banner.children ? [...banner.children] : []);
+    const distinction = banner.querySelector?.('[data-testid="orch-review-gate-history-distinction"]')
+      || kids.find(c => c?.getAttribute?.('data-testid') === 'orch-review-gate-history-distinction')
+      || null;
+    if (dedupActive) {
+      banner.setAttribute?.('data-deduped-by-action-bar', '1');
+      if (distinction) {
+        banner.hidden = false;
+        banner.removeAttribute?.('aria-hidden');
+        banner.className = 'st-notice-banner is-info is-compact-deduped';
+        for (const child of kids) {
+          if (child === distinction) continue;
+          child.hidden = true;
+          child.setAttribute?.('data-deduped-hidden', '1');
+        }
+      } else {
+        banner.hidden = true;
+        banner.setAttribute?.('aria-hidden', 'true');
+      }
+    } else {
+      banner.removeAttribute?.('data-deduped-by-action-bar');
+      banner.hidden = false;
+      banner.removeAttribute?.('aria-hidden');
+      if (distinction) banner.className = 'st-notice-banner is-warn st-graph-controls';
+      for (const child of kids) {
+        if (child?.getAttribute?.('data-deduped-hidden') === '1') {
+          child.hidden = false;
+          child.removeAttribute?.('data-deduped-hidden');
+        }
+      }
+    }
+  }
+}

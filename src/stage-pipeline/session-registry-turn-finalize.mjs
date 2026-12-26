@@ -22,6 +22,124 @@ import { recordCompletedColdReviewRound } from '../review-state/cold-review-roun
 import { loadSessionFromDisk, saveSessionToDisk } from './session-registry-store.mjs';
 import { updateTurnDedupStatus } from './turn-dedup-ledger.mjs';
 
+const NON_PERMISSION_TERMINAL_REASONS = new Set([
+  'aborted', 'aborted_by_user', 'aborted_by_system', 'auth_error', 'auth_or_quota_error',
+  'quota_exceeded', 'wall_timeout', 'idle_timeout', 'timed_out', 'timeout', 'error', 'process_failed',
+]);
+const FALLBACK_PERMISSION_NOTICE_RE = /^当前(?:只读模式|文档编辑模式（doc_edit）|执行模式（[^）]+）)/;
+const DIAGNOSTIC_STOP_REASONS = new Set(['idle_timeout', 'wall_timeout', 'error', 'process_failed']);
+const MAX_DIAGNOSTIC_STDERR_TAIL_CHARS = 600;
+
+function isNonPermissionTerminalFailure(reason) {
+  if (!reason || reason === 'permission_denied' || reason === 'end_turn') return false;
+  if (NON_PERMISSION_TERMINAL_REASONS.has(reason)) return true;
+  return reason.startsWith('aborted') || reason.startsWith('auth_') || reason.endsWith('_timeout')
+    || /(?:^|_)(?:quota|error|failed)(?:_|$)/.test(reason);
+}
+
+export function resolveTurnStopReason({
+  driverRes = null,
+  run = null,
+  effectiveDispatchTier = 'think',
+  effectiveToolProfile = null,
+  agentTouchedPaths = null,
+} = {}) {
+  const hostStopReason = String(
+    run?.deferredTurnCompletePayload?.stopReason || driverRes?.stopReason || '',
+  ).trim().toLowerCase();
+  const hasPermissionDenials = (Array.isArray(driverRes?.permissionDenials) && driverRes.permissionDenials.length > 0)
+    || (Array.isArray(run?.permissionDenials) && run.permissionDenials.length > 0);
+  const permissionSignaled = hostStopReason === 'permission_denied' || hasPermissionDenials;
+  if (isNonPermissionTerminalFailure(hostStopReason)) return hostStopReason;
+  if (!permissionSignaled) return driverRes?.ok === false ? 'process_failed' : 'end_turn';
+  const profile = String(effectiveToolProfile || run?.toolProfile || '').trim().toLowerCase();
+  if (profile === 'doc_edit' && driverRes?.ok === true) {
+    const rawText = String(driverRes?.assistantText || run?.assistantText || '').trim();
+    const hasSubstantiveText = Boolean(rawText) && !FALLBACK_PERMISSION_NOTICE_RE.test(rawText);
+    const hasManagedDocChanges = (Array.isArray(driverRes?.fileDiffs) && driverRes.fileDiffs.length > 0)
+      || (Array.isArray(run?.fileDiffs) && run.fileDiffs.length > 0)
+      || (Array.isArray(run?.txn?.changes) && run.txn.changes.length > 0)
+      || (Array.isArray(agentTouchedPaths) && agentTouchedPaths.length > 0);
+    return (hasSubstantiveText || hasManagedDocChanges) ? 'end_turn' : 'permission_denied';
+  }
+  const tier = String(effectiveDispatchTier || '').trim().toLowerCase();
+  if (tier === 'exec' && driverRes?.ok === true && hostStopReason !== 'permission_denied') {
+    return 'end_turn';
+  }
+  return 'permission_denied';
+}
+
+export function buildFallbackTurnDiagnostic({
+  stopReason = '',
+  timedOut = false,
+  timeoutKind = null,
+  hostId = '',
+  elapsedMs = 0,
+  exitCode = null,
+  stderrTail = '',
+} = {}) {
+  const normStop = String(stopReason || '').trim().toLowerCase();
+  if (!timedOut && !DIAGNOSTIC_STOP_REASONS.has(normStop)) return null;
+  const normKind = String(timeoutKind || '').trim().toUpperCase();
+  const errorCode = normStop === 'idle_timeout' || normKind === 'IDLE_TIMEOUT'
+    ? 'IDLE_TIMEOUT'
+    : (normStop === 'wall_timeout' || normKind === 'WALL_TIMEOUT' || timedOut
+      ? 'WALL_TIMEOUT'
+      : (normStop === 'error' ? 'HOST_TURN_ERROR' : 'PROCESS_FAILED'));
+  return {
+    errorCode,
+    stopReason: normStop || 'process_failed',
+    hostId: String(hostId || ''),
+    elapsedMs: Math.max(0, Math.round(Number(elapsedMs) || 0)),
+    exitCode: typeof exitCode === 'number' ? exitCode : null,
+    stderrTail: String(stderrTail || ''),
+  };
+}
+
+function normalizeTurnDiagnostic(rawDiag, { stopReason, hostId, elapsedMs, scrubWithWorktree }) {
+  const normStop = String(rawDiag?.stopReason || stopReason || '').trim().toLowerCase();
+  const errorCode = String(
+    rawDiag?.errorCode
+    || (normStop === 'idle_timeout'
+      ? 'IDLE_TIMEOUT'
+      : normStop === 'wall_timeout'
+        ? 'WALL_TIMEOUT'
+        : normStop === 'error'
+          ? 'HOST_TURN_ERROR'
+          : 'PROCESS_FAILED'),
+  );
+  const rawTail = String(rawDiag?.stderrTail || '');
+  const scrubbedTail = rawTail ? scrubWithWorktree(rawTail).trim() : '';
+  const stderrTail = scrubbedTail.length > MAX_DIAGNOSTIC_STDERR_TAIL_CHARS
+    ? scrubbedTail.slice(-MAX_DIAGNOSTIC_STDERR_TAIL_CHARS)
+    : scrubbedTail;
+  return {
+    errorCode,
+    stopReason: normStop || 'process_failed',
+    hostId: String(rawDiag?.hostId || hostId || ''),
+    elapsedMs: Math.max(0, Math.round(Number(rawDiag?.elapsedMs ?? elapsedMs) || 0)),
+    exitCode: typeof rawDiag?.exitCode === 'number' ? rawDiag.exitCode : null,
+    stderrTail,
+  };
+}
+
+function formatDiagnosticSummaryZh(diag) {
+  const secs = (Math.max(0, Number(diag?.elapsedMs) || 0) / 1000).toFixed(1);
+  const code = String(diag?.errorCode || 'PROCESS_FAILED');
+  let head;
+  if (diag?.stopReason === 'idle_timeout' || code === 'IDLE_TIMEOUT') {
+    head = `执行因长时间无输出已超时中断（错误码 ${code}，已耗时 ${secs} 秒）。`;
+  } else if (diag?.stopReason === 'wall_timeout' || code === 'WALL_TIMEOUT') {
+    head = `执行超过单轮最长时限已中断（错误码 ${code}，已耗时 ${secs} 秒）。`;
+  } else if (diag?.stopReason === 'process_failed' || code === 'PROCESS_FAILED') {
+    const exitPart = typeof diag?.exitCode === 'number' ? `，退出码 ${diag.exitCode}` : '';
+    head = `执行进程异常退出（错误码 ${code}${exitPart}，已耗时 ${secs} 秒）。`;
+  } else {
+    head = `执行失败（错误码 ${code}，已耗时 ${secs} 秒）。`;
+  }
+  return diag?.stderrTail ? `${head}\n诊断摘要：${diag.stderrTail}` : head;
+}
+
 async function applyGrillMeTailIfPresent({ run, layout, homeDir, runtimeBaseDir, sliceId }) {
   if (!run.assistantText || !/```studio-tail/i.test(run.assistantText)) return null;
   try {
@@ -141,6 +259,29 @@ export async function finalizeAndPersistTurn({
     : [];
   const sourceMutationAlertOut = Boolean(run.txn?.sourceMutationAlert);
 
+  const normStopReason = String(stopReason || '').trim().toLowerCase();
+  const hasDiagnosticSignal = Boolean(
+    run.diagnostic
+    || (!run.aborted && DIAGNOSTIC_STOP_REASONS.has(normStopReason)),
+  );
+  const diagnosticOut = hasDiagnosticSignal
+    ? normalizeTurnDiagnostic(run.diagnostic, {
+        stopReason: normStopReason,
+        hostId: resolvedHostId,
+        elapsedMs: Math.max(0, Date.now() - run.startedAtMs),
+        scrubWithWorktree,
+      })
+    : null;
+  if (diagnosticOut) {
+    run.diagnostic = diagnosticOut;
+    if (!String(run.assistantText || '').trim()) {
+      emitFrame('message_delta', {
+        blockId: `msg-${runId}`,
+        deltaText: formatDiagnosticSummaryZh(diagnosticOut),
+      });
+    }
+  }
+
   // L3 -> L4 回流：若回复包含 ```studio-tail 围栏，安全解析并合入 L4 clarify-state.json（永不采信模型 confirmed）
   const grillMeApplied = await applyGrillMeTailIfPresent({ run, layout, homeDir, runtimeBaseDir, sliceId });
   const cleanPreFinalizeAssistant = scrubWithWorktree(run.assistantText || '');
@@ -192,6 +333,7 @@ export async function finalizeAndPersistTurn({
           ...(grillMeApplied ? { grillMeApplied } : {}),
           ...(artifactDraft ? { artifactDraft } : {}),
           ...(permissionDenialsOut.length > 0 ? { permissionDenials: permissionDenialsOut } : {}),
+          ...(diagnosticOut ? { diagnostic: diagnosticOut } : {}),
           ...(cleanFinalText ? { assistantText: cleanFinalText } : {}),
           stopReason,
           aborted: Boolean(run.aborted),
@@ -232,13 +374,14 @@ export async function finalizeAndPersistTurn({
       stopReason,
       ...(artifactDraft ? { artifactDraft } : {}),
       ...(permissionDenialsOut.length > 0 ? { permissionDenials: permissionDenialsOut } : {}),
+      ...(diagnosticOut ? { diagnostic: diagnosticOut } : {}),
       aborted: Boolean(run.aborted),
       finishedAt: run.finishedAt,
     };
     if (targetIdx >= 0) doc.turns[targetIdx] = finalizedTurn;
     else doc.turns.push(finalizedTurn);
     if (!Array.isArray(doc.messages)) doc.messages = [];
-    if (cleanAssistant || stopReason === 'permission_denied' || txnChanges.length > 0) {
+    if (cleanAssistant || stopReason === 'permission_denied' || txnChanges.length > 0 || diagnosticOut) {
       const hasAssistantForRun = doc.messages.some(m => m.role === 'assistant' && m.runId === runId);
       if (!hasAssistantForRun) {
         doc.messages.push({
@@ -254,6 +397,7 @@ export async function finalizeAndPersistTurn({
           ...(txnChanges.length > 0 ? { changes: txnChanges } : {}),
           ...(artifactDraft ? { artifactDraft } : {}),
           ...(permissionDenialsOut.length > 0 ? { permissionDenials: permissionDenialsOut } : {}),
+          ...(diagnosticOut ? { diagnostic: diagnosticOut } : {}),
           at: run.finishedAt,
         });
       }

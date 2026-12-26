@@ -118,12 +118,17 @@ export {
 
 export {
   PENDING_CONFIRM_SCHEMA_VERSION,
+  PENDING_CONFIRM_AUDIT_FILENAME,
   readPendingConfirmStore,
   recordPendingConfirmForTxn,
   confirmPendingTransaction,
   clearPendingConfirmForTxn,
   analyzeSupersededPendingConfirms,
   pruneSupersededPendingConfirms,
+  previewManualBatchSignoff,
+  applyManualBatchSignoff,
+  readPendingConfirmAuditEvents,
+  readRepoHeadSummary,
   listReturnSamples,
   enqueueReturnSample,
   resolveReturnSample,

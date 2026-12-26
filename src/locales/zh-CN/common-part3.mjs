@@ -153,5 +153,20 @@ export default Object.freeze({
   "common.v018_causal_unknown_hint": "尚未采集到可验证证据，因此暂不能自动放行；请人工核对或先完成阶段④测试与受控版本锁刷新，系统不会自动刷锁。",
   "common.v018_causal_row_unknown_hint": "待核验：尚未识别到可验证证据，暂不能自动放行。",
   "common.v018_causal_open_lock_drawer_btn": "打开受控刷锁抽屉",
-  "common.v018_causal_go_stage4_btn": "前往阶段④测试与验证"
+  "common.v018_causal_go_stage4_btn": "前往阶段④测试与验证",
+  "common.v022_guard_switch_uninstalled": "护栏未安装/未生效",
+  "common.v022_guard_switch_drifted": "护栏已漂移，未生效",
+  "common.v022_guard_switch_failed": "护栏校验失败，未生效",
+  "common.v022_guard_repair_install_btn": "一键安装护栏",
+  "common.v022_guard_repair_fix_btn": "一键修复护栏",
+  "common.v022_stage5_signoff_title": "历史未确认变更逐批签收",
+  "common.v022_stage5_signoff_preview_btn": "核对聚合文件与 HEAD 摘要",
+  "common.v022_stage5_signoff_head_summary": "当前仓库 HEAD：{head}（{subject}）",
+  "common.v022_stage5_signoff_head_unavailable": "当前仓库 HEAD：未检测到 Git 提交记录",
+  "common.v022_stage5_signoff_files_heading": "聚合待签收文件清单（共 {file_count} 份文件，涉及 {txn_count} 笔真实修订）：",
+  "common.v022_stage5_signoff_zero_junk_note": "同时检测到 {count} 笔零路径或已取消废单，将在签收时一并自动清除。",
+  "common.v022_stage5_signoff_confirm_label": "我已逐项核对上方聚合文件清单与当前 HEAD 摘要，确认逐批人工签收并写入独立审计记录",
+  "common.v022_stage5_signoff_apply_btn": "确认逐批人工签收（{count} 笔）",
+  "common.v022_stage5_signoff_done": "已人工签收 {count} 笔真实修订并写入独立审计记录（事件号：{event_id}）",
+  "common.v022_stage5_signoff_none": "当前没有需要人工签收的真实历史未确认修订"
 });

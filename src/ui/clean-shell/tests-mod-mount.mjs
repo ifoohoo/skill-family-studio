@@ -377,6 +377,7 @@ export function mountCleanTestsModule(host, opts = {}) {
             isHydrating: isInitialStatusSyncing,
             isFullSuiteValidPass,
             threeTrackSummary,
+            readonlyLocked: !writable,
             reviewGateBlocked,
             reviewGateCount,
             actionButtonEls,
@@ -499,6 +500,7 @@ export function mountCleanTestsModule(host, opts = {}) {
         onOpenExecutionDrawer,
         onOpenTab: opts.onOpenTab,
         isReadOnlyConsumer,
+        reviewGateBlocked,
       }));
     }
 

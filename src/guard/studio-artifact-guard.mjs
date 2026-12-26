@@ -604,11 +604,10 @@ function evaluateManagedAnchoredEvent({
         decision: 'deny',
         targets: sealedHits.length > 0 ? sealedHits : ['command:.agents'],
         reasonCode: 'IMMUTABLE_GUARD_OR_RESCUE_PATH',
-        enforced: mode === 'enforce',
+        enforced: true,
         sessionControlled: env?.SKILL_FAMILY_STUDIO_SESSION === '1' && activeRun.valid,
       });
-      if (mode === 'enforce') return deny('IMMUTABLE_GUARD_OR_RESCUE_PATH', reason);
-      return { decision: 'allow', code: 'IMMUTABLE_GUARD_OR_RESCUE_PATH', reason, mode: 'observe', observed: true, audited: true };
+      return deny('IMMUTABLE_GUARD_OR_RESCUE_PATH', reason);
     }
     if (sealedHits.length > 0) {
       recordAudit({
@@ -616,12 +615,10 @@ function evaluateManagedAnchoredEvent({
         decision: 'deny',
         targets: sealedHits,
         reasonCode: 'SEALED_HOST_OR_RUNTIME_PATH_FORBIDDEN',
-        enforced: mode === 'enforce',
+        enforced: true,
         sessionControlled: env?.SKILL_FAMILY_STUDIO_SESSION === '1' && activeRun.valid,
       });
-      if (mode === 'enforce') {
-        return deny('SEALED_HOST_OR_RUNTIME_PATH_FORBIDDEN', '受管仓封死路径禁止通过命令访问或写入。');
-      }
+      return deny('SEALED_HOST_OR_RUNTIME_PATH_FORBIDDEN', '受管仓封死路径禁止通过命令访问或写入。');
     }
     const dequoted = dequoteForScan(cmd);
     if (ENV_SPOOF_RE.test(cmd) || ENV_SPOOF_RE.test(dequoted)) {

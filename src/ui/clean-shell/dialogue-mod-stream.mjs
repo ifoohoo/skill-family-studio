@@ -22,6 +22,7 @@ import {
   formatStudioHostLabel,
 } from './state-and-tree.mjs';
 import { renderTxnDiffCard, startNewBlankDialogue } from './dialogue-mod-session-topbar.mjs';
+import { renderRestoredDerivedFilesBanner } from './restored-derived-banner.mjs';
 import { renderReviewReceiptArchiveCard } from './dialogue-review-and-compact.mjs';
 import {
   extractInlineArtifactDraftFromText,
@@ -475,8 +476,13 @@ export function renderDialogueStreamSection(doc, {
             : {}),
         });
         if (diffEl) msgCard.append(diffEl);
-      } else if (turn.txnId && turn.txnStatus === 'no_changes') {
-        shownTxnIds.add(turn.txnId);
+      } else {
+        if (turn.txnId && turn.txnStatus === 'no_changes') shownTxnIds.add(turn.txnId);
+        if (turn.role === 'assistant' && !turn.isStreaming && Array.isArray(turn.restoredDerivedFiles) && turn.restoredDerivedFiles.length > 0) {
+          const isAbandoned = ['discarded', 'aborted', 'rolled_back'].includes(String(turn.txnStatus || '').toLowerCase()) || Boolean(turn.aborted);
+          const derivedCard = renderRestoredDerivedFilesBanner(doc, { restoredDerivedFiles: turn.restoredDerivedFiles, opts: txnOpts, isAbandoned, asStandaloneCard: true });
+          if (derivedCard) msgCard.append(derivedCard);
+        }
       }
 
       if (turn.role === 'assistant' && !turn.isStreaming) {

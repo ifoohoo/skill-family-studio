@@ -76,7 +76,7 @@ export function renderReleaseGateCard({
     if (typeof onOpenTab === 'function') {
       const blockerCtaRow = mk('div', null, 'st-graph-controls');
       blockerCtaRow.style.marginTop = '8px';
-      if (!gateTruth1Ok) {
+      if (!gateTruth1Ok && (!gate?.reviewGate?.blocked || !writable)) {
         blockerCtaRow.append(testBtn(
           !writable
             ? t('release.go_stage_proposal_doc')

@@ -74,7 +74,7 @@ export async function buildRepoTestSuite(realPath, graphNodesOrLockData = [], op
       ? optionsOrGraphEdges
       : ((maybeOptions && typeof maybeOptions === 'object') ? maybeOptions : {});
   }
-  const { runtimeDir = null } = suiteOpts;
+  const { runtimeDir = null, homeDir = null, runtimeBaseDir = null } = suiteOpts;
 
   const e2eSpecs = [];
   const extraReadablePaths = [];
@@ -404,7 +404,7 @@ export async function buildRepoTestSuite(realPath, graphNodesOrLockData = [], op
   let liveRun = null;
   if (runtimeDir) {
     try {
-      const liveStatus = await getRepoLiveTestStatus(realPath, runtimeDir);
+      const liveStatus = await getRepoLiveTestStatus(realPath, runtimeDir, { homeDir, runtimeBaseDir });
       if (liveStatus?.hasRun) {
         liveRun = {
           latestReceipt: liveStatus.latestReceipt,

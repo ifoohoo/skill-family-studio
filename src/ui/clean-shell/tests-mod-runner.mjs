@@ -18,6 +18,7 @@
 import { t, resolveServerMessage } from '../../i18n.mjs';
 import { describeDocumentIdentity, formatEntityHoverTooltip } from '../../human-semantic-summary.mjs';
 import { formatHumanDurationMs } from './state-and-tree.mjs';
+import { applyReadOnlyLockToButton } from './shared-dom.mjs';
 import { renderRemoteOnlyExecToolbar } from './profile-verify-facets.mjs';
 import { renderTestFailureHighlightsCard } from './tests-mod-bugfix.mjs';
 import { renderTestConsoleDiagnostics } from './tests-mod-runner-diagnostics.mjs';
@@ -526,7 +527,11 @@ export function createTestsRunnerController({
         testId: 'tests-run-smoke-btn',
         ...(isSmokeAvailable ? { accentClass: isRunningSmoke ? 'st-btn is-loading' : 'st-btn-install-cta' } : { className: `st-btn${isRunningSmoke ? ' is-loading' : ''}` }),
         disabled: !isSmokeAvailable || tsState.runStatus === 'running' || execLocked,
-        ...(reviewGateBlocked ? { title: lockTip } : (!isSmokeAvailable ? { title: t('tests.current_project_none_independent_smoke_case_smoke_0_items_run_full_tests') } : {})),
+        title: reviewGateBlocked
+          ? lockTip
+          : (!writable
+            ? lockTip
+            : (!isSmokeAvailable ? t('tests.current_project_none_independent_smoke_case_smoke_0_items_run_full_tests') : '')),
         onClick: () => { void startTestRun({ mode: 'smoke' }); },
       };
       const fullActionSpec = {
@@ -581,6 +586,9 @@ export function createTestsRunnerController({
         const cls = spec.accentClass ? `st-btn st-btn-xs ${spec.accentClass}` : (spec.className || 'st-btn st-btn-xs');
         const b = testBtn(spec.label, spec.testId || null, cls, spec.onClick, Boolean(spec.disabled));
         if (spec.title) b.title = spec.title;
+        if (!writable && spec.disabled && !reviewGateBlocked) {
+          applyReadOnlyLockToButton(b, spec.title || lockTip);
+        }
         return b;
       };
       const actionButtonEls = [

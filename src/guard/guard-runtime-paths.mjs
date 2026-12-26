@@ -14,12 +14,27 @@ export async function resolveRepoGuardRuntimePaths({
   runtimeBaseDir = null,
   runtimeDir = null,
 } = {}) {
+  const envRuntimeDir = typeof process.env.SKILL_FAMILY_STUDIO_RUNTIME_DIR === 'string' && process.env.SKILL_FAMILY_STUDIO_RUNTIME_DIR.trim()
+    ? process.env.SKILL_FAMILY_STUDIO_RUNTIME_DIR.trim()
+    : '';
+  const envRuntimeHome = typeof process.env.STUDIO_RUNTIME_HOME === 'string' && process.env.STUDIO_RUNTIME_HOME.trim()
+    ? process.env.STUDIO_RUNTIME_HOME.trim()
+    : '';
+  if (Boolean(process.env.NODE_TEST_CONTEXT) && !runtimeDir && !runtimeBaseDir && !homeDir && !envRuntimeDir && !envRuntimeHome) {
+    throw Object.assign(
+      new Error('测试环境（NODE_TEST_CONTEXT）必须显式传入 runtimeDir / runtimeBaseDir / homeDir，或设置 STUDIO_RUNTIME_HOME / SKILL_FAMILY_STUDIO_RUNTIME_DIR 隔离护栏运行态目录，禁止写入真实用户主目录。'),
+      { code: 'STUDIO_TEST_RUNTIME_ISOLATION_REQUIRED', statusCode: 500 },
+    );
+  }
   const rootAbs = resolve(String(rootReal || '.'));
   let resolvedRuntimeDir = runtimeDir ? resolve(String(runtimeDir)) : null;
   if (!resolvedRuntimeDir) {
-    const effectiveHome = homeDir ? resolve(String(homeDir)) : homedir();
-    const base = runtimeBaseDir
-      ? resolve(String(runtimeBaseDir))
+    const effectiveRuntimeBase = runtimeBaseDir || envRuntimeDir || null;
+    const effectiveHome = homeDir
+      ? resolve(String(homeDir))
+      : (envRuntimeHome ? resolve(envRuntimeHome) : homedir());
+    const base = effectiveRuntimeBase
+      ? resolve(String(effectiveRuntimeBase))
       : join(effectiveHome, '.skill-family-studio', 'runtime');
     resolvedRuntimeDir = join(base, computePathDigest(rootAbs));
   }

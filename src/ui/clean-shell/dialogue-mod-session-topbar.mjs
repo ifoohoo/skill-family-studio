@@ -15,6 +15,7 @@
 import { t, resolveServerMessage } from '../../i18n.mjs';
 import { classifyWorkspaceFileGroup, humanizeDocumentBaseTitle } from '../../human-semantic-summary.mjs';
 import { renderTxnFileDiffDetails } from './dialogue-txn-diff-preview.mjs';
+import { renderRestoredDerivedFilesBanner } from './restored-derived-banner.mjs';
 import { renderCompactAndCarryBackButtons, resolveBoundModelForTier } from './dialogue-review-and-compact.mjs';
 import { normalizeReviewHostId } from './dialogue-review-host-models.mjs';
 import { createDom } from './shared-dom.mjs';
@@ -577,12 +578,16 @@ export function renderTxnDiffCard(doc, {
     const norm = String(p || '').replace(/\\/g, '/').replace(/^\.\//, '');
     return norm === 'artifacts/traceability-version-lock.json' || norm.endsWith('/artifacts/traceability-version-lock.json');
   });
-  if (restoredDerivedList.length > 0) {
-    const derivedNotice = mk('div', null, 'st-notice-banner is-info');
-    derivedNotice.setAttribute('data-testid', 'txn-restored-derived-notice');
-    derivedNotice.append(mk('span', t('dialogue.txn_restored_derived_notice')));
-    diffCard.append(derivedNotice);
-  }
+  const abandonedStatuses = new Set(['discarded', 'aborted', 'rolled_back']);
+  const txnAbandoned = abandonedStatuses.has(recStatus)
+    || abandonedStatuses.has(String(extraMeta.txnStatus || '').toLowerCase())
+    || Boolean(extraMeta.discarded);
+  const derivedNotice = renderRestoredDerivedFilesBanner(doc, {
+    restoredDerivedFiles: restoredDerivedList,
+    opts,
+    isAbandoned: txnAbandoned || isDiscarded,
+  });
+  if (derivedNotice) diffCard.append(derivedNotice);
 
   const dHead = mk('div', null, 'st-focus-card-head');
   dHead.append(
@@ -767,10 +772,6 @@ export function renderTxnDiffCard(doc, {
     );
     diffCard.append(dActs);
   }
-  const abandonedStatuses = new Set(['discarded', 'aborted', 'rolled_back']);
-  const txnAbandoned = abandonedStatuses.has(recStatus)
-    || abandonedStatuses.has(String(extraMeta.txnStatus || '').toLowerCase())
-    || Boolean(extraMeta.discarded);
   if (hasVersionLockRestored && !txnAbandoned && !isDiscarded) {
     const lockHint = mk('div', null, 'st-notice-banner is-info st-txn-version-lock-hint');
     lockHint.setAttribute('data-testid', 'txn-version-lock-refresh-hint');

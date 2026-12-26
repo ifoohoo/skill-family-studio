@@ -39,6 +39,19 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
   const fetchFn = getDefaultFetch(opts.fetchFn);
   const selState = getRealOrchSelection(state);
   const reviewGateBlocked = Boolean(opts?.reviewGateBlocked);
+  const isReadOnlyLocked = opts?.writable === false || state?.writable === false || navState?.consumerLockMode === 'locked_consumer';
+  const readonlyTip = t('orchestration.readonly_locked_action_tip');
+  const markReadOnlyBtn = btn => {
+    if (!isReadOnlyLocked || !btn) return btn;
+    btn.disabled = true;
+    btn.setAttribute('data-readonly-locked', '1');
+    btn.setAttribute('aria-disabled', 'true');
+    btn.className = `${String(btn.className || '').trim()} is-readonly-locked`.trim();
+    btn.title = readonlyTip;
+    return btn;
+  };
+  const isCompletedStatus = s => ['done', 'completed', 'passed'].includes(String(s || '').toLowerCase());
+  const normalizeHeadingKey = s => String(s || '').replace(/[\s\u3000:：—\-_|()（）[\]【】]+/g, '').toLowerCase();
 
   const root = mk('section', null, 'st-card st-focus-card real-repo-panel-card');
   root.setAttribute('data-testid', 'real-repo-orchestration-view');
@@ -191,13 +204,17 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
     taskDisambigById.set(taskItem.taskId, taskDisambigList[idx]);
   });
 
-  const renderTaskCard = task => {
+  const renderTaskCard = (task, { parentMilestoneStatus = null, extraGateName = '' } = {}) => {
     const isSelected = selState.selectedTaskId === task.taskId;
     const isLinked = highlightedTaskIds.has(task.taskId);
     const isDimmed = Boolean(selState.selectedSessionId) && !isLinked;
-    const rawTaskMeta = getTaskStatusMeta(task.status);
-    const isHistoricalCompletedTask = reviewGateBlocked
-      && ['done', 'completed', 'passed'].includes(String(task.status || '').toLowerCase());
+    const rawStatusStr = String(task.status || '').toLowerCase();
+    const effectiveTaskStatus = (isCompletedStatus(rawStatusStr)
+      || ((!rawStatusStr || rawStatusStr === 'todo') && isCompletedStatus(parentMilestoneStatus)))
+      ? 'done'
+      : task.status;
+    const rawTaskMeta = getTaskStatusMeta(effectiveTaskStatus);
+    const isHistoricalCompletedTask = reviewGateBlocked && isCompletedStatus(effectiveTaskStatus);
     const tMeta = isHistoricalCompletedTask
       ? { label: t('orchestration.historical_completed_non_current'), tone: 'zinc' }
       : rawTaskMeta;
@@ -233,6 +250,7 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
       ...bindings.filter(b => b.taskId === task.taskId).map(b => b.sessionId),
     ]).size;
     rightBadges.append(
+      ...(extraGateName ? [badge(extraGateName, 'amber')] : []),
       badge(tMeta.label, tMeta.tone),
       badge(t('orchestration.boundcount_session', { bound_count: boundCount }), boundCount > 0 ? 'indigo' : 'zinc'),
     );
@@ -291,21 +309,47 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
         title: msHumanTitle,
         id: ms.milestoneId || '',
       });
-      const msHead = mk('div', null, 'st-focus-card-head');
-      const msMeta = getTaskStatusMeta(ms.status);
-      const msTitle = mk('div', null, 'st-focus-title-row');
-      msTitle.append(mk('strong', msHumanTitle, 'st-primary-title'));
-      const msRight = mk('div', null, 'st-focus-title-row');
-      if (ms.gateName) msRight.append(badge(ms.gateName, 'amber'));
-      msRight.append(badge(msMeta.label, msMeta.tone));
-      msHead.append(msTitle, msRight);
-      msBox.append(msHead);
-
       const msTasks = tasksByMs.get(ms.milestoneId) || [];
+      const allMsTasksDone = msTasks.length > 0 && msTasks.every(ti => isCompletedStatus(ti.status));
+      const rawMsStatus = String(ms.status || '').toLowerCase();
+      const effectiveMsStatus = (isCompletedStatus(rawMsStatus)
+        || ((!rawMsStatus || rawMsStatus === 'todo') && allMsTasksDone))
+        ? 'done'
+        : ms.status;
+      const msMeta = (reviewGateBlocked && isCompletedStatus(effectiveMsStatus))
+        ? { label: t('orchestration.historical_completed_non_current'), tone: 'zinc' }
+        : getTaskStatusMeta(effectiveMsStatus);
+      const singleTask = msTasks.length === 1 ? msTasks[0] : null;
+      const singleTaskTitle = singleTask
+        ? (taskDisambigById.get(singleTask.taskId)?.title || resolveCleanTaskHeading(singleTask))
+        : '';
+      const isDuplicateSingleTitle = Boolean(
+        singleTask
+        && normalizeHeadingKey(msHumanTitle)
+        && normalizeHeadingKey(msHumanTitle) === normalizeHeadingKey(singleTaskTitle),
+      );
+      if (isDuplicateSingleTitle) {
+        msBox.dataset.dedupedSingleTask = '1';
+      } else {
+        const msHead = mk('div', null, 'st-focus-card-head');
+        const msTitle = mk('div', null, 'st-focus-title-row');
+        msTitle.append(mk('strong', msHumanTitle, 'st-primary-title'));
+        const msRight = mk('div', null, 'st-focus-title-row');
+        if (ms.gateName) msRight.append(badge(ms.gateName, 'amber'));
+        msRight.append(badge(msMeta.label, msMeta.tone));
+        msHead.append(msTitle, msRight);
+        msBox.append(msHead);
+      }
+
       if (msTasks.length === 0) {
         msBox.append(mk('div', t('orchestration.milestone_none_task_item'), 'st-muted-xs'));
       } else {
-        for (const taskItem of msTasks) msBox.append(renderTaskCard(taskItem));
+        for (const taskItem of msTasks) {
+          msBox.append(renderTaskCard(taskItem, {
+            parentMilestoneStatus: effectiveMsStatus,
+            extraGateName: isDuplicateSingleTitle ? (ms.gateName || '') : '',
+          }));
+        }
       }
       taskCol.append(msBox);
       tasksByMs.delete(ms.milestoneId);
@@ -550,10 +594,10 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
       }
       for (const mb of manualPinnedBindings.slice(0, 1)) {
         metaRow.append(
-          testBtn(t('orchestration.regression'), `real-orch-undo-pin-${sess.sessionId}`, 'pill-btn', async ev => {
+          markReadOnlyBtn(testBtn(t('orchestration.regression'), `real-orch-undo-pin-${sess.sessionId}`, 'pill-btn', async ev => {
             ev?.stopPropagation?.();
             await performSessionBindAction({ sessionId: sess.sessionId, taskId: mb.taskId, action: 'undo' });
-          }, navState?.consumerLockMode === 'locked_consumer'),
+          }, isReadOnlyLocked)),
         );
       }
       card.append(metaRow);
@@ -624,7 +668,7 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
     poolFold.append(mk('div', t('orchestration.current_no_explore_session'), 'st-muted-xs'));
   } else {
     const poolList = mk('div', null, 'st-focus-stack');
-    const isLocked = navState?.consumerLockMode === 'locked_consumer';
+    const isLocked = isReadOnlyLocked;
     const sanitizeUnboundTitle = raw => {
       const cleaned = String(raw || '')
         .replace(/\s*[（(][^）)]*#?[0-9a-f]{8}-[0-9a-f-]{4,}[^）)]*[）)]?\s*/gi, ' ')
@@ -683,7 +727,7 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
         });
         ops.append(
           sel,
-          testBtn(
+          markReadOnlyBtn(testBtn(
             t('orchestration.task_ui_4740'),
             `real-orch-pin-btn-${u.sessionId}`,
             'pill-btn primary',
@@ -693,25 +737,25 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
               await performSessionBindAction({ sessionId: u.sessionId, taskId: targetTid, action: 'pin' });
             },
             isLocked,
-          ),
+          )),
         );
       } else {
         if (typeof opts.onNavigateTab === 'function') {
           ops.append(
-            testBtn(
+            markReadOnlyBtn(testBtn(
               t('orchestration.go_task'),
               `real-orch-go-split-btn-${u.sessionId}`,
               'st-btn st-btn-xs',
               () => opts.onNavigateTab('dialogue'),
               isLocked,
-            ),
+            )),
           );
         } else {
           ops.append(badge(t('orchestration.task_ui_4742'), 'zinc'));
         }
       }
       ops.append(
-        testBtn(
+        markReadOnlyBtn(testBtn(
           t('orchestration.archive'),
           `real-orch-archive-btn-${u.sessionId}`,
           'pill-btn',
@@ -719,7 +763,7 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
             await performSessionBindAction({ sessionId: u.sessionId, action: 'archive' });
           },
           isLocked,
-        ),
+        )),
       );
       row.append(left, ops);
       poolList.append(row);

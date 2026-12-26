@@ -13,6 +13,7 @@
 import { t, formatList, resolveServerMessage } from '../../i18n.mjs';
 import { createDom } from './shared-dom.mjs';
 import { inspectClientChatSensitivity } from './sensitivity-guard.mjs';
+import { captureBoundRedactionSendExtra, normalizeSessionSlotId } from './dialogue-mod-composer-keys.mjs';
 import {
   CLARIFY_DIM_META,
   extractNumbersAndComparators,
@@ -370,6 +371,101 @@ export function renderClarifyHealthBar(doc, {
   return barWrap;
 }
 
+export function isSensitiveInterceptError(status, code, errPayload = null) {
+  if (Number(status) !== 409) return false;
+  const effectiveCode = String(code || errPayload?.code || '').trim();
+  return effectiveCode === 'PUBLIC_SENSITIVE_INPUT_INTERCEPTED'
+    || effectiveCode === 'SENSITIVE_CONTENT_REQUIRES_CONFIRMATION'
+    || errPayload?.blocked === true;
+}
+
+export function buildRedactionModalState({
+  rawText,
+  check = null,
+  sendExtra = {},
+  curRepoId = null,
+  dlg = null,
+  fromOverride = false,
+  errPayload = null,
+  originPrefill = null,
+} = {}) {
+  const safeRaw = String(rawText ?? '');
+  const resolvedCheck = check || inspectClientChatSensitivity(safeRaw);
+  const reasons = Array.isArray(errPayload?.reasons) && errPayload.reasons.length > 0
+    ? errPayload.reasons
+    : (Array.isArray(resolvedCheck?.reasons) ? resolvedCheck.reasons : []);
+  const reasonLabels = Array.isArray(errPayload?.reasonLabels) && errPayload.reasonLabels.length > 0
+    ? errPayload.reasonLabels
+    : (Array.isArray(resolvedCheck?.reasonLabels) && resolvedCheck.reasonLabels.length > 0
+      ? resolvedCheck.reasonLabels
+      : reasons.map(r => String(r)));
+  const hits = Array.isArray(errPayload?.hits) && errPayload.hits.length > 0
+    ? errPayload.hits
+    : (Array.isArray(resolvedCheck?.hits) ? resolvedCheck.hits : []);
+  const sensitiveColumns = Array.isArray(resolvedCheck?.sensitiveColumns) ? resolvedCheck.sensitiveColumns : [];
+  return {
+    rawText: safeRaw,
+    maskedText: typeof errPayload?.maskedText === 'string' && errPayload.maskedText
+      ? errPayload.maskedText
+      : (resolvedCheck?.maskedText ?? safeRaw),
+    reasons,
+    reasonLabels,
+    hits,
+    tableColumns: Array.isArray(resolvedCheck?.tableColumns) ? resolvedCheck.tableColumns : [],
+    sensitiveColumns,
+    selectedColKeys: sensitiveColumns.map(c => c.key),
+    ...captureBoundRedactionSendExtra(sendExtra, curRepoId, dlg),
+    fromOverride: Boolean(fromOverride),
+    ...(originPrefill ? { originPrefill: { ...originPrefill } } : {}),
+  };
+}
+
+export function openSharedRedactionModal(dlg, params = {}) {
+  if (!dlg || typeof dlg !== 'object') return null;
+  dlg.redactionModal = buildRedactionModalState({ ...params, dlg });
+  return dlg.redactionModal;
+}
+
+export function renderSharedRedactionModalWithBinding(doc, {
+  dlg,
+  curRepoId,
+  onConfirmSend,
+  onCancel,
+  onToast = null,
+  rerender = null,
+} = {}) {
+  if (!doc || !dlg?.redactionModal) return null;
+  return renderChatRedactionModal(doc, {
+    dlg,
+    onConfirmSend: maskedText => {
+      const modalSnap = dlg.redactionModal;
+      dlg.redactionModal = null;
+      const currentSessionId = dlg.activeSessionByRepo?.[curRepoId] ?? dlg.activeSessionId ?? null;
+      const boundRepoId = modalSnap?.boundRepoId ?? null;
+      const boundSessionId = modalSnap?.boundSessionId ?? null;
+      if (
+        !modalSnap
+        || boundRepoId !== (curRepoId ?? null)
+        || normalizeSessionSlotId(boundSessionId) !== normalizeSessionSlotId(currentSessionId)
+      ) {
+        if (modalSnap?.originPrefill) dlg.pendingExecPrefill = { ...modalSnap.originPrefill };
+        onToast?.(t('dialogue.session_switched_cancel_send'), { tone: 'warn' });
+        rerender?.();
+        return;
+      }
+      void onConfirmSend?.(maskedText, modalSnap);
+    },
+    onCancel: () => {
+      const modalSnap = dlg.redactionModal;
+      dlg.redactionModal = null;
+      if (modalSnap?.originPrefill && !dlg.pendingExecPrefill) {
+        dlg.pendingExecPrefill = { ...modalSnap.originPrefill };
+      }
+      onCancel?.(modalSnap);
+    },
+  });
+}
+
 export function renderChatRedactionModal(doc, { dlg, onConfirmSend, onCancel }) {
   const { mk, badge, testBtn } = createDom(doc);
   const modalState = dlg.redactionModal;
@@ -454,6 +550,13 @@ export function renderChatRedactionModal(doc, { dlg, onConfirmSend, onCancel }) 
       colBox.append(cLbl);
     }
     scrollBody.append(colBox);
+  }
+
+  if (modalState.rawText) {
+    scrollBody.append(mk('div', t('dialogue.redaction_before_preview_label'), 'st-muted-xs'));
+    const origPre = mk('pre', String(modalState.rawText), 'st-code-block');
+    origPre.setAttribute('data-testid', 'clean-chat-redaction-original-preview');
+    scrollBody.append(origPre);
   }
 
   scrollBody.append(mk('div', t('dialogue.model_dialogue_redact'), 'st-muted-xs'));

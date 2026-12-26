@@ -43,6 +43,7 @@ import {
   computeGraphNodeRelationSummary,
   createGraphArrowDefs,
   isGraphNodeIsolated,
+  resolveGraphLayerPendingLabel,
   splitGraphNodeTwoLines,
 } from './graph-panel-helpers.mjs';
 let graphResizeObserver = null;
@@ -562,16 +563,13 @@ export function renderGraphPanel() {
       for (const b of layout.bands) {
         bandByLayer.set(b.id, b);
         const layerList = nodesByLayer.get(b.id) || [];
-        const pendingCnt = layerList.filter(n => getEffectiveStatus(n.target || n.uid) === 'pending').length;
-        const allPending = layerList.length >= 2 && pendingCnt === layerList.length;
-        if (allPending) uniformPendingLayers.add(b.id);
+        const layerPending = resolveGraphLayerPendingLabel({ band: b, layerList, snap: state.snap, getEffectiveStatus, t });
+        if (layerPending.allPending) uniformPendingLayers.add(b.id);
         const distinctTypes = new Set(layerList.map(n => String(n.typeLabel || '').trim()).filter(Boolean));
-        if (layerList.length >= 2 && distinctTypes.size === 1) {
-          uniformTypeByLayer.set(b.id, [...distinctTypes][0]);
-        }
-        const labelTxt = allPending ? t('graph.layer_label_pending', { label: b.label, total: b.total }) : t('graph.layer_label', { label: b.label, total: b.total });
+        if (layerList.length >= 2 && distinctTypes.size === 1) uniformTypeByLayer.set(b.id, [...distinctTypes][0]);
+        const labelTxt = layerPending.labelTxt;
         const pillW = Math.min(b.w - 24, Math.max(132, Math.round(labelTxt.length * 12.2 + 24)));
-        const pillG = svgEl('g', { class: 'st-lane-header-group' });
+        const pillG = svgEl('g', { class: 'st-lane-header-group', 'data-testid': `graph-lane-header-${b.id}`, 'data-layer-total-pending': String(layerPending.totalPending), 'data-layer-active-pending': String(layerPending.activePending), 'data-layer-baseline-pending': String(layerPending.baselinePending) });
         pillG.append(svgEl('rect', { x: b.x + 12, y: b.y + 9, width: pillW, height: 25, rx: 12.5, class: 'st-lane-pill' }));
         const lt = svgEl('text', { x: b.x + 24, y: b.y + 26, class: 'st-lane-title' });
         lt.textContent = labelTxt;

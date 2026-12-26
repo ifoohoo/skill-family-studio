@@ -305,15 +305,22 @@ export function renderProfilesQaView(doc, state, opts) {
         const tone = isNotApplicable
           ? 'zinc'
           : (item.skillFamily === 'e2e-test' ? 'purple' : (item.skillFamily === 'skill-family-test' ? 'emerald' : 'indigo'));
+        const displayFamily = isNotApplicable && /glaf4/i.test(String(item.skillFamily || ''))
+          ? t('requirements.external_stack_runner')
+          : item.skillFamily;
         const chip = badge(
           isNotApplicable
-            ? t('requirements.profile_binding_not_applicable', { surface: surfaceLabel, family: item.skillFamily })
+            ? t('requirements.profile_binding_not_applicable', { surface: surfaceLabel, family: displayFamily })
             : (item.purpose
               ? t('requirements.profile_binding_with_purpose', { surface: surfaceLabel, family: item.skillFamily, purpose: item.purpose })
               : t('requirements.profile_binding_plain', { surface: surfaceLabel, family: item.skillFamily })),
           tone,
         );
-        if (item.applicableNote) chip.title = item.applicableNote;
+        if (item.applicableNote) {
+          chip.title = isNotApplicable && /glaf4/i.test(String(item.applicableNote))
+            ? t('requirements.hint_current_dir_undetected_java_maven_glaf4_dev_retained_upstream_note_current_repo')
+            : item.applicableNote;
+        }
         bindRow.append(chip);
       }
     }

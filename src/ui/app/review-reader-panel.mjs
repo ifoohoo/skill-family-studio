@@ -31,7 +31,11 @@ import {
 } from '../../human-semantic-summary.mjs';
 import { ensureCleanShellState } from '../clean-shell-modules-ui.mjs';
 import { computeActiveReviewGateState, renderReviewTallyStrip } from '../clean-shell/shared-dom.mjs';
-import { renderColdReviewLauncherPanel } from '../clean-shell/dialogue-review-and-compact.mjs';
+import {
+  renderColdReviewLauncherPanel,
+  renderStage2PanelReceiptArchiveCards,
+} from '../clean-shell/dialogue-review-and-compact.mjs';
+import { refreshStage2GateAfterReceiptChange } from '../clean-shell/stage2-receipt-archive.mjs';
 import {
   createIndependentReviewPill,
   renderIndependentReviewSummaryBanner,
@@ -58,36 +62,91 @@ import {
 import { mountDocumentReader } from './review-reader-doc.mjs';
 import { renderAlignmentOverview } from './review-reader-alignment.mjs';
 
-export function renderStage2InlineColdReviewLauncher(host, stateArg = state, docRef = document) {
+export function renderStage2InlineColdReviewLauncher(host, stateArg = state, docRef = document, extraOpts = {}) {
   if (!host) return null;
   const cleanDlg = ensureCleanShellState(stateArg).dialogue;
+  const curRepoId = stateArg.repoId || 'default';
+  const writable = Boolean(
+    stateArg.writable
+    && !stateArg.readonly
+    && !stateArg.isReadOnlyConsumer
+    && stateArg.repoAccessRole !== 'colleague'
+    && stateArg.navState?.consumerLockMode !== 'locked_consumer',
+  );
+  const apiPostFn = typeof extraOpts.apiPost === 'function'
+    ? extraOpts.apiPost
+    : ((url, bodyObj) => apiJsonWithSilentCsrf(url, bodyObj));
+  const apiJsonFn = typeof extraOpts.apiJson === 'function' ? extraOpts.apiJson : apiJson;
+  const onToastFn = typeof extraOpts.onToast === 'function' ? extraOpts.onToast : showStudioToast;
   const treeEntries = [...(stateArg.snap?.reviewItems || []), ...(stateArg.snap?.nodes || [])]
     .map(it => ({ relPath: String(it?.relPath || it?.path || '').trim().replace(/\\/g, '/') }))
     .filter(it => it.relPath);
-  const inlineColdPanel = renderColdReviewLauncherPanel(docRef, {
-    state: stateArg,
-    dlg: cleanDlg,
-    opts: {
-      apiJson,
+  const inlineColdHost = docRef.createElement('div');
+  inlineColdHost.className = 'st-card st-focus-stack';
+  inlineColdHost.setAttribute('data-testid', 'stage2-cold-review-inline-host');
+
+  const mountInlineContent = () => {
+    inlineColdHost.replaceChildren();
+    const sharedOpts = {
+      apiJson: apiJsonFn,
+      onOpenTab: extraOpts.onOpenTab || (nextTab => appActions.switchCleanTab?.(nextTab)),
       onSessionsChanged: () => {
         if (stateArg.repoId) void appActions.loadStudioSessionsForRepo?.(stateArg.repoId, { force: true });
       },
+      onRefreshStage2And3Gates: async () => {
+        if (typeof extraOpts.onRefreshStage2And3Gates === 'function') {
+          await extraOpts.onRefreshStage2And3Gates();
+          return;
+        }
+        await refreshStage2GateAfterReceiptChange({
+          state: stateArg,
+          repoId: curRepoId,
+          apiJson: apiJsonFn,
+          onRefreshGate: () => {
+            appActions.syncCleanModuleTabs?.();
+            appActions.renderCleanCollabRail?.();
+            appActions.renderV8Sidebar?.();
+          },
+        });
+        mountInlineContent();
+      },
       onRefreshEnvAndRail: async () => {
         appActions.renderCleanCollabRail?.();
+        appActions.renderV8Sidebar?.();
       },
-    },
-    curRepoId: stateArg.repoId || 'default',
-    writable: Boolean(stateArg.writable && !stateArg.readonly && !stateArg.isReadOnlyConsumer && stateArg.repoAccessRole !== 'colleague'),
-    treeEntries,
-    apiPost: (url, bodyObj) => apiJsonWithSilentCsrf(url, bodyObj),
-    onToast: showStudioToast,
-    rerenderDialogue: () => { appActions.renderCleanCollabRail?.(); },
-  });
-  if (!inlineColdPanel) return null;
-  const inlineColdHost = docRef.createElement('div');
-  inlineColdHost.className = 'st-card';
-  inlineColdHost.setAttribute('data-testid', 'stage2-cold-review-inline-host');
-  inlineColdHost.append(inlineColdPanel);
+    };
+    const rerenderAll = () => {
+      mountInlineContent();
+      extraOpts.rerenderDialogue?.();
+      appActions.renderCleanCollabRail?.();
+    };
+    const inlineColdPanel = renderColdReviewLauncherPanel(docRef, {
+      state: stateArg,
+      dlg: cleanDlg,
+      opts: sharedOpts,
+      curRepoId,
+      writable,
+      treeEntries,
+      apiPost: apiPostFn,
+      onToast: onToastFn,
+      rerenderDialogue: rerenderAll,
+    });
+    const archiveCards = renderStage2PanelReceiptArchiveCards(docRef, {
+      state: stateArg,
+      dlg: cleanDlg,
+      curRepoId,
+      writable,
+      apiPost: apiPostFn,
+      onToast: onToastFn,
+      opts: sharedOpts,
+      rerenderDialogue: rerenderAll,
+    });
+    if (inlineColdPanel) inlineColdHost.append(inlineColdPanel);
+    for (const card of archiveCards) inlineColdHost.append(card);
+    return Boolean(inlineColdPanel || archiveCards.length > 0);
+  };
+
+  if (!mountInlineContent()) return null;
   host.append(inlineColdHost);
   return inlineColdHost;
 }

@@ -17,6 +17,7 @@ import { renderRealOrchestrationSubTab } from '../overview-ui.mjs';
 import { formatSignedOffArtifactPrefillBlock } from './orchestration-prefill-context.mjs';
 import { normalizeRequirementsPayload } from './requirements-mod-shared.mjs';
 import {
+  applyReadOnlyLockToButton,
   areModuleExitAssertionsAllPassed,
   computeActiveReviewGateState,
   createDom,
@@ -454,37 +455,17 @@ function renderDevLaunchEntryCard(doc, { mk, testBtn, badge, target, specTargets
       row.setAttribute('data-spec-uid', spec.uid);
       row.setAttribute('data-spec-blocked', spec.blocked ? '1' : '0');
       const isSelected = selectedSpecUid ? selectedSpecUid === spec.uid : (spec.uid === target.uid);
-      row.append(
-        mk('strong', spec.title || spec.code || spec.uid, 'st-strong-sm'),
-        badge(
-          spec.blocked ? t('orchestration.spec_review_blocked') : t('orchestration.spec_approved'),
-          spec.blocked ? 'amber' : 'emerald',
-          { withDot: true },
-        ),
-      );
+      row.append(mk('strong', spec.title || spec.code || spec.uid, 'st-strong-sm'), badge(spec.blocked ? t('orchestration.spec_review_blocked') : t('orchestration.spec_approved'), spec.blocked ? 'amber' : 'emerald', { withDot: true }));
       if (spec.blocked) {
-        row.append(mk('span', t('orchestration.spec_launch_blocked'), 'st-muted-xs'));
-        row.append(testBtn(t('orchestration.spec_select'), `orch-spec-select-${specKey}`, 'st-btn st-btn-xs', () => {}, true));
+        row.append(mk('span', t('orchestration.spec_launch_blocked'), 'st-muted-xs'), testBtn(t('orchestration.spec_select'), `orch-spec-select-${specKey}`, 'st-btn st-btn-xs', () => {}, true));
       } else {
-        row.append(testBtn(
-          isSelected ? t('orchestration.spec_selected') : t('orchestration.spec_select'),
-          `orch-spec-select-${specKey}`,
-          `st-btn st-btn-xs${isSelected ? ' is-active' : ''}`,
-          () => {
-            if (orchState) {
-              if (!orchState.selectedSpecUidByRepo || typeof orchState.selectedSpecUidByRepo !== 'object') orchState.selectedSpecUidByRepo = {};
-              orchState.selectedSpecUidByRepo[curRepoId] = spec.uid;
-            }
-            remount?.();
-          },
-        ));
-        row.append(testBtn(
-          t('orchestration.spec_launch_session'),
-          `orch-spec-launch-${specKey}`,
-          'st-btn st-btn-xs',
-          () => launchTargetSession({ target: spec, curRepoId, snap, state, cleanState, onOpenAnchorSession, onToast, writable, remount }),
-          !writable,
-        ));
+        row.append(testBtn(isSelected ? t('orchestration.spec_selected') : t('orchestration.spec_select'), `orch-spec-select-${specKey}`, `st-btn st-btn-xs${isSelected ? ' is-active' : ''}`, () => {
+          if (orchState) { (orchState.selectedSpecUidByRepo ||= {})[curRepoId] = spec.uid; }
+          remount?.();
+        }));
+        const specLaunchBtn = testBtn(t('orchestration.spec_launch_session'), `orch-spec-launch-${specKey}`, 'st-btn st-btn-xs', () => launchTargetSession({ target: spec, curRepoId, snap, state, cleanState, onOpenAnchorSession, onToast, writable, remount }), !writable);
+        if (!writable) applyReadOnlyLockToButton(specLaunchBtn, t('orchestration.readonly_locked_action_tip'));
+        row.append(specLaunchBtn);
       }
       switcher.append(row);
     }
@@ -504,7 +485,12 @@ function renderDevLaunchEntryCard(doc, { mk, testBtn, badge, target, specTargets
     launchTargetSession({ target, curRepoId, snap, state, cleanState, onOpenAnchorSession, onToast, writable, remount });
   }, !writable);
   btn.setAttribute('data-dispatch', 'exec');
-  card.append(btn);
+  if (!writable) {
+    applyReadOnlyLockToButton(btn, t('orchestration.readonly_locked_action_tip'));
+    const roHint = mk('div', t('orchestration.readonly_locked_dev_hint'), 'st-muted-xs');
+    roHint.setAttribute('data-testid', 'orch-dev-launch-readonly-hint');
+    card.append(btn, roHint);
+  } else card.append(btn);
   return card;
 }
 
@@ -751,6 +737,7 @@ export function mountCleanOrchestrationModule(host, opts = {}) {
       state.navState,
       state.realOrchestration,
       {
+        writable,
         reviewGateBlocked: Boolean(reviewGate.blocked),
         onCreateTasksFromRequirements: () => {
           if (reviewGate.blocked) {

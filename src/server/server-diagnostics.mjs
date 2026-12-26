@@ -158,7 +158,7 @@ export async function collectStudioSnapshot({
   }
 }
 
-export async function runStudioDoctor({ root = '.', scanRoots, homeDir = undefined, env = process.env } = {}) {
+export async function runStudioDoctor({ root = '.', scanRoots, homeDir = undefined, runtimeBaseDir = null, env = process.env } = {}) {
   const checks = [];
   const nodeVer = process.versions.node;
   const [maj, min, pat] = nodeVer.split('.').map(Number);
@@ -183,7 +183,7 @@ export async function runStudioDoctor({ root = '.', scanRoots, homeDir = undefin
 
   const execDriverMod = await loadExecutionDriverMod().catch(() => ({}));
   const [catalog, rawPreEntry, persistentTransports, guardInfo] = await Promise.all([
-    discoverStudioRepos(resolve(root), { scanRoots, env }),
+    discoverStudioRepos(resolve(root), { scanRoots, env, homeDir: homeDir ?? null, runtimeBaseDir }),
     inspectPreEntryReadiness({ root: resolve(root), env, homeDir }).catch(() => null),
     typeof execDriverMod.probePersistentTransportCapabilities === 'function'
       ? execDriverMod.probePersistentTransportCapabilities(['deepseek-harness', 'kimi-code', 'codex', 'claude-code'], { env, homeDir }).catch(() => [])

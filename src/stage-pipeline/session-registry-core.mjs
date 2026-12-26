@@ -79,6 +79,13 @@ export class WorkspaceSessionRegistry {
     return this.#bootId;
   }
 
+  hasRunningTurn() {
+    for (const run of this.#runs.values()) {
+      if (run && run.status === 'running') return true;
+    }
+    return false;
+  }
+
   getRunSnapshot(runId) {
     return getRunSnapshotFromMap(this.#runs, runId);
   }

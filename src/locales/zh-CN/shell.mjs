@@ -444,5 +444,11 @@ export default Object.freeze({
   "shell.action_bar_s5_cta_done": "查看发布收据",
   "shell.action_bar_global_cta_default": "处理全局告警",
   "shell.action_bar_invalid_state_blocker": "当前阶段状态数据异常，请刷新后复核",
-  "shell.import_dir_readonly_transition_hint": "默认对原文件夹保持只读上锁；导入后须经人工逐项勾选确认，才会授权受控写入。"
+  "shell.import_dir_readonly_transition_hint": "默认对原文件夹保持只读上锁；导入后须经人工逐项勾选确认，才会授权受控写入。",
+  "shell.guard_not_installed_alert": "护栏未安装，防绕过保护未生效",
+  "shell.guard_drifted_alert": "护栏已漂移或校验失败，未生效",
+  "shell.guard_unknown_alert": "护栏状态未知，请立即体检修复",
+  "shell.guard_alert_detail": "当前可写仓库的工作流防绕过护栏未处于生效状态，点击直跳体检面板执行一键安装或修复（不阻断只读浏览）。",
+  "shell.guard_alert_cta": "前往修复护栏",
+  "shell.delivery_ready": "交付就绪"
 });

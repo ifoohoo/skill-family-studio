@@ -310,7 +310,7 @@ export function mountTemplateWizardPanel(host, {
     const projectIdField = mkInputField(
       isSoftware ? t('wizard_env.project_dir') : t('wizard_env.text_ui_5014'),
       'projectId',
-      isSoftware ? t('wizard_env.order_portal') : t('wizard_env.cost_audit_helper'),
+      t('wizard_env.project_id_example', { id: resolveDefaultWizardProjectId(wizState.templateKind, wizState.templateId) }),
       'wizard-project-id',
     );
     const projectIdHint = mkEl(doc, 'details', null, 'st-wizard-hint-fold');

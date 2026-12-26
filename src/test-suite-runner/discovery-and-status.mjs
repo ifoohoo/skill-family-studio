@@ -6,7 +6,7 @@
 // 测试脚本发现、单脚本路径防逃逸校验与仓外运行收据实时状态推导。
 
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
-import { basename, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import {
   computePathDigest,
   normalizeSliceId,
@@ -227,11 +227,16 @@ export async function getRepoLiveTestStatus(repoRec, runtimeDir, options = {}) {
   const repoId = typeof repoRec === 'object' ? (repoRec?.id || null) : (opts.repoId || null);
 
   let effectiveOverlayDir = opts.draftFilesOverlayDir ? resolve(String(opts.draftFilesOverlayDir)) : null;
+  const derivedRuntimeBase = opts.runtimeBaseDir || (
+    !opts.homeDir && runtimeDir
+      ? (basename(resolve(String(runtimeDir))) === computePathDigest(repoReal) ? dirname(resolve(String(runtimeDir))) : resolve(String(runtimeDir)))
+      : null
+  );
   if (track === 'draft' && !effectiveOverlayDir && sliceId) {
     const layout = await resolveStudioRuntimeLayout({
       workspaceRoot: repoReal,
       homeDir: opts.homeDir || null,
-      runtimeBaseDir: opts.runtimeBaseDir || null,
+      runtimeBaseDir: derivedRuntimeBase,
     });
     const candidate = join(layout.iterationDraftsDir, sliceId, 'files');
     const st = await lstat(candidate).catch(() => null);

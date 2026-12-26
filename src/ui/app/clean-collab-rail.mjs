@@ -11,7 +11,6 @@ import { deriveStage2EmptyQuickPrompts } from '../clean-shell/requirements-mod-s
 export { deriveStage2EmptyQuickPrompts };
 import { hasValidSelectedRepo } from '../clean-shell/shared-dom.mjs';
 import {
-  captureBoundRedactionSendExtra,
   ensureSessionBucket,
   getSessionDraftText,
   normalizeSessionSlotId,
@@ -20,6 +19,10 @@ import {
   setSessionDraftText,
   shouldTriggerChatSendKeydown,
 } from '../clean-shell/dialogue-mod-composer-keys.mjs';
+import {
+  isSensitiveInterceptError,
+  openSharedRedactionModal,
+} from '../clean-shell/dialogue-clarify-eval-cards.mjs';
 import { extractInlineArtifactDraftFromText } from '../clean-shell/dialogue-mod-draft-card.mjs';
 import { consumePermissionDeniedEvent } from '../clean-shell/dialogue-mod-permission.mjs';
 import { resolveBoundModelForTier } from '../clean-shell/dialogue-review-and-compact.mjs';
@@ -40,6 +43,7 @@ import {
   STAGE_QUICK_PROMPTS,
   buildWaterfallStream,
   resolveCollabAnchorTitle,
+  syncCollabRedactionModalOverlay,
 } from './clean-collab-rail-stream.mjs';
 import { appActions, el, state } from './state-and-dom.mjs';
 
@@ -154,7 +158,7 @@ function syncDraftAcrossInputs(val, sourceEl = null) {
   }
 }
 
-async function sendCollabMessage(dlg, curRepoId, rawPrompt, sendExtra = {}, { fromOverride = false } = {}) {
+export async function sendCollabMessage(dlg, curRepoId, rawPrompt, sendExtra = {}, { fromOverride = false, originPrefill = null, apiPostOverride = null } = {}) {
   const prompt = String(rawPrompt ?? '').trim();
   if (!prompt || !state.writable || !curRepoId) return;
   const sidAtStart = dlg.activeSessionByRepo?.[curRepoId] ?? dlg.activeSessionId ?? null;
@@ -166,12 +170,20 @@ async function sendCollabMessage(dlg, curRepoId, rawPrompt, sendExtra = {}, { fr
     const sens = inspectClientChatSensitivity(prompt);
     if (sens.intercepted) {
       if (!fromOverride) setSessionDraftText(dlg, curRepoId, sidAtStart, prompt);
-      dlg._collabRedactionPending = { ...captureBoundRedactionSendExtra(sendExtra, curRepoId, dlg), maskedText: sens.maskedText, fromOverride: Boolean(fromOverride) };
+      if (originPrefill) dlg.pendingExecPrefill = { ...originPrefill };
+      openSharedRedactionModal(dlg, {
+        rawText: prompt,
+        check: sens,
+        sendExtra,
+        curRepoId,
+        fromOverride,
+        originPrefill,
+      });
       renderCleanCollabRail();
       return;
     }
   }
-  dlg._collabRedactionPending = null;
+  dlg.redactionModal = null;
 
   const nowMs = Date.now();
   const activeMeta = dlg.activeSessionMetaByRepo?.[curRepoId] || startBucket.meta || {};
@@ -199,8 +211,9 @@ async function sendCollabMessage(dlg, curRepoId, rawPrompt, sendExtra = {}, { fr
   renderCleanCollabRail();
 
   let targetSid = sidAtStart;
+  const postFn = typeof apiPostOverride === 'function' ? apiPostOverride : apiJsonWithSilentCsrf;
   try {
-    const started = await apiJsonWithSilentCsrf('/api/studio/sessions/send', {
+    const started = await postFn('/api/studio/sessions/send', {
       repo: curRepoId,
       sessionId: sidAtStart || undefined,
       turnId: clientTurnId,
@@ -216,6 +229,7 @@ async function sendCollabMessage(dlg, curRepoId, rawPrompt, sendExtra = {}, { fr
       prompt,
       message: prompt,
     });
+    if (originPrefill) dlg.pendingExecPrefill = null;
     let liveBucket = startBucket;
     if (started?.sessionId) {
       targetSid = started.sessionId;
@@ -283,6 +297,7 @@ async function sendCollabMessage(dlg, curRepoId, rawPrompt, sendExtra = {}, { fr
                 const d = JSON.parse(ev.data || '{}');
                 if (d.txnId) assistantTurn.txnId = d.txnId;
                 if (Array.isArray(d.changes)) assistantTurn.changes = d.changes;
+                if (Array.isArray(d.restoredDerivedFiles) && d.restoredDerivedFiles.length > 0) assistantTurn.restoredDerivedFiles = d.restoredDerivedFiles;
                 if (d.stopReason) assistantTurn.stopReason = d.stopReason;
                 if (d.artifactDraft) assistantTurn.artifactDraft = d.artifactDraft;
                 if (Array.isArray(d.permissionDenials)) assistantTurn.permissionDenials = d.permissionDenials;
@@ -359,9 +374,29 @@ async function sendCollabMessage(dlg, curRepoId, rawPrompt, sendExtra = {}, { fr
     startBucket.streamingActive = false;
     dlg.streamingActive = false;
     assistantTurn.isStreaming = false;
-    if (status === 409 && (code === 'CONCURRENT_EXEC_BUSY' || code === 'PUBLIC_SENSITIVE_INPUT_INTERCEPTED')) {
+    const dropPendingTurns = () => {
       const uIdx = startBucket.turns.indexOf(userTurn); if (uIdx >= 0) startBucket.turns.splice(uIdx, 1);
       const aIdx = startBucket.turns.indexOf(assistantTurn); if (aIdx >= 0) startBucket.turns.splice(aIdx, 1);
+    };
+    if (originPrefill) dlg.pendingExecPrefill = { ...originPrefill };
+    if (isSensitiveInterceptError(status, code, err?.payload)) {
+      dropPendingTurns();
+      if (!fromOverride) setSessionDraftText(dlg, curRepoId, sidAtStart, prompt);
+      const clientCheck = inspectClientChatSensitivity(prompt);
+      openSharedRedactionModal(dlg, {
+        rawText: prompt,
+        check: clientCheck,
+        sendExtra,
+        curRepoId,
+        fromOverride,
+        errPayload: err?.payload,
+        originPrefill,
+      });
+      renderCleanCollabRail();
+      return;
+    }
+    if (status === 409 && code === 'CONCURRENT_EXEC_BUSY') {
+      dropPendingTurns();
     } else {
       assistantTurn.failed = true;
       assistantTurn.text = t('dialogue.collab_rail_send_failed_keep_draft', { message: resolveServerMessage(err, 'dialogue.collab_rail_engine_status_fallback') });
@@ -375,24 +410,6 @@ async function sendCollabMessage(dlg, curRepoId, rawPrompt, sendExtra = {}, { fr
 function buildComposerFooter(dlg, curRepoId, activeSid, activeBucket, { inputTestId, sendBtnTestId }) {
   const footer = el('div', null, 'st-collab-rail-footer');
   const activePrefill = (dlg.pendingExecPrefill && dlg.pendingExecPrefill.repoId === curRepoId) ? dlg.pendingExecPrefill : null;
-  const redPending = dlg._collabRedactionPending;
-  if (redPending && redPending.boundRepoId === curRepoId && normalizeSessionSlotId(redPending.boundSessionId) === activeBucket.sessionId) {
-    const redBar = el('div', null, 'st-collab-empty');
-    redBar.setAttribute('data-testid', 'collab-rail-redaction-confirm');
-    const okBtn = el('button', t('dialogue.send_redact'), 'st-btn st-btn-xs');
-    okBtn.type = 'button';
-    okBtn.addEventListener('click', () => {
-      const snap = dlg._collabRedactionPending; dlg._collabRedactionPending = null;
-      if (snap) void sendCollabMessage(dlg, curRepoId, snap.maskedText, { ...(snap.boundSendExtra || {}), _confirmedMasked: true }, { fromOverride: snap.fromOverride });
-    });
-    const cancelBtn = el('button', t('dialogue.cancel'), 'st-btn st-btn-xs');
-    cancelBtn.type = 'button';
-    cancelBtn.addEventListener('click', () => { dlg._collabRedactionPending = null; renderCleanCollabRail(); });
-    const redBtns = el('div', null, 'st-collab-quick-chips');
-    redBtns.append(okBtn, cancelBtn);
-    redBar.append(el('span', t('dialogue.sensitive_field_confirm_auto_redact_version_send')), redBtns);
-    footer.append(redBar);
-  }
 
   const connBar = renderStreamConnectionStatusBar(document, {
     status: dlg.connectionStatusByRepo?.[curRepoId] || null,
@@ -439,7 +456,7 @@ function buildComposerFooter(dlg, curRepoId, activeSid, activeBucket, { inputTes
   ta.addEventListener('input', () => { setSessionDraftText(dlg, curRepoId, activeSid, ta.value); syncDraftAcrossInputs(ta.value, ta); });
   ta.addEventListener('keydown', ev => {
     const isWrite = Boolean(activePrefill);
-    if (shouldTriggerChatSendKeydown(ev, { mentionsOpen: false, isWriteAction: isWrite, hasBlockingModal: Boolean(dlg._collabRedactionPending) })) {
+    if (shouldTriggerChatSendKeydown(ev, { mentionsOpen: false, isWriteAction: isWrite, hasBlockingModal: Boolean(dlg.redactionModal) })) {
       ev.preventDefault();
       if (String(ta.value || '').trim()) void sendCollabMessage(dlg, curRepoId, ta.value);
     } else if (isWrite && (ev.metaKey || ev.ctrlKey) && ev.key === 'Enter') {
@@ -471,8 +488,14 @@ function buildComposerFooter(dlg, curRepoId, activeSid, activeBucket, { inputTes
       execBtn.setAttribute('data-testid', 'collab-rail-exec-btn');
       execBtn.setAttribute('data-dispatch', 'exec');
       execBtn.addEventListener('click', () => {
-        const pf = dlg.pendingExecPrefill; dlg.pendingExecPrefill = null;
-        void sendCollabMessage(dlg, curRepoId, ta.value, { dispatchTier: 'exec', toolProfile: pf?.toolProfile || 'doc_edit', role: pf?.role, anchor: pf?.anchor, title: pf?.title });
+        const pf = dlg.pendingExecPrefill ? { ...dlg.pendingExecPrefill } : null;
+        void sendCollabMessage(
+          dlg,
+          curRepoId,
+          ta.value,
+          { dispatchTier: 'exec', toolProfile: pf?.toolProfile || 'doc_edit', role: pf?.role, anchor: pf?.anchor, title: pf?.title },
+          { originPrefill: pf },
+        );
       });
       btnGroup.append(execBtn);
     }
@@ -506,6 +529,7 @@ export function renderCleanCollabRail() {
     if (dock) { dock.hidden = true; dock.replaceChildren(); }
     if (backdrop) backdrop.hidden = true;
     if (drawer) drawer.replaceChildren();
+    document.getElementById('cleanCollabRedactionModalHost')?.remove?.();
     return;
   }
   if (!rail || !dock || !backdrop || !drawer) return;
@@ -619,6 +643,7 @@ export function renderCleanCollabRail() {
       const nextW = Math.max(260, Math.min(520, Math.round(nextWidth)));
       state.collabRailWidth = nextW;
       rail.style.setProperty('--st-collab-rail-w', `${nextW}px`);
+      document.documentElement?.style?.setProperty?.('--st-collab-rail-w', `${nextW}px`);
       resizer.setAttribute('aria-valuenow', String(nextW));
     };
     applyRailWidth(customW || state.collabRailWidth || readCollabRailWidth(rail));
@@ -707,6 +732,22 @@ export function renderCleanCollabRail() {
     dock.append(expandBtn, dockInput, dockSend);
   }, { doc: document });
 
+  syncCollabRedactionModalOverlay(dlg, curRepoId, activeBucket, {
+    onToast: showStudioToast,
+    rerender: () => renderCleanCollabRail(),
+    onConfirmSend: (maskedText, modalSnap) => {
+      void sendCollabMessage(
+        dlg,
+        curRepoId,
+        maskedText,
+        { ...(modalSnap.boundSendExtra || {}), _confirmedMasked: true },
+        { fromOverride: Boolean(modalSnap.fromOverride), originPrefill: modalSnap.originPrefill || null },
+      );
+    },
+    onCancel: () => {
+      renderCleanCollabRail();
+    },
+  });
   if (!backdrop.dataset.boundClose) {
     backdrop.dataset.boundClose = '1';
     backdrop.addEventListener('click', ev => { if (ev.target === backdrop) closeMobileChatDrawer(); });

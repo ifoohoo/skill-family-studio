@@ -381,6 +381,12 @@ export default Object.freeze({
   "dialogue.stream_restricted_tool": "受限工具",
   "dialogue.stream_permission_denied_with_list": "该步骤触及只读/沙箱权限边界（permission_denied：{denied}），经您确认后可授权续跑或改问只读分析问题：",
   "dialogue.stream_permission_denied": "该步骤触及只读/沙箱权限边界（permission_denied），经您确认后可授权续跑或改问只读分析问题：",
+  "dialogue.stream_permission_denied_doc_edit_with_list": "当前为文档编辑模式，仅允许读写受管文档、不支持终端命令执行（permission_denied：{denied}）。",
+  "dialogue.stream_permission_denied_doc_edit": "当前为文档编辑模式，仅允许读写受管文档、不支持终端命令执行（permission_denied）。",
+  "dialogue.stream_permission_denied_exec_with_list": "该步骤触及执行权限或安全边界（permission_denied：{denied}），经您确认后可授权续跑或调整操作范围：",
+  "dialogue.stream_permission_denied_exec": "该步骤触及执行权限或安全边界（permission_denied），经您确认后可授权续跑或调整操作范围：",
+  "dialogue.stream_permission_noop_review_gate_hint": "阶段②审阅尚未全部签收，续跑不会提升权限；请先完成阶段②审阅签收，或改用受管文档读写工具。",
+  "dialogue.stream_permission_noop_same_profile_hint": "当前模式已达可用权限上限，续跑不会提升权限；请改用受管文档读写工具或调整操作。",
   "dialogue.theme_summary_repo_item_count": "{repo} {count} 项",
   "dialogue.tool_drawers_sheet_chip_selected_with_bytes": "[已选] {name} ({bytes} 字节)",
   "dialogue.tool_drawers_sheet_chip_selected": "[已选] {name}",
@@ -448,5 +454,9 @@ export default Object.freeze({
   "dialogue.expand_full_text": "展开全文",
   "dialogue.collapse_full_text": "收起",
   "dialogue.txn_version_lock_refresh_hint": "事务已自动还原追溯版本锁，但版本锁尚未刷新；请打开官方刷新抽屉确认执行，不会自动写盘。",
-  "dialogue.txn_open_version_lock_refresh_btn": "打开版本锁刷新抽屉"
+  "dialogue.txn_open_version_lock_refresh_btn": "打开版本锁刷新抽屉",
+  "dialogue.redaction_before_preview_label": "脱敏前原文（仅本地展示，不会外发）",
+  "dialogue.restored_derived_files_title": "派生锁文件已自动还原",
+  "dialogue.restored_derived_files_hint": "本轮修改派生锁或受保护文件已自动还原（{files}），请前往阶段②受控工序刷新版本锁，不会自动写盘。",
+  "dialogue.restored_derived_lock_jump_btn": "前往阶段②刷新版本锁"
 });

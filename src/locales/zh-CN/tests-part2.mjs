@@ -437,5 +437,8 @@ export default Object.freeze({
   "tests.remote.import_candidate_directly": "一键安全直导",
   "tests.remote.junit_missing_file_attr_warning": "检测到 JUnit XML 的 testcase 节点缺少 file= 属性：该收据仅作 TDD 参考记录，服务端全量脚本覆盖硬校验将判定不通过，正式交付终态全量门禁不会放行。",
   "tests.remote.layer_delivery_gate": "交付终态全量门禁：须满足五重间接证据硬校验（零失败、提交一致、工作树干净、全量脚本覆盖、源码指纹未漂移），任何客户端提示均不替代服务端强校验。",
-  "tests.remote.layer_tdd_reference": "TDD 参考记录：局部聚焦或迭代过程中的收据仅供 TDD 参考，不等同于交付终态全量门禁。"
+  "tests.remote.layer_tdd_reference": "TDD 参考记录：局部聚焦或迭代过程中的收据仅供 TDD 参考，不等同于交付终态全量门禁。",
+  "tests.readonly_locked_action_tip": "只读模式（--readonly）下已锁定，不可发起复核派发或运行测试",
+  "tests.readonly_locked_hub_hint": "只读模式（--readonly）：三轨执行与派发按钮已锁定，仅支持查阅历史验证记录",
+  "tests.profile_gate_external_runner_not_applicable": "测试门禁对本仓持续生效，当前画像不适用该外部执行器（由本仓技术栈测试结果或收据承接）"
 });

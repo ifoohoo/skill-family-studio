@@ -118,6 +118,8 @@ export default Object.freeze({
   "graph.node_selected_locate_with_anchor": "已选中图节点「{label}」，定位至：{target} #{anchor}（共 {count} 处关联）",
   "graph.node_selected_locate": "已选中图节点「{label}」，定位至：{target}（共 {count} 处关联）",
   "graph.layer_label_pending": "{label}（{total} 项待审阅）",
+  "graph.layer_label_pending_dual_scope": "{label}（全仓含历史基线 {total} 项待审，本轮活跃 {active} 项）",
+  "graph.layer_label_mixed_dual_scope": "{label}（全仓 {total} 项，含历史基线待审 {pending} 项，本轮活跃待审 {active} 项）",
   "graph.layer_label": "{label}（{total} 项）",
   "graph.count_items": "{count} 项",
   "graph.conclusion_topology_gap": "「{repo}」依赖图谱共包含 {nodes} 个制品节点、制品关联 {edges} 条（仅统计制品上下游直接关联），发现 {isolated} 个无上下游连线的孤立节点（{lock}）；请先拆解并补齐追溯边。",

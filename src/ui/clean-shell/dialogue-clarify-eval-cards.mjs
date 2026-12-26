@@ -11,7 +11,11 @@
 // 对话澄清体检卡、盲测台与脱敏弹窗统一门面导出
 
 export {
+  buildRedactionModalState,
+  isSensitiveInterceptError,
+  openSharedRedactionModal,
   renderChatRedactionModal,
   renderClarifyHealthBar,
+  renderSharedRedactionModalWithBinding,
 } from './dialogue-cards-clarify-redaction.mjs';
 export { renderBlindEvalCard } from './dialogue-cards-blind-eval.mjs';

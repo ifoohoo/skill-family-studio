@@ -241,6 +241,7 @@ export function createDialogueSendController({
                     if (d.stopReason) assistantTurn.stopReason = d.stopReason;
                     if (d.txnId) assistantTurn.txnId = d.txnId;
                     if (Array.isArray(d.changes)) assistantTurn.changes = d.changes;
+                    if (Array.isArray(d.restoredDerivedFiles) && d.restoredDerivedFiles.length > 0) assistantTurn.restoredDerivedFiles = d.restoredDerivedFiles;
                   } catch {}
                   b.streamingActive = false;
                   b.activeRunId = null;

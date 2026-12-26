@@ -56,12 +56,19 @@ export function syncModuleTabStageStates(lpOverride = null) {
   if (typeof document === 'undefined') return;
   const tabBar = document.getElementById('studioModuleTabBar');
   if (!tabBar) return;
-  const lp = lpOverride || (state.bootLoaded ? appActions.getEffectiveLifecycleProgress() : null);
+  const lp = lpOverride || (state.bootLoaded ? appActions.getEffectiveLifecycleProgress() : null) || state.lifecycleProgress || null;
   const stagesById = new Map((lp?.macroStages || []).map(s => [s.id, s]));
+  const profileCtx = state?.snap?.profileContext || null;
+  const isNonSkillProfile = Boolean(
+    profileCtx
+    && (profileCtx.hasSkillFamilyPack === false
+      || profileCtx.exitGatePolicy === 'profile-exit-gates'
+      || profileCtx.exitGatePolicy === 'unconfigured'),
+  );
   const isExemptBlind = Boolean(lp?.threeTruthGate?.isDeterministicScriptExempt || lp?.threeTruthGate?.isPureDocsExempt);
-  const snapStageLabels = state?.snap?.profileContext?.stageLabels || null;
-  const verifyLabel = lp?.stageLabels?.verify || snapStageLabels?.verify || (isExemptBlind ? t('shell.test_verify') : t('shell.test_blind_test'));
-  const releaseLabel = lp?.stageLabels?.release || snapStageLabels?.release || t('shell.trial_release');
+  const snapStageLabels = profileCtx?.stageLabels || null;
+  const verifyLabel = lp?.stageLabels?.verify || snapStageLabels?.verify || ((isExemptBlind || isNonSkillProfile) ? t('shell.test_verify') : t('shell.test_blind_test'));
+  const releaseLabel = lp?.stageLabels?.release || snapStageLabels?.release || (isNonSkillProfile ? t('shell.delivery_ready') : t('shell.trial_release'));
   const stage4LabelEl = document.getElementById('stage4TabLabel');
   if (stage4LabelEl) {
     stage4LabelEl.textContent = verifyLabel;

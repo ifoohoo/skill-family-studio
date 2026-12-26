@@ -37,7 +37,7 @@ import {
 } from './state-and-dom.mjs';
 import { renderTopbarReviewRunPill } from './review-run-banner.mjs';
 import { syncConsumerZeroDomGuard } from './onboarding-shell-mode.mjs';
-import { syncTopbarGuardHealthDom } from '../clean-shell/guard-ui.mjs';
+import { evaluateGuardHealthAlert, focusTopbarGuardPanel, syncTopbarGuardHealthDom } from '../clean-shell/guard-ui.mjs';
 import { apiJson, apiJsonWithSilentCsrf, showStudioToast } from './api-and-feedback.mjs';
 const REVIEW_SUMMARY_KEYS = Object.freeze({ base: 'shell.review_approved_base', changes: 'shell.review_approved_changes', unresolved: 'shell.review_approved_unresolved', changesUnresolved: 'shell.review_approved_changes_unresolved',
   baseBaseline: 'shell.review_approved_base_with_baseline', changesBaseline: 'shell.review_approved_changes_with_baseline', unresolvedBaseline: 'shell.review_approved_unresolved_with_baseline', fullBaseline: 'shell.review_approved_full_with_baseline' });
@@ -534,7 +534,8 @@ export function collectTopbarHealthIssues(curRepo) {
   if (pendingConfirmCount > 0) {
     issues.push({
       id: 'pending-confirm',
-      priority: 3,
+      code: 'GLOBAL_REWORK_ALERT',
+      priority: 4.2,
       severity: 'warn',
       title: t('shell.pending_confirm_revision_pendingconfirmcount', { pending_confirm_count: pendingConfirmCount }),
       detail: t('shell.current_repo_agent_revision_human_confirm_go_stage_check_change_count'),
@@ -545,7 +546,8 @@ export function collectTopbarHealthIssues(curRepo) {
   if (publishedRework.length > 0) {
     issues.push({
       id: 'rework-published',
-      priority: 3,
+      code: 'GLOBAL_REWORK_ALERT',
+      priority: 4.25,
       severity: 'warn',
       title: t('shell.stable_track_rework_alert_publishedrework_length', { length: publishedRework.length }),
       detail: t('shell.online_stable_pending_separate_check_colleague'),
@@ -559,7 +561,8 @@ export function collectTopbarHealthIssues(curRepo) {
   if (draftRework.length > 0) {
     issues.push({
       id: 'rework-draft',
-      priority: 3,
+      code: 'GLOBAL_REWORK_ALERT',
+      priority: 4.25,
       severity: 'warn',
       title: t('shell.draft_track_rework_alert_draftrework_length', { length: draftRework.length }),
       detail: t('shell.iteration_draft_track_rework_item_draft'),
@@ -574,7 +577,8 @@ export function collectTopbarHealthIssues(curRepo) {
     const firstStage = reworkStages[0];
     issues.push({
       id: `rework-${firstStage.id}`,
-      priority: 3,
+      code: 'GLOBAL_REWORK_ALERT',
+      priority: 4.25,
       severity: 'warn',
       title: t('shell.reworkstages_length_count_stage_pending_rework_review', { length: reworkStages.length }),
       detail: String(firstStage.reason || t('shell.upstream_content_updated_check_stage_confirm')),
@@ -588,25 +592,22 @@ export function collectTopbarHealthIssues(curRepo) {
   }
 
   const ts = state._cleanShell?.tests || null;
-  const severeBlockers = Number(
-    ts?.severeBlockerCount
-    ?? state.snap?.testSummary?.severeBlockerCount
-    ?? lp?.threeTruthGate?.severeBlockerCount
-    ?? 0,
-  );
+  const severeBlockers = Number(ts?.severeBlockerCount ?? state.snap?.testSummary?.severeBlockerCount ?? lp?.threeTruthGate?.severeBlockerCount ?? 0);
   const failedTests = ts?.runStatus === 'failed' || state.snap?.testSummary?.verdict === 'FAIL';
   if (severeBlockers > 0 || failedTests) {
     issues.push({
-      id: 'tests',
-      priority: 4,
-      severity: 'blocker',
+      id: 'tests', priority: 4, severity: 'blocker',
       title: severeBlockers > 0 ? t('shell.stage_severe_blocker_severeblockers', { severe_blockers: severeBlockers }) : t('shell.stage_verify_failed_item'),
-      detail: t('shell.go_stage_failed_details_row_review'),
-      ctaLabel: t('shell.go_stage_topbar_repos_topbar'),
-      onJump: () => {
-        closeTopbarHealthPopover();
-        appActions.switchCleanTab?.('tests');
-      },
+      detail: t('shell.go_stage_failed_details_row_review'), ctaLabel: t('shell.go_stage_topbar_repos_topbar'),
+      onJump: () => { closeTopbarHealthPopover(); appActions.switchCleanTab?.('tests'); },
+    });
+  }
+
+  const guardAlert = evaluateGuardHealthAlert({ state, snap: state.snap, repo: curRepo, repoId: curRepo?.id || state.repoId, isReadOnlyConsumer: Boolean(appActions.isCleanReadOnlyConsumer?.()) });
+  if (guardAlert) {
+    issues.push({
+      ...guardAlert,
+      onJump: () => { state.healthPopoverOpen = true; renderTopbarHealthLight(); focusTopbarGuardPanel(document); },
     });
   }
 
@@ -614,16 +615,10 @@ export function collectTopbarHealthIssues(curRepo) {
   if (curRepo && state.snap?.repoId === curRepo.id && vl && (vl.status === 'stale' || Number(vl.issueCount || 0) > 0)) {
     const issueCount = Number(vl.issueCount || 0);
     issues.push({
-      id: 'version-lock',
-      priority: 5,
-      severity: 'warn',
+      id: 'version-lock', priority: 5, severity: 'warn',
       title: issueCount > 0 ? t('shell.version_lock_pending_sync_alignment_issuecount', { issue_count: issueCount }) : t('shell.version_lock'),
-      detail: t('shell.doc_and_code_trace_lock_refresh_lock_restore_sync'),
-      ctaLabel: t('shell.sync'),
-      onJump: () => {
-        closeTopbarHealthPopover();
-        appActions.openExecDrawer?.({ actionId: 'version_lock_refresh' });
-      },
+      detail: t('shell.doc_and_code_trace_lock_refresh_lock_restore_sync'), ctaLabel: t('shell.sync'),
+      onJump: () => { closeTopbarHealthPopover(); appActions.openExecDrawer?.({ actionId: 'version_lock_refresh' }); },
     });
   }
 
@@ -655,7 +650,7 @@ export function renderTopbarHealthLight() {
 
   const curRepo = state.repos.find(r => r.id === state.repoId) || null;
   const isSyncing = Boolean(!state.bootLoaded || (curRepo && (!state.snap || state.snap.repoId !== curRepo.id)));
-  syncTopbarGuardHealthDom(document, state, { isSyncing, apiPost: apiJsonWithSilentCsrf, apiJson, onToast: showStudioToast });
+  syncTopbarGuardHealthDom(document, state, { isSyncing, apiPost: apiJsonWithSilentCsrf, apiJson, onToast: showStudioToast, onHealthUpdated: () => renderTopbarHealthLight() });
   const issues = isSyncing ? [] : collectTopbarHealthIssues(curRepo);
   const topIssue = issues[0] || null;
   const healthState = isSyncing
@@ -734,7 +729,7 @@ export function renderTopbarHealthLight() {
     }
     pop.append(list);
   }
-  syncTopbarGuardHealthDom(document, state, { isSyncing, apiPost: apiJsonWithSilentCsrf, apiJson, onToast: showStudioToast });
+  syncTopbarGuardHealthDom(document, state, { isSyncing, apiPost: apiJsonWithSilentCsrf, apiJson, onToast: showStudioToast, onHealthUpdated: () => renderTopbarHealthLight() });
 }
 
 export function closeTopbarOverflowMenu() {

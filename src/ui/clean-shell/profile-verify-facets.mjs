@@ -108,6 +108,7 @@ export function renderProfileExitGatesCard({
   onOpenExecutionDrawer,
   onOpenTab,
   isReadOnlyConsumer = false,
+  reviewGateBlocked = false,
 }) {
   const card = mk('section', null, 'st-card st-wb-panel-card');
   card.setAttribute('data-testid', 'profile-exit-gates-card');
@@ -145,10 +146,8 @@ export function renderProfileExitGatesCard({
     left.append(titleRow);
     const subParts = [];
     if (g.reason) subParts.push(g.reason);
-    if (g.applicableNote) subParts.push(g.applicableNote);
-    if (subParts.length > 0) {
-      left.append(mk('div', subParts.join(' | '), 'st-muted-xs'));
-    }
+    if (g.applicableNote) subParts.push(g.stackApplicable === false && /glaf4|java/i.test(String(g.applicableNote)) ? t('tests.profile_gate_external_runner_not_applicable') : g.applicableNote);
+    if (subParts.length > 0) left.append(mk('div', subParts.join(' | '), 'st-muted-xs'));
     const right = mk('div', null, 'st-focus-title-row st-case-row-right');
     right.append(badge(labelForGateStatus(g.status), toneForGateStatus(g.status), { withDot: true }));
     if (g.actionId && typeof onOpenExecutionDrawer === 'function') {
@@ -157,7 +156,7 @@ export function renderProfileExitGatesCard({
           onOpenExecutionDrawer({ actionId: g.actionId });
         }),
       );
-    } else if (g.id === 'studio-core-review' && g.status !== 'completed' && typeof onOpenTab === 'function') {
+    } else if (g.id === 'studio-core-review' && g.status !== 'completed' && !reviewGateBlocked && typeof onOpenTab === 'function') {
       right.append(
         testBtn(t('tests.go_item_by_item_review'), 'profile-gate-goto-review-btn', 'st-btn st-btn-xs', () => {
           onOpenTab('requirements');

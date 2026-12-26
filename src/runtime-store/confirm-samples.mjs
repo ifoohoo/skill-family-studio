@@ -20,6 +20,23 @@ import {
 } from './core.mjs';
 import { normalizeReturnSampleItem, readUiState, writeUiState } from './ui-state.mjs';
 import { hydrateA2Metadata } from '../i18n/a2-projection.mjs';
+import {
+  NON_PENDING_TXN_STATUSES,
+  extractPendingItemPaths,
+  isZeroPathPendingItem,
+  normalizePendingRelPath,
+  readTxnRuntimeRecordForPending,
+} from './pending-confirm-batch.mjs';
+export {
+  PENDING_CONFIRM_AUDIT_FILENAME,
+  analyzeSupersededPendingConfirms,
+  applyManualBatchSignoff,
+  computeBatchSignoffDigest,
+  previewManualBatchSignoff,
+  pruneSupersededPendingConfirms,
+  readPendingConfirmAuditEvents,
+  readRepoHeadSummary,
+} from './pending-confirm-batch.mjs';
 
 export const PENDING_CONFIRM_SCHEMA_VERSION = 1;
 
@@ -64,7 +81,9 @@ export async function readPendingConfirmStore({
   } catch (err) {
     if (err?.code !== 'ENOENT') throw err;
   }
-  const pendingItems = store.items.filter(item => item && item.status === 'pending_confirm');
+  const pendingItems = store.items.filter(
+    item => item && item.status === 'pending_confirm' && !isZeroPathPendingItem(item),
+  );
   return {
     ok: true,
     exists,
@@ -90,11 +109,55 @@ export async function recordPendingConfirmForTxn({
     return { ok: false, recorded: false, reason: 'missing_txn' };
   }
   const changedPaths = Array.isArray(txn.changes)
-    ? [...new Set(txn.changes.map(c => c?.relPath).filter(Boolean))]
+    ? [...new Set(txn.changes.map(c => normalizePendingRelPath(c?.relPath || c?.path || '')).filter(Boolean))]
     : [];
-  if (changedPaths.length === 0 || txn.status === 'discarded') {
-    const cur = await readPendingConfirmStore({ workspaceRoot, homeDir, runtimeBaseDir });
-    return { ok: true, recorded: false, reason: 'no_changes', pendingConfirmCount: cur.pendingConfirmCount };
+  const txnStatusNorm = String(txn.status || '').trim().toLowerCase();
+  const isBlockedStatus = NON_PENDING_TXN_STATUSES.has(txnStatusNorm);
+  if (changedPaths.length === 0 || isBlockedStatus) {
+    const layout = await resolveStudioRuntimeLayout({ workspaceRoot, homeDir, runtimeBaseDir });
+    return await enqueueForRoot(layout.rootDigest, async () => {
+      const cur = await readPendingConfirmStore({ workspaceRoot: layout.rootReal, homeDir, runtimeBaseDir });
+      const existingIdx = cur.store.items.findIndex(item => item && item.txnId === String(txn.txnId));
+      if (existingIdx >= 0 && cur.store.items[existingIdx].status === 'pending_confirm') {
+        await ensureStudioRuntimeDirs(layout);
+        const nowIso = new Date().toISOString();
+        const nextItems = cur.store.items.map(item => (
+          item && item.txnId === String(txn.txnId)
+            ? {
+                ...item,
+                remainingPaths: [],
+                status: 'cleared',
+                clearReason: isBlockedStatus ? txnStatusNorm : 'zero_path_empty_txn',
+                clearedAt: nowIso,
+                updatedAt: nowIso,
+              }
+            : item
+        ));
+        const nextStore = {
+          schemaVersion: PENDING_CONFIRM_SCHEMA_VERSION,
+          rootDigest: layout.rootDigest,
+          updatedAt: nowIso,
+          items: nextItems,
+        };
+        await writeAtomicWithFsync(cur.filePath, `${JSON.stringify(nextStore, null, 2)}\n`, {
+          baseDir: layout.safeBaseBoundary,
+        });
+        const pendingItems = nextItems.filter(i => i && i.status === 'pending_confirm' && !isZeroPathPendingItem(i));
+        return {
+          ok: true,
+          recorded: false,
+          clearedResidual: true,
+          reason: isBlockedStatus ? txnStatusNorm : 'no_changes',
+          pendingConfirmCount: pendingItems.length,
+        };
+      }
+      return {
+        ok: true,
+        recorded: false,
+        reason: isBlockedStatus ? txnStatusNorm : 'no_changes',
+        pendingConfirmCount: cur.pendingConfirmCount,
+      };
+    }, { rootReal: layout.rootReal, owner: 'pending-confirm:record' });
   }
   const layout = await resolveStudioRuntimeLayout({ workspaceRoot, homeDir, runtimeBaseDir });
   return await enqueueForRoot(layout.rootDigest, async () => {
@@ -117,7 +180,39 @@ export async function recordPendingConfirmForTxn({
       confirmedAt: null,
       clearedAt: null,
     };
-    const nextItems = cur.store.items.filter(item => item && item.txnId !== entry.txnId);
+    const newPathSet = new Set(changedPaths);
+    const supersededTxnIds = [];
+    const nextItems = [];
+    for (const item of cur.store.items) {
+      if (!item || item.txnId === entry.txnId) continue;
+      if (item.status === 'pending_confirm') {
+        const oldPaths = extractPendingItemPaths(item);
+        if (oldPaths.length === 0) {
+          nextItems.push({
+            ...item,
+            remainingPaths: [],
+            status: 'cleared',
+            clearReason: 'zero_path_empty_txn',
+            clearedAt: nowIso,
+            updatedAt: nowIso,
+          });
+          continue;
+        }
+        if (oldPaths.every(p => newPathSet.has(p))) {
+          supersededTxnIds.push(item.txnId);
+          nextItems.push({
+            ...item,
+            remainingPaths: [],
+            status: 'superseded',
+            supersededByTxnId: entry.txnId,
+            supersededAt: nowIso,
+            updatedAt: nowIso,
+          });
+          continue;
+        }
+      }
+      nextItems.push(item);
+    }
     nextItems.push(entry);
     const nextStore = {
       schemaVersion: PENDING_CONFIRM_SCHEMA_VERSION,
@@ -128,11 +223,13 @@ export async function recordPendingConfirmForTxn({
     await writeAtomicWithFsync(cur.filePath, `${JSON.stringify(nextStore, null, 2)}\n`, {
       baseDir: layout.safeBaseBoundary,
     });
-    const pendingItems = nextItems.filter(i => i.status === 'pending_confirm');
+    const pendingItems = nextItems.filter(i => i && i.status === 'pending_confirm' && !isZeroPathPendingItem(i));
     return {
       ok: true,
       recorded: true,
       item: entry,
+      supersededTxnIds,
+      supersededCount: supersededTxnIds.length,
       pendingItems,
       pendingConfirmCount: pendingItems.length,
     };
@@ -274,233 +371,16 @@ export function computePrunePreviewDigest({ repoId = null, rootDigest = null, st
   return createHash('sha256').update(`v1:${String(repoId ?? '')}:${String(rootDigest ?? '')}:${sortedIds.join(',')}`, 'utf8').digest('hex');
 }
 
-async function readTxnRecordForPendingLayout(layout, txnId) {
-  const safeTxnId = String(txnId || '').replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '');
-  if (!safeTxnId) return null;
-  const txnRoot = layout.txnDir || join(layout.runtimeDir, 'txn');
-  try {
-    const txnDir = await assertSafePathWithinBase(txnRoot, join(txnRoot, safeTxnId));
-    const txnFile = join(txnDir, 'txn.json');
-    const st = await lstat(txnFile);
-    if (!st.isFile() || st.isSymbolicLink()) return null;
-    return JSON.parse(await readFile(txnFile, 'utf8'));
-  } catch {
-    return null;
-  }
-}
-
-async function inspectPendingConfirmSuperseded(item, layout, txnCache) {
-  const txnId = String(item?.txnId || '').trim();
-  if (!txnId) return { superseded: false, reason: 'missing_txn_id' };
-  let txn = txnCache.get(txnId);
-  if (txn === undefined) {
-    txn = await readTxnRecordForPendingLayout(layout, txnId);
-    txnCache.set(txnId, txn);
-  }
-  if (!txn) return { superseded: false, reason: 'txn_record_missing' };
-  const changes = Array.isArray(txn.changes) ? txn.changes : [];
-  const pathList = (Array.isArray(item.remainingPaths) && item.remainingPaths.length > 0
-    ? item.remainingPaths
-    : (Array.isArray(item.paths) ? item.paths : []))
-    .map(normalizePruneRelPath)
-    .filter(Boolean);
-  if (pathList.length === 0) return { superseded: false, reason: 'no_paths' };
-  const baseRoot = String(txn.execRoot || layout.rootReal || '');
-  if (!baseRoot) return { superseded: false, reason: 'missing_root' };
-  const pathStates = [];
-  for (const relPath of pathList) {
-    const change = changes.find(ch => ch && normalizePruneRelPath(ch.relPath) === relPath) || null;
-    if (!change) {
-      pathStates.push({ relPath, superseded: false, reason: 'change_missing' });
-      continue;
-    }
-    let curExists = false;
-    let curSha256 = null;
-    try {
-      const targetAbs = await assertSafePathWithinBase(baseRoot, join(baseRoot, relPath));
-      const st = await lstat(targetAbs);
-      if (st.isFile() && !st.isSymbolicLink()) {
-        curExists = true;
-        curSha256 = hashBytesForPrune(await readFile(targetAbs));
-      }
-    } catch {
-      curExists = false;
-    }
-    if (change.op === 'deleted') {
-      pathStates.push({
-        relPath,
-        superseded: curExists,
-        reason: curExists ? 'recreated_after_delete' : 'still_deleted',
-      });
-    } else {
-      const stillMatchesPost = curExists && curSha256 === change.postSha256;
-      pathStates.push({
-        relPath,
-        superseded: !stillMatchesPost,
-        reason: stillMatchesPost ? 'matches_post_sha256' : (curExists ? 'disk_hash_changed' : 'file_missing'),
-      });
-    }
-  }
-  const superseded = pathStates.length > 0 && pathStates.every(ps => ps.superseded);
-  return {
-    superseded,
-    reason: superseded ? 'superseded' : 'active',
-    paths: pathList,
-    pathStates,
-  };
-}
-
-/**
- * DF-013 受控清理预览：仅对仓外 pending-confirm 台账逐路径实时核验磁盘 SHA-256，
- * 全部路径均已失效（不再等于事务 postSha256）的历史条目才归为可清理 superseded。
- */
-export async function analyzeSupersededPendingConfirms({
-  workspaceRoot = '.',
-  homeDir = null,
-  runtimeBaseDir = null,
-} = {}) {
-  const layout = await resolveStudioRuntimeLayout({ workspaceRoot, homeDir, runtimeBaseDir });
-  const cur = await readPendingConfirmStore({ workspaceRoot: layout.rootReal, homeDir, runtimeBaseDir });
-  const txnCache = new Map();
-  const superseded = [];
-  const activeTxnIds = [];
-  const unverifiableTxnIds = [];
-  for (const item of cur.pendingItems) {
-    const inspected = await inspectPendingConfirmSuperseded(item, layout, txnCache);
-    if (inspected.superseded) {
-      superseded.push({
-        txnId: item.txnId,
-        sessionId: item.sessionId || null,
-        sessionTitle: item.sessionTitle || null,
-        createdAt: item.createdAt || null,
-        paths: inspected.paths,
-        pathStates: inspected.pathStates,
-      });
-    } else if (inspected.reason === 'active') {
-      activeTxnIds.push(item.txnId);
-    } else {
-      unverifiableTxnIds.push(item.txnId);
-    }
-  }
-  return {
-    ok: true,
-    mode: 'preview',
-    superseded,
-    supersededCount: superseded.length,
-    affectedCount: superseded.length,
-    activeCount: activeTxnIds.length,
-    unverifiableCount: unverifiableTxnIds.length,
-    activeTxnIds,
-    unverifiableTxnIds,
-    pendingConfirmCount: cur.pendingConfirmCount,
-  };
-}
-
-/**
- * DF-013 受控清理执行：仅从仓外 pending-confirm.json 移除实时核验仍为 superseded 的条目；
- * 对工作区磁盘零写入、对 reviews.json 零自动审批；仍匹配 postSha256 的活跃条目一律拒绝清理。
- */
-export async function pruneSupersededPendingConfirms({
-  workspaceRoot = '.',
-  homeDir = null,
-  runtimeBaseDir = null,
-  txnIds = null,
-} = {}) {
-  const layout = await resolveStudioRuntimeLayout({ workspaceRoot, homeDir, runtimeBaseDir });
-  const requested = Array.isArray(txnIds) && txnIds.length > 0
-    ? new Set(txnIds.map(id => String(id || '').trim()).filter(Boolean))
-    : null;
-  return await enqueueForRoot(layout.rootDigest, async () => {
-    await ensureStudioRuntimeDirs(layout);
-    const cur = await readPendingConfirmStore({ workspaceRoot: layout.rootReal, homeDir, runtimeBaseDir });
-    const nowIso = new Date().toISOString();
-    const txnCache = new Map();
-    const prunedTxnIds = [];
-    const skippedActiveTxnIds = [];
-    const skippedUnverifiableTxnIds = [];
-    const nextItems = [];
-    for (const item of cur.store.items) {
-      if (!item || item.status !== 'pending_confirm') {
-        nextItems.push(item);
-        continue;
-      }
-      const txnId = String(item.txnId || '').trim();
-      if (requested && !requested.has(txnId)) {
-        nextItems.push(item);
-        continue;
-      }
-      const inspected = await inspectPendingConfirmSuperseded(item, layout, txnCache);
-      if (inspected.superseded) {
-        prunedTxnIds.push(txnId);
-        continue;
-      }
-      if (inspected.reason === 'active') skippedActiveTxnIds.push(txnId);
-      else skippedUnverifiableTxnIds.push(txnId);
-      nextItems.push(item);
-    }
-    if (prunedTxnIds.length > 0) {
-      const nextStore = {
-        schemaVersion: PENDING_CONFIRM_SCHEMA_VERSION,
-        rootDigest: layout.rootDigest,
-        updatedAt: nowIso,
-        items: nextItems,
-      };
-      await writeAtomicWithFsync(cur.filePath, `${JSON.stringify(nextStore, null, 2)}\n`, {
-        baseDir: layout.safeBaseBoundary,
-      });
-    }
-    const pendingItems = nextItems.filter(i => i && i.status === 'pending_confirm');
-    return {
-      ok: true,
-      mode: 'apply',
-      prunedTxnIds,
-      prunedCount: prunedTxnIds.length,
-      affectedCount: prunedTxnIds.length,
-      skippedActiveTxnIds,
-      rejectedActiveTxnIds: skippedActiveTxnIds,
-      skippedUnverifiableTxnIds,
-      pendingConfirmCount: pendingItems.length,
-      pendingItems,
-      at: nowIso,
-    };
-  }, { rootReal: layout.rootReal, owner: 'pending-confirm:prune-superseded' });
-}
-
-const TERMINAL_TXN_STATUSES = new Set(['confirmed', 'discarded', 'rolled_back', 'aborted']);
-
-async function readTxnRuntimeRecordForPrune(layout, txnId) {
-  const safeTxnId = String(txnId || '').replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '');
-  if (!safeTxnId) return { exists: false, record: null, dir: null, safeTxnId: '', corrupt: false };
-  const txnRoot = layout.txnDir || join(layout.runtimeDir, 'txn');
-  let txnDir;
-  try { txnDir = await assertSafePathWithinBase(txnRoot, join(txnRoot, safeTxnId)); }
-  catch { return { exists: false, record: null, dir: null, safeTxnId, corrupt: false }; }
-  const dirStat = await lstat(txnDir).catch(() => null);
-  if (!dirStat) return { exists: false, record: null, dir: txnDir, safeTxnId, corrupt: false };
-  if (dirStat.isSymbolicLink()) return { exists: true, record: null, dir: txnDir, safeTxnId, corrupt: true };
-  const txnFile = join(txnDir, 'txn.json');
-  const fileStat = await lstat(txnFile).catch(() => null);
-  if (!fileStat) return { exists: false, record: null, dir: txnDir, safeTxnId, corrupt: false };
-  if (fileStat.isSymbolicLink() || !fileStat.isFile()) return { exists: true, record: null, dir: txnDir, safeTxnId, corrupt: true };
-  try {
-    const parsed = JSON.parse(await readFile(txnFile, 'utf8'));
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { exists: true, record: null, dir: txnDir, safeTxnId, corrupt: true };
-    return { exists: true, record: parsed, dir: txnDir, safeTxnId, corrupt: false };
-  } catch {
-    return { exists: true, record: null, dir: txnDir, safeTxnId, corrupt: true };
-  }
-}
+const TERMINAL_TXN_STATUSES = NON_PENDING_TXN_STATUSES;
 
 async function evaluateStalePendingItem(item, layout, txnCache) {
   const txnId = String(item?.txnId || '').trim();
-  const itemPaths = (Array.isArray(item?.remainingPaths) && item.remainingPaths.length > 0
-    ? item.remainingPaths
-    : (Array.isArray(item?.paths) ? item.paths : []))
-    .map(normalizePruneRelPath).filter(Boolean);
+  const itemPaths = extractPendingItemPaths(item);
   const baseResult = { txnId, sessionId: item?.sessionId || null, createdAt: item?.createdAt || null, paths: itemPaths, txnStatus: null, pathStates: [] };
   if (!txnId) return { ...baseResult, stale: false, active: false, unverifiable: true, reason: 'missing_txn_id' };
+  if (itemPaths.length === 0) return { ...baseResult, stale: true, active: false, unverifiable: false, reason: 'zero_path_empty_txn' };
   let recInfo = txnCache.get(txnId);
-  if (!recInfo) { recInfo = await readTxnRuntimeRecordForPrune(layout, txnId); txnCache.set(txnId, recInfo); }
+  if (!recInfo) { recInfo = await readTxnRuntimeRecordForPending(layout, txnId); txnCache.set(txnId, recInfo); }
   if (!recInfo.exists) return { ...baseResult, stale: true, active: false, unverifiable: false, reason: 'txn_record_missing' };
   if (recInfo.corrupt || !recInfo.record) return { ...baseResult, stale: false, active: false, unverifiable: true, reason: 'txn_record_unreadable' };
   const txn = recInfo.record;
@@ -508,7 +388,7 @@ async function evaluateStalePendingItem(item, layout, txnCache) {
   baseResult.txnStatus = status || null;
   if (TERMINAL_TXN_STATUSES.has(status)) return { ...baseResult, stale: true, active: false, unverifiable: false, reason: `terminal_status_${status}` };
   const changes = Array.isArray(txn.changes) ? txn.changes.filter(c => c && typeof c === 'object' && !Array.isArray(c)) : [];
-  if (changes.length === 0) return { ...baseResult, stale: false, active: false, unverifiable: true, reason: 'no_changes' };
+  if (changes.length === 0) return { ...baseResult, stale: true, active: false, unverifiable: false, reason: 'zero_path_empty_txn' };
   const baseRoot = String(txn.execRoot || layout.rootReal || '');
   if (!baseRoot) return { ...baseResult, stale: false, active: false, unverifiable: true, reason: 'missing_root' };
   const pathStates = [];
@@ -558,7 +438,8 @@ export async function analyzeStalePendingTransactions({ workspaceRoot = '.', hom
   const stale = [];
   const active = [];
   const unverifiable = [];
-  for (const item of cur.pendingItems) {
+  for (const item of cur.store.items) {
+    if (!item || item.status !== 'pending_confirm') continue;
     const ev = await evaluateStalePendingItem(item, layout, txnCache);
     if (ev.stale) stale.push(ev);
     else if (ev.active) active.push(ev);

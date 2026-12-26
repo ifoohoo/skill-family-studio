@@ -26,7 +26,13 @@ import {
   touchHostPoolEntry,
   withSessionLock,
 } from './session-registry-store.mjs';
-import { finalizeAndPersistTurn } from './session-registry-turn-finalize.mjs';
+import {
+  buildFallbackTurnDiagnostic,
+  finalizeAndPersistTurn,
+  resolveTurnStopReason,
+} from './session-registry-turn-finalize.mjs';
+
+export { resolveTurnStopReason };
 
 function normalizeTouchedRelPath(rawPath, cwdRoot, layoutRootReal) {
   const s = String(rawPath || '').trim();
@@ -90,34 +96,6 @@ function buildStage1CliPromptEnvelope(promptText, {
     '---',
     '【工作台阶段①受控执行提示】当前轮次允许受控写入（exec）。面向普通业务负责人请用平实中文答复，尽量不裸露内部脚本路径与图谱黑话；涉及调整、废止或新建方案制品时，可直接写入合规范的 artifacts/**/*.md 文件，如需由人工确认再批量落盘，也可在答复末尾输出 ```studio-artifact-draft JSON 草案块（调整既有规则时使用 "action":"update" + "targetRef" + "changeSummary"；update 必须显式指定 "patchMode"（"append_section" 仅追加正式 Markdown 章节或 "merge_fields" 仅改摘要/关联），未通读原全文严禁 "replace_body" 且严禁写「其余章节保持不变」「（略）」等省略占位语，除非明确要求重命名否则必须省略 "title"，必须省略 "status"（严禁把 active 标为 planned））。',
   ].join('\n');
-}
-
-const NON_PERMISSION_TERMINAL_REASONS = new Set([
-  'aborted', 'aborted_by_user', 'aborted_by_system', 'auth_error', 'auth_or_quota_error',
-  'quota_exceeded', 'wall_timeout', 'idle_timeout', 'timed_out', 'timeout', 'error', 'process_failed',
-]);
-
-function isNonPermissionTerminalFailure(reason) {
-  if (!reason || reason === 'permission_denied' || reason === 'end_turn') return false;
-  if (NON_PERMISSION_TERMINAL_REASONS.has(reason)) return true;
-  return reason.startsWith('aborted') || reason.startsWith('auth_') || reason.endsWith('_timeout')
-    || /(?:^|_)(?:quota|error|failed)(?:_|$)/.test(reason);
-}
-
-export function resolveTurnStopReason({ driverRes = null, run = null, effectiveDispatchTier = 'think' } = {}) {
-  const hostStopReason = String(
-    run?.deferredTurnCompletePayload?.stopReason || driverRes?.stopReason || '',
-  ).trim().toLowerCase();
-  const hasPermissionDenials = (Array.isArray(driverRes?.permissionDenials) && driverRes.permissionDenials.length > 0)
-    || (Array.isArray(run?.permissionDenials) && run.permissionDenials.length > 0);
-  const permissionSignaled = hostStopReason === 'permission_denied' || hasPermissionDenials;
-  if (isNonPermissionTerminalFailure(hostStopReason)) return hostStopReason;
-  if (!permissionSignaled) return driverRes?.ok === false ? 'process_failed' : 'end_turn';
-  const tier = String(effectiveDispatchTier || '').trim().toLowerCase();
-  if (tier === 'exec' && driverRes?.ok === true && hostStopReason !== 'permission_denied') {
-    return 'end_turn';
-  }
-  return 'permission_denied';
 }
 
 async function runAgentCoreForTurn({
@@ -276,6 +254,9 @@ async function runAgentCoreForTurn({
           if (mockOut.usage && !run.usage) {
             run.usage = mockOut.usage;
           }
+          if (mockOut.diagnostic && typeof mockOut.diagnostic === 'object') {
+            run.diagnostic = { ...mockOut.diagnostic };
+          }
           if (mockOut.stopReason) stopReason = String(mockOut.stopReason);
         }
       }
@@ -420,6 +401,9 @@ async function runAgentCoreForTurn({
           }
         }
       }
+      if (driverRes?.diagnostic && typeof driverRes.diagnostic === 'object') {
+        run.diagnostic = { ...driverRes.diagnostic };
+      }
       if (driverRes?.aborted) {
         run.aborted = true;
         const hostAborted = String(driverRes?.stopReason || '').trim();
@@ -432,7 +416,24 @@ async function runAgentCoreForTurn({
           ? hostTimedOut
           : (timeoutKind === 'IDLE_TIMEOUT' ? 'idle_timeout' : 'wall_timeout');
       } else {
-        stopReason = resolveTurnStopReason({ driverRes, run, effectiveDispatchTier });
+        stopReason = resolveTurnStopReason({
+          driverRes,
+          run,
+          effectiveDispatchTier,
+          effectiveToolProfile,
+          agentTouchedPaths,
+        });
+      }
+      if (!run.diagnostic) {
+        const fbDiag = buildFallbackTurnDiagnostic({
+          stopReason,
+          timedOut,
+          timeoutKind,
+          hostId: resolvedHostId,
+          elapsedMs: Math.max(0, Date.now() - run.startedAtMs),
+          exitCode: typeof driverRes?.exitCode === 'number' ? driverRes.exitCode : null,
+        });
+        if (fbDiag) run.diagnostic = fbDiag;
       }
     } else {
       const resolvedFallback = await resolveHostForExecution(resolvedHostId, driver, {
@@ -733,6 +734,16 @@ export async function executeManagedTurnRun({
         run.status = 'failed';
         stopReason = err?.code || 'execution_error';
         const errMsg = scrubWithWorktree(err?.message || '流式执行失败');
+        if (!run.diagnostic) {
+          run.diagnostic = {
+            errorCode: String(err?.code || 'EXECUTION_ERROR'),
+            stopReason: String(stopReason),
+            hostId: resolvedHostId,
+            elapsedMs: Math.max(0, Date.now() - run.startedAtMs),
+            exitCode: null,
+            stderrTail: errMsg.slice(-600),
+          };
+        }
         emitFrame('message_delta', { blockId: `msg-${runId}`, deltaText: errMsg });
       }
     } finally {

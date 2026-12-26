@@ -467,7 +467,11 @@ export async function createStudioServer({
     let runInspect;
     runInspect = (async () => {
       try {
-        const entry = await inspectProjectRepo(record, emptyScanDir, { runtimeDir: activeLayout.runtimeDir });
+        const entry = await inspectProjectRepo(record, emptyScanDir, {
+          runtimeDir: activeLayout.runtimeDir,
+          homeDir: effectiveHomeDir,
+          runtimeBaseDir,
+        });
         repoCache.set(record.id, { at: Date.now(), entry, configStamp });
         repoLastGoodCache.set(record.id, entry);
         return entry;
@@ -475,7 +479,11 @@ export async function createStudioServer({
         if (!allowStaleOnTransientError || !isTransientRepoInspectError(error)) throw error;
         await new Promise(resolveSleep => setTimeout(resolveSleep, 60));
         try {
-          const entry = await inspectProjectRepo(record, emptyScanDir, { runtimeDir: activeLayout.runtimeDir });
+          const entry = await inspectProjectRepo(record, emptyScanDir, {
+            runtimeDir: activeLayout.runtimeDir,
+            homeDir: effectiveHomeDir,
+            runtimeBaseDir,
+          });
           repoCache.set(record.id, { at: Date.now(), entry, configStamp });
           repoLastGoodCache.set(record.id, entry);
           return entry;
@@ -547,7 +555,10 @@ export async function createStudioServer({
     inspectActiveWork: () => {
       const reasons = [];
       if (defaultWriteLeaseManager?.hasActiveLease?.([activeRootReal, ...touchedWriteRoots])) reasons.push('写入事务进行中');
-      if (sessionRegistry?.hasRunningTurn?.() || (Array.isArray(sessionRegistry?.listSessions?.()) && sessionRegistry.listSessions().some(s => s?.running || s?.status === 'running'))) reasons.push('智能体会话运行中');
+      const hasSessionWork = typeof sessionRegistry?.hasRunningTurn === 'function'
+        ? sessionRegistry.hasRunningTurn()
+        : (Array.isArray(sessionRegistry?.listSessions?.()) && sessionRegistry.listSessions().some(s => s?.running || s?.status === 'running'));
+      if (hasSessionWork) reasons.push('智能体会话运行中');
       if (testRunner?.hasRunningJob?.()) reasons.push('自动化测试运行中');
       if (setupInstaller?.hasRunningJob?.() || (setupInstaller?.jobs && [...setupInstaller.jobs.values()].some(j => j?.status === 'running'))) reasons.push('组件安装任务运行中');
       return { busy: reasons.length > 0, reasons };

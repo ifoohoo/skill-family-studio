@@ -6,6 +6,7 @@
 // 阶段 ④ 三轨验证总控：自动化阻断项与原生多模态双轨核收，冻结实拍指纹并结构化回写
 
 import { t, resolveServerMessage } from '../../i18n.mjs';
+import { applyReadOnlyLockToButton } from './shared-dom.mjs';
 function mapTrack1Badge(t1, isHydrating, isFullSuiteValidPass) {
   if (isHydrating) return { label: t('tests.syncing'), tone: 'zinc' };
   const status = t1?.status || (isFullSuiteValidPass ? 'passed' : 'pending');
@@ -199,6 +200,7 @@ export function renderThreeTrackVerificationConsole({
   isHydrating,
   isFullSuiteValidPass,
   threeTrackSummary,
+  readonlyLocked = null,
   reviewGateBlocked = false,
   reviewGateCount = 0,
   actionButtonEls,
@@ -221,6 +223,8 @@ export function renderThreeTrackVerificationConsole({
     : rawT1Badge;
   const t2Badge = mapTrack2Badge(t2, wuStatus, isHydrating);
   const t3Badge = mapTrack3Badge(t3, isHydrating);
+  const isReadOnlyLocked = typeof readonlyLocked === 'boolean' ? readonlyLocked : Boolean(!writable && !reviewGateBlocked);
+  const readonlyActionTip = t('tests.readonly_locked_action_tip');
   const gateLockTip = reviewGateBlocked
     ? t('tests.hub.review_gate_locked_dispatch', { count: reviewGateCount || t('tests.runner.review_pending') })
     : '';
@@ -244,6 +248,11 @@ export function renderThreeTrackVerificationConsole({
   );
   head.append(headLeft, headRight);
   hub.append(head);
+  if (isReadOnlyLocked) {
+    const roHint = mk('div', t('tests.readonly_locked_hub_hint'), 'st-notice-banner is-info st-muted-xs');
+    roHint.setAttribute('data-testid', 'tests-three-track-readonly-hint');
+    hub.append(roHint);
+  }
 
   tsState.threeTrackDispatchBusy ??= {};
   const launchMultimodalReview = async trackKey => {
@@ -300,7 +309,10 @@ export function renderThreeTrackVerificationConsole({
             : t('tests.hub.track1_visual_meta_historical', { scripts: testFiles.length, frames: t1.frameCount || 0, states: t1.coveredStates || 0, findings: t1.findingCount || 0 }))))
       : t('tests.script_testfiles_length_items_not_yet_generate_snapshot_receipt', { length: testFiles.length }));
   const c1Actions = mk('div', null, 'st-three-track-actions');
-  for (const btnEl of actionButtonEls || []) c1Actions.append(btnEl);
+  for (const btnEl of actionButtonEls || []) {
+    if (isReadOnlyLocked && btnEl?.disabled) applyReadOnlyLockToButton(btnEl, btnEl.title || readonlyActionTip);
+    c1Actions.append(btnEl);
+  }
   col1.append(
     c1Head,
     mk('p', t('tests.run_full_tests_e2e_frame_execute_trace_none_rule_execute_blocked_items'), 'st-three-track-desc'),
@@ -339,9 +351,13 @@ export function renderThreeTrackVerificationConsole({
     !t2CanDispatch || Boolean(tsState.threeTrackDispatchBusy.track2),
   );
   launchT2Btn.setAttribute('data-dispatch', 'think');
-  launchT2Btn.title = reviewGateBlocked
-    ? gateLockTip
-    : (t2CanDispatch ? t('tests.freeze_latest_frame_independent_kimi_code_session_auto_walkthrough') : t('tests.done_snapshot_confirm_current_places_writable_author_view'));
+  if (isReadOnlyLocked) {
+    applyReadOnlyLockToButton(launchT2Btn, readonlyActionTip);
+  } else {
+    launchT2Btn.title = reviewGateBlocked
+      ? gateLockTip
+      : (t2CanDispatch ? t('tests.freeze_latest_frame_independent_kimi_code_session_auto_walkthrough') : t('tests.done_snapshot_confirm_current_places_writable_author_view'));
+  }
   c2Actions.append(launchT2Btn);
   col2.append(
     c2Head,
@@ -372,9 +388,13 @@ export function renderThreeTrackVerificationConsole({
     !t3CanDispatch || Boolean(tsState.threeTrackDispatchBusy.track3),
   );
   launchT3Btn.setAttribute('data-dispatch', 'think');
-  launchT3Btn.title = reviewGateBlocked
-    ? gateLockTip
-    : (t3CanDispatch ? t('tests.freeze_latest_frame_independent_kimi_code_session_auto_review') : t('tests.done_snapshot_confirm_current_places_writable_author_view'));
+  if (isReadOnlyLocked) {
+    applyReadOnlyLockToButton(launchT3Btn, readonlyActionTip);
+  } else {
+    launchT3Btn.title = reviewGateBlocked
+      ? gateLockTip
+      : (t3CanDispatch ? t('tests.freeze_latest_frame_independent_kimi_code_session_auto_review') : t('tests.done_snapshot_confirm_current_places_writable_author_view'));
+  }
   c3Actions.append(launchT3Btn);
   col3.append(
     c3Head,

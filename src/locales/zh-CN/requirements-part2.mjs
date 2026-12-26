@@ -244,7 +244,7 @@ export default Object.freeze({
   "requirements.verifies": "测试验证",
   "requirements.publish": "发布门禁",
   "requirements.auto_skill_boundary_totalchipcount_items_expand": "查看自动绑定的技能分工边界（{total_chip_count} 项，展开）",
-  "requirements.hint_current_dir_undetected_java_maven_glaf4_dev_retained_upstream_note_current_repo": "提示：当前目录未检测到 Java/Maven/GLAF4 证据，glaf4-dev 仅保留上游包声明说明，不作为本仓必填项。",
+  "requirements.hint_current_dir_undetected_java_maven_glaf4_dev_retained_upstream_note_current_repo": "提示：当前画像不适用该外部专用执行器，仅保留上游包声明说明，不作为本仓必填项。",
   "requirements.current_repo_enable_artifact_cancel_dir_scan": "本仓启用的制品类型（取消勾选将停用对应目录扫描）",
   "requirements.write_project_profile_config_preview_expand": "查看将写入的项目画像配置预览（展开）",
   "requirements.confirm_update_project_profile_config_sync_project_graph_rule": "确认更新本项目画像配置并同步项目图谱规则",
@@ -539,5 +539,7 @@ export default Object.freeze({
   "requirements.procedure_preview_pending": "等待服务端生成确认摘要后方可执行。",
   "requirements.procedure_refresh_all_label": "全量重算所有文档版本锁",
   "requirements.procedure_refresh_all_desc": "清理已提交干净文件上的历史孤立锁，勾选或取消后会重置下方人工确认。",
-  "requirements.profile_hitl_readonly_transition_hint": "默认原文件夹只读上锁，经人工勾选下方确认项后才授权受控写入。"
+  "requirements.profile_hitl_readonly_transition_hint": "默认原文件夹只读上锁，经人工勾选下方确认项后才授权受控写入。",
+  "requirements.external_stack_runner": "外部专用执行器",
+  "requirements.readonly_locked_action_tip": "只读模式（--readonly）下已锁定，不可修改需求或发起写操作"
 });

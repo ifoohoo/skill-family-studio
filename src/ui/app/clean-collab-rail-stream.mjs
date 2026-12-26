@@ -7,8 +7,11 @@
 
 import { t } from '../../i18n.mjs';
 import { renderUserMessageBubble } from '../clean-shell/shared-dom.mjs';
+import { renderSharedRedactionModalWithBinding } from '../clean-shell/dialogue-clarify-eval-cards.mjs';
+import { normalizeSessionSlotId } from '../clean-shell/dialogue-mod-composer-keys.mjs';
 import { extractInlineArtifactDraftFromText, renderDialogueArtifactDraftCard } from '../clean-shell/dialogue-mod-draft-card.mjs';
 import { renderTxnDiffCard } from '../clean-shell/dialogue-mod-session-topbar.mjs';
+import { renderRestoredDerivedFilesBanner } from '../clean-shell/restored-derived-banner.mjs';
 import { continuePermissionRailStream, renderPermissionInterruptedCard } from '../clean-shell/dialogue-mod-permission.mjs';
 import { mergeThoughtDisplay, splitThinkContent } from '../clean-shell/dialogue-think-splitter.mjs';
 import { stripArtifactDraftFences } from '../clean-shell/artifact-draft-fence.mjs';
@@ -21,12 +24,25 @@ import { StreamingBlockRenderer } from '../rich-content-sanitized-mount.mjs';
 import { createStatusBadgeNode } from '../tri-shell-state.mjs';
 import { appActions, el, state } from './state-and-dom.mjs';
 
-export function resolveCollabStageLabels() {
-  const lp = state.bootLoaded ? appActions.getEffectiveLifecycleProgress?.() : null;
-  const snapStageLabels = state?.snap?.profileContext?.stageLabels || null;
+export function resolveCollabStageLabels(lpOverride = null) {
+  const lp = lpOverride || (state.bootLoaded ? appActions.getEffectiveLifecycleProgress?.() : null) || state.lifecycleProgress || null;
+  const profileCtx = state?.snap?.profileContext || null;
+  const snapStageLabels = profileCtx?.stageLabels || null;
+  const isNonSkillProfile = Boolean(
+    profileCtx
+    && (profileCtx.hasSkillFamilyPack === false
+      || profileCtx.exitGatePolicy === 'profile-exit-gates'
+      || profileCtx.exitGatePolicy === 'unconfigured'),
+  );
   const isExemptBlind = Boolean(lp?.threeTruthGate?.isDeterministicScriptExempt || lp?.threeTruthGate?.isPureDocsExempt);
-  const verify = lp?.stageLabels?.verify || snapStageLabels?.verify || (isExemptBlind ? t('shell.test_verify') : t('shell.test_blind_test')) || t('dialogue.test_verify');
-  const release = lp?.stageLabels?.release || snapStageLabels?.release || t('shell.trial_release') || t('dialogue.trial_release');
+  const verify = lp?.stageLabels?.verify
+    || snapStageLabels?.verify
+    || ((isExemptBlind || isNonSkillProfile) ? t('shell.test_verify') : t('shell.test_blind_test'))
+    || t('dialogue.test_verify');
+  const release = lp?.stageLabels?.release
+    || snapStageLabels?.release
+    || (isNonSkillProfile ? t('shell.delivery_ready') : t('shell.trial_release'))
+    || t('dialogue.trial_release');
   return { verify, release };
 }
 
@@ -45,6 +61,27 @@ export function resolveCollabAnchorTitle(anchor, activeClean) {
   const stageKey = anchorUid === 'stage:tests' ? 'verify' : (anchorUid === 'stage:release' ? 'release' : '');
   if (stageKey) return resolveCollabStageLabels()[stageKey];
   const storedTitle = String(anchor?.title || '').trim();
+  if (activeClean === 'release') {
+    const legacyReleaseTitles = new Set([
+      t('shell.trial_release'),
+      t('dialogue.trial_release'),
+      t('dialogue.trial_release_ui_0316'),
+      t('shell.delivery_ready'),
+    ]);
+    if (!storedTitle || legacyReleaseTitles.has(storedTitle) || anchorUid.startsWith('stage:')) {
+      return resolveCollabStageLabels().release;
+    }
+  }
+  if (activeClean === 'tests') {
+    const legacyVerifyTitles = new Set([
+      t('shell.test_verify'),
+      t('shell.test_blind_test'),
+      t('dialogue.test_verify'),
+    ]);
+    if (!storedTitle || legacyVerifyTitles.has(storedTitle) || anchorUid.startsWith('stage:')) {
+      return resolveCollabStageLabels().verify;
+    }
+  }
   return storedTitle || String(STAGE_ANCHOR_LABELS[activeClean] || t('dialogue.stage_collab')).trim();
 }
 
@@ -156,7 +193,7 @@ export function buildWaterfallStream(turns, rendererMap, scrollKey, activeClean,
         : (Array.isArray(turn.fileDiffs) ? turn.fileDiffs : []);
       if (changes.length > 0 && turn.txnStatus !== 'no_changes') {
         const diffEl = renderTxnDiffCard(document, {
-          dlg: cardCtx.dlg, opts: cardCtx.opts, curRepoId: cardCtx.curRepoId,
+          dlg: cardCtx.dlg, opts: { ...cardCtx.opts, onOpenTab: nextTab => appActions.switchCleanTab?.(nextTab) }, curRepoId: cardCtx.curRepoId,
           writable: cardCtx.writable, apiJson: cardCtx.apiJson, apiPost: cardCtx.apiPost,
           onToast: cardCtx.onToast, rerenderDialogue: cardCtx.rerender,
         }, turn.txnId, changes, {
@@ -168,6 +205,15 @@ export function buildWaterfallStream(turns, rendererMap, scrollKey, activeClean,
           ...(Array.isArray(turn.restoredDerivedFiles) && turn.restoredDerivedFiles.length > 0 ? { restoredDerivedFiles: turn.restoredDerivedFiles } : {}),
         });
         if (diffEl) card.append(diffEl);
+      } else if (Array.isArray(turn.restoredDerivedFiles) && turn.restoredDerivedFiles.length > 0) {
+        const isAbandoned = ['discarded', 'aborted', 'rolled_back'].includes(String(turn.txnStatus || '').toLowerCase()) || Boolean(turn.aborted);
+        const derivedCard = renderRestoredDerivedFilesBanner(document, {
+          restoredDerivedFiles: turn.restoredDerivedFiles,
+          opts: { ...cardCtx.opts, onOpenTab: nextTab => appActions.switchCleanTab?.(nextTab) },
+          isAbandoned,
+          asStandaloneCard: true,
+        });
+        if (derivedCard) card.append(derivedCard);
       }
       const receiptLocateCard = renderReviewReceiptArchiveCard(document, {
         state: cardCtx.state,
@@ -182,6 +228,7 @@ export function buildWaterfallStream(turns, rendererMap, scrollKey, activeClean,
         surface: 'collab-rail',
         onLocatePanelArchive: () => {
           focusStage2ArchivePanelButton(document, {
+            isStage2Active: state.cleanTab === 'requirements',
             onOpenTab: nextTab => appActions.switchCleanTab?.(nextTab),
           });
         },
@@ -202,4 +249,40 @@ export function buildWaterfallStream(turns, rendererMap, scrollKey, activeClean,
     stream.append(card);
   }
   return stream;
+}
+
+export function syncCollabRedactionModalOverlay(dlg, curRepoId, activeBucket, {
+  onConfirmSend,
+  onCancel,
+  onToast,
+  rerender,
+} = {}) {
+  if (typeof document === 'undefined' || !document.body) return;
+  const existingHost = document.getElementById('cleanCollabRedactionModalHost');
+  const modalState = dlg?.redactionModal || null;
+  const matchesBucket = Boolean(
+    modalState
+    && (modalState.boundRepoId ?? null) === (curRepoId ?? null)
+    && normalizeSessionSlotId(modalState.boundSessionId) === activeBucket.sessionId,
+  );
+  if (!matchesBucket) {
+    existingHost?.remove?.();
+    return;
+  }
+  const modalEl = renderSharedRedactionModalWithBinding(document, {
+    dlg,
+    curRepoId,
+    onToast,
+    rerender,
+    onConfirmSend,
+    onCancel,
+  });
+  if (!modalEl) {
+    existingHost?.remove?.();
+    return;
+  }
+  const hostEl = existingHost || el('div', null, 'st-collab-redaction-modal-host');
+  hostEl.id = 'cleanCollabRedactionModalHost';
+  hostEl.replaceChildren(modalEl);
+  if (!existingHost) document.body.append(hostEl);
 }

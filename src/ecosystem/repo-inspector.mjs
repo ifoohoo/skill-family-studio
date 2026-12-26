@@ -142,7 +142,7 @@ async function inspectUnconfiguredRepoOverview(realPath) {
   };
 }
 
-export async function inspectProjectRepo(record, emptyScanDir, { runtimeDir = null } = {}) {
+export async function inspectProjectRepo(record, emptyScanDir, { runtimeDir = null, homeDir = null, runtimeBaseDir = null } = {}) {
   if (!(await exists(join(record.realPath, 'artifact-graph.config.yaml')))) {
     const [colResult, unconfiguredOverview, testSuite, profileContext] = await Promise.all([
       loadRepoCollections(record.realPath).catch(() => ({
@@ -152,7 +152,7 @@ export async function inspectProjectRepo(record, emptyScanDir, { runtimeDir = nu
         companionPaths: new Set(),
       })),
       inspectUnconfiguredRepoOverview(record.realPath),
-      buildRepoTestSuite(record.realPath, [], [], { runtimeDir }),
+      buildRepoTestSuite(record.realPath, [], [], { runtimeDir, homeDir, runtimeBaseDir }),
       inspectRepoProfileContext({ repoReal: record.realPath, configStatus: 'unconfigured', schema: null }).catch(() => null),
     ]);
     const { _extraReadablePaths = [], ...publicTestSuite } = testSuite;
@@ -644,7 +644,7 @@ export async function inspectProjectRepo(record, emptyScanDir, { runtimeDir = nu
       .filter(c => c.count > 0),
   ];
 
-  const testSuiteRaw = await buildRepoTestSuite(record.realPath, graphNodes, edges, { runtimeDir });
+  const testSuiteRaw = await buildRepoTestSuite(record.realPath, graphNodes, edges, { runtimeDir, homeDir, runtimeBaseDir });
   const { _extraReadablePaths = [], ...publicTestSuite } = testSuiteRaw;
   for (const ep of _extraReadablePaths) companionPaths.add(ep);
 

@@ -261,6 +261,7 @@ export const RUNTIME_STORE_ERROR_CODES = Object.freeze({
   CREDENTIAL_PROFILE_NOT_FOUND: 'CREDENTIAL_PROFILE_NOT_FOUND',
   INVALID_CREDENTIAL_STATUS: 'INVALID_CREDENTIAL_STATUS',
   INSECURE_CREDENTIAL_PERMISSIONS: 'INSECURE_CREDENTIAL_PERMISSIONS',
+  STUDIO_TEST_RUNTIME_ISOLATION_REQUIRED: 'STUDIO_TEST_RUNTIME_ISOLATION_REQUIRED',
 });
 
 export function makeStoreError(code, message, statusCode = 400, extra = {}) {
@@ -451,33 +452,48 @@ export async function resolveStudioRuntimeLayout({
   homeDir = null,
   runtimeBaseDir = null,
 } = {}) {
+  const envRuntimeDir = typeof process.env.SKILL_FAMILY_STUDIO_RUNTIME_DIR === 'string' && process.env.SKILL_FAMILY_STUDIO_RUNTIME_DIR.trim()
+    ? process.env.SKILL_FAMILY_STUDIO_RUNTIME_DIR.trim()
+    : '';
+  const envRuntimeHome = typeof process.env.STUDIO_RUNTIME_HOME === 'string' && process.env.STUDIO_RUNTIME_HOME.trim()
+    ? process.env.STUDIO_RUNTIME_HOME.trim()
+    : '';
+  if (Boolean(process.env.NODE_TEST_CONTEXT) && !runtimeBaseDir && !homeDir && !envRuntimeDir && !envRuntimeHome) {
+    throw makeStoreError(
+      RUNTIME_STORE_ERROR_CODES.STUDIO_TEST_RUNTIME_ISOLATION_REQUIRED,
+      '测试环境（NODE_TEST_CONTEXT）必须显式传入 runtimeBaseDir 或 homeDir，或设置 STUDIO_RUNTIME_HOME / SKILL_FAMILY_STUDIO_RUNTIME_DIR 隔离运行态目录，禁止写入真实用户主目录。',
+      500,
+    );
+  }
+  const effectiveRuntimeBaseDir = runtimeBaseDir || envRuntimeDir || null;
+  const effectiveHomeInput = homeDir || envRuntimeHome || null;
   const rootReal = await resolveCanonicalWorkspaceRoot(workspaceRoot);
   const rootDigest = computePathDigest(rootReal);
-  const effectiveHome = homeDir ? resolve(String(homeDir)) : homedir();
+  const effectiveHome = effectiveHomeInput ? resolve(String(effectiveHomeInput)) : homedir();
   const defaultPaths = resolveDefaultStudioPaths({ homeDir: effectiveHome });
 
-  const runtimeBase = runtimeBaseDir
-    ? resolve(String(runtimeBaseDir))
+  const runtimeBase = effectiveRuntimeBaseDir
+    ? resolve(String(effectiveRuntimeBaseDir))
     : defaultPaths.runtimeRootDir;
 
-  // 若显式传入 runtimeBaseDir，始终以 runtimeBase 为运行态写入安全边界（允许与 homeDir 解耦）
-  const safeBaseBoundary = runtimeBaseDir ? runtimeBase : defaultPaths.homeDir;
+  // 若显式传入 runtimeBaseDir（或通过环境隔离目录注入），始终以 runtimeBase 为运行态写入安全边界（允许与 homeDir 解耦）
+  const safeBaseBoundary = effectiveRuntimeBaseDir ? runtimeBase : defaultPaths.homeDir;
 
   const runtimeDir = await assertSafePathWithinBase(safeBaseBoundary, join(runtimeBase, rootDigest));
   const credentialsDir = await assertSafePathWithinBase(safeBaseBoundary, join(runtimeBase, 'credentials'));
   const daemonsDir = join(runtimeDir, 'daemons');
-  const daemonIndexDir = runtimeBaseDir && !homeDir
+  const daemonIndexDir = effectiveRuntimeBaseDir && !effectiveHomeInput
     ? join(runtimeBase, '.daemons-index')
     : defaultPaths.daemonsIndexDir;
 
-  const daemonIndexBoundary = runtimeBaseDir && !homeDir ? runtimeBase : defaultPaths.homeDir;
+  const daemonIndexBoundary = effectiveRuntimeBaseDir && !effectiveHomeInput ? runtimeBase : defaultPaths.homeDir;
 
   return {
     rootReal,
     rootDigest,
     safeBaseBoundary,
     daemonIndexBoundary,
-    prefsDir: runtimeBaseDir && !homeDir ? runtimeBase : defaultPaths.prefsDir,
+    prefsDir: effectiveRuntimeBaseDir && !effectiveHomeInput ? runtimeBase : defaultPaths.prefsDir,
     runtimeBase,
     runtimeParent: runtimeBase,
     credentialsDir,

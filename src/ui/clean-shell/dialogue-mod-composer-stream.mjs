@@ -217,6 +217,7 @@ export function attachDialogueAuthoritativeStream({
             const d = JSON.parse(ev.data || '{}');
             if (d.txnId) assistantTurn.txnId = d.txnId;
             if (Array.isArray(d.changes)) assistantTurn.changes = d.changes;
+            if (Array.isArray(d.restoredDerivedFiles) && d.restoredDerivedFiles.length > 0) assistantTurn.restoredDerivedFiles = d.restoredDerivedFiles;
             if (d.usage) assistantTurn.usage = d.usage;
             if (d.stopReason) assistantTurn.stopReason = d.stopReason;
             if (d.hostId) assistantTurn.hostId = d.hostId;

@@ -235,24 +235,132 @@ export function clearArchivedReviewReceipt(dlg, { sessionId = '', turnId = '' } 
   }
 }
 
-export function focusStage2ArchivePanelButton(doc, { onOpenTab = null } = {}) {
-  if (!doc) return false;
+export function findPendingColdReviewReceiptTurns(dlg, curRepoId) {
+  if (!dlg || typeof dlg !== 'object') return [];
+  const repoKey = String(curRepoId || '').trim();
+  const activeSid = String(dlg.activeSessionByRepo?.[repoKey] ?? dlg.activeSessionId ?? '').trim();
+  const activeMeta = (repoKey && dlg.activeSessionMetaByRepo?.[repoKey]) || {};
+  const candidates = [];
+  const seenKeys = new Set();
+
+  const pushTurns = (turns, fallbackSid, meta) => {
+    if (!Array.isArray(turns) || turns.length === 0) return;
+    for (let i = turns.length - 1; i >= 0; i -= 1) {
+      const turn = turns[i];
+      if (!turn || turn.role !== 'assistant' || turn.isStreaming) continue;
+      if (!extractReceiptBlockFromText(turn.text)) continue;
+      const sid = String(turn.serverSessionId || fallbackSid || '').trim();
+      const tid = String(turn.id || `turn-${i}`).trim();
+      const dedupeKey = `${sid || '__local__'}::${tid}`;
+      if (seenKeys.has(dedupeKey)) continue;
+      seenKeys.add(dedupeKey);
+      const archived = resolveArchivedReviewReceipt(dlg, { sessionId: sid, turnId: tid });
+      const justArchivedInPanel = Boolean(dlg._stage2JustArchivedKeys?.[dedupeKey]);
+      if (archived && !archived.isError && !justArchivedInPanel) continue;
+      candidates.push({
+        turn,
+        sessionId: sid,
+        meta: meta && typeof meta === 'object' ? meta : (sid && sid === activeSid ? activeMeta : {}),
+        isActiveSession: Boolean(sid ? sid === activeSid : !activeSid),
+      });
+      break;
+    }
+  };
+
+  if (repoKey && Array.isArray(dlg.turnsByRepo?.[repoKey])) {
+    pushTurns(dlg.turnsByRepo[repoKey], activeSid, activeMeta);
+  }
+  const buckets = dlg.sessionBucketsByKey && typeof dlg.sessionBucketsByKey === 'object'
+    ? Object.values(dlg.sessionBucketsByKey)
+    : [];
+  const repoBuckets = buckets
+    .filter(b => b && (!repoKey || !b.repoId || String(b.repoId) === repoKey))
+    .sort((a, b) => {
+      const aActive = String(a.sessionId || '') === activeSid ? 1 : 0;
+      const bActive = String(b.sessionId || '') === activeSid ? 1 : 0;
+      return bActive - aActive;
+    });
+  for (const bucket of repoBuckets) {
+    const bSid = bucket.sessionId && bucket.sessionId !== '__draft__' ? String(bucket.sessionId) : '';
+    pushTurns(bucket.turns, bSid, bucket.meta || (bSid === activeSid ? activeMeta : {}));
+  }
+  return candidates;
+}
+
+export function renderStage2PanelReceiptArchiveCards(doc, {
+  state,
+  dlg,
+  curRepoId,
+  writable,
+  apiPost,
+  onToast,
+  opts,
+  rerenderDialogue,
+} = {}) {
+  if (!doc || !writable || state?.isReadOnlyConsumer || state?.repoAccessRole === 'colleague' || state?.navState?.consumerLockMode === 'locked_consumer') {
+    return [];
+  }
+  const candidates = findPendingColdReviewReceiptTurns(dlg, curRepoId);
+  const cards = [];
+  for (const cand of candidates) {
+    const card = renderReviewReceiptArchiveCard(doc, {
+      state,
+      dlg,
+      curRepoId,
+      writable,
+      activeMeta: cand.meta,
+      apiPost,
+      onToast,
+      opts,
+      rerenderDialogue,
+      surface: 'panel',
+    }, cand.turn);
+    if (card) cards.push(card);
+  }
+  return cards;
+}
+
+function queryStage2ArchivePanelButton(doc) {
+  if (!doc) return null;
+  const inlineHost = doc.querySelector?.('[data-testid="stage2-cold-review-inline-host"]') || null;
   const host = doc.getElementById?.('cleanShellHost') || doc;
-  const target = host.querySelector?.('[data-testid="review-archive-receipt-btn"]')
+  return inlineHost?.querySelector?.('[data-testid="review-archive-receipt-btn"]')
+    || inlineHost?.querySelector?.('[data-testid="review-run-archive-btn"]')
+    || host.querySelector?.('[data-testid="review-archive-receipt-btn"]')
     || host.querySelector?.('[data-testid="review-run-archive-btn"]')
     || doc.querySelector?.('[data-testid="review-archive-receipt-btn"]')
     || doc.querySelector?.('[data-testid="review-run-archive-btn"]')
     || null;
-  if (target) {
-    expandAncestorDetails(target);
-    target.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
-    target.focus?.({ preventScroll: false });
-    return true;
+}
+
+function focusResolvedArchiveButton(target) {
+  if (!target) return false;
+  expandAncestorDetails(target);
+  target.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+  target.focus?.({ preventScroll: false });
+  return true;
+}
+
+export function focusStage2ArchivePanelButton(doc, { onOpenTab = null, isStage2Active = null } = {}) {
+  if (!doc) return false;
+  if (isStage2Active !== false) {
+    const immediate = queryStage2ArchivePanelButton(doc);
+    if (immediate) return focusResolvedArchiveButton(immediate);
   }
   if (typeof onOpenTab === 'function') {
     onOpenTab('requirements');
+    const afterSwitch = queryStage2ArchivePanelButton(doc);
+    if (afterSwitch) return focusResolvedArchiveButton(afterSwitch);
+    const retryFocus = () => {
+      const delayed = queryStage2ArchivePanelButton(doc);
+      if (delayed) focusResolvedArchiveButton(delayed);
+    };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(retryFocus);
+    else if (typeof queueMicrotask === 'function') queueMicrotask(retryFocus);
     return true;
   }
+  const fallbackTarget = queryStage2ArchivePanelButton(doc);
+  if (fallbackTarget) return focusResolvedArchiveButton(fallbackTarget);
   return false;
 }
 
@@ -435,6 +543,10 @@ export function renderReviewReceiptArchiveCard(doc, {
             partialCount: res.partialArchive?.archivedTargetCount || null,
           },
         });
+        if (surface === 'panel') {
+          dlg._stage2JustArchivedKeys = dlg._stage2JustArchivedKeys || {};
+          dlg._stage2JustArchivedKeys[flightKey] = true;
+        }
         if (dlg.coldReviewRoundStatesKeyByRepo) {
           delete dlg.coldReviewRoundStatesKeyByRepo[curRepoId];
         }

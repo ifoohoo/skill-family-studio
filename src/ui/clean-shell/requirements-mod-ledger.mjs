@@ -17,7 +17,7 @@ import {
   formatHumanStatus,
   humanizeDocumentBaseTitle,
 } from '../../human-semantic-summary.mjs';
-import { computeActiveReviewGateState, createDom } from './shared-dom.mjs';
+import { applyReadOnlyLockToButton, computeActiveReviewGateState, createDom } from './shared-dom.mjs';
 import { preserveScrollAndFocus } from '../dom-preserve.mjs';
 import {
   ensureCleanShellState,
@@ -392,29 +392,23 @@ export function renderRequirementsLedgerSection(doc, {
         mBadge.title = formatEntityHoverTooltip({ title: mTitle, id: String(req.mergedInto) });
         dRow.append(mBadge);
       }
+      const roTip = t('requirements.readonly_locked_action_tip');
+      const lockIfRo = btn => (!writable ? applyReadOnlyLockToButton(btn, roTip) : btn);
       dRow.append(
-        testBtn(isDetailOpen ? t('requirements.collapse_details') : t('requirements.details'), `req-detail-btn-${reqId}`, 'st-btn st-btn-xs', ev => {
+        testBtn(isDetailOpen ? t('requirements.collapse_details') : t('requirements.details'), `req-detail-btn-${reqId}`, 'st-btn st-btn-xs', ev => { ev?.stopPropagation?.(); toggleDetail(); }),
+        lockIfRo(testBtn(isEditing ? t('requirements.collapse_ui_2020') : t('requirements.change'), `req-disposition-btn-${reqId}`, 'st-btn st-btn-xs', ev => {
           ev?.stopPropagation?.();
-          toggleDetail();
-        }),
-        testBtn(isEditing ? t('requirements.collapse_ui_2020') : t('requirements.change'), `req-disposition-btn-${reqId}`, 'st-btn st-btn-xs', ev => {
-          ev?.stopPropagation?.();
-          if (rq.editingDispositionId === reqId) {
-            rq.editingDispositionId = null;
-          } else {
-            rq.editingDispositionId = reqId;
-            rq.dispositionValue = dispKey;
-            rq.dispositionStatus = req.status || '';
-            rq.dispositionReason = req.dispositionReason || '';
-            rq.dispositionMergeTarget = req.mergedInto || '';
-          }
+          if (!writable) return;
+          if (rq.editingDispositionId === reqId) rq.editingDispositionId = null;
+          else { rq.editingDispositionId = reqId; rq.dispositionValue = dispKey; rq.dispositionStatus = req.status || ''; rq.dispositionReason = req.dispositionReason || ''; rq.dispositionMergeTarget = req.mergedInto || ''; }
           renderReqRowsInPlace();
-        }),
-        ...(!isUnconfRepo ? [testBtn(isDecomposeOpen ? t('requirements.collapse_ui_2830') : t('requirements.downstream_ui_2831'), `req-decompose-open-btn-${reqId}`, 'st-btn st-btn-xs', ev => {
+        }, !writable)),
+        ...(!isUnconfRepo ? [lockIfRo(testBtn(isDecomposeOpen ? t('requirements.collapse_ui_2830') : t('requirements.downstream_ui_2831'), `req-decompose-open-btn-${reqId}`, 'st-btn st-btn-xs', ev => {
           ev?.stopPropagation?.();
+          if (!writable) return;
           rq.decomposeOpenReqId = rq.decomposeOpenReqId === reqId ? null : reqId;
           remountRequirementsIfActive();
-        }, !writable)] : []),
+        }, !writable))] : []),
       );
       tdDisp.append(dRow);
       if (req.dispositionReason) tdDisp.append(mk('div', t('requirements.note_req_dispositionreason', { disposition_reason: req.dispositionReason }), 'st-muted-xs'));
@@ -441,18 +435,14 @@ export function renderRequirementsLedgerSection(doc, {
             const targetObj = resolveReqTargetDisplay(targetItem, snap);
             detLinks.append(badge(`${targetObj.typeLabel}：${targetObj.title}`, 'indigo'));
             if (!isUnconfRepo && targetObj.uid && !String(targetObj.uid).startsWith('requirement:')) {
-              detLinks.append(testBtn(
-                t('requirements.edit_targetobj_code_targetobj_title', { code: targetObj.code || targetObj.title }),
-                `req-target-edit-${targetObj.code || targetObj.uid}`,
-                'st-btn st-btn-xs',
-                () => {
-                  setActiveStage2Drawer(rq, 'edit', 'stage2-open-artifact-edit-btn');
-                  rq.editingArtifactTarget = targetObj.uid || targetObj.code || targetObj.path;
-                  rq.loadedArtifactEdit = null;
-                  rq.artifactEditSaveMsg = null;
-                  remountRequirementsIfActive();
-                },
-              ));
+              detLinks.append(lockIfRo(testBtn(t('requirements.edit_targetobj_code_targetobj_title', { code: targetObj.code || targetObj.title }), `req-target-edit-${targetObj.code || targetObj.uid}`, 'st-btn st-btn-xs', () => {
+                if (!writable) return;
+                setActiveStage2Drawer(rq, 'edit', 'stage2-open-artifact-edit-btn');
+                rq.editingArtifactTarget = targetObj.uid || targetObj.code || targetObj.path;
+                rq.loadedArtifactEdit = null;
+                rq.artifactEditSaveMsg = null;
+                remountRequirementsIfActive();
+              }, !writable)));
             }
           }
         } else {
@@ -472,6 +462,8 @@ export function renderRequirementsLedgerSection(doc, {
           statusRow.append(mk('span', t('requirements.status_ui_2838'), 'st-muted-xs'));
           const lcSel = mk('select', null, 'st-select');
           lcSel.style.maxWidth = '150px';
+          lcSel.disabled = !writable;
+          if (!writable) lcSel.title = roTip;
           lcSel.setAttribute('data-testid', `req-status-select-${reqId}`);
           for (const sv of allowedLifecycleStatuses) {
             const opt = mk('option', formatHumanStatus(sv) || sv);
@@ -523,6 +515,7 @@ export function renderRequirementsLedgerSection(doc, {
             }
           }
           }, !writable || statusSaving);
+          lockIfRo(saveStatusBtn);
           statusRow.append(lcSel, saveStatusBtn);
           detBox.append(statusRow);
 
@@ -550,20 +543,24 @@ export function renderRequirementsLedgerSection(doc, {
               autoSend: false,
             });
           }, !writable);
+          lockIfRo(reviseBtn);
           reviseBtn.setAttribute('data-dispatch', 'exec');
 
           const isReqEditOpen = rq.editOpenReqId === reqId;
-          const inlineEditBtn = testBtn(
+          const inlineEditBtn = lockIfRo(testBtn(
             isReqEditOpen ? t('requirements.collapse_requirement_edit') : t('requirements.edit_requirement_summary'),
             'req-detail-edit-btn',
             `st-btn st-btn-xs${isReqEditOpen ? ' is-active' : ''}`,
             () => {
+              if (!writable) return;
               rq.editOpenReqId = isReqEditOpen ? null : reqId;
               remountRequirementsIfActive();
             },
-          );
+            !writable,
+          ));
           const devGateBlocked = computeActiveReviewGateState(state, snap, curRepoId).blocked;
           const launchDevBtn = testBtn(t('requirements.develop_session'), 'req-detail-launch-dev-btn', 'st-btn st-btn-xs', () => {
+            if (!writable) return;
             if (devGateBlocked) { onToast?.(t('requirements.unreviewed_done_round_review_signoff'), { tone: 'warn' }); return; }
             opts.onOpenAnchorSession?.({
               anchor: reqAnchor, dispatchTier: 'exec', role: 'build', title: t('requirements.develop_execute_reqhumantitle', { req_human_title: reqHumanTitle }),
@@ -572,6 +569,7 @@ export function renderRequirementsLedgerSection(doc, {
             });
           }, !writable || devGateBlocked);
           if (devGateBlocked) launchDevBtn.title = t('requirements.unreviewed_done_round_review_signoff_develop_session');
+          else lockIfRo(launchDevBtn);
           launchDevBtn.setAttribute('data-dispatch', 'exec');
 
           detActs.append(discussBtn, reviseBtn, launchDevBtn, inlineEditBtn);
