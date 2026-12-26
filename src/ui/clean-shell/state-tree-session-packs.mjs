@@ -123,6 +123,7 @@ export function hydrateSessionTurnsFromPayload(sess) {
   const rawTurns = Array.isArray(sess?.turns) ? sess.turns : [];
   const pickTurnMeta = t => ({
     ...(t?.txnId ? { txnId: t.txnId } : {}),
+    ...(t?.txnStatus ? { txnStatus: t.txnStatus } : {}),
     ...(t?.parentTxnId ? { parentTxnId: t.parentTxnId } : {}),
     ...(Array.isArray(t?.changes) ? { changes: t.changes } : {}),
     ...(Array.isArray(t?.fileDiffs) ? { fileDiffs: t.fileDiffs } : {}),

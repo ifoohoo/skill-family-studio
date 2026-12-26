@@ -35,6 +35,118 @@ import {
   showStudioToast,
 } from './api-and-feedback.mjs';
 
+function parseSseEventPayload(ev) {
+  if (!ev) return null;
+  try {
+    const raw = typeof ev === 'object' && 'data' in ev ? ev.data : ev;
+    if (typeof raw === 'string') return JSON.parse(raw);
+    return raw && typeof raw === 'object' ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function isExplicitOtherRepoEvent(eventRepoId) {
+  if (!eventRepoId || !state.repoId) return false;
+  const repos = Array.isArray(state.repos) ? state.repos : [];
+  const curRepo = repos.find(r => r && (r.id === state.repoId || r.name === state.repoId)) || null;
+  if (
+    eventRepoId === state.repoId
+    || (curRepo && (eventRepoId === curRepo.id || eventRepoId === curRepo.name || eventRepoId === curRepo.displayName))
+  ) {
+    return false;
+  }
+  if (repos.length === 1) return false;
+  if (repos.length > 1) {
+    return repos.some(r => r && r !== curRepo && (r.id === eventRepoId || r.name === eventRepoId));
+  }
+  // repos 为空：若已加载完真实生态（单仓/零仓启动）不误判为他仓；仅在单测未加载 repos 夹具中按严格 repoId 区分
+  return !state._reposLoaded;
+}
+
+export function handleRuntimeChangeSseEvent(ev, { scheduleLegacyRuntimeRefresh = null } = {}) {
+  state.rtSseStatus = 'connected';
+  const payload = parseSseEventPayload(ev);
+  const eventRepoId = typeof payload?.repoId === 'string' ? payload.repoId.trim() : '';
+  if (isExplicitOtherRepoEvent(eventRepoId)) {
+    state.dirtyRepos = state.dirtyRepos || {};
+    state.dirtyRepos[eventRepoId] = true;
+    const cs = state._cleanShell;
+    if (cs?.tests?.statusByRepo) delete cs.tests.statusByRepo[eventRepoId];
+    if (cs?.requirements?.dataByRepo) delete cs.requirements.dataByRepo[eventRepoId];
+    if (state.realOrchestrationByRepo) delete state.realOrchestrationByRepo[eventRepoId];
+    return { handled: 'dirty_other_repo', repoId: eventRepoId };
+  }
+  if (appActions.isCleanShellActive?.()) {
+    if (state.repoId) void appActions.loadStudioSessionsForRepo?.(state.repoId, { force: true });
+    appActions.scheduleCleanSseRefresh?.({
+      refresh: true,
+      includeOrch: state.cleanTab === 'orchestration',
+      includeEnv: true,
+    });
+    return { handled: 'clean_refresh', repoId: eventRepoId || state.repoId || null };
+  }
+  if (state.tab === 'runtime' && typeof scheduleLegacyRuntimeRefresh === 'function') {
+    scheduleLegacyRuntimeRefresh();
+    return { handled: 'legacy_runtime_refresh', repoId: eventRepoId || state.repoId || null };
+  }
+  return { handled: 'noop', repoId: eventRepoId || null };
+}
+
+export async function handleCatalogChangeSseEvent(ev) {
+  const payload = parseSseEventPayload(ev);
+  const eventRepoId = typeof payload?.repoId === 'string' ? payload.repoId.trim() : '';
+  const rqState = state._cleanShell?.requirements || null;
+  if (rqState) {
+    rqState.inboxNeedsRefreshByRepo = rqState.inboxNeedsRefreshByRepo || {};
+    if (eventRepoId) rqState.inboxNeedsRefreshByRepo[eventRepoId] = true;
+    else if (state.repoId) rqState.inboxNeedsRefreshByRepo[state.repoId] = true;
+  }
+  const isOtherRepo = isExplicitOtherRepoEvent(eventRepoId);
+  if (rqState && state.repoId && !isOtherRepo && rqState.inboxPanelOpenByRepo?.[state.repoId]) {
+    rqState.inboxRefreshByRepo?.[state.repoId]?.({ force: true });
+  }
+  state.docCache?.clear?.();
+  state.wbRemediation = null;
+  if (appActions.isCleanShellActive?.()) {
+    appActions.scheduleCleanSseRefresh?.({ refresh: true, includeOrch: true, includeEnv: true, updateSidebar: true });
+    return;
+  }
+  const repoSuffix = state.repoId ? `&repo=${encodeURIComponent(state.repoId)}` : '';
+  const fresh = await apiJson(`/api/studio/state?refresh=1${repoSuffix}`);
+  state.lifecycleSummary = fresh.lifecycle || state.lifecycleSummary;
+  if (typeof fresh.ownsLifecycleMatrix === 'boolean') {
+    appActions.syncRepoLifecycleOwnership(state.repoId, fresh.ownsLifecycleMatrix);
+  }
+  state.lifecycleData = null;
+  appActions.syncLifecycleTabVisibility();
+  await appActions.applyEcosystemUpdate(fresh.ecosystem);
+}
+
+export function handleReviewRunUpdatedSseEvent(ev) {
+  const payload = parseSseEventPayload(ev);
+  const repoId = payload?.repoId || payload?.run?.repoId || null;
+  if (!repoId) return;
+  state.activeReviewRunByRepo = state.activeReviewRunByRepo || {};
+  state.activeReviewRunByRepo[repoId] = payload.run || null;
+  if (isExplicitOtherRepoEvent(repoId)) return;
+  appActions.updateTopbarSummary?.();
+  const inClean = Boolean(appActions.isCleanShellActive?.());
+  const inReviewView = inClean ? (state.cleanTab === 'requirements' || state.cleanTab === 'graph') : state.tab === 'review';
+  const runStatus = String(payload?.run?.status || payload?.status || '');
+  const isSettledStatus = ['awaiting_confirmation', 'archived', 'failed', 'cancelled'].includes(runStatus);
+  if (inClean) {
+    appActions.syncCleanModuleTabs?.();
+    if (inReviewView || isSettledStatus) {
+      appActions.scheduleCleanSseRefresh?.({ refresh: runStatus === 'archived' });
+    }
+    return;
+  }
+  if (inReviewView && typeof appActions.renderActiveTab === 'function') {
+    appActions.renderActiveTab();
+  }
+}
+
 export function setupStudioLiveSync() {
   try {
     if (state._tabSync) state._tabSync.close();
@@ -122,67 +234,17 @@ export function setupStudioLiveSync() {
           state.annotations = fresh.annotations || [];
           appActions.updateTopbarSummary();
         },
-        'catalog-change': async () => {
-          state.docCache?.clear?.();
-          state.wbRemediation = null;
-          if (appActions.isCleanShellActive()) {
-            appActions.scheduleCleanSseRefresh({ refresh: true, includeOrch: true, includeEnv: true, updateSidebar: true });
-            return;
-          }
-          const repoSuffix = state.repoId ? `&repo=${encodeURIComponent(state.repoId)}` : '';
-          const fresh = await apiJson(`/api/studio/state?refresh=1${repoSuffix}`);
-          state.lifecycleSummary = fresh.lifecycle || state.lifecycleSummary;
-          if (typeof fresh.ownsLifecycleMatrix === 'boolean') {
-            appActions.syncRepoLifecycleOwnership(state.repoId, fresh.ownsLifecycleMatrix);
-          }
-          state.lifecycleData = null;
-          appActions.syncLifecycleTabVisibility();
-          await appActions.applyEcosystemUpdate(fresh.ecosystem);
-        },
-        'runtime-change': () => {
-          state.rtSseStatus = 'connected';
-          if (appActions.isCleanShellActive()) {
-            if (state.repoId) void appActions.loadStudioSessionsForRepo(state.repoId, { force: true });
-            appActions.scheduleCleanSseRefresh({
-              refresh: true,
-              includeOrch: state.cleanTab === 'orchestration',
-              includeEnv: true,
-            });
-            return;
-          }
-          if (state.tab === 'runtime') {
+        'catalog-change': ev => handleCatalogChangeSseEvent(ev),
+        'runtime-change': ev => handleRuntimeChangeSseEvent(ev, {
+          scheduleLegacyRuntimeRefresh: () => {
             if (rtRefreshTimer) clearTimeout(rtRefreshTimer);
             rtRefreshTimer = setTimeout(() => {
               rtRefreshTimer = null;
               appActions.renderRuntimePanel();
             }, 200);
-          }
-        },
-        'review-run-updated': ev => {
-          let payload = null;
-          try {
-            const raw = ev && typeof ev === 'object' && 'data' in ev ? ev.data : ev;
-            payload = typeof raw === 'string' ? JSON.parse(raw) : (raw && typeof raw === 'object' ? raw : null);
-          } catch {
-            payload = null;
-          }
-          const repoId = payload?.repoId;
-          if (!repoId) return;
-          state.activeReviewRunByRepo = state.activeReviewRunByRepo || {};
-          state.activeReviewRunByRepo[repoId] = payload.run || null;
-          if (repoId === state.repoId) {
-            appActions.updateTopbarSummary?.();
-            const inClean = Boolean(appActions.isCleanShellActive?.());
-            const inReviewView = inClean ? state.cleanTab === 'requirements' : state.tab === 'review';
-            if (inReviewView) {
-              if (typeof appActions.renderActiveTab === 'function') {
-                appActions.renderActiveTab();
-              } else if (inClean) {
-                appActions.scheduleCleanSseRefresh?.({ refresh: false });
-              }
-            }
-          }
-        },
+          },
+        }),
+        'review-run-updated': ev => handleReviewRunUpdatedSseEvent(ev),
       },
       onReconnecting: () => { state.rtSseStatus = 'reconnecting'; },
       onReconnected: () => { state.rtSseStatus = 'connected'; },

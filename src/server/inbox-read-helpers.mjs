@@ -10,6 +10,30 @@ const GRAPHEME_SEGMENTER = typeof Intl !== 'undefined' && typeof Intl.Segmenter 
   ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
   : null;
 
+const BOUNDARY_SEGMENT_RE = /[\s，。；、！？：,.;!?:）】」』》)\]—–\-/]/;
+
+export function truncateAtWordOrPunctuationBoundary(str, maxGraphemes) {
+  const s = String(str ?? '').replace(/\s+/g, ' ').trim();
+  if (!s || maxGraphemes <= 0) return '';
+  const segs = GRAPHEME_SEGMENTER
+    ? [...GRAPHEME_SEGMENTER.segment(s)].map(seg => seg.segment)
+    : [...s];
+  if (segs.length <= maxGraphemes) return s;
+  const minKeep = Math.max(8, Math.floor(maxGraphemes * 0.6));
+  let cutIdx = maxGraphemes;
+  for (let i = maxGraphemes; i >= minKeep; i -= 1) {
+    const ch = segs[i - 1] || '';
+    const nextCh = segs[i] || '';
+    if (BOUNDARY_SEGMENT_RE.test(ch) || /\s/.test(nextCh)) {
+      cutIdx = i;
+      break;
+    }
+  }
+  const trimmed = segs.slice(0, cutIdx).join('').replace(/[\s，、：,;:\-/—–]+$/, '').trim()
+    || segs.slice(0, maxGraphemes).join('').trim();
+  return `${trimmed}…`;
+}
+
 export function truncateGraphemes(str, maxGraphemes) {
   const s = String(str ?? '');
   if (!s || maxGraphemes <= 0) return '';
@@ -45,9 +69,10 @@ function mapInboxIdeaForRead(item, { publicTier = true, extraSecrets = [] } = {}
   if (hasBadStringField('text') || hasBadStringField('title') || hasBadStringField('body') || hasBadStringField('summary') || hasBadStringField('context')) {
     return null;
   }
-  const cleanText = (val, maxLen) => {
+  const cleanText = (val, maxLen, { graceful = false } = {}) => {
     const raw = String(val ?? '').replace(/\s+/g, ' ').trim();
-    return truncateGraphemes(publicTier ? redactInboxTextForPublicTier(raw, extraSecrets) : raw, maxLen);
+    const masked = publicTier ? redactInboxTextForPublicTier(raw, extraSecrets) : raw;
+    return graceful ? truncateAtWordOrPunctuationBoundary(masked, maxLen) : truncateGraphemes(masked, maxLen);
   };
   const rawId = item.id ?? item.ideaId ?? '';
   if (rawId !== null && rawId !== undefined && typeof rawId !== 'string' && typeof rawId !== 'number') {
@@ -67,8 +92,8 @@ function mapInboxIdeaForRead(item, { publicTier = true, extraSecrets = [] } = {}
     return null;
   }
 
-  const title = cleanText(rawTitle || rawText || rawSummary || rawBody, 240);
-  const summary = cleanText(rawSummary || rawContext || rawBody || rawDescription || rawText || rawTitle, 1200);
+  const title = cleanText(rawTitle || rawText || rawSummary || rawBody, 240, { graceful: true });
+  const summary = cleanText(rawSummary || rawContext || rawBody || rawDescription || rawText || rawTitle, 1200, { graceful: true });
   const text = cleanText(normalizedDisplayText, 1200);
   const status = cleanText(item.status ?? 'captured', 40) || 'captured';
   const capturedRaw = item.capturedAt ?? item.createdAt ?? item.at ?? null;

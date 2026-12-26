@@ -32,7 +32,7 @@ async function runReadonlyGit(repoReal, args) {
     {
       cwd: repoReal,
       timeout: 3000,
-      maxBuffer: 512 * 1024,
+      maxBuffer: 2 * 1024 * 1024,
       env: buildSafeGitEnv(repoReal),
     },
   );
@@ -133,9 +133,7 @@ export async function inspectRepoDeliverySummary({
     hasHeadCommit = false;
   }
 
-  const statusOut = await runReadonlyGit(absRepo, ['status', '--porcelain']).catch(() => '');
   const statusZOut = await runReadonlyGit(absRepo, ['status', '--porcelain', '-z', '-uall']).catch(() => '');
-  const rawLines = statusOut.split('\n').filter(line => line.length >= 3);
   const entries = parsePorcelainV1Z(statusZOut);
   let stagedCount = 0;
   let untrackedCount = 0;
@@ -161,7 +159,7 @@ export async function inspectRepoDeliverySummary({
   }
 
   const statusDigest = createHash('sha256')
-    .update(`${branch}|${headSha || ''}|${statusOut}`)
+    .update(`${branch}|${headSha || ''}|${statusZOut}`)
     .digest('hex');
 
   let causalAcceptance = null;
@@ -187,7 +185,7 @@ export async function inspectRepoDeliverySummary({
     headSha,
     headSubject,
     statusDigest,
-    dirtyCount: rawLines.length,
+    dirtyCount: changedFiles.length,
     stagedCount,
     untrackedCount,
     untrackedFiles,

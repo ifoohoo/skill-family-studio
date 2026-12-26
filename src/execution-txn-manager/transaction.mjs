@@ -20,6 +20,11 @@ import {
   writeAtomicWithFsync,
 } from '../runtime-store/core.mjs';
 import {
+  beginControlledExecCausalRecord,
+  finishControlledExecCausalRecord,
+  reconcileRunRecordOnDiscard,
+} from '../runtime-store/causal-bookkeeping.mjs';
+import {
   DERIVED_PROTECTED_REL_PATHS,
   TXN_SCHEMA_VERSION,
   defaultWriteLeaseManager,
@@ -76,10 +81,13 @@ export async function executeWriteTransaction(
     draftOverlayDir = null,
     runtimeBaseDir = null,
     homeDir = null,
+    repoId = null,
+    runId = null,
     sessionId = null,
     turnId = null,
     owner = 'agent',
     kind = 'agent',
+    requiresManualConfirm = undefined,
     authorHostId = null,
     authorModelId = null,
     authorModelFamily = null,
@@ -119,6 +127,29 @@ export async function executeWriteTransaction(
     async (leaseInfo) => {
       const txnId = `txn-${Date.now()}-${randomUUID().slice(0, 8)}`;
       const createdAt = new Date().toISOString();
+      const isDraftTrack = Boolean(absExecRoot !== absRoot || absDraftOverlay || draftSliceId);
+      const shouldTrackCausal = kind === 'agent' || kind === 'artifact_draft_apply' || kind === 'deterministic_write';
+      const causalKind = kind === 'agent' ? 'agent_exec' : 'deterministic_write';
+      const effectiveRequiresManualConfirm = typeof requiresManualConfirm === 'boolean'
+        ? requiresManualConfirm
+        : (kind === 'agent');
+      const causalCtx = shouldTrackCausal
+        ? await beginControlledExecCausalRecord({
+            runtimeDir: layout.runtimeDir,
+            repoReal: absRoot,
+            repoId,
+            runId: runId || turnId || txnId,
+            txnId,
+            sessionId,
+            owner,
+            kind: causalKind,
+            draftTrack: isDraftTrack,
+            draftSliceId,
+            execRoot: absExecRoot,
+            draftOverlayDir: absDraftOverlay,
+            startedAt: createdAt,
+          })
+        : null;
 
       // 1. 采集全量前像（保留字节供落盘与自动还原使用；v2 下扫描固定路径合成工作树）
       const preSnapshot = await captureUnlimitedTreeSnapshot(absExecRoot, {
@@ -344,9 +375,11 @@ export async function executeWriteTransaction(
           ? (aborted ? 'aborted' : 'blocked')
           : (aborted ? 'aborted' : 'committed'));
 
+      const completedAt = new Date().toISOString();
       const txnRecord = {
         schemaVersion: TXN_SCHEMA_VERSION,
         txnId,
+        ...(causalCtx ? { causalRunId: causalCtx.runId, draftTrack: causalCtx.draftTrack } : {}),
         rootDigest: layout.rootDigest,
         rootReal: absRoot,
         execRoot: absExecRoot,
@@ -366,7 +399,7 @@ export async function executeWriteTransaction(
         ...(timeoutKind ? { timeoutKind: String(timeoutKind) } : {}),
         errorMessage: execError ? String(execError.message || execError) : null,
         createdAt,
-        completedAt: new Date().toISOString(),
+        completedAt,
         preHashes,
         postHashes,
         changes: persistedChanges,
@@ -382,6 +415,26 @@ export async function executeWriteTransaction(
         join(txnDir, 'txn.json'),
         `${JSON.stringify(txnRecord, null, 2)}\n`,
       );
+      if (causalCtx) {
+        await finishControlledExecCausalRecord({
+          runtimeDir: layout.runtimeDir,
+          repoReal: absRoot,
+          execRoot: absExecRoot,
+          repoId: causalCtx.repoId,
+          runId: causalCtx.runId,
+          txnId,
+          kind: causalKind,
+          requiresManualConfirm: effectiveRequiresManualConfirm,
+          draftTrack: causalCtx.draftTrack,
+          t0LiveSnapshot: causalCtx.t0LiveSnapshot,
+          persistedChanges,
+          restoredOutOfScopeFiles,
+          restoredReadOnlySourceFiles,
+          execError,
+          aborted,
+          completedAt,
+        });
+      }
       if (
         persistedChanges.length > 0
         && (effectiveAuthorHostId || effectiveAuthorModelId || effectiveAuthorModelFamily || effectiveAuthorModelLineage)
@@ -422,6 +475,7 @@ export async function executeWriteTransaction(
  */
 export async function discardTransaction({
   rootReal,
+  repoId = null,
   runtimeBaseDir = null,
   homeDir = null,
   txnId,
@@ -561,6 +615,16 @@ export async function discardTransaction({
       txn.discardedAt = new Date().toISOString();
 
       await writeAtomicWithFsync(txnFile, `${JSON.stringify(txn, null, 2)}\n`);
+      const causalDiscard = await reconcileRunRecordOnDiscard({
+        runtimeDir: layout.runtimeDir,
+        repoReal: absRoot,
+        repoId,
+        txn,
+        targetRoot,
+        revertedPaths: [...restoredPaths, ...removedPaths],
+        remainingPaths: remaining,
+        discardedAt: txn.discardedAt,
+      });
 
       return {
         ok: true,
@@ -568,6 +632,7 @@ export async function discardTransaction({
         restoredPaths,
         removedPaths,
         skippedUnattributed,
+        causalDiscard,
         txn,
       };
     },

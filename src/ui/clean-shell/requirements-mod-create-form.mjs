@@ -18,7 +18,13 @@ import {
   formatHumanStatus,
   humanizeDocumentBaseTitle,
 } from '../../human-semantic-summary.mjs';
-import { createDom } from './shared-dom.mjs';
+import { bindDetailsToggle, createDom } from './shared-dom.mjs';
+import {
+  formatInboxStatusMeta,
+  getInboxDisplayId,
+  isPendingInboxStatus,
+  truncateInboxTitle,
+} from './inbox-display-helpers.mjs';
 import { normalizeRequirementsPayload } from './requirements-mod-shared.mjs';
 import { setActiveStage2Drawer } from './requirements-mod-drawer-host.mjs';
 import { ensureSilentCsrfToken } from '../app/api-and-feedback.mjs';
@@ -47,20 +53,29 @@ export function renderRequirementsInboxPanel(doc, {
   rq.inboxFilterByRepo = rq.inboxFilterByRepo || {};
   rq.inboxErrorByRepo = rq.inboxErrorByRepo || {};
   rq.inboxPanelOpenByRepo = rq.inboxPanelOpenByRepo || {};
+  rq.inboxNeedsRefreshByRepo = rq.inboxNeedsRefreshByRepo || {};
+  rq.inboxRefreshByRepo = rq.inboxRefreshByRepo || {};
   const fold = mk('details', null, 'st-card st-wb-subcard st-req-inbox-panel');
   fold.setAttribute('data-testid', 'req-inbox-panel');
   fold.setAttribute('data-preserve-key', 'req-inbox-panel');
-  const summaryEl = mk('summary', (rq.inboxByRepo[curRepoId]
+  const formatSummaryTitle = () => (rq.inboxByRepo[curRepoId]
     ? t('requirements.inbox_panel_title_count', { count: Array.isArray(rq.inboxByRepo[curRepoId].items) ? rq.inboxByRepo[curRepoId].items.length : 0 })
-    : t('requirements.inbox_panel_title')));
+    : t('requirements.inbox_panel_title'));
+  const summaryEl = mk('summary', formatSummaryTitle());
   fold.append(summaryEl);
   const body = mk('div', null, 'st-focus-stack');
-  const loadInbox = () => {
-    if (rq.inboxLoadingByRepo[curRepoId] || rq.inboxByRepo[curRepoId]) return;
+  const syncSummaryText = () => {
+    summaryEl.textContent = formatSummaryTitle();
+  };
+  const loadInbox = ({ force = false } = {}) => {
+    if (rq.inboxLoadingByRepo[curRepoId]) return;
+    if (!force && rq.inboxByRepo[curRepoId] && !rq.inboxNeedsRefreshByRepo[curRepoId]) return;
     if (typeof apiJson !== 'function') return;
+    rq.inboxNeedsRefreshByRepo[curRepoId] = false;
     rq.inboxLoadingByRepo[curRepoId] = true;
     rq.inboxErrorByRepo[curRepoId] = null;
-    Promise.resolve(apiJson(`/api/studio/inbox/list?repo=${encodeURIComponent(curRepoId)}`))
+    if (fold.open) buildBodyContent();
+    Promise.resolve(apiJson(`/api/studio/inbox/list?repo=${encodeURIComponent(curRepoId)}`, { cache: 'no-store' }))
       .then(res => {
         if (!res || res.ok === false) throw new Error(res?.error || 'inbox_load_failed');
         rq.inboxByRepo[curRepoId] = {
@@ -74,15 +89,14 @@ export function renderRequirementsInboxPanel(doc, {
       })
       .finally(() => {
         rq.inboxLoadingByRepo[curRepoId] = false;
+        syncSummaryText();
         if (fold.open) buildBodyContent();
-        remountRequirementsIfActive?.();
       });
   };
+  rq.inboxRefreshByRepo[curRepoId] = ({ force = true } = {}) => loadInbox({ force });
   const buildBodyContent = () => {
     const inboxState = rq.inboxByRepo[curRepoId] || null;
-    summaryEl.textContent = inboxState
-      ? t('requirements.inbox_panel_title_count', { count: Array.isArray(inboxState.items) ? inboxState.items.length : 0 })
-      : t('requirements.inbox_panel_title');
+    syncSummaryText();
     body.replaceChildren();
     body.append(mk('div', t('requirements.inbox_panel_hint'), 'st-muted-xs'));
     const filterRow = mk('div', null, 'st-graph-controls');
@@ -102,7 +116,6 @@ export function renderRequirementsInboxPanel(doc, {
     filterSel.addEventListener('change', () => {
       rq.inboxFilterByRepo[curRepoId] = filterSel.value;
       buildBodyContent();
-      remountRequirementsIfActive?.();
     });
     filterRow.append(filterSel);
     body.append(filterRow);
@@ -123,7 +136,7 @@ export function renderRequirementsInboxPanel(doc, {
     const itemsAll = Array.isArray(inboxState.items) ? inboxState.items : [];
     const items = filter === 'all'
       ? itemsAll
-      : itemsAll.filter(it => String(it?.status || 'captured') === filter);
+      : itemsAll.filter(it => isPendingInboxStatus(it?.status));
     if (items.length === 0) {
       body.append(mk('div', t('requirements.inbox_empty_filtered'), 'st-muted-xs'));
       return;
@@ -132,28 +145,33 @@ export function renderRequirementsInboxPanel(doc, {
     listBox.setAttribute('data-testid', 'req-inbox-list');
     for (const item of items) {
       const itemId = String(item?.id || '');
+      const displayId = getInboxDisplayId(item);
       const itemBox = mk('div', null, 'st-wb-subcard st-focus-stack');
       itemBox.setAttribute('data-testid', `req-inbox-item-${itemId || 'unknown'}`);
+      if (displayId) itemBox.setAttribute('data-idea-id', displayId);
       const head = mk('div', null, 'st-focus-card-head');
-      const statusVal = String(item?.status || 'captured');
-      const statusLabel = statusVal === 'captured'
-        ? t('requirements.inbox_status_captured')
-        : (statusVal === 'promoted'
-          ? t('requirements.inbox_status_promoted')
-          : t('requirements.inbox_status_other', { status: statusVal }));
-      const rawTitle = String(item?.title || itemId || '');
-      const titleText = rawTitle.length > 240 ? `${rawTitle.slice(0, 240)}…` : rawTitle;
+      const statusMeta = formatInboxStatusMeta(item?.status);
+      const rawTitle = String(item?.title || '').trim() || t('requirements.inbox_untitled_item');
+      const titleTrunc = truncateInboxTitle(rawTitle, 72);
+      const titleEl = mk('strong', titleTrunc.text, 'st-primary-title');
+      titleEl.title = titleTrunc.fullText;
       head.append(
-        mk('strong', titleText, 'st-primary-title'),
-        badge(statusLabel, statusVal === 'captured' ? 'amber' : 'zinc'),
+        titleEl,
+        badge(statusMeta.label, statusMeta.tone),
       );
       itemBox.append(head);
       if (item?.summary) {
-        const rawSummary = String(item.summary);
-        const summaryText = rawSummary.length > 600 ? `${rawSummary.slice(0, 600)}…` : rawSummary;
-        itemBox.append(mk('div', summaryText, 'st-muted-xs'));
+        const summaryTrunc = truncateInboxTitle(String(item.summary), 600);
+        const summaryEl = mk('div', summaryTrunc.text, 'st-muted-xs');
+        if (summaryTrunc.truncated) summaryEl.title = summaryTrunc.fullText;
+        itemBox.append(summaryEl);
       }
       const metaRow = mk('div', null, 'st-graph-controls');
+      if (displayId) {
+        const idEl = mk('span', displayId, 'st-muted-xs st-tabular');
+        idEl.setAttribute('data-idea-id', displayId);
+        metaRow.append(idEl);
+      }
       if (item?.source) metaRow.append(mk('span', t('requirements.inbox_source_label', { source: String(item.source).slice(0, 120) }), 'st-muted-xs'));
       if (item?.capturedAt) metaRow.append(mk('span', t('requirements.inbox_captured_at_label', { captured_at: String(item.capturedAt).slice(0, 64) }), 'st-muted-xs'));
       metaRow.append(testBtn(
@@ -189,21 +207,19 @@ export function renderRequirementsInboxPanel(doc, {
     }
     body.append(listBox);
   };
-  fold.addEventListener('toggle', () => {
-    rq.inboxPanelOpenByRepo[curRepoId] = Boolean(fold.open);
-    if (fold.open) {
-      loadInbox();
+  bindDetailsToggle(fold, {
+    getOpen: () => Boolean(rq.inboxPanelOpenByRepo[curRepoId]),
+    setOpen: openNow => {
+      rq.inboxPanelOpenByRepo[curRepoId] = openNow;
+    },
+    onOpen: ({ initial }) => {
+      loadInbox({ force: !initial || Boolean(rq.inboxNeedsRefreshByRepo[curRepoId]) });
       buildBodyContent();
-      remountRequirementsIfActive?.();
-    } else {
+    },
+    onClose: () => {
       body.replaceChildren();
-    }
+    },
   });
-  if (rq.inboxPanelOpenByRepo[curRepoId]) {
-    fold.open = true;
-    loadInbox();
-    buildBodyContent();
-  }
   fold.append(body);
   return fold;
 }

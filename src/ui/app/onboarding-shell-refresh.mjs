@@ -39,26 +39,51 @@ import {
 import { syncCleanModuleTabs } from './onboarding-shell-tabs.mjs';
 import { renderCleanShell } from './onboarding-shell-render.mjs';
 
+const MAX_DEFERRED_REMOUNT_MS = 3000;
 let explicitRefreshSeq = 0;
 let sseRefreshSeq = 0;
 let pendingSilentIncludeEnv = false;
 let lastStreamingForcedRefreshAt = 0;
+let pendingRemount = false;
+let pendingRemountTimer = null;
+let pendingRemountCheckTimer = null;
+let pendingRemountCleanup = null;
 const lastAppliedByRepo = new Map();
 
 function isDialogueStreamingNow() {
   return Boolean(ensureCleanShellState(state)?.dialogue?.streamingActive);
 }
 
-function shouldSkipCleanHostRemountOnSse() {
+function isNodeInsideHost(host, node) {
+  if (!host || !node) return false;
+  if (host === node) return true;
+  if (typeof host.contains === 'function') {
+    try { return Boolean(host.contains(node)); } catch {}
+  }
+  let cur = node;
+  let guard = 0;
+  while (cur && guard < 100) {
+    if (cur === host) return true;
+    cur = cur.parentNode || null;
+    guard += 1;
+  }
+  return false;
+}
+
+export function shouldSkipCleanHostRemountOnSse() {
   if (typeof document === 'undefined') return false;
   const cleanHost = document.getElementById('cleanShellHost');
   if (!cleanHost) return false;
   const ae = document.activeElement;
-  const inputType = ae?.tagName === 'INPUT' ? String(ae.type || 'text').toLowerCase() : '';
-  const isEditingControl = ae?.tagName === 'TEXTAREA'
-    || ae?.tagName === 'SELECT'
-    || (ae?.tagName === 'INPUT' && !['radio', 'checkbox', 'button', 'submit', 'reset'].includes(inputType));
-  if (ae && cleanHost.contains(ae) && isEditingControl) {
+  const tag = String(ae?.tagName || '').toUpperCase();
+  const inputType = tag === 'INPUT' ? String(ae.type || 'text').toLowerCase() : '';
+  const isEditingOrInteractiveControl = tag === 'TEXTAREA'
+    || tag === 'SELECT'
+    || tag === 'SUMMARY'
+    || Boolean(ae?.isContentEditable)
+    || ae?.getAttribute?.('aria-expanded') === 'true'
+    || (tag === 'INPUT' && !['radio', 'checkbox', 'button', 'submit', 'reset'].includes(inputType));
+  if (ae && isNodeInsideHost(cleanHost, ae) && isEditingOrInteractiveControl) {
     return true;
   }
   if (state.cleanTab === 'dialogue') {
@@ -73,6 +98,77 @@ function shouldSkipCleanHostRemountOnSse() {
     return true;
   }
   return false;
+}
+
+export function clearPendingCleanRemount() {
+  pendingRemount = false;
+  state._pendingCleanRemount = false;
+  if (pendingRemountTimer) {
+    clearTimeout(pendingRemountTimer);
+    pendingRemountTimer = null;
+  }
+  if (pendingRemountCheckTimer) {
+    clearTimeout(pendingRemountCheckTimer);
+    pendingRemountCheckTimer = null;
+  }
+  if (typeof pendingRemountCleanup === 'function') {
+    try { pendingRemountCleanup(); } catch {}
+    pendingRemountCleanup = null;
+  }
+}
+
+export function getPendingCleanRemountState() {
+  return { pendingRemount, hasTimer: Boolean(pendingRemountTimer) };
+}
+
+export function flushPendingCleanRemount({ force = false, renderFn = null } = {}) {
+  if (!pendingRemount) return false;
+  if (!force && shouldSkipCleanHostRemountOnSse()) return false;
+  clearPendingCleanRemount();
+  if (!isCleanShellActive()) return false;
+  if (state.cleanTab === 'graph' && state.graphMode === 'archify') {
+    appActions.updateTopbarSummary?.();
+    syncCleanModuleTabs();
+    appActions.renderCleanRightProgressRail?.();
+    return true;
+  }
+  const doRender = typeof renderFn === 'function' ? renderFn : (shellBridge.renderCleanShell || renderCleanShell);
+  const mc = typeof document !== 'undefined' ? document.getElementById('st-main-canvas') : null;
+  preserveScrollAndFocus(mc, () => {
+    doRender();
+  }, { doc: typeof document !== 'undefined' ? document : null });
+  return true;
+}
+
+export function scheduleDeferredCleanRemount({ maxDelayMs = MAX_DEFERRED_REMOUNT_MS, renderFn = null } = {}) {
+  pendingRemount = true;
+  state._pendingCleanRemount = true;
+  const hostEl = typeof document !== 'undefined' ? document.getElementById('cleanShellHost') : null;
+  if (!pendingRemountCleanup && hostEl && typeof hostEl.addEventListener === 'function') {
+    const onInteractionCheck = () => {
+      if (!pendingRemount) return;
+      if (pendingRemountCheckTimer) clearTimeout(pendingRemountCheckTimer);
+      pendingRemountCheckTimer = setTimeout(() => {
+        pendingRemountCheckTimer = null;
+        flushPendingCleanRemount({ force: false, renderFn });
+      }, 0);
+      pendingRemountCheckTimer.unref?.();
+    };
+    hostEl.addEventListener('focusout', onInteractionCheck);
+    hostEl.addEventListener('change', onInteractionCheck);
+    pendingRemountCleanup = () => {
+      hostEl.removeEventListener?.('focusout', onInteractionCheck);
+      hostEl.removeEventListener?.('change', onInteractionCheck);
+    };
+  }
+  if (!pendingRemountTimer) {
+    const delay = Number.isFinite(Number(maxDelayMs)) && Number(maxDelayMs) > 0 ? Number(maxDelayMs) : MAX_DEFERRED_REMOUNT_MS;
+    pendingRemountTimer = setTimeout(() => {
+      pendingRemountTimer = null;
+      flushPendingCleanRemount({ force: true, renderFn });
+    }, delay);
+    pendingRemountTimer.unref?.();
+  }
 }
 
 export async function silentRefreshRepoAndState({
@@ -121,12 +217,18 @@ export async function silentRefreshRepoAndState({
     : Promise.resolve(null)
   );
 
-  const [freshState, freshRepo, freshRel, freshEnv] = await Promise.all([
+  const shouldFetchTxns = Boolean(reqRepoId && !appActions.isCleanReadOnlyConsumer?.());
+  const txnsUrl = shouldFetchTxns
+    ? `/api/studio/txns?repo=${encodeURIComponent(reqRepoId)}&limit=20`
+    : null;
+
+  const [freshState, freshRepo, freshRel, freshEnv, , freshTxns] = await Promise.all([
     apiJson(stateUrl, { cache: 'no-store' }).catch(() => null),
     repoPromise,
     apiJson(relUrl, { cache: 'no-store' }).catch(() => null),
     needEnv ? apiJson('/api/studio/env', { cache: 'no-store' }).catch(() => null) : Promise.resolve(null),
     reqRepoId ? appActions.hydrateRepoReturnSamples(reqRepoId) : Promise.resolve(null),
+    txnsUrl ? apiJson(txnsUrl, { cache: 'no-store' }).catch(() => null) : Promise.resolve(null),
   ]);
   if (isStaleRefresh()) return null;
   const completedAtMs = Date.now();
@@ -204,6 +306,48 @@ export async function silentRefreshRepoAndState({
     if (isStaleRefresh()) return null;
   }
   const csForTests = ensureCleanShellState(state);
+  if (reqRepoId && freshTxns && freshTxns.ok !== false && csForTests?.dialogue) {
+    csForTests.dialogue.txnsByRepo = csForTests.dialogue.txnsByRepo || {};
+    csForTests.dialogue.txnsByRepo[reqRepoId] = freshTxns;
+    const pendingSet = new Set(
+      (Array.isArray(freshTxns.pendingConfirmItems) ? freshTxns.pendingConfirmItems : [])
+        .map(item => String(item?.txnId || '').trim())
+        .filter(Boolean),
+    );
+    const txnRecMap = new Map();
+    const txList = Array.isArray(freshTxns.transactions)
+      ? freshTxns.transactions
+      : (Array.isArray(freshTxns.txns) ? freshTxns.txns : []);
+    for (const rec of txList) {
+      const tid = String(rec?.txnId || rec?.id || '').trim();
+      if (tid) txnRecMap.set(tid, rec);
+    }
+    const syncTurnsTxnStatus = turnsList => {
+      if (!Array.isArray(turnsList)) return;
+      for (const turn of turnsList) {
+        const tid = typeof turn?.txnId === 'string' ? turn.txnId.trim() : '';
+        if (!tid) continue;
+        if (pendingSet.has(tid)) {
+          turn.txnStatus = 'pending_confirm';
+          continue;
+        }
+        const rec = txnRecMap.get(tid);
+        const recSt = String(rec?.status || '').trim().toLowerCase();
+        if (recSt === 'discarded' || recSt === 'rolled_back' || recSt === 'no_changes' || recSt === 'aborted') {
+          turn.txnStatus = recSt;
+        } else if (recSt === 'committed' || recSt === 'confirmed' || String(turn.txnStatus || '').toLowerCase() === 'pending_confirm') {
+          turn.txnStatus = 'confirmed';
+        }
+      }
+    };
+    syncTurnsTxnStatus(csForTests.dialogue.turnsByRepo?.[reqRepoId]);
+    const buckets = csForTests.dialogue.sessionBucketsByRepo?.[reqRepoId];
+    if (buckets && typeof buckets === 'object') {
+      for (const b of Object.values(buckets)) {
+        syncTurnsTxnStatus(b?.turns);
+      }
+    }
+  }
   if (state.cleanTab === 'dialogue' && csForTests.dialogue?.activeToolDrawer === 'remediation' && state.repoId) {
     state.wbRemediation = null;
     const remRes = await apiJson(
@@ -240,10 +384,14 @@ export async function silentRefreshRepoAndState({
 
   if (isCleanShellActive()) {
     appActions.renderCleanRightProgressRail();
-    if (!fromSse || !shouldSkipCleanHostRemountOnSse()) {
+    if (fromSse && shouldSkipCleanHostRemountOnSse()) {
+      scheduleDeferredCleanRemount();
+    } else {
+      clearPendingCleanRemount();
       const mc = typeof document !== 'undefined' ? document.getElementById('st-main-canvas') : null;
+      const doRender = typeof shellBridge.renderCleanShell === 'function' ? shellBridge.renderCleanShell : renderCleanShell;
       preserveScrollAndFocus(mc, () => {
-        renderCleanShell();
+        doRender();
       }, { doc: document });
     }
   }

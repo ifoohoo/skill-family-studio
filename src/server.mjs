@@ -98,6 +98,7 @@ import {
 import { createServerContextHelpers } from './server/context-helpers.mjs';
 import { createStudioRealtimeController } from './server/server-watchers.mjs';
 import { createServerTeardown } from './server/server-teardown.mjs';
+import { createRunsWaitController } from './server/runs-wait-controller.mjs';
 import { createStudioRequestHandler } from './server/server-dispatch.mjs';
 import { createRuntimeFreshnessTracker } from './server/runtime-freshness.mjs';
 import { captureUiBundleSnapshot } from './server/ui-bundle-snapshot.mjs';
@@ -315,6 +316,7 @@ export async function createStudioServer({
   };
 
   const bootId = createMonotonicBootId();
+  const runsWaitController = createRunsWaitController();
   const webappSupervisors = new Map();
   const sessionRegistry = pipelineOverrides?.sessionRegistry || new WorkspaceSessionRegistry({
     driverLoader: typeof pipelineOverrides?.loadExecutionDriver === 'function' ? pipelineOverrides.loadExecutionDriver : null,
@@ -546,7 +548,7 @@ export async function createStudioServer({
     resolvedWebUsabilityOpts, ops, ownerAuthVerifier, guardChallenges: new Map(),
     effectiveHomeDir, effectiveHostHomeDir, normalizedDefaultTab, enqueueWrite,
     startupRecoveredJobs, zombieLockRecovered, handleL2TransactionCommitted, handleL3TurnFinalized,
-    webappSupervisors, sessionRegistry, testRunner, setupInstaller,
+    webappSupervisors, sessionRegistry, testRunner, setupInstaller, runsWaitController,
     writeLeaseManager: defaultWriteLeaseManager,
     onRequestRestart,
     runtimeFreshness: createRuntimeFreshnessTracker({
@@ -639,6 +641,7 @@ export async function createStudioServer({
   const { teardownOnce } = createServerTeardown({
     server,
     realtime,
+    runsWaitController,
     testRunner,
     sessionRegistry,
     setupInstaller,

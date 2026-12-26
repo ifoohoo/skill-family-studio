@@ -192,13 +192,14 @@ export function buildWaterfallStream(turns, rendererMap, scrollKey, activeClean,
         ? turn.changes
         : (Array.isArray(turn.fileDiffs) ? turn.fileDiffs : []);
       if (changes.length > 0 && turn.txnStatus !== 'no_changes') {
+        const normTxnStatus = String(turn.txnStatus || '').toLowerCase();
         const diffEl = renderTxnDiffCard(document, {
           dlg: cardCtx.dlg, opts: { ...cardCtx.opts, onOpenTab: nextTab => appActions.switchCleanTab?.(nextTab) }, curRepoId: cardCtx.curRepoId,
           writable: cardCtx.writable, apiJson: cardCtx.apiJson, apiPost: cardCtx.apiPost,
           onToast: cardCtx.onToast, rerenderDialogue: cardCtx.rerender,
         }, turn.txnId, changes, {
-          confirmed: turn.txnStatus === 'confirmed',
-          discarded: turn.txnStatus === 'discarded',
+          confirmed: normTxnStatus === 'confirmed',
+          discarded: normTxnStatus === 'discarded' || normTxnStatus === 'rolled_back',
           txnStatus: turn.txnStatus,
           stopReason: turn.stopReason || null,
           aborted: Boolean(turn.aborted),
@@ -249,6 +250,38 @@ export function buildWaterfallStream(turns, rendererMap, scrollKey, activeClean,
     stream.append(card);
   }
   return stream;
+}
+
+export function hydrateCollabRailSessionAndTxns(dlg, curRepoId, { apiJson, hydrateSession, renderRail } = {}) {
+  if (!dlg || !curRepoId || typeof apiJson !== 'function') return;
+  dlg.txnsByRepo = dlg.txnsByRepo || {};
+  dlg._txnsHydratingByRepo = dlg._txnsHydratingByRepo || {};
+  const needSession = !dlg.sessionHydratedByRepo[curRepoId] && !dlg.sessionHydratingByRepo[curRepoId];
+  const needTxns = !dlg.txnsByRepo[curRepoId] && !dlg._txnsHydratingByRepo[curRepoId];
+  if (needTxns) {
+    dlg._txnsHydratingByRepo[curRepoId] = true;
+    void apiJson(`/api/studio/txns?repo=${encodeURIComponent(curRepoId)}&limit=20`, { cache: 'no-store' })
+      .catch(() => null)
+      .then(txnsRes => {
+        dlg._txnsHydratingByRepo[curRepoId] = false;
+        if (txnsRes?.ok !== false && txnsRes) {
+          dlg.txnsByRepo[curRepoId] = txnsRes;
+          renderRail?.();
+        }
+      });
+  }
+  if (needSession) {
+    dlg.sessionHydratingByRepo[curRepoId] = true;
+    void apiJson(`/api/studio/explore/session?repo=${encodeURIComponent(curRepoId)}`, { cache: 'no-store' })
+      .catch(() => null)
+      .then(sess => {
+        dlg.sessionHydratedByRepo[curRepoId] = true;
+        dlg.sessionHydratingByRepo[curRepoId] = false;
+        if (sess?.ok && sess.sessionId && !dlg.activeSessionByRepo?.[curRepoId]) {
+          hydrateSession?.(curRepoId, { replaceTurns: false })?.then(() => renderRail?.());
+        }
+      });
+  }
 }
 
 export function syncCollabRedactionModalOverlay(dlg, curRepoId, activeBucket, {

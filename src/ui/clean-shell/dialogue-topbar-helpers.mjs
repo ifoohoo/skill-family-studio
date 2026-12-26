@@ -1,0 +1,98 @@
+// @requirement REQ-STUDIO-044
+// @spec SPEC-STUDIO-20261227
+// 对话顶栏紧凑基线徽标计算（D2）与新建空白对话隔离辅助（W3.3，保护 lockedUserEdits）
+
+import { t } from '../../i18n.mjs';
+import { computeTrueWindowStats } from '../tri-shell-state.mjs';
+
+export function resolveTopbarContextDisplay({ turns = [], activeMeta = {}, streamingActive = false } = {}) {
+  const lastUsageTurn = [...turns].reverse().find(turn => turn?.usage);
+  const usageObj = lastUsageTurn?.usage || activeMeta?.usage || null;
+  const totalTokens = usageObj
+    ? Number(usageObj.occupancyTokens ?? ((Number(usageObj.inputTokens || 0) + Number(usageObj.outputTokens || 0)) || 0))
+    : 0;
+  const ctxWin = Number(usageObj?.contextWindowTokens || 0) || 0;
+  const wStat = ctxWin > 0 && totalTokens > 0 ? computeTrueWindowStats(totalTokens, ctxWin) : null;
+  const bpNum = Number(usageObj?.windowRatioBp || wStat?.windowRatioBp || 0) || 0;
+  const ratioPct = bpNum > 0 ? (bpNum / 100).toFixed(1) : (wStat?.known ? wStat.trueWindowPercent.toFixed(1) : null);
+  const watermarkLevel = usageObj?.watermarkLevel
+    || wStat?.watermarkLevel
+    || (bpNum > 3500 ? 'high_watermark' : (bpNum >= 2500 ? 'caution' : (totalTokens > 0 ? 'normal' : 'unknown')));
+  const hasCompletedAssistantTurn = turns.some(turn => turn && turn.role === 'assistant' && !turn.isStreaming);
+  const tokenText = ratioPct
+    ? (watermarkLevel === 'high_watermark'
+      ? t('dialogue.topbar_context_compact_high', { ratio: ratioPct })
+      : (watermarkLevel === 'caution'
+        ? t('dialogue.topbar_context_compact_caution', { ratio: ratioPct })
+        : t('dialogue.topbar_context_compact_pct', { ratio: ratioPct })))
+    : (totalTokens > 0
+      ? t('dialogue.topbar_context_compact_healthy')
+      : (streamingActive ? t('dialogue.usage') : (hasCompletedAssistantTurn ? t('dialogue.engine_usage') : t('dialogue.none_dialogue_usage'))));
+  const tokenTone = watermarkLevel === 'high_watermark' ? 'rose' : (watermarkLevel === 'caution' ? 'amber' : 'zinc');
+  const tokenTooltip = totalTokens > 0
+    ? (ctxWin > 0 && ratioPct
+      ? t('dialogue.topbar_context_tooltip_with_baseline', { tokens: totalTokens.toLocaleString(), window: ctxWin.toLocaleString(), ratio: ratioPct })
+      : t('dialogue.topbar_context_tooltip_raw', { tokens: totalTokens.toLocaleString() }))
+    : '';
+  return {
+    tokenText,
+    tokenTone,
+    tokenTooltip,
+    watermarkLevel,
+    withDot: watermarkLevel === 'caution' || watermarkLevel === 'high_watermark',
+  };
+}
+
+export function startNewBlankDialogue({
+  dlg,
+  curRepoId,
+  curRepoName,
+  writable = true,
+  rerenderDialogue,
+} = {}) {
+  if (!dlg || !curRepoId || writable === false) return false;
+  const prevSid = dlg.activeSessionId || dlg.activeSessionByRepo?.[curRepoId] || '';
+  if (prevSid && dlg.streamingActive) {
+    dlg.streamingBySessionId = dlg.streamingBySessionId || {};
+    dlg.streamingBySessionId[prevSid] = true;
+  }
+  dlg.streamSeq = (Number(dlg.streamSeq) || 0) + 1;
+  dlg.hydrateReqSeq = (Number(dlg.hydrateReqSeq) || 0) + 1;
+  dlg.userClearedDraftByRepo = dlg.userClearedDraftByRepo || {};
+  dlg.userClearedDraftByRepo[curRepoId] = true;
+  if (dlg.historyBannerDismissedByRepo) delete dlg.historyBannerDismissedByRepo[curRepoId];
+  try { dlg._hydrateAbortByRepo?.[curRepoId]?.abort?.(); } catch {}
+  if (dlg._hydrateAbortByRepo) delete dlg._hydrateAbortByRepo[curRepoId];
+  if (dlg.eventSource) {
+    try { dlg.eventSource.close(); } catch {}
+    dlg.eventSource = null;
+  }
+  dlg.streamingActive = false;
+  dlg.activeRunId = null;
+  dlg.turnsByRepo = dlg.turnsByRepo || {};
+  dlg.turnsByRepo[curRepoId] = [];
+  dlg.activeSessionId = null;
+  dlg.activeSessionByRepo = dlg.activeSessionByRepo || {};
+  dlg.activeSessionByRepo[curRepoId] = null;
+  dlg.activeSessionMetaByRepo = dlg.activeSessionMetaByRepo || {};
+  dlg.activeSessionMetaByRepo[curRepoId] = { sessionId: null, title: curRepoName, role: 'clarify' };
+  const prevClarifyState = dlg.clarifyStateByRepo?.[curRepoId] || null;
+  const prevClarifyDraft = dlg.clarifyDraftByRepo?.[curRepoId] || null;
+  const preservedLockedEdits = {
+    ...(dlg.persistedLockedUserEditsByRepo?.[curRepoId] || {}),
+    ...(prevClarifyDraft?.lockedUserEdits || {}),
+    ...(prevClarifyState?.state?.lockedUserEdits || {}),
+  };
+  if (Object.keys(preservedLockedEdits).length > 0) {
+    dlg.persistedLockedUserEditsByRepo = dlg.persistedLockedUserEditsByRepo || {};
+    dlg.persistedLockedUserEditsByRepo[curRepoId] = preservedLockedEdits;
+  }
+  dlg.blankDialogueIsolatedByRepo = dlg.blankDialogueIsolatedByRepo || {};
+  dlg.blankDialogueIsolatedByRepo[curRepoId] = true;
+  dlg.execProfileByRepo = dlg.execProfileByRepo || {};
+  dlg.execProfileByRepo[curRepoId] = 'doc_edit';
+  dlg.pendingExecPrefill = null;
+  dlg.historyPopoverOpen = false;
+  rerenderDialogue?.();
+  return true;
+}

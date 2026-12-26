@@ -78,6 +78,7 @@ export async function applyMultiArtifactDraft({
   const txnResult = await executeWriteTransaction({
     rootReal: repoReal,
     worktreeRoot: overlayReal || null,
+    repoId: repoRecord.id || null,
     runtimeBaseDir,
     homeDir,
     sessionId: resolvedProv?.sessionId || null,
@@ -251,7 +252,10 @@ export async function applyMultiArtifactDraft({
             .map(f => f.path)
             .filter(Boolean),
         )];
-        versionLockRefreshed = await refreshRepoVersionLockIfPresent(writeTargetRoot, { writtenRelPaths: allWrittenPaths });
+        versionLockRefreshed = await refreshRepoVersionLockIfPresent(writeTargetRoot, {
+          writtenRelPaths: allWrittenPaths,
+          skipCausalBookkeeping: true,
+        });
       }
 
       appliedFiles = planFiles;

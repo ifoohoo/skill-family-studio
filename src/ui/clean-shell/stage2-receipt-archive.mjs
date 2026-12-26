@@ -390,11 +390,12 @@ export function renderReviewReceiptArchiveCard(doc, {
   const tone = verdict === 'PASS' ? 'emerald' : (verdict === 'FAIL' ? 'rose' : 'amber');
   const sessionIdForCard = String(
     turn.serverSessionId
+    || activeMeta?.sessionId
     || dlg.activeSessionId
     || dlg.activeSessionByRepo?.[curRepoId]
-    || activeMeta?.sessionId
     || '',
   ).trim();
+  if (sessionIdForCard) card.setAttribute('data-cold-review-session-id', sessionIdForCard);
   const metaForCold = activeMeta?.coldReviewMeta
     ? activeMeta
     : (dlg.activeSessionMetaByRepo?.[curRepoId]?.coldReviewMeta ? dlg.activeSessionMetaByRepo[curRepoId] : null);

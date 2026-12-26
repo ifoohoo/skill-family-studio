@@ -42,12 +42,26 @@ export function resolveClarifyDisplayState(dlg, curRepoId) {
 }
 
 export function syncActiveClarifyDisplay(dlg, curRepoId) {
+  const existingLocks = {
+    ...(dlg?.persistedLockedUserEditsByRepo?.[curRepoId] || {}),
+    ...(dlg?.clarifyDraftByRepo?.[curRepoId]?.lockedUserEdits || {}),
+    ...(dlg?.clarifyStateByRepo?.[curRepoId]?.state?.lockedUserEdits || {}),
+  };
   const r = resolveClarifyDisplayState(dlg, curRepoId);
   dlg.clarifyStateByRepo = dlg.clarifyStateByRepo || {};
   dlg.clarifyDraftByRepo = dlg.clarifyDraftByRepo || {};
   dlg.clarifyStateBySession = dlg.clarifyStateBySession || {};
   dlg.clarifyDraftBySession = dlg.clarifyDraftBySession || {};
   dlg.clarifyScopeByRepo = dlg.clarifyScopeByRepo || {};
+  const mergedLocks = {
+    ...existingLocks,
+    ...(r.clarifyDraft?.lockedUserEdits || {}),
+    ...(r.clarifyState?.state?.lockedUserEdits || {}),
+  };
+  if (Object.keys(mergedLocks).length > 0) {
+    dlg.persistedLockedUserEditsByRepo = dlg.persistedLockedUserEditsByRepo || {};
+    dlg.persistedLockedUserEditsByRepo[curRepoId] = mergedLocks;
+  }
   if (r.clarifyState) dlg.clarifyStateBySession[r.scopeKey] = r.clarifyState;
   dlg.clarifyDraftBySession[r.scopeKey] = r.clarifyDraft || null;
   dlg.clarifyStateByRepo[curRepoId] = r.clarifyState || null;

@@ -95,9 +95,25 @@ function getEffectiveOnboardingState() {
   return state.navState.onboarding;
 }
 
-function isMatureTakeoverRepo() {
+export function isMatureTakeoverRepo() {
   if (!state.snap || state.snap.configStatus === 'unconfigured') return false;
-  const lp = appActions.getEffectiveLifecycleProgress();
+  const lp = appActions.getEffectiveLifecycleProgress?.();
+  const hasLiveRelease = Boolean(
+    lp?.liveReleaseBadge?.hasLiveRelease
+    || state.currentRelease?.workspaceReleaseId
+    || state.currentRelease?.releaseId
+    || Object.values(state.currentRelease?.slices || {}).some(s => s && s.verifiedReleaseId),
+  );
+  if (hasLiveRelease) return true;
+  const snapNodes = Array.isArray(state.snap.nodes) ? state.snap.nodes : [];
+  const hasPopulatedGraph = snapNodes.length > 0 || Number(state.snap.counts?.nodes || 0) > 0;
+  const requirementsCount = Number(
+    state.snap.counts?.requirements
+    ?? state.snap.requirementsCount
+    ?? snapNodes.filter(n => n && n.type === 'requirement').length
+    ?? 0,
+  );
+  if (requirementsCount > 0 || hasPopulatedGraph) return true;
   const dlgNodes = lp?.subpathTreesByModule?.dialogue?.nodes || [];
   const confirmedDims = dlgNodes.filter(n => n && /^[CD][1-4]$/.test(String(n.id || '')) && (n.status === 'completed' || n.confirmed)).length;
   const reviewableCount = Array.isArray(state.snap.reviewItems)

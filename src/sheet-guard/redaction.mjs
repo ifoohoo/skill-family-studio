@@ -37,9 +37,8 @@ export const {
   computeShannonEntropy,
   isExemptArtifactIdAssignment,
   isExemptSourceIdentifierAssignment,
+  redactText,
 } = redactionCore;
-
-const { redactText } = redactionCore;
 
 const execFileAsync = promisify(execFile);
 
@@ -72,7 +71,13 @@ function applyMaskSensitiveLiteralsDetailed(text, options = {}) {
     preserveDataUri: opts.preserveDataUri === true,
     contextualIdCardFallback: true,
   });
-  return { maskedText: res.maskedText, reasons: res.reasons, findings: res.findings, hitCount: res.hitCount };
+  return {
+    maskedText: res.maskedText,
+    reasons: res.reasons,
+    findings: res.findings,
+    hits: Array.isArray(res.hits) ? res.hits : [],
+    hitCount: res.hitCount,
+  };
 }
 
 export function maskSensitiveLiterals(text, options = {}) {
@@ -245,12 +250,17 @@ export function inspectPublicChatSensitivity(
   { endpointTier = 'public_cloud', extraSecrets = [] } = {},
 ) {
   const raw = String(text ?? '');
-  const { maskedText: secretMasked, reasons: secretReasons } = applyMaskSensitiveLiteralsDetailed(raw, {
+  const {
+    maskedText: secretMasked,
+    reasons: secretReasons,
+    hits: secretHits,
+  } = applyMaskSensitiveLiteralsDetailed(raw, {
     extraSecrets,
     endpointTier,
   });
 
   const reasons = [...secretReasons];
+  const hits = Array.isArray(secretHits) ? [...secretHits] : [];
   let outText = secretMasked;
   let sensitiveColumns = [];
 
@@ -258,6 +268,7 @@ export function inspectPublicChatSensitivity(
     const tableScan = detectSensitiveStructuredTables(outText);
     if (tableScan.hasSensitiveTable) {
       reasons.push('public_sensitive_table');
+      hits.push({ tier: 'T2', rule: 'public_sensitive_table', maskedSnippet: '[已脱敏字段]' });
       sensitiveColumns = tableScan.sensitiveColumns;
       outText = tableScan.maskedText;
     }
@@ -265,6 +276,7 @@ export function inspectPublicChatSensitivity(
     const priceWindow = detectProprietaryPriceWindow(outText);
     if (priceWindow.hit) {
       reasons.push('proprietary_price_window');
+      hits.push({ tier: 'T2', rule: 'proprietary_price_window', maskedSnippet: '[已脱敏数值]' });
       outText = priceWindow.maskedText;
     }
   }
@@ -276,6 +288,7 @@ export function inspectPublicChatSensitivity(
       intercepted: true,
       code: SHEET_GUARD_ERROR_CODES.PUBLIC_SENSITIVE_INPUT_INTERCEPTED,
       reasons: uniqueReasons,
+      hits,
       maskedText: outText,
       sensitiveColumns,
     };
@@ -284,6 +297,7 @@ export function inspectPublicChatSensitivity(
     intercepted: false,
     code: null,
     reasons: [],
+    hits: [],
     maskedText: outText,
     sensitiveColumns: [],
   };

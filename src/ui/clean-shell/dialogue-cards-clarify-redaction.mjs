@@ -54,11 +54,25 @@ export function renderClarifyHealthBar(doc, {
     const d = readClarifyDimensionEntry(rawDims, m);
     return Boolean(d?.confirmed || d?.status === 'completed');
   }).length;
-  const inferredBaselineConfirmed = !hasExplicitClarifyDraft && Number.isFinite(passedConfirmedDims) && passedConfirmedDims >= 4;
-  const confirmedDims = hasExplicitClarifyDraft
-    ? explicitConfirmedDims
-    : (inferredBaselineConfirmed
-      ? 0
+  const snapRef = opts?.snap || null;
+  const snapNodes = Array.isArray(snapRef?.nodes) ? snapRef.nodes : [];
+  const snapHasReqOrGraph = snapNodes.some(n => n && n.type === 'requirement')
+    || (snapRef?.configStatus !== 'unconfigured' && snapNodes.length > 0);
+  const hasLiveRelease = Boolean(opts?.lifecycleProgress?.liveReleaseBadge?.hasLiveRelease);
+  const hasClarifyReworkStage = Boolean(
+    opts?.lifecycleProgress?.macroStages?.some(s => s && s.id === 'clarify' && s.status === 'rework')
+    || CLARIFY_DIM_META.some(m => String(readClarifyDimensionEntry(rawDims, m)?.status || '').toLowerCase() === 'rework'),
+  );
+  const hasFormalBaseline = Boolean(
+    !hasClarifyReworkStage
+    && ((Number.isFinite(passedConfirmedDims) && passedConfirmedDims >= 4) || snapHasReqOrGraph || hasLiveRelease),
+  );
+  const preserveMatureBaseline = Boolean(hasFormalBaseline && explicitConfirmedDims === 0);
+  const inferredBaselineConfirmed = !hasExplicitClarifyDraft && hasFormalBaseline;
+  const confirmedDims = preserveMatureBaseline
+    ? 4
+    : (hasExplicitClarifyDraft
+      ? explicitConfirmedDims
       : (Number.isFinite(passedConfirmedDims)
         ? passedConfirmedDims
         : CLARIFY_DIM_META.filter(m => {
@@ -66,7 +80,7 @@ export function renderClarifyHealthBar(doc, {
             const ln = lpDimReady ? (lpDimMap.get(m.id) || lpDimMap.get(m.legacyId)) : null;
             return Boolean(d?.confirmed || d?.status === 'completed' || ln?.confirmed || ln?.status === 'completed');
           }).length));
-  const allConfirmed = hasExplicitClarifyDraft && confirmedDims >= 4;
+  const allConfirmed = (hasExplicitClarifyDraft && explicitConfirmedDims >= 4) || (preserveMatureBaseline && hasExplicitClarifyDraft);
 
   const barWrap = mk('section', null, 'st-card st-wb-panel-card st-clarify-health-card');
   barWrap.setAttribute('data-testid', 'clean-clarify-health-bar');
@@ -251,11 +265,14 @@ export function renderClarifyHealthBar(doc, {
   }
   barWrap.append(pillsRow);
 
-  // grill-me 单题追问快捷选项（标 data-dispatch="think"）
-  const nextQuestion = clarifyStateObj?.state?.nextQuestion || draft?.nextQuestion || null;
-  const quickOptions = Array.isArray(clarifyStateObj?.state?.quickOptions)
-    ? clarifyStateObj.state.quickOptions
-    : (Array.isArray(draft?.quickOptions) ? draft.quickOptions : []);
+  // grill-me 单题追问快捷选项（标 data-dispatch="think"；新建空白对话时隔离隐藏前序会话遗留追问）
+  const isBlankIsolated = Boolean(dlg.blankDialogueIsolatedByRepo?.[curRepoId]);
+  const nextQuestion = isBlankIsolated ? null : (clarifyStateObj?.state?.nextQuestion || draft?.nextQuestion || null);
+  const quickOptions = isBlankIsolated
+    ? []
+    : (Array.isArray(clarifyStateObj?.state?.quickOptions)
+      ? clarifyStateObj.state.quickOptions
+      : (Array.isArray(draft?.quickOptions) ? draft.quickOptions : []));
   if (nextQuestion || quickOptions.length > 0) {
     const qBox = mk('div', null, 'st-wb-subcard st-clarify-grill-box');
     qBox.setAttribute('data-testid', 'clean-clarify-grill-card');
@@ -283,7 +300,11 @@ export function renderClarifyHealthBar(doc, {
   }
 
   // 四维就绪后展示边界确认卡（保留 lockedUserEdits 红线数值防篡改锁 + 确认生成初版制品/样例试跑）
-  const lockedEdits = clarifyStateObj?.state?.lockedUserEdits || draft?.lockedUserEdits || {};
+  const lockedEdits = {
+    ...(dlg.persistedLockedUserEditsByRepo?.[curRepoId] || {}),
+    ...(draft?.lockedUserEdits || {}),
+    ...(clarifyStateObj?.state?.lockedUserEdits || {}),
+  };
   const c4Dim = readClarifyDimensionEntry(rawDims, CLARIFY_DIM_META[3]) || {};
   const redlineText = String(lockedEdits['redlines[0]']?.lockedText || c4Dim.conclusion || '').trim();
   if (allConfirmed || Object.keys(lockedEdits).length > 0) {
@@ -492,11 +513,20 @@ export function renderChatRedactionModal(doc, { dlg, onConfirmSend, onCancel }) 
     scrollBody.append(mk('div', t('dialogue.item_modalstate_reasonlabels_join', { join: formatList(modalState.reasonLabels) }), 'st-notice-banner is-warn'));
   }
 
-  const hitsList = Array.isArray(modalState.hits)
+  const hitsList = Array.isArray(modalState.hits) && modalState.hits.length > 0
     ? modalState.hits
-    : (Array.isArray(modalState.reasons) ? modalState.reasons.map((r, i) => ({ ruleId: String(r), index: i + 1 })) : []);
+    : (Array.isArray(modalState.reasons) ? modalState.reasons.map((r, i) => ({ rule: String(r), index: i + 1 })) : []);
+  const formatHitLine = (hit, idx) => {
+    const ruleText = String(hit?.rule || hit?.ruleId || hit?.category || 'sensitive');
+    const tierPrefix = hit?.tier ? `[${hit.tier}] ` : '';
+    const posText = Number.isInteger(hit?.offset) ? `#${hit.offset}` : `#${idx + 1}`;
+    const snippetText = typeof hit?.maskedSnippet === 'string' && hit.maskedSnippet.trim()
+      ? ` | ${hit.maskedSnippet.trim()}`
+      : '';
+    return `${posText} - ${tierPrefix}${ruleText}${snippetText}`;
+  };
   if (hitsList.length > 10) {
-    const ruleSet = [...new Set(hitsList.map(h => String(h?.ruleId || h?.category || 'sensitive')))];
+    const ruleSet = [...new Set(hitsList.map(h => String(h?.rule || h?.ruleId || h?.category || 'sensitive')))];
     const summaryEl = mk(
       'div',
       t('dialogue.redaction_hits_over_limit_summary', { count: hitsList.length, rules: ruleSet.join(', ') }),
@@ -509,11 +539,9 @@ export function renderChatRedactionModal(doc, { dlg, onConfirmSend, onCancel }) 
     expandFold.setAttribute('data-testid', 'redaction-hits-expand');
     expandFold.append(mk('summary', t('dialogue.redaction_hits_expand_label', { count: hitsList.length }), 'st-touch-target-44'));
     const listWrap = mk('div', null, 'st-focus-stack');
+    listWrap.setAttribute('data-testid', 'redaction-hits-list');
     for (let idx = 0; idx < hitsList.length; idx += 1) {
-      const hit = hitsList[idx];
-      const ruleText = String(hit?.ruleId || hit?.category || 'sensitive');
-      const posText = Number.isInteger(hit?.offset) ? `#${hit.offset}` : `#${idx + 1}`;
-      listWrap.append(mk('div', `${posText} - ${ruleText}`, 'st-muted-xs st-tabular'));
+      listWrap.append(mk('div', formatHitLine(hitsList[idx], idx), 'st-muted-xs st-tabular'));
     }
     expandFold.append(listWrap);
     scrollBody.append(expandFold);
@@ -521,10 +549,7 @@ export function renderChatRedactionModal(doc, { dlg, onConfirmSend, onCancel }) 
     const listWrap = mk('div', null, 'st-focus-stack');
     listWrap.setAttribute('data-testid', 'redaction-hits-list');
     for (let idx = 0; idx < hitsList.length; idx += 1) {
-      const hit = hitsList[idx];
-      const ruleText = String(hit?.ruleId || hit?.category || 'sensitive');
-      const posText = Number.isInteger(hit?.offset) ? `#${hit.offset}` : `#${idx + 1}`;
-      listWrap.append(mk('div', `${posText} - ${ruleText}`, 'st-muted-xs st-tabular'));
+      listWrap.append(mk('div', formatHitLine(hitsList[idx], idx), 'st-muted-xs st-tabular'));
     }
     scrollBody.append(listWrap);
   }

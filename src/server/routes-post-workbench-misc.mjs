@@ -194,6 +194,9 @@ if (pathname === '/api/studio/execution/run') {
           const job = await ctx.enqueueWrite(() => startStageExecutionJob({
             actionId,
             repoReal: effectiveRepoReal,
+            repoId: target.record?.id || null,
+            homeDir: ctx.effectiveHomeDir,
+            runtimeBaseDir: ctx.runtimeBaseDir,
             resolvedRoot: ctx.activeRootReal,
             params: effectiveParams,
             draftFilesOverlayDir: draftOverlayDir,

@@ -58,6 +58,7 @@ async function runBoundedTeardownStep(stepName, timeoutMs, fn, pendingSteps) {
 export function createServerTeardown({
   server,
   realtime = null,
+  runsWaitController = null,
   testRunner = null,
   sessionRegistry = null,
   setupInstaller = null,
@@ -109,7 +110,12 @@ export function createServerTeardown({
         } catch {}
       }
 
-      // ② 关闭实时通道与文件监听器
+      // ② 关闭实时通道、文件监听器与长等待控制器（显式 clearTimeout 并拒绝新等待）
+      if (runsWaitController && typeof runsWaitController.closeAll === 'function') {
+        try {
+          runsWaitController.closeAll();
+        } catch {}
+      }
       if (realtime && typeof realtime.closeRealtime === 'function') {
         try {
           realtime.closeRealtime();

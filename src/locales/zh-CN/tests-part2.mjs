@@ -440,5 +440,12 @@ export default Object.freeze({
   "tests.remote.layer_tdd_reference": "TDD 参考记录：局部聚焦或迭代过程中的收据仅供 TDD 参考，不等同于交付终态全量门禁。",
   "tests.readonly_locked_action_tip": "只读模式（--readonly）下已锁定，不可发起复核派发或运行测试",
   "tests.readonly_locked_hub_hint": "只读模式（--readonly）：三轨执行与派发按钮已锁定，仅支持查阅历史验证记录",
-  "tests.profile_gate_external_runner_not_applicable": "测试门禁对本仓持续生效，当前画像不适用该外部执行器（由本仓技术栈测试结果或收据承接）"
+  "tests.profile_gate_external_runner_not_applicable": "测试门禁对本仓持续生效，当前画像不适用该外部执行器（由本仓技术栈测试结果或收据承接）",
+  "tests.isolated_blindwalk.select_verdict_required": "请选择真实裁决（必填）",
+  "tests.isolated_blindwalk.verdict_conditional_pass": "有条件通过 (CONDITIONAL_PASS)",
+  "tests.isolated_blindwalk.verdict_inconclusive": "不可判定 (INCONCLUSIVE)",
+  "tests.isolated_blindwalk.hitl_confirm_label": "人工确认已核对隔离评测过程与真实结论",
+  "tests.isolated_blindwalk.require_active_run": "请先启动隔离评测会话并完成至少一轮受管运行，再归档评测收据。",
+  "tests.isolated_blindwalk.require_verdict": "请先选择真实评测裁决（verdict 为必填项）。",
+  "tests.isolated_blindwalk.require_hitl_confirm": "请先勾选人工确认复选框后再写入实测台账。"
 });

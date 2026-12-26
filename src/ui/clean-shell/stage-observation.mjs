@@ -64,8 +64,9 @@ const ACTION_BAR_I18N_KEYS = Object.freeze({
   s4BlockedProfile: 'shell.action_bar_s4_blocked_profile', s4Done: 'shell.action_bar_s4_done',
   s4DoneProfile: 'shell.action_bar_s4_done_profile', s4CtaIdle: 'shell.action_bar_s4_cta_idle',
   s4CtaRunning: 'shell.action_bar_s4_cta_running', s4CtaAwaiting: 'shell.action_bar_s4_cta_awaiting',
-  s4CtaBlocked: 'shell.action_bar_s4_cta_blocked', s4CtaDone: 'shell.action_bar_s4_cta_done',
-  s4CtaDoneProfile: 'shell.action_bar_s4_cta_done_profile',
+  s4CtaBlocked: 'shell.action_bar_s4_cta_blocked', s4CtaBlockedProfile: 'shell.action_bar_s4_cta_blocked_profile',
+  s4CtaDone: 'shell.action_bar_s4_cta_done', s4CtaDoneProfile: 'shell.action_bar_s4_cta_done_profile',
+  locatePendingRev: 'shell.action_bar_locate_pending_revision', locateNextPendingDoc: 'shell.action_bar_locate_next_pending_doc',
   s5Idle: 'shell.action_bar_s5_idle', s5IdleProfile: 'shell.action_bar_s5_idle_profile',
   s5Running: 'shell.action_bar_s5_running', s5RunningProfile: 'shell.action_bar_s5_running_profile',
   s5Awaiting: 'shell.action_bar_s5_awaiting_confirm', s5AwaitingProfile: 'shell.action_bar_s5_awaiting_confirm_profile',
@@ -191,12 +192,11 @@ function normalizeGlobalHealthIssues(rawIssues, { state, snap, repo, lifecyclePr
         const code = String(it.code || spec.code).trim();
         const action = String(it.nextAction || it.actionTestId || (it.id ? `topbar-health-jump-${it.id}` : spec.action)).trim();
         return {
+          id: it.id || null, targetStageNum: Number.isInteger(it.targetStageNum) ? it.targetStageNum : null,
           priority, source: 'global', code,
-          title: sanitizeBlockerText(it.title || it.message || code),
-          detail: sanitizeBlockerText(it.detail || it.title || ''),
+          title: sanitizeBlockerText(it.title || it.message || code), detail: sanitizeBlockerText(it.detail || it.title || ''),
           ctaLabel: String(it.ctaLabel || t(ACTION_BAR_I18N_KEYS.globalCtaDefault)).trim(),
-          nextAction: action, nextActionKind: resolveActionKindForControl(action),
-          onJump: typeof it.onJump === 'function' ? it.onJump : null,
+          nextAction: action, nextActionKind: resolveActionKindForControl(action), onJump: typeof it.onJump === 'function' ? it.onJump : null,
         };
       })
       .sort((a, b) => a.priority - b.priority);
@@ -220,15 +220,10 @@ function normalizeGlobalHealthIssues(rawIssues, { state, snap, repo, lifecyclePr
     const revGate = computeActiveReviewGateState(state, snap, curRepoId);
     if (revGate.blocked) {
       out.push({
-        priority: 2, source: 'global', code: GLOBAL_ISSUE_SPECS[2].code,
-        title: sanitizeBlockerText(
-          revGate.missingIndependentReceiptCount > 0 && revGate.humanPending === 0
-            ? t('shell.stage2_missing_independent_receipts_only', { missing_indep: revGate.missingIndependentReceiptCount })
-            : t('shell.stage_countnum_doc_count_doc_human_review', { count_num: revGate.humanPending || revGate.blockingCount || 1 }),
-        ),
+        id: 'review', targetStageNum: 2, priority: 2, source: 'global', code: GLOBAL_ISSUE_SPECS[2].code,
+        title: sanitizeBlockerText(revGate.missingIndependentReceiptCount > 0 && revGate.humanPending === 0 ? t('shell.stage2_missing_independent_receipts_only', { missing_indep: revGate.missingIndependentReceiptCount }) : t('shell.stage_countnum_doc_count_doc_human_review', { count_num: revGate.humanPending || revGate.blockingCount || 1 })),
         detail: sanitizeBlockerText(t('shell.not_yet_complete_human_review_doc_requirement_row_verify_progress_separate')),
-        ctaLabel: t('shell.go_stage_review'),
-        nextAction: GLOBAL_ISSUE_SPECS[2].action, nextActionKind: 'auto', onJump: null,
+        ctaLabel: t('shell.go_stage_review'), nextAction: GLOBAL_ISSUE_SPECS[2].action, nextActionKind: 'auto', onJump: null,
       });
     }
   }
@@ -239,14 +234,11 @@ function normalizeGlobalHealthIssues(rawIssues, { state, snap, repo, lifecyclePr
   const pendingConfirmCount = Number(lifecycleProgress?.threeTruthGate?.pendingConfirmCount || 0);
   if (pendingConfirmCount > 0 || reworkStages.length > 0) {
     out.push({
+      id: pendingConfirmCount > 0 ? 'pending-confirm' : 'rework', targetStageNum: pendingConfirmCount > 0 ? 1 : null,
       priority: 4.2, source: 'global', code: GLOBAL_ISSUE_SPECS[4.2].code,
-      title: sanitizeBlockerText(
-        pendingConfirmCount > 0
-          ? t('shell.pending_confirm_revision_pendingconfirmcount', { pending_confirm_count: pendingConfirmCount })
-          : t('shell.reworkstages_length_count_stage_pending_rework_review', { length: reworkStages.length }),
-      ),
+      title: sanitizeBlockerText(pendingConfirmCount > 0 ? t('shell.pending_confirm_revision_pendingconfirmcount', { pending_confirm_count: pendingConfirmCount }) : t('shell.reworkstages_length_count_stage_pending_rework_review', { length: reworkStages.length })),
       detail: sanitizeBlockerText(t('shell.upstream_content_updated_check_stage_confirm')),
-      ctaLabel: t('shell.rework'), nextAction: GLOBAL_ISSUE_SPECS[4.2].action, nextActionKind: 'auto', onJump: null,
+      ctaLabel: pendingConfirmCount > 0 ? t('shell.go_stage') : t('shell.rework'), nextAction: GLOBAL_ISSUE_SPECS[4.2].action, nextActionKind: 'auto', onJump: null,
     });
   }
 
@@ -279,7 +271,7 @@ function normalizeGlobalHealthIssues(rawIssues, { state, snap, repo, lifecyclePr
   return out.sort((a, b) => a.priority - b.priority);
 }
 
-function buildStageCopyAndAction(stageNum, stageState, { nonSf = false, publishedAwaitingVerify = false, hasRunArchive = false } = {}) {
+function buildStageCopyAndAction(stageNum, stageState, { nonSf = false, publishedAwaitingVerify = false, hasRunArchive = false, primaryBlockerCode = '' } = {}) {
   const K = ACTION_BAR_I18N_KEYS;
   if (stageNum === 1) {
     if (stageState === 'running') return { text: t(K.s1Running), ctaLabel: t(K.s1CtaRunning), nextAction: 'clean-dialogue-stream', focusTarget: 'clean-dialogue-stream' };
@@ -308,7 +300,11 @@ function buildStageCopyAndAction(stageNum, stageState, { nonSf = false, publishe
   if (stageNum === 4) {
     if (stageState === 'running') return { text: t(nonSf ? K.s4RunningProfile : K.s4Running), ctaLabel: t(K.s4CtaRunning), nextAction: 'clean-panel-tests', focusTarget: 'clean-panel-tests' };
     if (stageState === 'awaiting_confirm') return { text: t(K.s4Awaiting), ctaLabel: t(K.s4CtaAwaiting), nextAction: 'tests-signoff-confirm-btn', focusTarget: 'tests-signoff-confirm-btn' };
-    if (stageState === 'blocked') return { text: t(nonSf ? K.s4BlockedProfile : K.s4Blocked), ctaLabel: t(K.s4CtaBlocked), nextAction: 'clean-panel-tests', focusTarget: 'clean-panel-tests' };
+    if (stageState === 'blocked') {
+      return primaryBlockerCode === 'STAGE4_PROFILE_GATES_UNSATISFIED'
+        ? { text: t(K.s4BlockedProfile), ctaLabel: t(K.s4CtaBlockedProfile), nextAction: 'profile-exit-gates-card', focusTarget: 'profile-exit-gates-card' }
+        : { text: t(K.s4Blocked), ctaLabel: t(K.s4CtaBlocked), nextAction: 'clean-panel-tests', focusTarget: 'clean-panel-tests' };
+    }
     if (stageState === 'done') return { text: t(nonSf ? K.s4DoneProfile : K.s4Done), ctaLabel: t(nonSf ? K.s4CtaDoneProfile : K.s4CtaDone), nextAction: 'module-tab-release', focusTarget: 'module-tab-release', navTab: 'release' };
     return { text: t(nonSf ? K.s4IdleProfile : K.s4Idle), ctaLabel: t(K.s4CtaIdle), nextAction: 'clean-panel-tests', focusTarget: 'clean-panel-tests' };
   }
@@ -338,9 +334,9 @@ function deriveSingleStageRaw(stageNum, { state, snap, repoId, lp, nonSf, releas
     if (dlg.clarifyErrorByRepo?.[repoId]) blockers.push({ code: 'STAGE1_CLARIFY_ERROR', title: sanitizeBlockerText(dlg.clarifyErrorByRepo[repoId]) || t(ACTION_BAR_I18N_KEYS.s1Blocked) });
     if (m?.status === 'rework') blockers.push({ code: 'STAGE1_REWORK_REQUIRED', title: sanitizeBlockerText(m.reason) || t(ACTION_BAR_I18N_KEYS.s1Blocked) });
     if (blockers.length > 0) return { stageState: 'blocked', blockers };
-    const hasPending = turns.some(tr => tr?.role === 'assistant' && !tr.isStreaming && ((tr.artifactDraft && !tr.artifactDraftApplied) || (tr.stopReason === 'permission_denied' && !tr.permissionResolved)));
-    if (hasPending) return { stageState: 'awaiting_confirm', blockers };
     if (dlg.streamingActive || turns.some(tr => tr?.isStreaming)) return { stageState: 'running', blockers };
+    const hasPending = turns.some(tr => tr?.role === 'assistant' && !tr.isStreaming && ((tr.artifactDraft && !tr._draftAppliedResult) || (tr.stopReason === 'permission_denied' && !tr._recoveryDismissed)));
+    if (hasPending) return { stageState: 'awaiting_confirm', blockers };
     if (m?.status === 'completed' && snap?.configStatus !== 'unconfigured') return { stageState: 'done', blockers };
     return { stageState: 'idle', blockers };
   }
@@ -387,8 +383,8 @@ function deriveSingleStageRaw(stageNum, { state, snap, repoId, lp, nonSf, releas
     const running = ts.runStatus === 'running' || Boolean(state?._bgTestRunInfo?.running);
     const failed = ts.runStatus === 'failed' || snap?.testSummary?.verdict === 'FAIL' || Number(ts.severeBlockerCount || snap?.testSummary?.severeBlockerCount || 0) > 0;
     const awaitingSignoff = Boolean(ts.awaitingSignoff || statusPayload?.awaitingSignoff || lp?.threeTruthGate?.awaitingManualSignoff);
-    if (failed) blockers.push({ code: 'STAGE4_TESTS_FAILED', title: t(nonSf ? ACTION_BAR_I18N_KEYS.s4BlockedProfile : ACTION_BAR_I18N_KEYS.s4Blocked) });
-    if (m?.status === 'rework') blockers.push({ code: 'STAGE4_REWORK_REQUIRED', title: sanitizeBlockerText(m.reason) || t(nonSf ? ACTION_BAR_I18N_KEYS.s4BlockedProfile : ACTION_BAR_I18N_KEYS.s4Blocked) });
+    if (failed) blockers.push({ code: 'STAGE4_TESTS_FAILED', title: t(ACTION_BAR_I18N_KEYS.s4Blocked) });
+    if (m?.status === 'rework') blockers.push({ code: 'STAGE4_REWORK_REQUIRED', title: sanitizeBlockerText(m.reason) || t(ACTION_BAR_I18N_KEYS.s4Blocked) });
     if (blockers.length > 0) return { stageState: 'blocked', blockers };
     if (awaitingSignoff) return { stageState: 'awaiting_confirm', blockers };
     if (running) return { stageState: 'running', blockers };
@@ -520,27 +516,22 @@ export function deriveStageObservation(input = {}) {
   const stageCopy = activeStageNum
     ? buildStageCopyAndAction(activeStageNum, stageState, {
         nonSf, publishedAwaitingVerify: Boolean(activeStageRaw?.publishedAwaitingVerify), hasRunArchive: Boolean(activeStageRaw?.hasRunArchive),
+        primaryBlockerCode: activeStageRaw?.blockers?.[0]?.code || '',
       })
     : { text: '', ctaLabel: '', nextAction: '', focusTarget: '' };
 
   const globalAlertActive = Boolean(topGlobal && !deferReworkForStageBlocker);
-  let displayMessage = stageCopy.text;
-  let ctaLabel = stageCopy.ctaLabel;
-  let ctaFocusTarget = stageCopy.focusTarget || stageCopy.nextAction || '';
-  let nextBlocker = '';
-  let nextBlockerCode = '';
-  let nextAction = stageCopy.nextAction || '';
-
+  let displayMessage = stageCopy.text, ctaLabel = stageCopy.ctaLabel, ctaFocusTarget = stageCopy.focusTarget || stageCopy.nextAction || '';
+  let nextBlocker = '', nextBlockerCode = '', nextAction = stageCopy.nextAction || '';
   if (globalAlertActive) {
-    displayMessage = topGlobal.title;
-    ctaLabel = topGlobal.ctaLabel || t(ACTION_BAR_I18N_KEYS.globalCtaDefault);
-    ctaFocusTarget = topGlobal.nextAction;
-    nextBlocker = topGlobal.title;
-    nextBlockerCode = topGlobal.code;
-    nextAction = topGlobal.nextAction;
+    const samePageS1 = activeStageNum === 1 && topGlobal.code === 'GLOBAL_REWORK_ALERT' && (topGlobal.targetStageNum === 1 || topGlobal.id === 'pending-confirm' || topGlobal.ctaLabel === t('shell.go_stage') || topGlobal.nextAction === 'topbar-health-jump-pending-confirm' || topGlobal.nextAction === 'topbar-health-jump-rework');
+    const samePageS2 = activeStageNum === 2 && topGlobal.code === 'GLOBAL_STAGE2_REVIEW_PENDING';
+    displayMessage = topGlobal.title; nextBlocker = topGlobal.title; nextBlockerCode = topGlobal.code;
+    ctaLabel = samePageS1 ? t(ACTION_BAR_I18N_KEYS.locatePendingRev) : (samePageS2 ? t(ACTION_BAR_I18N_KEYS.locateNextPendingDoc) : (topGlobal.ctaLabel || t(ACTION_BAR_I18N_KEYS.globalCtaDefault)));
+    nextAction = samePageS1 ? 'other-sessions-pending-confirm-fold' : (samePageS2 ? 'stage2-locate-next-pending-doc' : topGlobal.nextAction);
+    ctaFocusTarget = nextAction;
   } else if (stageBlockers.length > 0) {
-    nextBlocker = stageBlockers[0].title;
-    nextBlockerCode = stageBlockers[0].code;
+    nextBlocker = stageBlockers[0].title; nextBlockerCode = stageBlockers[0].code;
     if (invalidEnum) displayMessage = stageBlockers[0].title;
   }
 
@@ -580,7 +571,10 @@ export function applyStageObservationAttributes(hostEl, observation) {
     for (const attr of STUDIO_OBSERVATION_ATTRS) hostEl.removeAttribute?.(attr);
     return;
   }
-  for (const attr of STUDIO_OBSERVATION_ATTRS) hostEl.setAttribute?.(attr, String(observation.attributes?.[attr] ?? ''));
+  for (const attr of STUDIO_OBSERVATION_ATTRS) {
+    const nextVal = String(observation.attributes?.[attr] ?? '');
+    if (hostEl.getAttribute?.(attr) !== nextVal) hostEl.setAttribute?.(attr, nextVal);
+  }
 }
 
 export function expandAncestorDetails(node) {
@@ -604,6 +598,12 @@ export function focusStageTargetElement(doc, targetTestId, { navTab = null, onOp
   if (navTab && typeof onOpenTab === 'function') { onOpenTab(navTab); return true; }
   if (!doc) return false;
   let target = targetTestId ? (doc.querySelector?.(`[data-testid="${targetTestId}"]`) || doc.getElementById?.(targetTestId) || null) : null;
+  if (!target && targetTestId === 'other-sessions-pending-confirm-fold') {
+    target = doc.querySelector?.('[data-testid="session-txn-diff-card"]') || null;
+  }
+  if (!target && targetTestId === 'stage2-locate-next-pending-doc') {
+    target = doc.querySelector?.('[data-testid="reader-missing-independent-review-strip"], [data-testid="stage2-cold-review-inline-host"], #st-panel-review .st-review-sidebar') || null;
+  }
   if (!target && targetTestId === 'topbar-health-jump-guard') {
     target = doc.querySelector?.('[data-testid="guard-repair-btn"]:not([hidden])') || doc.getElementById?.('topbar-guard-health-panel') || doc.getElementById?.('st-topbar-health-btn') || null;
   }
@@ -685,15 +685,14 @@ export function renderStageActionBar(doc, observation, { onOpenTab = null, onLoc
   ctaBtn.setAttribute('data-action-kind', 'auto');
   if (observation.ctaFocusTarget) ctaBtn.setAttribute('data-target-testid', observation.ctaFocusTarget);
   ctaBtn.addEventListener('click', () => {
-    if (typeof onLocateTarget === 'function') { onLocateTarget(observation); return; }
+    if (typeof onLocateTarget === 'function') { if (!popover.hidden) closePopover(false); onLocateTarget(observation); return; }
+    let usedFallback = false;
     focusStageTargetElement(doc, observation.ctaFocusTarget, {
       navTab: observation.navTab, onOpenTab,
       onGlobalJump: observation.globalAlertActive ? observation.topGlobalIssue?.onJump : null,
-      onFallbackPopover: () => {
-        if (popover.hidden) togglePopover();
-        closeBtn.focus?.();
-      },
+      onFallbackPopover: () => { usedFallback = true; if (popover.hidden) togglePopover(); closeBtn.focus?.(); },
     });
+    if (!usedFallback && !popover.hidden) closePopover(false);
   });
   controls.append(detailsBtn, ctaBtn);
 
@@ -746,16 +745,23 @@ export function renderStageActionBar(doc, observation, { onOpenTab = null, onLoc
     popover.append(listWrap);
   }
 
+  const onOutsideClick = ev => {
+    if (bar.isConnected === false || popover.hidden) { doc.removeEventListener?.('click', onOutsideClick); return; }
+    const tNode = ev?.target || null;
+    if (tNode && (tNode === popover || tNode === detailsBtn || tNode === ctaBtn || popover.contains?.(tNode) || detailsBtn.contains?.(tNode) || ctaBtn.contains?.(tNode))) return;
+    closePopover(false);
+  };
   const closePopover = (restoreFocus = true) => {
     popover.hidden = true;
     detailsBtn.setAttribute('aria-expanded', 'false');
+    doc.removeEventListener?.('click', onOutsideClick);
     if (restoreFocus) detailsBtn.focus?.();
   };
   const togglePopover = () => {
-    const nextOpen = Boolean(popover.hidden);
-    popover.hidden = !nextOpen;
-    detailsBtn.setAttribute('aria-expanded', String(nextOpen));
-    if (!nextOpen) detailsBtn.focus?.();
+    if (!popover.hidden) { closePopover(true); return; }
+    popover.hidden = false;
+    detailsBtn.setAttribute('aria-expanded', 'true');
+    doc.addEventListener?.('click', onOutsideClick);
   };
   detailsBtn.addEventListener('click', togglePopover);
   detailsBtn.addEventListener('keydown', ev => {
@@ -766,6 +772,7 @@ export function renderStageActionBar(doc, observation, { onOpenTab = null, onLoc
     if (ev.key === 'Escape') { ev.preventDefault?.(); closePopover(true); }
   });
   closeBtn.addEventListener('click', () => closePopover(true));
+  bar._cleanupActionBarListeners = () => doc.removeEventListener?.('click', onOutsideClick);
 
   bar.append(statusBadge, textEl, controls, liveEl, popover);
   return bar;
@@ -774,7 +781,7 @@ export function renderStageActionBar(doc, observation, { onOpenTab = null, onLoc
 export function mountStageActionBarInHost(doc, cleanHost, observation, handlers = {}) {
   if (!doc || !cleanHost) return null;
   applyStageObservationAttributes(cleanHost, observation);
-  for (const old of [...(cleanHost.querySelectorAll?.('[data-testid="stage-action-bar"]') || [])]) old.remove?.();
+  for (const old of [...(cleanHost.querySelectorAll?.('[data-testid="stage-action-bar"]') || [])]) { old._cleanupActionBarListeners?.(); old.remove?.(); }
   if (!observation?.visible) { syncInPageReviewGateBannerDedup(cleanHost, observation); return null; }
   const bar = renderStageActionBar(doc, observation, handlers);
   if (!bar) { syncInPageReviewGateBannerDedup(cleanHost, observation); return null; }

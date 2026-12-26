@@ -2,6 +2,7 @@
 // @feature STU003
 // 外部 IDE（Antigravity / Claude / Codex / Kimi）与本地快照目录只读扫描器
 
+import { realpathSync } from 'node:fs';
 import { lstat, open, readdir, readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { buildFamilyFromParsedSessions, parseAntigravityTranscript } from './antigravity.mjs';
@@ -18,37 +19,71 @@ import {
   summarizeDutyFromPrompt,
 } from './shared.mjs';
 
+function normalizeScanPath(rawPath) {
+  const s = String(rawPath ?? '').trim().replace(/\\+/g, '/');
+  if (!s) return '';
+  return s === '/' ? '/' : s.replace(/\/+$/, '');
+}
+
+function resolveScanRealPath(rawPath) {
+  const norm = normalizeScanPath(rawPath);
+  if (!norm) return '';
+  try {
+    return normalizeScanPath(realpathSync(norm));
+  } catch {
+    return norm;
+  }
+}
+
+export function isPathWithinRepoRoot(candidatePath, repoRoot) {
+  const cand = normalizeScanPath(candidatePath);
+  const root = normalizeScanPath(repoRoot);
+  if (!cand || !root) return false;
+  if (root === '/') return cand.startsWith('/');
+  if (cand === root || cand.startsWith(`${root}/`)) return true;
+  const candReal = resolveScanRealPath(cand);
+  const rootReal = resolveScanRealPath(root);
+  return Boolean(candReal && rootReal && (candReal === rootReal || candReal.startsWith(`${rootReal}/`)));
+}
+
 export function createRepoMatcher({ root, rootReal, rootName, knownRepos, repoNames }) {
-  return (fam, rawCwd = '') => {
-    const cleanCwd = String(rawCwd || '').replace(/\\+/g, '/');
+  return (fam, rawCwd = '', rawWorkspaceRoot = '') => {
+    const cleanCwd = normalizeScanPath(rawCwd || fam?._rawCwd || fam?.cwd || '');
+    const cleanWorkspaceRoot = normalizeScanPath(rawWorkspaceRoot || fam?._workspaceRoot || fam?.workspaceRoot || '');
     const allWritePaths = (fam.agents || []).flatMap(a => a.writePaths || []);
     let matchedCurrentRoot = false;
     let matchedName = '';
+    const hasExplicitDir = Boolean(cleanCwd || cleanWorkspaceRoot);
 
-    if (cleanCwd && (cleanCwd === rootReal || cleanCwd.startsWith(`${rootReal}/`))) {
+    if (hasExplicitDir) {
+      const cwdIn = cleanCwd ? (isPathWithinRepoRoot(cleanCwd, rootReal) || isPathWithinRepoRoot(cleanCwd, root)) : true;
+      const wsIn = cleanWorkspaceRoot ? (isPathWithinRepoRoot(cleanWorkspaceRoot, rootReal) || isPathWithinRepoRoot(cleanWorkspaceRoot, root)) : true;
+      if (cwdIn && wsIn) {
+        matchedCurrentRoot = true;
+        matchedName = rootName;
+      } else {
+        const dirCandidates = [cleanCwd, cleanWorkspaceRoot].filter(Boolean);
+        const hitRepo = (knownRepos || []).find(kr => dirCandidates.some(p => isPathWithinRepoRoot(p, kr.realPath)));
+        matchedCurrentRoot = false;
+        matchedName = hitRepo ? hitRepo.name : basename(dirCandidates[0]);
+      }
+    } else if (allWritePaths.some(wp => isPathWithinRepoRoot(wp, rootReal) || isPathWithinRepoRoot(wp, root))) {
       matchedCurrentRoot = true;
       matchedName = rootName;
-    } else if (allWritePaths.some(wp => wp === rootReal || wp.startsWith(`${rootReal}/`))) {
-      matchedCurrentRoot = true;
-      matchedName = rootName;
-    } else if (cleanCwd || allWritePaths.length > 0) {
-      const hitRepo = knownRepos.find(kr => (
-        (cleanCwd && (cleanCwd === kr.realPath || cleanCwd.startsWith(`${kr.realPath}/`)))
-        || allWritePaths.some(wp => wp.startsWith(`${kr.realPath}/`))
-      ));
+    } else if (allWritePaths.length > 0) {
+      const hitRepo = (knownRepos || []).find(kr => allWritePaths.some(wp => isPathWithinRepoRoot(wp, kr.realPath)));
       if (hitRepo) {
-        matchedCurrentRoot = hitRepo.isCurrentRoot;
+        matchedCurrentRoot = Boolean(hitRepo.isCurrentRoot);
         matchedName = hitRepo.name;
       }
     }
 
-    if (!matchedName) {
+    if (!matchedName && !hasExplicitDir) {
       const hintCandidates = new Set([
         fam.repoHint,
         ...(fam.workspaceHints || []),
-        cleanCwd ? basename(cleanCwd) : '',
       ].filter(Boolean));
-      matchedName = [...repoNames].find(rn => hintCandidates.has(rn) || [...hintCandidates].some(h => h.includes(rn))) || '';
+      matchedName = [...repoNames].find(rn => hintCandidates.has(rn)) || '';
       if (matchedName && (matchedName === rootName || matchedName === basename(root))) {
         matchedCurrentRoot = true;
       }
@@ -57,8 +92,12 @@ export function createRepoMatcher({ root, rootReal, rootName, knownRepos, repoNa
     if (matchedName && (!fam.repoHint || !repoNames.has(fam.repoHint))) {
       fam.repoHint = matchedName;
     }
-    fam.repoMatched = Boolean(matchedName);
+    fam.repoMatched = Boolean(matchedName) && matchedCurrentRoot;
     fam._matchedCurrentRoot = matchedCurrentRoot;
+    fam.belongsToCurrentRepo = matchedCurrentRoot;
+    fam.repoScope = matchedCurrentRoot ? 'current_repo' : 'other_repo';
+    if (cleanCwd) fam._matchedCwd = cleanCwd;
+    if (cleanWorkspaceRoot) fam._matchedWorkspaceRoot = cleanWorkspaceRoot;
   };
 }
 
@@ -179,13 +218,16 @@ export async function scanClaudeFamilies({ claudeDir, root, rootName, repoNames,
       } catch {}
       sourcesScanned.claude += 1;
       const fam = parseClaudeSessionJsonl(lines, cf.id, subMap);
-      evaluateRepoMatch(fam, fam._rawCwd);
-      if (!fam.repoMatched) {
+      evaluateRepoMatch(fam, fam._rawCwd, fam._workspaceRoot || fam.workspaceRoot || '');
+      if (!fam.repoMatched && !fam._rawCwd && !fam.workspaceRoot) {
         const projHit = [...repoNames].find(rn => cf.proj.endsWith(rn.replace(/[/.]/g, '-')) || cf.proj.includes(rn));
         if (projHit) {
           if (!fam.repoHint) fam.repoHint = projHit;
-          fam.repoMatched = true;
-          fam._matchedCurrentRoot = projHit === rootName || projHit === basename(root);
+          const isCur = projHit === rootName || projHit === basename(root);
+          fam.repoMatched = isCur;
+          fam._matchedCurrentRoot = isCur;
+          fam.belongsToCurrentRepo = isCur;
+          fam.repoScope = isCur ? 'current_repo' : 'other_repo';
         }
       }
       if (fam.agents.length > 1 || fam.delegations.length > 0 || (fam.agents[0]?.steps || 0) >= 3) {
@@ -459,7 +501,7 @@ export async function scanLocalFleetSnapshots({ localFleetDir, rootName, evaluat
           delegations: (doc.delegations || []).map(d => ({ ...d, label: sanitizeFleetText(d.label), prompt: sanitizeFleetText(d.prompt) })),
           events: (doc.events || []).map(e => ({ ...e, summary: sanitizeFleetText(e.summary), body: sanitizeFleetText(e.body) })),
         };
-        evaluateRepoMatch(localFam);
+        evaluateRepoMatch(localFam, doc.cwd || '', doc.workspaceRoot || '');
         families.push(localFam);
       }
     }

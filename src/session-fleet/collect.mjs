@@ -92,6 +92,8 @@ function enrichCollectedFamilies(selected, rootReal, knownRepos) {
   for (const fam of selected) {
     delete fam._rawCwd;
     delete fam._matchedCurrentRoot;
+    delete fam._matchedCwd;
+    delete fam._matchedWorkspaceRoot;
     const coord = (fam.agents || []).find(a => !a.parentId) || fam.agents?.[0];
     const cleanTitle = cleanFleetTitleText(fam.title) || enrichSummaryText(fam.title, `${HOST_ZH[fam.host] || fam.host} 会话编队`);
     fam.title = cleanTitle.length > 56 ? `${cleanTitle.slice(0, 52).replace(/\*{1,2}$/, '').trim()}…` : cleanTitle;

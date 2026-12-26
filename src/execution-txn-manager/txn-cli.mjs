@@ -42,6 +42,7 @@ export async function discardTransactionAndCleanup({
 } = {}) {
   const discardRes = await discardTransaction({
     rootReal,
+    repoId,
     runtimeBaseDir,
     homeDir,
     txnId,

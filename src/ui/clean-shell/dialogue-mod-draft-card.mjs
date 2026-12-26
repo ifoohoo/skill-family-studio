@@ -327,7 +327,7 @@ export function renderDialogueArtifactDraftCard(doc, {
     turn._draftSelected = draft.artifacts.map(() => true);
   }
 
-  const card = mk('section', null, 'st-card st-wb-subcard st-stage1-draft-card');
+  const card = mk('section', null, 'st-stage1-draft-card');
   card.setAttribute('data-testid', 'dialogue-artifact-draft-card');
 
   const appliedRes = turn._draftAppliedResult;
@@ -479,13 +479,16 @@ export function renderDialogueArtifactDraftCard(doc, {
     });
 
     row.append(cb, actBadge, typeSel, titleInp, stSel);
-    listWrap.append(row);
+    const entryWrap = mk('div', null, 'st-draft-item-entry');
+    entryWrap.setAttribute('data-testid', 'dialogue-draft-item-entry');
+    entryWrap.append(row);
     if ((actionKey === 'update' || actionKey === 'deprecate') && art.targetRef && art.targetRef !== displayTitle) {
       const targetNote = art.changeSummary && art.changeSummary !== displayTitle
         ? t('dialogue.art_targetref_art_changesummary', { target_ref: art.targetRef, change_summary: art.changeSummary })
         : t('dialogue.art_targetref', { target_ref: art.targetRef });
-      listWrap.append(mk('div', targetNote, 'st-muted-xs st-tabular'));
+      entryWrap.append(mk('div', targetNote, 'st-muted-xs st-tabular'));
     }
+    listWrap.append(entryWrap);
   });
   card.append(listWrap);
 

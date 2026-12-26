@@ -25,7 +25,11 @@ import {
   readTaskBindingsStore,
   scoreSessionToTask,
 } from './store-and-scoring.mjs';
-function normalizeIncomingSessions(rawSessions, workspaceRootReal, store) {
+import {
+  annotateFleetSessionsWithRepoScope,
+  classifySessionRepoScope,
+} from './repo-scope.mjs';
+function normalizeIncomingSessions(rawSessions, workspaceRootReal, store, { isSeed = false } = {}) {
   const normalized = [];
   const seenIds = new Set();
   const appendNormalizedSession = (raw) => {
@@ -81,6 +85,7 @@ function normalizeIncomingSessions(rawSessions, workspaceRootReal, store) {
     const explicitAnchorUid = (typeof raw.anchorUid === 'string' && raw.anchorUid.trim())
       ? raw.anchorUid.trim().slice(0, 260)
       : (rawAnchor?.uid || '').slice(0, 260);
+    const scopeInfo = classifySessionRepoScope(raw, workspaceRootReal, { isSeed });
     normalized.push({
       sessionId,
       parentSessionId: raw.parentSessionId ?? raw.parentId ?? null,
@@ -96,9 +101,12 @@ function normalizeIncomingSessions(rawSessions, workspaceRootReal, store) {
       windowRatioBp: metrics.windowRatioBp,
       watermarkLevel: metrics.watermarkLevel,
       writePaths,
+      dispatchTier: typeof raw.dispatchTier === 'string' && raw.dispatchTier.trim() ? raw.dispatchTier.trim().toLowerCase() : null,
       lastHttpError,
       boundTaskIds: [],
       poolStatus: 'unbound_pool',
+      repoScope: scopeInfo.repoScope,
+      belongsToCurrentRepo: scopeInfo.belongsToCurrentRepo,
       anchor: rawAnchor && rawAnchor.uid ? rawAnchor : null,
       explicitAnchorUid,
       resolvedAnchorUid: explicitAnchorUid || null,
@@ -215,37 +223,15 @@ function collectRawSessionsFromFleet(fleetResult) {
         _repoHint: fam.repoHint || '',
         _workspaceHints: Array.isArray(fam.workspaceHints) ? fam.workspaceHints : [],
         _repoMatched: Boolean(fam.repoMatched),
+        _belongsToCurrentRepo: typeof fam.belongsToCurrentRepo === 'boolean' ? fam.belongsToCurrentRepo : undefined,
+        repoScope: fam.repoScope || undefined,
+        cwd: agent.cwd || fam.cwd || fam._rawCwd || '',
+        workspaceRoot: agent.workspaceRoot || fam.workspaceRoot || fam._workspaceRoot || '',
         _isLocalFleet: fam.host === 'local' || fam.host === 'sandbox',
       });
     }
   }
   return flat;
-}
-function filterRawSessionsForWorkspace(rawFleetSessions, rootReal, tasks) {
-  if (!Array.isArray(rawFleetSessions) || rawFleetSessions.length === 0) return [];
-  const rootBase = basename(rootReal);
-  const matchedFamilyIds = new Set();
-  for (const s of rawFleetSessions) {
-    if (!s._familyId) continue;
-    const hitHint = s._repoHint === rootBase || (s._workspaceHints || []).includes(rootBase);
-    const hitLocal = Boolean(s._isLocalFleet);
-    const hitTask = tasks.some(t => scoreSessionToTask(s, t, rootReal).score >= 50 || doesSessionMatchExplicitTaskId(s, t));
-    const hitRootPath = (s.writePaths || []).some(wp => {
-      const p = String(wp || '').replace(/\\+/g, '/');
-      return p === rootReal || p.startsWith(`${rootReal}/`);
-    });
-    if (hitHint || hitLocal || hitTask || hitRootPath) {
-      matchedFamilyIds.add(s._familyId);
-    }
-  }
-  if (matchedFamilyIds.size > 0) {
-    return rawFleetSessions.filter(s => matchedFamilyIds.has(s._familyId));
-  }
-  const repoMatchedOnly = rawFleetSessions.filter(s => s._repoMatched);
-  if (repoMatchedOnly.length > 0) {
-    return repoMatchedOnly;
-  }
-  return [];
 }
 function evaluateMilestoneBlockers(milestones, tasks, sessionsById, store) {
   const releasedSet = new Set(store.releasedMilestoneIds || []);
@@ -358,6 +344,7 @@ export async function buildTaskSessionOrchestration({
     handoffBundle,
   });
   let rawSessions = Array.isArray(sessionsSeed) ? sessionsSeed : null;
+  const fromSeed = Array.isArray(sessionsSeed);
   if (!rawSessions) {
     const fleet = fleetPayload && Array.isArray(fleetPayload.families)
       ? fleetPayload
@@ -368,11 +355,7 @@ export async function buildTaskSessionOrchestration({
           hostHomeDir,
           env,
         });
-    rawSessions = filterRawSessionsForWorkspace(
-      collectRawSessionsFromFleet(fleet),
-      layout.rootReal,
-      derived.tasks,
-    );
+    rawSessions = annotateFleetSessionsWithRepoScope(collectRawSessionsFromFleet(fleet), layout.rootReal);
   }
   let localSessionSummaries = [];
   let localAnchorIndex = {};
@@ -392,6 +375,7 @@ export async function buildTaskSessionOrchestration({
     title: summary.title || '',
     status: summary.status || 'completed',
     role: summary.role || 'explore',
+    dispatchTier: summary.dispatchTier || null,
     hostId: summary.hostId || 'claude-code',
     modelId: summary.modelId || 'unknown',
     modelFamily: summary.modelFamily || null,
@@ -404,7 +388,7 @@ export async function buildTaskSessionOrchestration({
     _localStudioSession: true,
   }));
   const mergedRawSessions = [...localRawSessions, ...(rawSessions || [])];
-  const sessions = normalizeIncomingSessions(mergedRawSessions, layout.rootReal, store);
+  const sessions = normalizeIncomingSessions(mergedRawSessions, layout.rootReal, store, { isSeed: fromSeed });
   const sessionsById = new Map(sessions.map(s => [s.sessionId, s]));
   const tasksById = new Map(derived.tasks.map(t => [t.taskId, t]));
   const archivedSet = new Set(store.archivedSessionIds || []);
@@ -561,9 +545,9 @@ export async function buildTaskSessionOrchestration({
     }
   }
 
-  // 4. 自动归属：本地 Studio 会话严格按 anchor.uid > REQ-* 唯一 > 写集唯一；外部编队保持原三维评分
+  // 4. 自动归属：本地 Studio 会话严格按 anchor.uid > REQ-* 唯一 > 写集唯一；外部编队保持原三维评分（他仓会话不自动绑定本仓任务）
   for (const sess of sessions) {
-    if (archivedSet.has(sess.sessionId)) continue;
+    if (archivedSet.has(sess.sessionId) || sess.repoScope === 'other_repo') continue;
     const useStrictPriority = Boolean(sess.isLocalStudioSession || sess.explicitAnchorUid || sess.resolvedAnchorUid);
     if (useStrictPriority) {
       const anchorUid = sess.resolvedAnchorUid || sess.explicitAnchorUid || '';
@@ -716,7 +700,7 @@ export async function buildTaskSessionOrchestration({
     }
   }
 
-  // 5. 确定各会话池状态与游离探索会话池
+  // 5. 确定各会话池状态与游离探索会话池（他仓会话保留记录供前端折叠，不混入本仓待归属池）
   const unboundSessionIds = [];
   for (const sess of sessions) {
     if (archivedSet.has(sess.sessionId)) {
@@ -725,7 +709,7 @@ export async function buildTaskSessionOrchestration({
       sess.poolStatus = 'bound';
     } else {
       sess.poolStatus = 'unbound_pool';
-      unboundSessionIds.push(sess.sessionId);
+      if (sess.repoScope !== 'other_repo') unboundSessionIds.push(sess.sessionId);
     }
   }
 
@@ -754,14 +738,13 @@ export async function buildTaskSessionOrchestration({
     }
     const changeSummary = Array.isArray(sess.writePaths) && sess.writePaths.length > 0
       ? summarizePathsByCapability(sess.writePaths, { verb: '本次修改' })
-      : '只读调研与核查（未改动源码文件）';
+      : (String(sess.dispatchTier || '').toLowerCase() === 'exec'
+        ? '受控执行（未产生文件改动）'
+        : '只读调研与核查（未改动源码文件）');
     return {
-      sessionId: sess.sessionId,
-      parentSessionId: sess.parentSessionId,
-      name: sess._name || sess.sessionId,
-      displayTitle,
-      rawRole: rawDutyText,
-      changeSummary,
+      sessionId: sess.sessionId, parentSessionId: sess.parentSessionId,
+      name: sess._name || sess.sessionId, displayTitle, rawRole: rawDutyText, changeSummary,
+      ...(sess.dispatchTier ? { dispatchTier: sess.dispatchTier } : {}),
       host: sess.host,
       hostId: sess.hostId,
       modelId: sess.modelId,
@@ -778,6 +761,8 @@ export async function buildTaskSessionOrchestration({
       lastHttpError: sess.lastHttpError,
       boundTaskIds: sess.boundTaskIds,
       poolStatus: sess.poolStatus,
+      repoScope: sess.repoScope || 'current_repo',
+      belongsToCurrentRepo: sess.belongsToCurrentRepo !== false,
       anchor: sess.anchor || null,
       candidateTaskIds: [...new Set(sess.candidateTaskIds || [])],
       isLocalStudioSession: Boolean(sess.isLocalStudioSession),

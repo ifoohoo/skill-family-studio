@@ -1,6 +1,8 @@
 // @requirement REQ-STUDIO-028
+// @requirement REQ-STUDIO-044
 // @spec SPEC-STUDIO-FULL-LIFECYCLE-CLOSURE-20261214
-// 事务确认卡内折叠内容级 Diff 预览纯叶子组件（懒加载 GET /api/studio/txn/diff，零反向依赖）。
+// @spec SPEC-STUDIO-20261227
+// 事务确认卡内折叠内容级 Diff 预览与原生只读宽屏 <dialog> 查看纯叶子组件（懒加载 GET /api/studio/txn/diff，纯安全 DOM 节点与 textContent）。
 
 import { t, resolveServerMessage } from '../../i18n.mjs';
 import { createDom } from './shared-dom.mjs';
@@ -12,6 +14,129 @@ const OMITTED_REASON_LABELS = {
   get symlink_skipped() { return t('dialogue.security_skipped_read'); },
   get diff_complexity_exceeded() { return t('dialogue.change_row_ui'); },
 };
+
+function appendReadonlyDiffPayload(container, payload, { mk, badge, extraControls = [] }) {
+  container.replaceChildren();
+  if (!payload || payload.ok === false) {
+    container.append(mk('div', resolveServerMessage(payload, 'dialogue.none_load_diff'), 'st-wb-inline-error'));
+    return;
+  }
+  if (payload.discarded) {
+    container.append(mk('div', resolveServerMessage(payload, 'dialogue.round_discard_restore'), 'st-muted-xs'));
+    return;
+  }
+
+  const metaRow = mk('div', null, 'st-graph-controls');
+  if (Number(payload.addedLines || 0) > 0 || Number(payload.removedLines || 0) > 0) {
+    metaRow.append(
+      badge(`+${Number(payload.addedLines || 0)}`, 'emerald'),
+      badge(`-${Number(payload.removedLines || 0)}`, 'rose'),
+    );
+  }
+  if (payload.superseded) {
+    metaRow.append(badge(t('dialogue.current_txn_baseline_disk_diff'), 'amber'));
+  }
+  if (payload.truncated) {
+    metaRow.append(badge(t('dialogue.text_ui_2170'), 'zinc'));
+  }
+  for (const ctrl of extraControls) {
+    if (ctrl) metaRow.append(ctrl);
+  }
+  if ((metaRow.childNodes?.length || metaRow.children?.length || 0) > 0) container.append(metaRow);
+
+  if (payload.omittedReason) {
+    container.append(mk('div', OMITTED_REASON_LABELS[payload.omittedReason] || t('dialogue.skipped_row_diff_payload_omittedreason', { omitted_reason: payload.omittedReason }), 'st-muted-xs'));
+    return;
+  }
+
+  const lines = Array.isArray(payload.lines) ? payload.lines : [];
+  if (lines.length === 0) {
+    container.append(mk('div', t('dialogue.none_row_diff'), 'st-muted-xs'));
+    return;
+  }
+
+  const pre = mk('pre', null, 'st-txn-diff-code st-tabular');
+  for (const line of lines) {
+    const row = mk('div', null, `st-txn-diff-line is-${line.type || 'ctx'}`);
+    const prefix = line.type === 'add' ? '+' : (line.type === 'del' ? '-' : (line.type === 'sep' ? '...' : ' '));
+    const oldNo = line.oldLine ? String(line.oldLine).padStart(4, ' ') : '    ';
+    const newNo = line.newLine ? String(line.newLine).padStart(4, ' ') : '    ';
+    row.textContent = line.type === 'sep'
+      ? '        ...'
+      : `${oldNo} ${newNo} ${prefix} ${line.text ?? ''}`;
+    pre.append(row);
+  }
+  container.append(pre);
+}
+
+export function openReadonlyTxnDiffWideDialog(doc, {
+  normalizedPath,
+  payload,
+} = {}) {
+  if (!doc || typeof doc.createElement !== 'function') return null;
+  const { mk, badge, testBtn } = createDom(doc);
+  const existing = doc.querySelector?.('[data-testid="txn-file-diff-wide-dialog"]');
+  if (existing) {
+    try { existing.close?.(); } catch {}
+    existing.remove?.();
+  }
+
+  const dialog = mk('dialog', null, 'st-txn-diff-wide-dialog');
+  dialog.setAttribute('data-testid', 'txn-file-diff-wide-dialog');
+  dialog.setAttribute('data-diff-file', normalizedPath || '');
+  dialog.setAttribute('data-readonly', '1');
+  dialog.setAttribute('aria-label', t('dialogue.txn_diff_wide_dialog_aria', { path: normalizedPath || '' }));
+
+  const closeDialog = () => {
+    try { dialog.close?.(); } catch {}
+    dialog.open = false;
+    dialog.removeAttribute?.('open');
+    dialog.remove?.();
+  };
+
+  const head = mk('div', null, 'st-focus-card-head st-txn-diff-wide-head');
+  const titleWrap = mk('div', null, 'st-graph-controls');
+  titleWrap.append(
+    mk('strong', normalizedPath || '', 'st-primary-title'),
+    badge(t('dialogue.txn_diff_wide_readonly_badge'), 'zinc'),
+  );
+  const closeBtn = testBtn(t('shell.close'), 'txn-file-diff-wide-close-btn', 'st-btn st-btn-xs', closeDialog);
+  head.append(titleWrap, closeBtn);
+
+  const content = mk('div', null, 'st-txn-diff-wide-body');
+  content.setAttribute('data-testid', 'txn-file-diff-wide-body');
+  appendReadonlyDiffPayload(content, payload, { mk, badge });
+
+  dialog.append(head, content);
+  dialog.addEventListener('cancel', ev => {
+    ev?.preventDefault?.();
+    closeDialog();
+  });
+  dialog.addEventListener('keydown', ev => {
+    if (ev?.key === 'Escape') {
+      ev?.preventDefault?.();
+      closeDialog();
+    }
+  });
+  dialog.addEventListener('click', ev => {
+    if (ev?.target === dialog) closeDialog();
+  });
+
+  (doc.body || doc.documentElement)?.append?.(dialog);
+  if (typeof dialog.showModal === 'function') {
+    try {
+      dialog.showModal();
+    } catch {
+      dialog.open = true;
+      dialog.setAttribute('open', '');
+    }
+  } else {
+    dialog.open = true;
+    dialog.setAttribute('open', '');
+  }
+  return dialog;
+}
+
 export function renderTxnFileDiffDetails(doc, {
   txnId,
   relPath,
@@ -20,7 +145,7 @@ export function renderTxnFileDiffDetails(doc, {
   dlg,
   defaultOpen = false,
 } = {}) {
-  const { mk, badge } = createDom(doc);
+  const { mk, badge, testBtn } = createDom(doc);
   if (!txnId || typeof apiJson !== 'function') return null;
 
   const normalizedPath = String(relPath || '').trim();
@@ -45,54 +170,18 @@ export function renderTxnFileDiffDetails(doc, {
   dlg.txnDiffCache = dlg.txnDiffCache || {};
 
   const renderDiffPayload = (payload) => {
-    body.replaceChildren();
-    if (!payload || payload.ok === false) {
-      body.append(mk('div', resolveServerMessage(payload, 'dialogue.none_load_diff'), 'st-wb-inline-error'));
-      return;
-    }
-    if (payload.discarded) {
-      body.append(mk('div', resolveServerMessage(payload, 'dialogue.round_discard_restore'), 'st-muted-xs'));
-      return;
-    }
-
-    const metaRow = mk('div', null, 'st-graph-controls');
-    if (Number(payload.addedLines || 0) > 0 || Number(payload.removedLines || 0) > 0) {
-      metaRow.append(
-        badge(`+${Number(payload.addedLines || 0)}`, 'emerald'),
-        badge(`-${Number(payload.removedLines || 0)}`, 'rose'),
-      );
-    }
-    if (payload.superseded) {
-      metaRow.append(badge(t('dialogue.current_txn_baseline_disk_diff'), 'amber'));
-    }
-    if (payload.truncated) {
-      metaRow.append(badge(t('dialogue.text_ui_2170'), 'zinc'));
-    }
-    if ((metaRow.childNodes?.length || metaRow.children?.length || 0) > 0) body.append(metaRow);
-
-    if (payload.omittedReason) {
-      body.append(mk('div', OMITTED_REASON_LABELS[payload.omittedReason] || t('dialogue.skipped_row_diff_payload_omittedreason', { omitted_reason: payload.omittedReason }), 'st-muted-xs'));
-      return;
-    }
-
-    const lines = Array.isArray(payload.lines) ? payload.lines : [];
-    if (lines.length === 0) {
-      body.append(mk('div', t('dialogue.none_row_diff'), 'st-muted-xs'));
-      return;
-    }
-
-    const pre = mk('pre', null, 'st-txn-diff-code st-tabular');
-    for (const line of lines) {
-      const row = mk('div', null, `st-txn-diff-line is-${line.type || 'ctx'}`);
-      const prefix = line.type === 'add' ? '+' : (line.type === 'del' ? '-' : (line.type === 'sep' ? '...' : ' '));
-      const oldNo = line.oldLine ? String(line.oldLine).padStart(4, ' ') : '    ';
-      const newNo = line.newLine ? String(line.newLine).padStart(4, ' ') : '    ';
-      row.textContent = line.type === 'sep'
-        ? '        ...'
-        : `${oldNo} ${newNo} ${prefix} ${line.text ?? ''}`;
-      pre.append(row);
-    }
-    body.append(pre);
+    const wideBtn = payload && payload.ok !== false && !payload.discarded
+      ? testBtn(
+          t('dialogue.txn_diff_wide_btn'),
+          'txn-file-diff-wide-btn',
+          'st-btn st-btn-xs',
+          () => {
+            const cached = dlg.txnDiffCache?.[cacheKey] || payload;
+            openReadonlyTxnDiffWideDialog(doc, { normalizedPath, payload: cached });
+          },
+        )
+      : null;
+    appendReadonlyDiffPayload(body, payload, { mk, badge, extraControls: wideBtn ? [wideBtn] : [] });
   };
 
   let loaded = false;

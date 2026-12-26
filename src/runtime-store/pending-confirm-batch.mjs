@@ -16,6 +16,7 @@ import {
   resolveStudioRuntimeLayout,
   writeAtomicWithFsync,
 } from './core.mjs';
+import { promotePendingEndSnapshotOnConfirm } from './causal-bookkeeping.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -333,6 +334,15 @@ export async function applyManualBatchSignoff({
     await writeAtomicWithFsync(filePath, `${JSON.stringify(nextStore, null, 2)}\n`, {
       baseDir: layout.safeBaseBoundary,
     });
+    for (const signedTxnId of realTxnIds) {
+      const signedItem = nextItems.find(it => it && String(it.txnId || '') === signedTxnId);
+      await promotePendingEndSnapshotOnConfirm({
+        runtimeDir: layout.runtimeDir,
+        txnId: signedTxnId,
+        preferredRunId: signedItem?.causalRunId || signedItem?.turnId || null,
+        confirmedAt: nowIso,
+      }).catch(() => null);
+    }
 
     const auditFile = await assertSafePathWithinBase(
       layout.safeBaseBoundary,

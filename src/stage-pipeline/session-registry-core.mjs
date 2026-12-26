@@ -90,12 +90,24 @@ export class WorkspaceSessionRegistry {
     return getRunSnapshotFromMap(this.#runs, runId);
   }
 
-  getLatestRunForSession(sessionId) {
+  waitForRun(runId) {
+    const run = this.#runs.get(String(runId ?? '').trim());
+    if (!run) return null;
+    if (run.status !== 'running' || !run.completionPromise) {
+      return Promise.resolve(getRunSnapshotFromMap(this.#runs, run.runId));
+    }
+    return run.completionPromise.then(() => getRunSnapshotFromMap(this.#runs, run.runId));
+  }
+
+  getLatestRunForSession(sessionId, { rootDigest = null, repoId = null } = {}) {
     const cleanSid = sanitizeSegment(sessionId, '');
     if (!cleanSid) return null;
     let latest = null;
     for (const run of this.#runs.values()) {
-      if (run && run.sessionId === cleanSid) latest = run;
+      if (!run || run.sessionId !== cleanSid) continue;
+      if (rootDigest && run.rootDigest && run.rootDigest !== rootDigest) continue;
+      if (repoId && run.repoId && run.repoId !== repoId) continue;
+      latest = run;
     }
     return latest ? getRunSnapshotFromMap(this.#runs, latest.runId) : null;
   }

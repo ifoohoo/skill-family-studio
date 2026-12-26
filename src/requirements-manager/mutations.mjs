@@ -12,6 +12,7 @@ import { VERSION_LOCK_PATH } from 'artifact-graph';
 import { readFileContained, resolveContained, writeFileAtomic } from 'skill-family-harness-node';
 import { applyDecisionMutation, cleanString } from '../review-state.mjs';
 import { assertSafePathWithinBase, computePathDigest, defaultVersionLockQueue } from '../runtime-store.mjs';
+import { runDeterministicCausalWrite } from '../runtime-store/causal-bookkeeping.mjs';
 import { maskSensitiveLiterals } from '../sheet-guard.mjs';
 import {
   DEFAULT_FALLBACK_STATUSES,
@@ -85,38 +86,59 @@ function validateCustomRequirementId(rawCustomId, existingIds, idPattern) {
 
 export async function refreshRepoVersionLockIfPresent(
   writeTargetRoot,
-  { writtenRelPaths = [], onRelockWarning = null } = {},
+  {
+    writtenRelPaths = [],
+    onRelockWarning = null,
+    homeDir = null,
+    runtimeBaseDir = null,
+    repoId = null,
+    skipCausalBookkeeping = false,
+  } = {},
 ) {
   if (!writeTargetRoot) return false;
-  const hasLock = await existsNonSymlink(join(writeTargetRoot, VERSION_LOCK_PATH));
-  if (hasLock) {
-    await defaultVersionLockQueue.refreshVersionLock(writeTargetRoot, { all: true }).catch(() => null);
-  }
-  const candidatePaths = [...new Set([
-    ...(Array.isArray(writtenRelPaths) ? writtenRelPaths : []),
-    VERSION_LOCK_PATH,
-    'artifacts/portfolio-allocations.json',
-  ].map(p => String(p || '').trim().replace(/\\/g, '/').replace(/^\.\//, ''))
-    .filter(p => p && !p.startsWith('/') && !p.includes('..')))];
-  const existingRelPaths = [];
-  for (const rel of candidatePaths) {
-    if (await existsNonSymlink(join(writeTargetRoot, rel))) {
-      existingRelPaths.push(rel);
-    }
-  }
-  if (existingRelPaths.length > 0) {
-    try {
-      const relockRes = await syncFoundationRelockForExplicitFiles(writeTargetRoot, existingRelPaths);
-      if (relockRes?.warning && typeof onRelockWarning === 'function') {
-        onRelockWarning(relockRes.warning);
+  return await runDeterministicCausalWrite(
+    {
+      repoReal: writeTargetRoot,
+      repoId,
+      homeDir,
+      runtimeBaseDir,
+      action: 'version_lock_refresh',
+      owner: 'requirements:version_lock_refresh',
+      onlyIfChanged: true,
+      skipCausalBookkeeping,
+    },
+    async () => {
+      const hasLock = await existsNonSymlink(join(writeTargetRoot, VERSION_LOCK_PATH));
+      if (hasLock) {
+        await defaultVersionLockQueue.refreshVersionLock(writeTargetRoot, { all: true }).catch(() => null);
       }
-    } catch (err) {
-      if (typeof onRelockWarning === 'function') {
-        onRelockWarning(`Foundation 文件登记自动同步失败：${err?.message || '请手动运行 relock'}。`);
+      const candidatePaths = [...new Set([
+        ...(Array.isArray(writtenRelPaths) ? writtenRelPaths : []),
+        VERSION_LOCK_PATH,
+        'artifacts/portfolio-allocations.json',
+      ].map(p => String(p || '').trim().replace(/\\/g, '/').replace(/^\.\//, ''))
+        .filter(p => p && !p.startsWith('/') && !p.includes('..')))];
+      const existingRelPaths = [];
+      for (const rel of candidatePaths) {
+        if (await existsNonSymlink(join(writeTargetRoot, rel))) {
+          existingRelPaths.push(rel);
+        }
       }
-    }
-  }
-  return Boolean(hasLock);
+      if (existingRelPaths.length > 0) {
+        try {
+          const relockRes = await syncFoundationRelockForExplicitFiles(writeTargetRoot, existingRelPaths);
+          if (relockRes?.warning && typeof onRelockWarning === 'function') {
+            onRelockWarning(relockRes.warning);
+          }
+        } catch (err) {
+          if (typeof onRelockWarning === 'function') {
+            onRelockWarning(`Foundation 文件登记自动同步失败：${err?.message || '请手动运行 relock'}。`);
+          }
+        }
+      }
+      return Boolean(hasLock);
+    },
+  );
 }
 
 /**
@@ -239,6 +261,9 @@ export async function createRequirementEntry({
     if (!overlayReal) {
       await refreshRepoVersionLockIfPresent(writeTargetRoot, {
         writtenRelPaths: [relPath],
+        homeDir,
+        runtimeBaseDir,
+        repoId: repoRecord.id || null,
         onRelockWarning: warning => {
           relockWarning = warning;
         },
@@ -456,7 +481,11 @@ export async function updateRequirementDisposition({
     appliedToRepo = true;
     storageOrigin = 'repo_markdown';
     if (!overlayReal) {
-      await refreshRepoVersionLockIfPresent(writeTargetRoot);
+      await refreshRepoVersionLockIfPresent(writeTargetRoot, {
+        homeDir,
+        runtimeBaseDir,
+        repoId: repoRecord.id || null,
+      });
     }
   }
 
@@ -635,7 +664,11 @@ export async function updateRequirementStatus({
     appliedToRepo = true;
     storageOrigin = 'repo_markdown';
     if (!overlayReal) {
-      await refreshRepoVersionLockIfPresent(writeTargetRoot);
+      await refreshRepoVersionLockIfPresent(writeTargetRoot, {
+        homeDir,
+        runtimeBaseDir,
+        repoId: repoRecord.id || null,
+      });
     }
   }
 

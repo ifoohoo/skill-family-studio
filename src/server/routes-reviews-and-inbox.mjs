@@ -2,6 +2,7 @@
 // @spec SPEC-STUDIO-ZERO-EXTERNAL-AGY-20261214
 // 独立路由模块：模型目录懒探测、零历史冷读异构审阅归档、物理隔离盲测/可用性归档与跨仓收件箱直录。
 
+import path from 'node:path';
 import { loadExecutionDriver } from '../stage-pipeline/environment.mjs';
 import { addCrossRepoInboxIdea } from '../guided-workbench/cross-repo-inbox.mjs';
 import {
@@ -30,7 +31,8 @@ import { readManagedRepoInboxItems } from './inbox-read-helpers.mjs';
 const recoveredRoots = new Set();
 const recoveringPromises = new Map();
 const envModelsInFlight = new Map();
-const DEFAULT_ENV_MODEL_PROBE_TIMEOUT_MS = 8_000;
+export const DEFAULT_ENV_MODEL_PROBE_TIMEOUT_MS = 12_000;
+const DEFAULT_DRIVER_MODEL_PROBE_TIMEOUT_MS = 10_000;
 
 async function ensureRecoveredForRoot(ctx, repoReal) {
   const key = `${ctx.runtimeBaseDir || ''}::${repoReal}`;
@@ -64,6 +66,8 @@ function broadcastReviewRunUpdated(ctx, repoId, run) {
   if (typeof ctx.broadcast !== 'function') return;
   ctx.broadcast('review-run-updated', {
     repoId: repoId || run?.repoId || null,
+    runId: run?.runId || null,
+    status: run?.status || null,
     run,
     at: new Date().toISOString(),
   });
@@ -202,9 +206,14 @@ export async function handleReadReviewsAndModelsRoutes(ctx, req, res, url, pathn
       }
       const hostId = String(url.searchParams.get('hostId') || 'antigravity').trim();
       const forceRefresh = url.searchParams.get('refresh') === '1';
-      const timeoutMs = Number.isInteger(ctx.pipelineOverrides?.modelProbeTimeoutMs) && ctx.pipelineOverrides.modelProbeTimeoutMs > 0
+      const hasOverrideTimeout = Number.isInteger(ctx.pipelineOverrides?.modelProbeTimeoutMs) && ctx.pipelineOverrides.modelProbeTimeoutMs > 0;
+      const timeoutMs = hasOverrideTimeout
         ? ctx.pipelineOverrides.modelProbeTimeoutMs
         : DEFAULT_ENV_MODEL_PROBE_TIMEOUT_MS;
+      const driverTimeoutMs = hasOverrideTimeout ? timeoutMs : DEFAULT_DRIVER_MODEL_PROBE_TIMEOUT_MS;
+      const managedCacheFilePath = ctx.runtimeBaseDir
+        ? path.join(ctx.runtimeBaseDir, 'host-models-cache.json')
+        : (ctx.effectiveHomeDir ? path.join(ctx.effectiveHomeDir, '.skill-family-studio', 'host-models-cache.json') : null);
       const flightKey = `${ctx.bootId || 'studio'}:${hostId}`;
       let inflight = envModelsInFlight.get(flightKey);
       if (!inflight) {
@@ -219,6 +228,8 @@ export async function handleReadReviewsAndModelsRoutes(ctx, req, res, url, pathn
               models: [],
               degraded: true,
               timedOut: false,
+              cachedFallback: false,
+              cachedAt: null,
               i18nKey: 'server.error.routes_reviews_and_inbox_2',
               i18nParams: {},
               note: '当前驱动不支持模型目录探测',
@@ -226,8 +237,14 @@ export async function handleReadReviewsAndModelsRoutes(ctx, req, res, url, pathn
           }
           let timer = null;
           try {
-            return await Promise.race([
-              Promise.resolve().then(() => listFn(hostId, { forceRefresh, env: ctx.env || process.env, timeoutMs })),
+            const rawRes = await Promise.race([
+              Promise.resolve().then(() => listFn(hostId, {
+                forceRefresh,
+                env: ctx.env || process.env,
+                timeoutMs: driverTimeoutMs,
+                cacheFilePath: managedCacheFilePath,
+                runtimeBaseDir: ctx.runtimeBaseDir || null,
+              })),
               new Promise(resolveTimeout => {
                 timer = setTimeout(() => {
                   resolveTimeout({
@@ -236,6 +253,8 @@ export async function handleReadReviewsAndModelsRoutes(ctx, req, res, url, pathn
                     source: 'probe_timeout',
                     degraded: true,
                     timedOut: true,
+                    cachedFallback: false,
+                    cachedAt: null,
                     models: [{ id: '', label: '跟随宿主默认模型', family: null, tierHint: 'default' }],
                     warning: `模型列表探测超过 ${timeoutMs}ms 硬超时，已降级返回默认模型选项。`,
                   });
@@ -243,6 +262,14 @@ export async function handleReadReviewsAndModelsRoutes(ctx, req, res, url, pathn
                 timer.unref?.();
               }),
             ]);
+            if (rawRes && typeof rawRes === 'object') {
+              return {
+                ...rawRes,
+                cachedFallback: Boolean(rawRes.cachedFallback),
+                cachedAt: rawRes.cachedAt ?? null,
+              };
+            }
+            return rawRes;
           } finally {
             if (timer) clearTimeout(timer);
           }
@@ -428,6 +455,7 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
       }
       const out = await archiveIndependentReviewReceipt({
         repoReal: targetRepoReal,
+        repoId: repoRecord.id || null,
         slug: mut.body.slug,
         reviewerHostId: mut.body.reviewerHostId || 'unknown',
         reviewerModelId: mut.body.reviewerModelId || null,
@@ -479,18 +507,28 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
         storageRoot: target.storageRoot,
         actionLabel: '启动物理隔离体验或文档盲测',
       });
+      const registeredRepoRoots = [
+        ctx.activeRootReal,
+        target.targetRepoReal,
+        ...(Array.isArray(ctx.allowedRoots) ? ctx.allowedRoots : []),
+        ...(target.catalog?.byId ? [...target.catalog.byId.values()].map(r => r?.realPath || r?.rootReal || r?.path).filter(Boolean) : []),
+      ].filter(Boolean);
+      const extraSecrets = await ctx.getExtraSecrets();
       const prepared = await prepareIsolatedUsabilityWorkspace({
         repoReal: target.targetRepoReal || ctx.activeRootReal,
+        repoId: target.targetRecord?.id || null,
         mode: mut.body.mode || 'blindwalk_zero_prior',
         previewUrl: mut.body.previewUrl || mut.body.targetUrl || '',
         taskBrief: mut.body.taskBrief || '',
+        runtimeBaseDir: ctx.runtimeBaseDir,
+        homeDir: ctx.effectiveHomeDir,
+        registeredRepoRoots,
+        extraSecrets,
       });
-      const extraSecrets = await ctx.getExtraSecrets();
       const maskedPrepared = maskDeepStringsWithSecrets(prepared, extraSecrets);
       sendJson(res, 200, {
         ...maskedPrepared,
-        isolatedWorkDir: prepared.isolatedWorkDir,
-        addDirs: prepared.addDirs,
+        isolatedToken: prepared.isolatedToken,
         ...mut.issueNextCsrfFields(),
       });
     })();
@@ -518,14 +556,15 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
       });
       const out = await recordIsolatedUsabilityRun({
         repoReal: target.targetRepoReal || ctx.activeRootReal,
-        mode: mut.body.mode || 'blindwalk_zero_prior',
-        verdict: mut.body.verdict || 'PASS',
+        isolatedToken: mut.body.isolatedToken ?? null,
+        sessionId: mut.body.sessionId ?? null,
+        runId: mut.body.runId ?? null,
+        verdict: mut.body.verdict ?? null,
         p0Count: mut.body.p0Count ?? mut.body.openFindingsCount ?? 0,
         p1Count: mut.body.p1Count || 0,
         summary: mut.body.summary || '',
         skillMdSha256: mut.body.skillMdSha256 || null,
         uiSourceDigest: mut.body.uiSourceDigest || null,
-        guideSha256: mut.body.guideSha256 || null,
         hitlConfirmed: mut.body.hitlConfirmed === true,
       });
       sendJson(res, 200, { ...out, ...mut.issueNextCsrfFields() });
@@ -558,6 +597,13 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
         homeDir: ctx.effectiveHomeDir,
         runtimeBaseDir: ctx.runtimeBaseDir,
       });
+      if (typeof ctx.broadcast === 'function') {
+        ctx.broadcast('catalog-change', {
+          action: 'inbox-add',
+          repoId: target.targetRecord?.id || target.record?.id || target.repoId || null,
+          at: new Date().toISOString(),
+        });
+      }
       sendJson(res, 200, { ...out, ...mut.issueNextCsrfFields() });
     })();
     return true;
@@ -577,7 +623,7 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
         return;
       }
       const repoRecord = resolveTargetRecord(target, ctx.activeRootReal);
-      const broadcastRepoId = repoRecord.id || null;
+      const broadcastRepoId = repoRecord.id || target.repoId || target.catalog?.primaryRepoId || null;
       try {
         await ensureRecoveredForRoot(ctx, repoRecord.rootReal);
         const run = await startReviewRun({
@@ -628,7 +674,7 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
         return;
       }
       const repoRecord = resolveTargetRecord(target, ctx.activeRootReal);
-      const broadcastRepoId = repoRecord.id || null;
+      const broadcastRepoId = repoRecord.id || target.repoId || target.catalog?.primaryRepoId || null;
       try {
         const run = await cancelReviewRun({
           rootReal: repoRecord.rootReal,
@@ -669,7 +715,7 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
         return;
       }
       const repoRecord = resolveTargetRecord(target, ctx.activeRootReal);
-      const broadcastRepoId = repoRecord.id || null;
+      const broadcastRepoId = repoRecord.id || target.repoId || target.catalog?.primaryRepoId || null;
       try {
         const result = await archiveCompletedReviewRun({
           repoRecord,

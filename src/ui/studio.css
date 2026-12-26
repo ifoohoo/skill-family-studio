@@ -8546,10 +8546,18 @@ html[data-shell-mode="clean"] .st-clean-dialogue-grid.is-tree-collapsed:not(.is-
   padding-bottom: 18px;
 }
 
+.clean-inline-preview-drawer:not(.is-compact) {
+  display: flex;
+  flex-direction: column;
+  max-height: min(36dvh, 260px);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
 .clean-preview-scroll {
-  flex: 0 0 auto;
+  flex: 1 1 auto;
   min-height: 52px;
-  max-height: 280px;
+  max-height: min(26dvh, 200px);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -10560,6 +10568,7 @@ html[data-shell-mode="clean"] .sidebar-real-list.st-sidebar-projects-compact {
   flex-direction: column;
   gap: 5px;
   min-width: 0;
+  overflow: visible;
 }
 .st-clarify-pill.is-completed {
   border-color: var(--st-emerald-bd);
@@ -10593,7 +10602,9 @@ html[data-shell-mode="clean"] .sidebar-real-list.st-sidebar-projects-compact {
 }
 .st-clarify-pill-summary {
   line-height: 1.45;
+  white-space: normal;
   word-break: break-word;
+  overflow-wrap: anywhere;
 }
 .st-clarify-grill-box,
 .st-clarify-decision-card {
@@ -12092,10 +12103,26 @@ html[data-shell-mode="clean"] .st-btn[disabled]:not(.is-loading) {
   justify-content: space-between;
   flex-wrap: wrap;
 }
-.st-stage1-draft-card,
+.st-stage1-draft-card {
+  border: 0;
+  background: var(--st-s0);
+  border-radius: var(--r-md);
+}
 .st-downstream-create-card,
 .st-req-decompose-panel {
   border-color: var(--st-border-strong);
+}
+.st-draft-item-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--st-border);
+  background: transparent;
+}
+.st-draft-item-entry:last-child {
+  border-bottom: 0;
 }
 .st-draft-item-row {
   display: flex;
@@ -12271,6 +12298,34 @@ mark.st-guide-hl {
 }
 .st-txn-diff-line.is-sep {
   color: var(--st-fg-muted);
+}
+dialog.st-txn-diff-wide-dialog {
+  width: min(1080px, 94vw);
+  max-width: 94vw;
+  max-height: 88dvh;
+  padding: 14px 16px;
+  border: 1px solid var(--st-border);
+  border-radius: var(--r-md);
+  background: var(--st-surface);
+  color: var(--st-fg);
+  box-shadow: var(--st-shadow-md, var(--st-shadow-sm));
+}
+dialog.st-txn-diff-wide-dialog::backdrop {
+  background: color-mix(in srgb, #000 45%, transparent);
+}
+dialog.st-txn-diff-wide-dialog .st-txn-diff-wide-head {
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--st-border);
+}
+dialog.st-txn-diff-wide-dialog .st-txn-diff-wide-body {
+  max-height: calc(88dvh - 88px);
+  overflow-y: auto;
+}
+dialog.st-txn-diff-wide-dialog .st-txn-diff-code {
+  max-height: none;
+  overflow-x: auto;
+  overflow-y: visible;
 }
 
 /* === Studio v0.13.0 Modern Workbench (Slice 1) === */
@@ -14401,34 +14456,34 @@ label.st-wizard-check-row {
   max-height: calc(100dvh - 116px - 22dvh);
 }
 @media (min-width: 700px) {
-  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has(#firstRunOnboardingBar:not([hidden]))):not(:has([data-testid="clean-clarify-grill-card"])) #st-main-canvas {
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has(#firstRunOnboardingBar:not([hidden]))):not(:has([data-testid="clean-clarify-grill-card"])):not(:has([data-testid="stage1-live-draft-fold"][open])):not(:has([data-testid="clean-clarify-decision-card"])):not(:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact))) #st-main-canvas {
     display: flex;
     flex-direction: column;
     overflow-y: hidden;
   }
-  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has(#firstRunOnboardingBar:not([hidden]))):not(:has([data-testid="clean-clarify-grill-card"])) #cleanWorkspaceSplit {
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has(#firstRunOnboardingBar:not([hidden]))):not(:has([data-testid="clean-clarify-grill-card"])):not(:has([data-testid="stage1-live-draft-fold"][open])):not(:has([data-testid="clean-clarify-decision-card"])):not(:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact))) #cleanWorkspaceSplit {
     flex: 1 1 0;
     min-height: 0;
     display: flex;
     flex-direction: column;
     align-items: stretch;
   }
-  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has(#firstRunOnboardingBar:not([hidden]))):not(:has([data-testid="clean-clarify-grill-card"])) #cleanShellHost {
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has(#firstRunOnboardingBar:not([hidden]))):not(:has([data-testid="clean-clarify-grill-card"])):not(:has([data-testid="stage1-live-draft-fold"][open])):not(:has([data-testid="clean-clarify-decision-card"])):not(:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact))) #cleanShellHost {
     flex: 1 1 0;
     min-height: 0;
     display: flex;
     flex-direction: column;
   }
-  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has(#firstRunOnboardingBar:not([hidden]))):not(:has([data-testid="clean-clarify-grill-card"])) .st-clean-page-stack {
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has(#firstRunOnboardingBar:not([hidden]))):not(:has([data-testid="clean-clarify-grill-card"])):not(:has([data-testid="stage1-live-draft-fold"][open])):not(:has([data-testid="clean-clarify-decision-card"])):not(:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact))) .st-clean-page-stack {
     flex: 1 1 0;
     min-height: 0;
     display: flex;
     flex-direction: column;
   }
-  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has(#firstRunOnboardingBar:not([hidden]))):not(:has([data-testid="clean-clarify-grill-card"])) .st-clean-page-stack > :not(.st-clean-dialogue-grid) {
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has(#firstRunOnboardingBar:not([hidden]))):not(:has([data-testid="clean-clarify-grill-card"])):not(:has([data-testid="stage1-live-draft-fold"][open])):not(:has([data-testid="clean-clarify-decision-card"])):not(:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact))) .st-clean-page-stack > :not(.st-clean-dialogue-grid) {
     flex: 0 0 auto;
   }
-  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has(#firstRunOnboardingBar:not([hidden]))):not(:has([data-testid="clean-clarify-grill-card"])) .st-clean-dialogue-grid {
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has(#firstRunOnboardingBar:not([hidden]))):not(:has([data-testid="clean-clarify-grill-card"])):not(:has([data-testid="stage1-live-draft-fold"][open])):not(:has([data-testid="clean-clarify-decision-card"])):not(:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact))) .st-clean-dialogue-grid {
     flex: 1 1 0;
     min-height: 0;
     display: grid;
@@ -14436,23 +14491,23 @@ label.st-wizard-check-row {
     align-items: stretch;
     height: auto;
   }
-  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has(#firstRunOnboardingBar:not([hidden]))):not(:has([data-testid="clean-clarify-grill-card"])) .st-clean-center-pane {
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has(#firstRunOnboardingBar:not([hidden]))):not(:has([data-testid="clean-clarify-grill-card"])):not(:has([data-testid="stage1-live-draft-fold"][open])):not(:has([data-testid="clean-clarify-decision-card"])):not(:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact))) .st-clean-center-pane {
     flex: 1 1 0;
     min-height: 0;
     display: flex;
     flex-direction: column;
     overflow: hidden;
   }
-  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has(#firstRunOnboardingBar:not([hidden]))):not(:has([data-testid="clean-clarify-grill-card"])) .st-clean-center-pane > :not(.clean-dialogue-stream) {
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has(#firstRunOnboardingBar:not([hidden]))):not(:has([data-testid="clean-clarify-grill-card"])):not(:has([data-testid="stage1-live-draft-fold"][open])):not(:has([data-testid="clean-clarify-decision-card"])):not(:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact))) .st-clean-center-pane > :not(.clean-dialogue-stream) {
     flex: 0 0 auto;
   }
-  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has(#firstRunOnboardingBar:not([hidden]))):not(:has([data-testid="clean-clarify-grill-card"])) .clean-dialogue-stream {
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has(#firstRunOnboardingBar:not([hidden]))):not(:has([data-testid="clean-clarify-grill-card"])):not(:has([data-testid="stage1-live-draft-fold"][open])):not(:has([data-testid="clean-clarify-decision-card"])):not(:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact))) .clean-dialogue-stream {
     flex: 1 1 auto;
     min-height: 0;
     max-height: none;
     overflow-y: auto;
   }
-  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has(#firstRunOnboardingBar:not([hidden]))):not(:has([data-testid="clean-clarify-grill-card"])) #cleanShellHost > .stage-primary-cta-bar {
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has(#firstRunOnboardingBar:not([hidden]))):not(:has([data-testid="clean-clarify-grill-card"])):not(:has([data-testid="stage1-live-draft-fold"][open])):not(:has([data-testid="clean-clarify-decision-card"])):not(:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact))) #cleanShellHost > .stage-primary-cta-bar {
     flex: 0 0 auto;
   }
 }
@@ -14543,6 +14598,32 @@ label.st-wizard-check-row {
 }
 
 @media (max-height: 920px) {
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-tool-drawer)) #st-main-canvas {
+    display: block;
+    overflow-y: auto;
+  }
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-tool-drawer)) #cleanWorkspaceSplit {
+    display: block;
+  }
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-tool-drawer)) #cleanShellHost,
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-tool-drawer)) .st-clean-page-stack,
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-tool-drawer)) .st-clean-dialogue-grid {
+    flex: 0 0 auto;
+    min-height: 0;
+    height: auto;
+    overflow-y: visible;
+  }
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-tool-drawer)) .st-clean-center-pane {
+    flex: 0 0 auto;
+    min-height: 0;
+    overflow: visible;
+  }
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-tool-drawer)) .clean-dialogue-stream {
+    flex: 0 0 auto;
+    min-height: 180px;
+    max-height: none;
+    overflow-y: visible;
+  }
   .st-clean-center-pane {
     padding: 8px 12px;
     gap: 6px;
@@ -14571,6 +14652,7 @@ label.st-wizard-check-row {
   .st-clean-center-pane .st-clarify-pill {
     padding: 5px 8px;
     gap: 3px;
+    overflow: visible;
   }
 }
 
@@ -14638,13 +14720,29 @@ label.st-wizard-check-row {
 }
 
 @media (min-width: 700px) {
-  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:has([data-testid="clean-clarify-grill-card"]) #st-main-canvas {
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:has([data-testid="clean-clarify-grill-card"]) #st-main-canvas,
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:has([data-testid="stage1-live-draft-fold"][open]) #st-main-canvas,
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:has([data-testid="clean-clarify-decision-card"]) #st-main-canvas,
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact)) #st-main-canvas {
+    display: block;
     overflow-y: auto;
   }
-  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:has([data-testid="clean-clarify-grill-card"]) .clean-dialogue-stream {
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:has([data-testid="clean-clarify-grill-card"]) .st-clean-center-pane,
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:has([data-testid="stage1-live-draft-fold"][open]) .st-clean-center-pane,
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:has([data-testid="clean-clarify-decision-card"]) .st-clean-center-pane,
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact)) .st-clean-center-pane {
+    flex: 0 0 auto;
     min-height: 0;
-    max-height: min(56vh, 520px);
-    overflow-y: auto;
+    overflow: visible;
+  }
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:has([data-testid="clean-clarify-grill-card"]) .clean-dialogue-stream,
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:has([data-testid="stage1-live-draft-fold"][open]) .clean-dialogue-stream,
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:has([data-testid="clean-clarify-decision-card"]) .clean-dialogue-stream,
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact)) .clean-dialogue-stream {
+    flex: 0 0 auto;
+    min-height: 180px;
+    max-height: none;
+    overflow-y: visible;
   }
 }
 

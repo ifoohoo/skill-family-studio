@@ -97,7 +97,7 @@ export function renderCodeBackfillView(doc, state, opts) {
         const goBtn = mk('button', t('requirements.done_project_profile_initialize'), 'st-btn st-btn-emerald st-btn-xs');
         goBtn.type = 'button';
         goBtn.setAttribute('data-testid', 'code-backfill-goto-profiles-btn');
-        goBtn.addEventListener('click', () => onSwitchToProfiles?.());
+        goBtn.addEventListener('click', () => onSwitchToProfiles?.({ returnToolDrawer: 'code-backfill' }));
         return goBtn;
       })(),
     );

@@ -17,6 +17,10 @@ import { inspectPublicChatSensitivity } from '../sheet-guard.mjs';
 import { sanitizeBackfillModuleIds } from '../guided-workbench.mjs';
 import { snapshotReviewTargetHashes } from '../review-state/review-archive.mjs';
 import { inspectColdReviewRoundStates } from '../review-state/cold-review-rounds.mjs';
+import {
+  buildIsolatedDenyReadPaths,
+  resolveAndValidateIsolatedTokenRequest,
+} from '../stage-pipeline/session-registry-isolation.mjs';
 import { computeTurnPayloadHash, dispatchWithTurnDedup } from '../stage-pipeline/turn-dedup-ledger.mjs';
 import { maskDeepStringsWithSecrets, resolveEffectiveEndpointTier, sendJson } from './http-security.mjs';
 
@@ -319,6 +323,7 @@ if (pathname === '/api/studio/explore/send' || pathname === '/api/studio/session
                 blocked: true,
                 code: sens.code || 'PUBLIC_SENSITIVE_INPUT_INTERCEPTED',
                 reasons: sens.reasons,
+                hits: Array.isArray(sens.hits) ? sens.hits : [],
                 maskedText: sens.maskedText,
                 sensitiveColumns: sens.sensitiveColumns,
                 ...(sens.i18nKey ? { i18nKey: sens.i18nKey, i18nParams: sens.i18nParams || {} } : (sens.message ? { i18nKey: 'server.error.dynamic_detail', i18nParams: { detail: sens.message } } : { i18nKey: 'server.error.public_sensitive_input_explore_send', i18nParams: {} })),
@@ -328,17 +333,64 @@ if (pathname === '/api/studio/explore/send' || pathname === '/api/studio/session
               return;
             }
           }
-          const draftCtx = await ctx.resolveActiveDraftContext({
-            storageRoot: target.storageRoot,
-            requestedTrack: mut.body.track || null,
-            requestedSliceId: mut.body.sliceId || mut.body.draftSliceId || null,
-            allowAmbiguous: true,
-          }).catch(() => null);
-          const activeDraftOverlayDir = draftCtx?.track === 'draft'
+          const reqIsolatedToken = typeof mut.body.isolatedToken === 'string' ? mut.body.isolatedToken.trim() : '';
+          const hasClientIsolatedPathOverride = Boolean(
+            (typeof mut.body.isolatedWorkDir === 'string' && mut.body.isolatedWorkDir.trim())
+            || (typeof mut.body.isolatedWorkspaceRoot === 'string' && mut.body.isolatedWorkspaceRoot.trim())
+            || (reqIsolatedToken && Array.isArray(mut.body.addDirs) && mut.body.addDirs.length > 0),
+          );
+          let isolatedEntry = null;
+          let isolatedDenyReadPaths = [];
+          if (reqIsolatedToken || hasClientIsolatedPathOverride) {
+            let clientSessionHasTurns = false;
+            if (reqIsolatedToken && typeof mut.body.sessionId === 'string' && mut.body.sessionId.trim()) {
+              const existingIsoSess = await ctx.sessionRegistry.getSession({
+                workspaceRoot: target.storageRoot,
+                homeDir: ctx.effectiveHomeDir,
+                runtimeBaseDir: ctx.runtimeBaseDir,
+                sessionId: mut.body.sessionId.trim(),
+              }).catch(() => null);
+              clientSessionHasTurns = Boolean(existingIsoSess && Array.isArray(existingIsoSess.turns) && existingIsoSess.turns.length > 0);
+            }
+            isolatedEntry = resolveAndValidateIsolatedTokenRequest({
+              isolatedToken: reqIsolatedToken,
+              repoRootReal: target.targetRepoReal || ctx.activeRootReal,
+              clientSessionId: typeof mut.body.sessionId === 'string' ? mut.body.sessionId.trim() : null,
+              hasClientPathOverride: hasClientIsolatedPathOverride,
+              existingSessionHasTurns: clientSessionHasTurns,
+            });
+            if (isolatedEntry) {
+              const registeredRepoRoots = [
+                ctx.activeRootReal,
+                target.targetRepoReal,
+                target.storageRoot,
+                ...(Array.isArray(ctx.allowedRoots) ? ctx.allowedRoots : []),
+                ...(target.catalog?.byId ? [...target.catalog.byId.values()].map(r => r?.realPath || r?.rootReal || r?.path).filter(Boolean) : []),
+              ].filter(Boolean);
+              isolatedDenyReadPaths = buildIsolatedDenyReadPaths({
+                repoRootReal: isolatedEntry.repoRootReal,
+                runtimeBase: ctx.activeLayout?.runtimeBase || ctx.runtimeBaseDir || null,
+                registeredRepoRoots,
+                homeDir: ctx.effectiveHomeDir || ctx.homeDir,
+                isolatedDirReal: isolatedEntry.isolatedDirReal,
+              });
+            }
+          }
+          const isIsolatedTurn = Boolean(isolatedEntry);
+
+          const draftCtx = isIsolatedTurn
+            ? null
+            : await ctx.resolveActiveDraftContext({
+                storageRoot: target.storageRoot,
+                requestedTrack: mut.body.track || null,
+                requestedSliceId: mut.body.sliceId || mut.body.draftSliceId || null,
+                allowAmbiguous: true,
+              }).catch(() => null);
+          const activeDraftOverlayDir = !isIsolatedTurn && draftCtx?.track === 'draft'
             ? (draftCtx.rawFilesDir || draftCtx.filesDir || null)
             : null;
-          const draftSliceId = draftCtx?.track === 'draft' ? (draftCtx.sliceId || null) : null;
-          const validatedReadOnlySources = Array.isArray(mut.body.readOnlySourceFiles)
+          const draftSliceId = !isIsolatedTurn && draftCtx?.track === 'draft' ? (draftCtx.sliceId || null) : null;
+          const validatedReadOnlySources = !isIsolatedTurn && Array.isArray(mut.body.readOnlySourceFiles)
             ? mut.body.readOnlySourceFiles
                 .filter(p => typeof p === 'string' && p.trim())
                 .map(p => resolveRuntimeTargetPath(target.storageRoot, p, {
@@ -346,11 +398,11 @@ if (pathname === '/api/studio/explore/send' || pathname === '/api/studio/session
                   strict: true,
                 }))
             : [];
-          const backfillModuleIds = sanitizeBackfillModuleIds(mut.body.backfillModuleIds);
+          const backfillModuleIds = isIsolatedTurn ? [] : sanitizeBackfillModuleIds(mut.body.backfillModuleIds);
           const isBackfillReadonlyTurn = backfillModuleIds.length > 0;
-          const isReviewReadonlyRole = typeof mut.body.role === 'string' && mut.body.role.trim().toLowerCase() === 'review';
-          const enforcedDispatchTier = (isBackfillReadonlyTurn || isReviewReadonlyRole) ? 'think' : (mut.body.dispatchTier || null);
-          const enforcedToolProfile = (isBackfillReadonlyTurn || isReviewReadonlyRole) ? 'readonly' : (mut.body.toolProfile || null);
+          const isReviewReadonlyRole = isIsolatedTurn || (typeof mut.body.role === 'string' && mut.body.role.trim().toLowerCase() === 'review');
+          const enforcedDispatchTier = (isIsolatedTurn || isBackfillReadonlyTurn || isReviewReadonlyRole) ? 'think' : (mut.body.dispatchTier || null);
+          const enforcedToolProfile = (isIsolatedTurn || isBackfillReadonlyTurn || isReviewReadonlyRole) ? 'readonly' : (mut.body.toolProfile || null);
           const normDispatchTierCheck = typeof enforcedDispatchTier === 'string' ? enforcedDispatchTier.trim().toLowerCase() : '';
           const normToolProfileCheck = typeof enforcedToolProfile === 'string' ? enforcedToolProfile.trim().toLowerCase() : '';
           const normRoleCheck = typeof mut.body.role === 'string' ? mut.body.role.trim().toLowerCase() : '';
@@ -447,29 +499,39 @@ if (pathname === '/api/studio/explore/send' || pathname === '/api/studio/session
               workspaceRoot: target.storageRoot,
               homeDir: ctx.effectiveHomeDir || ctx.homeDir,
               runtimeBaseDir: ctx.runtimeBaseDir,
-              sessionId: mut.body.sessionId || null,
+              sessionId: isIsolatedTurn ? null : (mut.body.sessionId || null),
               turnId: reqTurnId || null,
               repoId: target.targetRecord?.id || null,
               hostId: resolvedHostIdArg,
               modelId: resolvedModelIdArg,
-              addDirs: addDirsFromReadOnly,
-              role: mut.body.role || null,
-              sliceTrack: mut.body.sliceTrack || draftCtx?.track || null,
-              anchor: mut.body.anchor || null,
+              addDirs: isIsolatedTurn ? [] : addDirsFromReadOnly,
+              role: isIsolatedTurn ? 'review' : (mut.body.role || null),
+              sliceTrack: isIsolatedTurn ? null : (mut.body.sliceTrack || draftCtx?.track || null),
+              anchor: isIsolatedTurn ? null : (mut.body.anchor || null),
               title: mut.body.title || null,
               message: msgText,
-              sampleText: smpText,
-              mentions: Array.isArray(mut.body.mentions) ? mut.body.mentions : [],
-              attachmentRefs: Array.isArray(mut.body.attachmentRefs) ? mut.body.attachmentRefs : [],
-              permissionMode: mut.body.permissionMode || 'sandbox_auto',
+              sampleText: isIsolatedTurn ? '' : smpText,
+              mentions: isIsolatedTurn ? [] : (Array.isArray(mut.body.mentions) ? mut.body.mentions : []),
+              attachmentRefs: isIsolatedTurn ? [] : (Array.isArray(mut.body.attachmentRefs) ? mut.body.attachmentRefs : []),
+              permissionMode: isIsolatedTurn ? 'readonly' : (mut.body.permissionMode || 'sandbox_auto'),
               dispatchTier: enforcedDispatchTier,
               toolProfile: enforcedToolProfile,
-              parentTxnId: mut.body.parentTxnId || null,
-              reviewTargets: Array.isArray(mut.body.reviewTargets) ? mut.body.reviewTargets : [],
+              parentTxnId: isIsolatedTurn ? null : (mut.body.parentTxnId || null),
+              reviewTargets: isIsolatedTurn ? [] : (Array.isArray(mut.body.reviewTargets) ? mut.body.reviewTargets : []),
               sliceId: mut.body.clarifySliceId || 'default',
-              activeDraftOverlayDir,
-              draftSliceId,
-              readOnlySourceFiles: validatedReadOnlySources,
+              injectGraphSummary: isIsolatedTurn ? false : undefined,
+              activeDraftOverlayDir: isIsolatedTurn ? null : activeDraftOverlayDir,
+              draftSliceId: isIsolatedTurn ? null : draftSliceId,
+              readOnlySourceFiles: isIsolatedTurn ? [] : validatedReadOnlySources,
+              ...(isIsolatedTurn
+                ? {
+                    isolatedToken: reqIsolatedToken,
+                    isolatedWorkspaceRoot: isolatedEntry.isolatedDirReal,
+                    isolatedMode: isolatedEntry.mode,
+                    isolationDenyReadPaths: isolatedDenyReadPaths,
+                    skipStage1PromptEnvelope: true,
+                  }
+                : {}),
               contextWindowTokens: mut.body.contextWindowTokens || null,
               extraSecrets,
               securityTier,
@@ -477,7 +539,7 @@ if (pathname === '/api/studio/explore/send' || pathname === '/api/studio/session
               onTransactionCommitted: ctx.handleL2TransactionCommitted,
               onTurnFinalized: ctx.handleL3TurnFinalized,
               mockRunner: ctx.mockRunner,
-              coldReviewMeta: serverColdReviewMeta,
+              coldReviewMeta: isIsolatedTurn ? null : serverColdReviewMeta,
             }),
           });
           const sent = dedupOut.result;
@@ -521,6 +583,7 @@ if (pathname === '/api/studio/explore/steer' || pathname === '/api/studio/sessio
                 blocked: true,
                 code: sens.code || 'PUBLIC_SENSITIVE_INPUT_INTERCEPTED',
                 reasons: sens.reasons,
+                hits: Array.isArray(sens.hits) ? sens.hits : [],
                 maskedText: sens.maskedText,
                 sensitiveColumns: sens.sensitiveColumns,
                 ...(sens.i18nKey ? { i18nKey: sens.i18nKey, i18nParams: sens.i18nParams || {} } : (sens.message ? { i18nKey: 'server.error.dynamic_detail', i18nParams: { detail: sens.message } } : { i18nKey: 'server.error.public_sensitive_input_steer', i18nParams: {} })),
@@ -624,6 +687,7 @@ if (pathname === '/api/studio/sessions/authorize-continue') {
           }).catch(() => null);
           const continued = await ctx.sessionRegistry.authorizeContinue({
             workspaceRoot: target.storageRoot,
+            repoId: target.targetRecord?.id || null,
             homeDir: ctx.effectiveHomeDir || ctx.homeDir,
             runtimeBaseDir: ctx.runtimeBaseDir,
             sessionId: mut.body.sessionId,

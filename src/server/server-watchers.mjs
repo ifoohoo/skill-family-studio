@@ -57,6 +57,7 @@ const RUNTIME_WATCH_IGNORED_SEGMENTS = new Set([
   'daemons',
   'locks',
   'logs',
+  'run-records',
 ]);
 
 const RUNTIME_WATCH_IGNORED_LEAVES = new Set([
@@ -65,6 +66,8 @@ const RUNTIME_WATCH_IGNORED_LEAVES = new Set([
   'turn-dedup.json',
   'pending-confirm.json',
   'ui-state.json',
+  'review-runs.json',
+  'cold-review-rounds.json',
 ]);
 
 /**
@@ -86,6 +89,8 @@ export function isRuntimeWatcherIgnoredPath(rawFilename = '') {
     || leaf.startsWith('turn-dedup.json.')
     || leaf.startsWith('pending-confirm.json.')
     || leaf.startsWith('ui-state.json.')
+    || leaf.startsWith('review-runs.json.')
+    || leaf.startsWith('cold-review-rounds.json.')
   ) {
     return true;
   }
@@ -204,8 +209,14 @@ export function createStudioRealtimeController({
     const digestToRepoId = new Map();
     for (const rec of repoRecords) {
       digestToRepoId.set(computePathDigest(rec.realPath), rec.id);
+      try {
+        digestToRepoId.set(computePathDigest(realpathSync(rec.realPath)), rec.id);
+      } catch {}
     }
-    digestToRepoId.set(activeRootDigest, catalogOrNull?.primaryRepoId || null);
+    const defaultPrimaryRepoId = catalogOrNull?.primaryRepoId || repoRecords[0]?.id || null;
+    if (!digestToRepoId.has(activeRootDigest) || defaultPrimaryRepoId) {
+      digestToRepoId.set(activeRootDigest, defaultPrimaryRepoId || digestToRepoId.get(activeRootDigest) || null);
+    }
 
     const resolveSpecificRepoId = (absBase, relFilename, defaultRepoId) => {
       if (!relFilename) return defaultRepoId;
@@ -253,10 +264,13 @@ export function createStudioRealtimeController({
           absDir: rtBaseReal,
           recursive: true,
           isRuntimeWatch: true,
-          key: `rtBase:${rtBaseReal}`,
+          key: `rtBase:${rtBaseReal}::${defaultPrimaryRepoId || ''}::${repoRecords.length}`,
           resolver: rel => {
-            const seg = String(rel || '').replace(/\\/g, '/').split('/').filter(Boolean)[0] || '';
-            return digestToRepoId.get(seg) ?? catalogOrNull?.primaryRepoId ?? null;
+            const segs = String(rel || '').replace(/\\/g, '/').split('/').filter(Boolean);
+            for (const seg of segs) {
+              if (digestToRepoId.has(seg)) return digestToRepoId.get(seg);
+            }
+            return defaultPrimaryRepoId;
           },
         });
       }

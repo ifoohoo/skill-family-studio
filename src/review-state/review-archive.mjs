@@ -15,6 +15,7 @@ import {
   defaultWriteLeaseManager,
   readFileModelProvenance,
 } from '../execution-txn-manager.mjs';
+import { runDeterministicCausalWrite } from '../runtime-store/causal-bookkeeping.mjs';
 import {
   evaluatePartialArchiveEligibility,
   normalizeReviewRelPath,
@@ -247,6 +248,7 @@ export function buildColdReadReviewPrompt({
 
 export async function archiveIndependentReviewReceipt({
   repoReal,
+  repoId = null,
   slug,
   reviewerHostId,
   reviewerModelId = null,
@@ -678,23 +680,29 @@ export async function archiveIndependentReviewReceipt({
     archivedAt: new Date().toISOString(),
   };
 
-  await defaultWriteLeaseManager.withWriteLease(
-    absRepo,
+  let relockWarning = null;
+  let relockResult = null;
+  await runDeterministicCausalWrite(
+    {
+      repoReal: absRepo,
+      repoId,
+      homeDir,
+      runtimeBaseDir,
+      action: 'archive_receipt',
+      owner: 'reviews:archive-receipt',
+      leaseManager: defaultWriteLeaseManager,
+    },
     async () => {
       await mkdir(join(absRepo, 'artifacts', 'reviews'), { recursive: true });
       await writeFileAtomic(absRepo, relOutPath, `${JSON.stringify(receiptDoc, null, 2)}\n`);
+      try {
+        relockResult = await syncFoundationRelockForExplicitFiles(absRepo, [relOutPath]);
+        if (relockResult?.warning) relockWarning = relockResult.warning;
+      } catch (err) {
+        relockWarning = `Foundation 文件登记自动同步异常：${err?.message || '未知错误'}（${relOutPath}）；收据已落盘，请手动运行 relock 完成登记。`;
+      }
     },
-    { owner: 'reviews:archive-receipt' },
   );
-
-  let relockWarning = null;
-  let relockResult = null;
-  try {
-    relockResult = await syncFoundationRelockForExplicitFiles(absRepo, [relOutPath]);
-    if (relockResult?.warning) relockWarning = relockResult.warning;
-  } catch (err) {
-    relockWarning = `Foundation 文件登记自动同步异常：${err?.message || '未知错误'}（${relOutPath}）；收据已落盘，请手动运行 relock 完成登记。`;
-  }
 
   // 正式独立 PASS 归档收口后重置对应文件轮次周期；未通过归档或部分归档的剩余文件记录本轮冷读计数
   if (independent && effectiveVerdict === 'PASS') {

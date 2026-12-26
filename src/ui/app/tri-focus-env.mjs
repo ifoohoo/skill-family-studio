@@ -130,7 +130,20 @@ function renderEnvPopover() {
           modelBindings: nextBindings,
         });
         state.navState = saved?.uiState || saved?.state || { ...(state.navState || {}), modelBindings: nextBindings };
+        const dlgNow = ensureCleanShellState(state)?.dialogue || null;
+        if (dlgNow) {
+          dlgNow.coldReviewHostOverride = null;
+          dlgNow.coldReviewModelOverride = null;
+        }
         renderEnvPopover();
+        if (appActions.isCleanShellActive?.()) {
+          const revPanel = typeof document !== 'undefined' ? document.getElementById('st-panel-review') : null;
+          if (state.cleanTab === 'requirements' && revPanel && !revPanel.hidden && typeof appActions.renderReviewPanel === 'function') {
+            appActions.renderReviewPanel();
+          } else if (state.cleanTab === 'requirements' || state.cleanTab === 'dialogue' || document.querySelector?.('[data-testid="stage2-cold-review-inline-host"], [data-testid="dialogue-cold-review-fold"]')) {
+            appActions.renderCleanShell?.();
+          }
+        }
         showStudioToast(t('common.saved_model_binding_config'), { tone: 'emerald' });
       } catch (err) {
         showStudioToast(resolveServerMessage(err?.payload || err, 'common.save_model_binding_failed'), { tone: 'warn' });

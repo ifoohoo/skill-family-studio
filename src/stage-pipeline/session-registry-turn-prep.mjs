@@ -39,6 +39,11 @@ import {
   withSessionLock,
 } from './session-registry-store.mjs';
 import { createRunEmitter } from './session-registry-stream.mjs';
+import {
+  buildIsolatedDenyReadPaths,
+  resolveAndValidateIsolatedTokenRequest,
+} from './session-registry-isolation.mjs';
+import { bindIsolatedUsabilitySession } from '../guided-workbench/isolated-blindwalk.mjs';
 
 export async function resolveTurnHostId({
   requestedHost,
@@ -126,6 +131,12 @@ export async function prepareAndPersistTurnStart({
     activeDraftOverlayDir = null,
     draftSliceId = null,
     readOnlySourceFiles = [],
+    isolatedToken = null,
+    isolatedWorkspaceRoot = null,
+    isolatedMode = null,
+    isolationDenyReadPaths = [],
+    skipStage1PromptEnvelope = false,
+    useOsSandbox = true,
     leaseManager = defaultWriteLeaseManager,
     contextWindowTokens = null,
     extraSecrets = [],
@@ -177,27 +188,77 @@ export async function prepareAndPersistTurnStart({
     hasCustomDriverLoader,
   });
 
-  const requestedSessionId = sanitizeSegment(
-    sessionId,
-    `exp-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`,
-  );
+  const rawIsolatedToken = typeof isolatedToken === 'string' && isolatedToken.trim() ? isolatedToken.trim() : null;
+  if (!rawIsolatedToken && typeof isolatedWorkspaceRoot === 'string' && isolatedWorkspaceRoot.trim()) {
+    throw Object.assign(
+      new Error('物理隔离会话必须通过服务端签发的 isolatedToken 启动，严禁直接传入路径。'),
+      { statusCode: 400, code: 'ISOLATED_CLIENT_PATH_FORBIDDEN' },
+    );
+  }
+  let validatedIsolatedEntry = null;
+  if (rawIsolatedToken) {
+    let existingClientTurns = false;
+    if (typeof sessionId === 'string' && sessionId.trim()) {
+      const existingCheck = await loadSessionFromDisk(layout, sanitizeSegment(sessionId, ''), resolvedHostId, { homeDir, runtimeBaseDir });
+      existingClientTurns = Boolean(existingCheck.exists && Array.isArray(existingCheck.session?.turns) && existingCheck.session.turns.length > 0);
+    }
+    validatedIsolatedEntry = resolveAndValidateIsolatedTokenRequest({
+      isolatedToken: rawIsolatedToken,
+      repoRootReal: layout.rootReal,
+      clientSessionId: typeof sessionId === 'string' ? sessionId.trim() : null,
+      hasClientPathOverride: false,
+      existingSessionHasTurns: existingClientTurns,
+    });
+    if (isolatedWorkspaceRoot && resolve(isolatedWorkspaceRoot) !== resolve(validatedIsolatedEntry.isolatedDirReal)) {
+      throw Object.assign(
+        new Error('物理隔离会话拒绝与服务端托管目录不一致的路径参数。'),
+        { statusCode: 400, code: 'ISOLATED_CLIENT_PATH_FORBIDDEN' },
+      );
+    }
+  }
+  const isIsolatedSession = Boolean(validatedIsolatedEntry);
+  const resolvedIsolatedRoot = isIsolatedSession ? validatedIsolatedEntry.isolatedDirReal : null;
+  const resolvedIsolatedMode = isIsolatedSession ? (isolatedMode || validatedIsolatedEntry.mode) : null;
+  const resolvedIsolationDenyReadPaths = isIsolatedSession
+    ? buildIsolatedDenyReadPaths({
+        repoRootReal: layout.rootReal,
+        runtimeBase: layout.runtimeBase,
+        registeredRepoRoots: Array.isArray(isolationDenyReadPaths) ? isolationDenyReadPaths : [],
+        homeDir,
+        isolatedDirReal: resolvedIsolatedRoot,
+      })
+    : [];
+  const effectiveSkipStage1PromptEnvelope = Boolean(isIsolatedSession || skipStage1PromptEnvelope);
 
-  const normRole = typeof role === 'string' && VALID_SESSION_ROLES.has(role.trim().toLowerCase())
-    ? role.trim().toLowerCase()
-    : null;
-  const normAnchor = normalizeSessionAnchor(anchor);
-  const normSliceTrack = typeof sliceTrack === 'string' && sliceTrack.trim()
-    ? sliceTrack.trim().slice(0, 64)
-    : null;
+  const requestedSessionId = isIsolatedSession
+    ? `iso-${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`
+    : sanitizeSegment(
+        sessionId,
+        `exp-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`,
+      );
+
+  const normRole = isIsolatedSession
+    ? 'review'
+    : (typeof role === 'string' && VALID_SESSION_ROLES.has(role.trim().toLowerCase())
+      ? role.trim().toLowerCase()
+      : null);
+  const normAnchor = isIsolatedSession ? null : normalizeSessionAnchor(anchor);
+  const normSliceTrack = isIsolatedSession
+    ? null
+    : (typeof sliceTrack === 'string' && sliceTrack.trim()
+      ? sliceTrack.trim().slice(0, 64)
+      : null);
 
   const cleanModelId = typeof modelId === 'string' && modelId.trim()
     ? modelId.trim().slice(0, 120)
     : null;
-  const cleanAddDirs = [...new Set(
-    (Array.isArray(addDirs) ? addDirs : [])
-      .map(d => (typeof d === 'string' ? d.trim() : ''))
-      .filter(Boolean),
-  )].slice(0, 8);
+  const cleanAddDirs = isIsolatedSession
+    ? []
+    : [...new Set(
+        (Array.isArray(addDirs) ? addDirs : [])
+          .map(d => (typeof d === 'string' ? d.trim() : ''))
+          .filter(Boolean),
+      )].slice(0, 8);
   const inferFamilyFn = typeof driver?.inferModelFamily === 'function' ? driver.inferModelFamily : null;
   const resolvedModelFamily = inferFamilyFn ? inferFamilyFn(resolvedHostId, cleanModelId) : null;
 
@@ -207,7 +268,9 @@ export async function prepareAndPersistTurnStart({
   let forkedByHostSwitch = false;
   let forkStrategyOut = null;
 
-  const preCheck = await loadSessionFromDisk(layout, requestedSessionId, resolvedHostId, { homeDir, runtimeBaseDir });
+  const preCheck = isIsolatedSession
+    ? { exists: false, session: null }
+    : await loadSessionFromDisk(layout, requestedSessionId, resolvedHostId, { homeDir, runtimeBaseDir });
   if (preCheck.exists && preCheck.session.hostBound) {
     if (requestedHost === 'auto') {
       resolvedHostId = preCheck.session.hostId;
@@ -246,36 +309,40 @@ export async function prepareAndPersistTurnStart({
     ? 'acp_native'
     : 'jsonl_stream';
   const runId = `run-${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
-  const cleanMentions = Array.isArray(mentions)
-    ? mentions.slice(0, 32).map(m => ({
-        kind: String(m?.kind || 'file').slice(0, 32),
-        ref: String(m?.ref || m?.relPath || m?.id || '').slice(0, 260),
-      }))
-    : [];
+  const cleanMentions = isIsolatedSession
+    ? []
+    : (Array.isArray(mentions)
+      ? mentions.slice(0, 32).map(m => ({
+          kind: String(m?.kind || 'file').slice(0, 32),
+          ref: String(m?.ref || m?.relPath || m?.id || '').slice(0, 260),
+        }))
+      : []);
   const safePrompt = scrubStreamSecretAndPaths(
     cleanMsg || '请基于附带材料完成核对分析。',
     layout.rootReal,
     securityCtx.secretLiterals,
     securityCtx.endpointTier,
   );
-  const safeSample = cleanSample
+  const safeSample = !isIsolatedSession && cleanSample
     ? maskSensitiveLiterals(cleanSample, { extraSecrets: securityCtx.secretLiterals, endpointTier: securityCtx.endpointTier })
     : '';
   const turnAtIso = new Date().toISOString();
 
   const normDispatchTier = typeof dispatchTier === 'string' ? dispatchTier.trim().toLowerCase() : '';
   const normToolProfile = typeof toolProfile === 'string' ? toolProfile.trim().toLowerCase() : '';
-  const effectiveDispatchTier = normDispatchTier === 'think'
+  const effectiveDispatchTier = isIsolatedSession
     ? 'think'
-    : normDispatchTier === 'exec'
-      ? 'exec'
-      : (normToolProfile === 'readonly' || permissionMode === 'readonly' ? 'think' : 'exec');
-  const effectiveToolProfile = effectiveDispatchTier === 'think'
+    : (normDispatchTier === 'think'
+      ? 'think'
+      : normDispatchTier === 'exec'
+        ? 'exec'
+        : (normToolProfile === 'readonly' || permissionMode === 'readonly' ? 'think' : 'exec'));
+  const effectiveToolProfile = isIsolatedSession || effectiveDispatchTier === 'think'
     ? 'readonly'
     : (normToolProfile === 'doc_edit' || normToolProfile === 'code_and_test'
         ? normToolProfile
         : 'code_and_test');
-  const hasActiveDraft = Boolean(
+  const hasActiveDraft = !isIsolatedSession && Boolean(
     (typeof activeDraftOverlayDir === 'string' && activeDraftOverlayDir.trim())
     || (typeof draftSliceId === 'string' && draftSliceId.trim()),
   );
@@ -289,14 +356,20 @@ export async function prepareAndPersistTurnStart({
           : join(layout.iterationDraftsDir, resolvedDraftSliceId, 'files')
       )
     : null;
-  const effectiveReadOnlySourceFiles = Array.isArray(readOnlySourceFiles)
-    ? readOnlySourceFiles.filter(p => typeof p === 'string' && p.trim())
-    : [];
+  const effectiveReadOnlySourceFiles = isIsolatedSession
+    ? []
+    : (Array.isArray(readOnlySourceFiles)
+      ? readOnlySourceFiles.filter(p => typeof p === 'string' && p.trim())
+      : []);
   const effectiveLeaseManager = leaseManager && typeof leaseManager.withWriteLease === 'function'
     ? leaseManager
     : defaultWriteLeaseManager;
-  const cleanParentTxnId = typeof parentTxnId === 'string' && parentTxnId.trim() ? parentTxnId.trim() : null;
-  const cleanReviewTargets = Array.isArray(reviewTargets) ? reviewTargets.map(String).filter(Boolean) : [];
+  const cleanParentTxnId = isIsolatedSession
+    ? null
+    : (typeof parentTxnId === 'string' && parentTxnId.trim() ? parentTxnId.trim() : null);
+  const cleanReviewTargets = isIsolatedSession
+    ? []
+    : (Array.isArray(reviewTargets) ? reviewTargets.map(String).filter(Boolean) : []);
 
   // 同仓 1 Writer (exec) + N Readers (think) 并发护栏：落盘前拦截第二路同仓不同会话 exec 防击穿 L2 CAS 回滚
   if (effectiveDispatchTier === 'exec') {
@@ -356,8 +429,8 @@ export async function prepareAndPersistTurnStart({
         changes: [],
         prompt: safePrompt,
         mentions: cleanMentions,
-        attachmentRefs: Array.isArray(attachmentRefs) ? attachmentRefs.slice(0, 16).map(String) : [],
-        permissionMode: permissionMode === 'ask' ? 'ask' : 'sandbox_auto',
+        attachmentRefs: isIsolatedSession ? [] : (Array.isArray(attachmentRefs) ? attachmentRefs.slice(0, 16).map(String) : []),
+        permissionMode: isIsolatedSession ? 'readonly' : (permissionMode === 'ask' ? 'ask' : 'sandbox_auto'),
         sampleSourceMeta: safeSample
           ? { bytes: Buffer.byteLength(safeSample, 'utf8'), redacted: true }
           : null,
@@ -401,10 +474,10 @@ export async function prepareAndPersistTurnStart({
     }).catch(() => {});
   }
 
-  // 首轮或锚定轮确定性提取 10..15 行上下游图谱摘要及锚点上下文摘录
+  // 首轮或锚定轮确定性提取 10..15 行上下游图谱摘要及锚点上下文摘录（物理隔离会话强制跳过）
   let graphContextSummary = '';
   let anchorArtifactContext = '';
-  if (injectGraphSummary !== false && effectiveAnchor?.kind === 'artifact' && effectiveAnchor.uid && turnIndex === 0) {
+  if (!isIsolatedSession && injectGraphSummary !== false && effectiveAnchor?.kind === 'artifact' && effectiveAnchor.uid && turnIndex === 0) {
     const [graphRes, anchorCtxText] = await Promise.all([
       buildDeterministicArtifactContextSummary({
         repoRoot: layout.rootReal,
@@ -431,10 +504,20 @@ export async function prepareAndPersistTurnStart({
     ? onTurnFinalized
     : defaultOnTurnFinalized;
 
+  if (isIsolatedSession && rawIsolatedToken) {
+    bindIsolatedUsabilitySession(rawIsolatedToken, {
+      repoRootReal: layout.rootReal,
+      repoId: repoId || persistedSession?.repoId || null,
+      sessionId: safeSessionId,
+      runId,
+    });
+  }
+
   pruneOldRuns(runs, maxRunsRetained);
   const run = {
     runId,
     sessionId: safeSessionId,
+    repoId: repoId ? String(repoId).slice(0, 160) : (persistedSession?.repoId || null),
     clientTurnId: typeof options?.turnId === 'string' && options.turnId.trim() ? options.turnId.trim() : null,
     bootId: bootId || null,
     stateRev: 1,
@@ -448,7 +531,15 @@ export async function prepareAndPersistTurnStart({
     dispatchTier: effectiveDispatchTier,
     toolProfile: effectiveToolProfile,
     draftSliceId: resolvedDraftSliceId,
-    effectiveWorktreeRoot: layout.rootReal,
+    effectiveWorktreeRoot: resolvedIsolatedRoot || layout.rootReal,
+    isolatedToken: rawIsolatedToken,
+    isolatedWorkspaceRoot: resolvedIsolatedRoot,
+    isolatedMode: resolvedIsolatedMode,
+    isolationDenyReadPaths: resolvedIsolationDenyReadPaths,
+    isolationLevel: null,
+    sandboxTier: null,
+    isolationViolated: false,
+    isolationViolation: null,
     txn: null,
     deferredTurnCompletePayload: null,
     activeMarkTouched: null,
@@ -511,6 +602,12 @@ export async function prepareAndPersistTurnStart({
       resolvedDraftSliceId,
       resolvedDraftOverlayDir,
       effectiveReadOnlySourceFiles,
+      isolatedToken: rawIsolatedToken,
+      isolatedWorkspaceRoot: resolvedIsolatedRoot,
+      isolatedMode: resolvedIsolatedMode,
+      isolationDenyReadPaths: resolvedIsolationDenyReadPaths,
+      skipStage1PromptEnvelope: effectiveSkipStage1PromptEnvelope,
+      useOsSandbox: useOsSandbox !== false,
       effectiveLeaseManager,
       cleanParentTxnId,
       cleanReviewTargets,

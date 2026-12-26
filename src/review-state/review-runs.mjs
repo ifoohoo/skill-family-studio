@@ -669,7 +669,9 @@ export async function archiveCompletedReviewRun({
   }
   const effectiveSlug = String(slug || run.slug || run.runId).trim().toLowerCase();
   const result = await archiveIndependentReviewReceipt({
-    repoReal, slug: effectiveSlug,
+    repoReal,
+    repoId: repoRecord?.id || run.repoId || null,
+    slug: effectiveSlug,
     reviewerHostId: run.reviewerHostId,
     reviewerModelId: run.detectedModelId || run.reviewerModelId || null,
     reviewerResolvedFamily: run.resolvedFamily || null,

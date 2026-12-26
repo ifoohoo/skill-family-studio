@@ -11,11 +11,13 @@ import { defaultWriteLeaseManager } from '../execution-txn-manager/write-lease.m
 import { buildAugmentedToolEnv } from '../guided-workbench/tool-locator.mjs';
 import { sanitizePublicText } from '../markdown-render.mjs';
 import { readPendingConfirmStore, readUiState } from '../runtime-store.mjs';
-import { inspectPublicChatSensitivity } from '../sheet-guard/redaction.mjs';
+import { inspectPublicChatSensitivity, maskSensitiveLiterals, redactText } from '../sheet-guard/redaction.mjs';
 
 const execFileAsync = promisify(execFile);
 const BRANCH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,100}$/;
 const REMOTE_NAME_RE = /^[A-Za-z0-9._-]{1,64}$/;
+export const MAX_STAGED_DIFF_SCAN_BYTES = 4 * 1024 * 1024;
+const MAX_COMMIT_SENSITIVE_HITS = 20;
 const SENSITIVE_PATH_PATTERNS = [
   /(?:^|\/)\.env(?:\..+)?$/i,
   /(?:^|\/)\.skill-family-studio(?:\/|$)/,
@@ -52,7 +54,7 @@ function buildGitEnv(repoReal, { includeReleaseCreds = false } = {}) {
   });
 }
 
-async function execGit(repoReal, args, { timeoutMs = 15000, includeReleaseCreds = false, readonly = false } = {}) {
+async function execGit(repoReal, args, { timeoutMs = 15000, includeReleaseCreds = false, readonly = false, maxBuffer = 1024 * 1024 } = {}) {
   const prefix = readonly
     ? ['--no-optional-locks', '-c', 'core.quotePath=false']
     : ['-c', 'core.quotePath=false'];
@@ -60,15 +62,16 @@ async function execGit(repoReal, args, { timeoutMs = 15000, includeReleaseCreds 
     const res = await execFileAsync('git', [...prefix, ...args], {
       cwd: repoReal,
       timeout: timeoutMs,
-      maxBuffer: 1024 * 1024,
+      maxBuffer,
       env: buildGitEnv(repoReal, { includeReleaseCreds }),
     });
-    return { exitCode: 0, stdout: String(res.stdout || ''), stderr: String(res.stderr || '') };
+    return { exitCode: 0, stdout: String(res.stdout || ''), stderr: String(res.stderr || ''), maxBufferExceeded: false };
   } catch (err) {
     return {
       exitCode: typeof err?.code === 'number' ? err.code : 1,
       stdout: String(err?.stdout || ''),
       stderr: String(err?.stderr || err?.message || 'git 执行失败'),
+      maxBufferExceeded: err?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
     };
   }
 }
@@ -91,11 +94,157 @@ async function computeCurrentStatusDigest(absRepo) {
   const branch = branchRes.exitCode === 0 && branchRes.stdout.trim() ? branchRes.stdout.trim() : 'HEAD';
   const headRes = await execGit(absRepo, ['rev-parse', '--short=8', 'HEAD'], { readonly: true, timeoutMs: 3000 });
   const headSha = headRes.exitCode === 0 ? headRes.stdout.trim() : '';
-  const statusRes = await execGit(absRepo, ['status', '--porcelain'], { readonly: true, timeoutMs: 4000 });
+  const statusRes = await execGit(absRepo, ['status', '--porcelain', '-z', '-uall'], {
+    readonly: true,
+    timeoutMs: 4000,
+    maxBuffer: 2 * 1024 * 1024,
+  });
   const statusDigest = createHash('sha256')
     .update(`${branch}|${headSha}|${statusRes.stdout}`)
     .digest('hex');
   return { branch, headSha, statusOut: statusRes.stdout, statusDigest };
+}
+
+function parseStagedDiffHunks(diffText) {
+  const hunks = [];
+  const lines = String(diffText || '').split('\n');
+  let currentFile = '';
+  let isBinaryFile = false;
+  let currentHunk = null;
+  let currentLineNum = 0;
+
+  const flushHunk = () => {
+    if (currentHunk && currentHunk.addedLines.length > 0) hunks.push(currentHunk);
+    currentHunk = null;
+  };
+
+  for (const rawLine of lines) {
+    if (rawLine.startsWith('diff --git ')) {
+      flushHunk();
+      isBinaryFile = false;
+      const mDiff = /^diff --git a\/(.+?) b\/(.+)$/.exec(rawLine);
+      currentFile = mDiff ? mDiff[2] : '';
+      continue;
+    }
+    if (rawLine.startsWith('Binary files ') || rawLine === 'GIT binary patch') {
+      flushHunk();
+      isBinaryFile = true;
+      continue;
+    }
+    if (rawLine.startsWith('+++ ')) {
+      if (rawLine === '+++ /dev/null') currentFile = '';
+      else if (rawLine.startsWith('+++ b/')) currentFile = rawLine.slice(6);
+      else currentFile = rawLine.slice(4);
+      continue;
+    }
+    if (isBinaryFile) continue;
+    const mHunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(rawLine);
+    if (mHunk) {
+      flushHunk();
+      currentLineNum = Number.parseInt(mHunk[1], 10) || 1;
+      currentHunk = { file: currentFile, startLine: currentLineNum, addedLines: [] };
+      continue;
+    }
+    if (!currentHunk) continue;
+    if (rawLine.startsWith('+') && !rawLine.startsWith('+++')) {
+      currentHunk.addedLines.push({ line: currentLineNum, text: rawLine.slice(1) });
+      currentLineNum += 1;
+    } else if (rawLine.startsWith(' ')) {
+      currentLineNum += 1;
+    }
+  }
+  flushHunk();
+  return hunks;
+}
+
+function sanitizeCommitHitText(rawText, extraSecrets, maxLen = 80) {
+  const flat = String(rawText ?? '').replace(/[\r\n]+/g, ' ').trim();
+  const secondPass = redactText(flat, {
+    mode: 'chat',
+    includePii: true,
+    includeT2: true,
+    includeHostPaths: true,
+    extraSecrets,
+    contextualIdCardFallback: true,
+    _skipHits: true,
+  }).maskedText;
+  return secondPass.length > maxLen ? `${secondPass.slice(0, maxLen - 1)}…` : secondPass;
+}
+
+function scanStagedDiffHunksForSecrets(diffStdout, extraSecrets = []) {
+  const hunks = parseStagedDiffHunks(diffStdout);
+  const allHits = [];
+  const reasonSet = new Set();
+
+  for (const hunk of hunks) {
+    const lineStarts = [];
+    const parts = [];
+    let offset = 0;
+    for (const entry of hunk.addedLines) {
+      lineStarts.push(offset);
+      parts.push(entry.text);
+      offset += entry.text.length + 1;
+    }
+    const hunkText = parts.join('\n');
+    const safeFile = sanitizeCommitHitText(hunk.file || '(unknown)', extraSecrets, 160);
+
+    const resolveLineNum = (charOffset) => {
+      let lo = 0;
+      let hi = lineStarts.length - 1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (lineStarts[mid] <= charOffset) lo = mid + 1;
+        else hi = mid - 1;
+      }
+      return hunk.addedLines[Math.max(0, hi)]?.line ?? hunk.startLine;
+    };
+
+    const redRes = redactText(hunkText, {
+      mode: 'chat',
+      includePii: true,
+      includeT2: true,
+      includeHostPaths: false,
+      extraSecrets,
+      contextualIdCardFallback: true,
+    });
+    if (redRes.redacted) {
+      for (let i = 0; i < redRes.findings.length; i += 1) {
+        const f = redRes.findings[i];
+        const hit = redRes.hits?.[i];
+        const rule = String(f.rule || f.reason || 'sensitive');
+        reasonSet.add(rule);
+        allHits.push({
+          file: safeFile,
+          line: resolveLineNum(f.start ?? 0),
+          tier: String(f.tier || 'T2'),
+          rule,
+          maskedSnippet: sanitizeCommitHitText(hit?.maskedSnippet || f.replacement || '[已脱敏凭据]', extraSecrets, 80),
+        });
+      }
+    }
+
+    const extraSens = inspectPublicChatSensitivity(hunkText, { endpointTier: 'public_cloud', extraSecrets });
+    if (extraSens.intercepted) {
+      for (const extraReason of extraSens.reasons) {
+        if (extraReason !== 'public_sensitive_table' && extraReason !== 'proprietary_price_window') continue;
+        reasonSet.add(extraReason);
+        allHits.push({
+          file: safeFile,
+          line: hunk.startLine,
+          tier: 'T2',
+          rule: extraReason,
+          maskedSnippet: extraReason === 'public_sensitive_table' ? '[已脱敏字段]' : '[已脱敏数值]',
+        });
+      }
+    }
+  }
+
+  return {
+    intercepted: allHits.length > 0,
+    reasons: [...reasonSet],
+    hits: allHits.slice(0, MAX_COMMIT_SENSITIVE_HITS),
+    totalHits: allHits.length,
+  };
 }
 
 export async function readGitDiffPreview({ repoReal, relPath } = {}) {
@@ -272,32 +421,59 @@ export async function executeControlledGitCommit({
         );
       }
 
-      // 4. 扫描新增 Diff 内容是否包含凭据或公开仓绝对路径
+      const rollbackStaged = async () => {
+        if (headExists) await execGit(absRepo, ['reset', '--quiet', 'HEAD']);
+        else await execGit(absRepo, ['rm', '-r', '--cached', '--quiet', '--ignore-unmatch', '.']);
+      };
+
+      // 4. 按文件与 hunk 全量扫描新增 Diff 内容（废除 64KB 静默截断，超 4 MiB 安全上限 fail-closed 拦阻）
       const uiCur = await readUiState({ workspaceRoot: storageRoot || absRepo, homeDir, runtimeBaseDir }).catch(() => null);
       const secTier = uiCur?.state?.securityTier || 'public';
       if (secTier !== 'intranet' && secTier !== 'intranet_private') {
-        const diffCheck = await execGit(absRepo, ['diff', '--cached', '--unified=0'], { readonly: true, timeoutMs: 8000 });
-        const addedLines = diffCheck.stdout
-          .split('\n')
-          .filter(l => l.startsWith('+') && !l.startsWith('+++'))
-          .join('\n')
-          .slice(0, 64 * 1024);
-        const sens = inspectPublicChatSensitivity(addedLines, { endpointTier: 'public_cloud', extraSecrets });
-        if (sens.intercepted) {
-          if (headExists) await execGit(absRepo, ['reset', '--quiet', 'HEAD']);
-          throw makeGitErr(409, 'COMMIT_SENSITIVE_CONTENT_BLOCKED', sens.message || '检测到暂存改动正文包含未脱敏敏感凭据，已阻止提交并回滚暂存区。');
+        const diffCheck = await execGit(absRepo, ['diff', '--cached', '--unified=0'], {
+          readonly: true,
+          timeoutMs: 15000,
+          maxBuffer: MAX_STAGED_DIFF_SCAN_BYTES + 65536,
+        });
+        if (diffCheck.maxBufferExceeded || Buffer.byteLength(diffCheck.stdout, 'utf8') > MAX_STAGED_DIFF_SCAN_BYTES) {
+          await rollbackStaged();
+          throw makeGitErr(
+            409,
+            'COMMIT_DIFF_TOO_LARGE',
+            '本次暂存改动差分超过安全扫描上限（4 MiB），为防止敏感内容漏检已阻止提交并回滚暂存区。请按模块拆分为多批小粒度提交（单批不超过 4 MiB）后重试。',
+            { blocked: true, maxScanBytes: MAX_STAGED_DIFF_SCAN_BYTES },
+          );
+        }
+        const scanRes = scanStagedDiffHunksForSecrets(diffCheck.stdout, extraSecrets);
+        if (scanRes.intercepted) {
+          await rollbackStaged();
+          throw makeGitErr(
+            409,
+            'COMMIT_SENSITIVE_CONTENT_BLOCKED',
+            `检测到暂存改动正文包含 ${scanRes.totalHits} 处未脱敏敏感内容，已阻止提交并回滚暂存区。`,
+            {
+              blocked: true,
+              reasons: scanRes.reasons,
+              hits: scanRes.hits,
+              totalHits: scanRes.totalHits,
+            },
+          );
         }
       }
 
-      // 5. 执行本地提交（严禁 --no-verify，完整尊重仓库 pre-commit 钩子）
+      // 5. 执行本地提交（严禁 --no-verify，完整尊重仓库 pre-commit 钩子，并强制对 hookOutput 脱敏）
       const commitRes = await execGit(absRepo, ['commit', '-m', cleanMsg], { timeoutMs: 60000 });
       if (commitRes.exitCode !== 0) {
-        if (headExists) await execGit(absRepo, ['reset', '--quiet', 'HEAD']);
+        await rollbackStaged();
+        const rawHookOut = `${commitRes.stdout}\n${commitRes.stderr}`.trim().slice(0, 4000);
+        const safeHookOut = sanitizePublicText(maskSensitiveLiterals(rawHookOut, { extraSecrets }));
+        const rawErrMsg = `${commitRes.stderr}\n${commitRes.stdout}`.trim() || '本地提交失败（可能被 pre-commit 钩子拦截）。';
+        const safeErrMsg = sanitizePublicText(maskSensitiveLiterals(rawErrMsg, { extraSecrets }));
         throw makeGitErr(
           409,
           'GIT_COMMIT_HOOK_OR_FAILED',
-          sanitizePublicText(`${commitRes.stderr}\n${commitRes.stdout}`.trim() || '本地提交失败（可能被 pre-commit 钩子拦截）。'),
-          { hookOutput: sanitizePublicText(`${commitRes.stdout}\n${commitRes.stderr}`.trim().slice(0, 4000)) },
+          safeErrMsg,
+          { hookOutput: safeHookOut },
         );
       }
 

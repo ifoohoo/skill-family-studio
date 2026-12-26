@@ -274,16 +274,41 @@ export function deriveLifecycleAndSubpathTree({
   const hasDesignTargetedReturn = hasUnspecifiedOpenReturn || openReturnListForStage.some(s => classifyRetStage(s?.targetCat) === 'design');
   const hasBuildTargetedReturn = hasUnspecifiedOpenReturn || openReturnListForStage.some(s => classifyRetStage(s?.targetCat) === 'build');
 
-  // 1. 阶段一：clarify（构想澄清）
+  const explicitNodeCount = Array.isArray(repoInfo?.nodes)
+    ? repoInfo.nodes.length
+    : (repoInfo?.nodesCount !== undefined && repoInfo?.nodesCount !== null && Number.isFinite(Number(repoInfo.nodesCount))
+      ? Number(repoInfo.nodesCount)
+      : (repoInfo?.nodeCount !== undefined && repoInfo?.nodeCount !== null && Number.isFinite(Number(repoInfo.nodeCount))
+        ? Number(repoInfo.nodeCount)
+        : null));
+  const hasGraphArtifacts = explicitNodeCount !== null
+    ? explicitNodeCount > 0
+    : (requirementsCount > 0
+      || Number(repoInfo?.storyCount || 0) > 0
+      || Number(repoInfo?.specCount || 0) > 0
+      || Number(repoInfo?.allocatedCount || 0) > 0
+      || Number(repoInfo?.decomposedCount || 0) > 0);
+  const hasPopulatedGraph = Boolean(repoInfo?.hasArtifactGraph && hasGraphArtifacts);
+  const hasFormalBaseline = Boolean(requirementsCount > 0 || hasPopulatedGraph || hasLiveRelease);
+
+  // 1. 阶段一：clarify（构想澄清；仅当尚未出现任何人工确认维度 confirmedCount === 0 时保留成熟仓 4/4 基线；用户已显式确认 1..3 维时如实展示真实进度；存在阶段①显式退回单仍如实标 rework）
+  const clarifyConfirmedCount = clarifyNormalized
+    ? CLARIFY_DIMENSIONS_META.filter(meta => {
+        const dNode = clarifyNormalized.dimensions?.[meta.id]
+          || clarifyNormalized.dimensions?.[meta.legacyId]
+          || clarifyNormalized.canonicalDimensions?.[meta.id];
+        return Boolean(dNode?.confirmed || dNode?.status === 'completed');
+      }).length
+    : 0;
   let clarifyStatus;
   if (hasClarifyTargetedReturn) {
     clarifyStatus = 'rework';
   } else if (clarifyNormalized) {
     if (clarifyNormalized.reworkDimIds.length > 0) clarifyStatus = 'rework';
-    else if (clarifyNormalized.allConfirmed) clarifyStatus = 'completed';
+    else if (clarifyNormalized.allConfirmed || (hasFormalBaseline && clarifyConfirmedCount === 0)) clarifyStatus = 'completed';
     else if (everCompletedIds.has('clarify')) clarifyStatus = 'rework';
     else clarifyStatus = 'pending';
-  } else if (everCompletedIds.has('clarify') || hasLiveRelease || requirementsCount > 0) {
+  } else if (everCompletedIds.has('clarify') || hasFormalBaseline) {
     clarifyStatus = 'completed';
   } else {
     clarifyStatus = 'pending';
@@ -318,22 +343,6 @@ export function deriveLifecycleAndSubpathTree({
     + Number(reviewSummary?.reviewingCount || 0)
     + changesRequestedCount
     + deferredReviewCount;
-
-  const explicitNodeCount = Array.isArray(repoInfo?.nodes)
-    ? repoInfo.nodes.length
-    : (repoInfo?.nodesCount !== undefined && repoInfo?.nodesCount !== null && Number.isFinite(Number(repoInfo.nodesCount))
-      ? Number(repoInfo.nodesCount)
-      : (repoInfo?.nodeCount !== undefined && repoInfo?.nodeCount !== null && Number.isFinite(Number(repoInfo.nodeCount))
-        ? Number(repoInfo.nodeCount)
-        : null));
-  const hasGraphArtifacts = explicitNodeCount !== null
-    ? explicitNodeCount > 0
-    : (requirementsCount > 0
-      || Number(repoInfo?.storyCount || 0) > 0
-      || Number(repoInfo?.specCount || 0) > 0
-      || Number(repoInfo?.allocatedCount || 0) > 0
-      || Number(repoInfo?.decomposedCount || 0) > 0);
-  const hasPopulatedGraph = Boolean(repoInfo?.hasArtifactGraph && hasGraphArtifacts);
 
   // 2. 阶段二：design（制品与规则设计）
   let designStatus;
@@ -466,8 +475,13 @@ export function deriveLifecycleAndSubpathTree({
         const children = (clarifyNormalized.subQuestions || [])
           .filter(sq => sq.parentDimId === meta.id || sq.parentDimId === meta.legacyId || sq.parentCanonicalDimId === meta.id)
           .map(sq => makeTreeNode(sq.id, sq.question, sq.status, sq.reworkReason || null, { parentDimId: dNode.id }));
-        return makeTreeNode(dNode.id, dNode.label, dNode.status, dNode.reworkReason || null, {
-          confirmed: dNode.confirmed,
+        const preserveBaselineCompleted = Boolean(
+          hasFormalBaseline && !hasClarifyTargetedReturn && clarifyConfirmedCount === 0 && dNode.status !== 'rework',
+        );
+        const effStatus = preserveBaselineCompleted ? 'completed' : dNode.status;
+        const effConfirmed = preserveBaselineCompleted ? true : Boolean(dNode.confirmed);
+        return makeTreeNode(dNode.id, dNode.label, effStatus, dNode.reworkReason || null, {
+          confirmed: effConfirmed,
           proposed: dNode.status === 'proposed',
           conclusion: dNode.conclusion,
           children,

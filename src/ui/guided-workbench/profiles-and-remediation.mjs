@@ -408,7 +408,22 @@ export function renderProfilesQaView(doc, state, opts) {
     cCard.append(yamlFold);
 
     const applyBar = mk('div', null, 'st-wb-hitl-bar is-profile-sticky');
-    const readonlyTransitionHint = mk('div', t('requirements.profile_hitl_readonly_transition_hint'), 'st-muted-xs');
+    const matchedRepo = Array.isArray(state?.repos) ? state.repos.find(r => r && r.id === repoId) : null;
+    const mountDirLabel = String(
+      pData.repoName || opts?.snap?.repoName || matchedRepo?.displayName || matchedRepo?.name || '',
+    ).trim();
+    const rawHasGit = pData.projectCheck?.hasGit
+      ?? pData.hasGit
+      ?? matchedRepo?.hasGit
+      ?? opts?.snap?.hasGit
+      ?? opts?.snap?.gitStatus?.isGitRepo
+      ?? null;
+    const profileReadonlyHintText = mountDirLabel
+      ? (rawHasGit === false
+        ? t('requirements.profile_hitl_readonly_transition_hint_nogit', { dir: mountDirLabel })
+        : t('requirements.profile_hitl_readonly_transition_hint_git', { dir: mountDirLabel }))
+      : t('requirements.profile_hitl_readonly_transition_hint');
+    const readonlyTransitionHint = mk('div', profileReadonlyHintText, 'st-muted-xs');
     readonlyTransitionHint.setAttribute('data-testid', 'wb-profile-readonly-transition-hint');
     const chkWrap = mk('label', null, 'st-wb-check-label');
     const chk = mk('input');
@@ -457,9 +472,11 @@ export function renderProfilesQaView(doc, state, opts) {
             hitlConfirmed: true,
           }),
         });
-        opts.onProfileApplied?.();
+        const appliedHandledRefresh = await opts.onProfileApplied?.();
         onToast?.(t('requirements.apply_project_profile_switch_repo_controlled_write_mode_update_applied_updatedfiles_join', { applied: formatList(applied.updatedFiles || []) }), { tone: 'emerald' });
-        await onRefreshRepo?.();
+        if (appliedHandledRefresh !== true) {
+          await onRefreshRepo?.();
+        }
       } catch (err) {
         onToast?.(resolveServerMessage(err, 'requirements.apply_profile_failed'), { tone: 'warn' });
       } finally {

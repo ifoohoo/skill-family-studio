@@ -12,6 +12,10 @@ import {
   fallbackTerminateProcHandle,
 } from './session-helpers.mjs';
 import { evictHostPoolEntry, scrubTextWithWorktree } from './session-registry-store.mjs';
+import {
+  detectIsolatedToolBoundaryViolation,
+  triggerIsolatedBoundaryCircuitBreaker,
+} from './session-registry-isolation.mjs';
 
 export function createRunEmitter(run, { rootReal, maxEventsPerRun }) {
   const scrubWithWorktree = (text) => scrubTextWithWorktree(text, rootReal, run);
@@ -24,6 +28,29 @@ export function createRunEmitter(run, { rootReal, maxEventsPerRun }) {
       if (rawPayload.usage) run.usage = rawPayload.usage;
       if (rawPayload.aborted) run.aborted = true;
       return null;
+    }
+
+    // 隔离评测流式越界审计：检查每个 tool_call 与 tool_call_update 的路径参数，命中主仓/runtime/越出隔离目录立即熔断
+    if (
+      run.isolatedWorkspaceRoot
+      && !run.isolationViolated
+      && (safeType === 'tool_call' || safeType === 'tool_call_update')
+    ) {
+      const violation = detectIsolatedToolBoundaryViolation(rawPayload, {
+        isolatedDirReal: run.isolatedWorkspaceRoot,
+        repoRootReal: rootReal,
+        runtimeBase: run.layout?.runtimeBase || null,
+        denyReadPaths: run.isolationDenyReadPaths || [],
+      });
+      if (violation) {
+        triggerIsolatedBoundaryCircuitBreaker(run, violation);
+        emitFrame('permission_denied', {
+          toolName: String(rawPayload?.toolName || rawPayload?.name || 'isolated_boundary_guard'),
+          sanitizedTarget: String(violation.target || 'out_of_bounds'),
+          reason: `isolation_boundary_violated:${violation.reason}`,
+        });
+        return null;
+      }
     }
 
     run.nextSeq += 1;
@@ -120,6 +147,8 @@ export function getRunSnapshotFromMap(runs, runId) {
   return {
     runId: run.runId,
     sessionId: run.sessionId,
+    rootDigest: run.rootDigest || null,
+    repoId: run.repoId || null,
     bootId: run.bootId || null,
     stateRev: Number(run.stateRev) || 1,
     lastSeq: Number(run.nextSeq) || 0,
@@ -131,6 +160,11 @@ export function getRunSnapshotFromMap(runs, runId) {
     status: runState,
     aborted: run.aborted,
     processGroupQuiescent: run.processGroupQuiescent,
+    ...(run.isolationLevel ? { isolationLevel: run.isolationLevel } : {}),
+    ...(run.sandboxTier ? { sandboxTier: run.sandboxTier } : {}),
+    ...(run.isolationViolated ? { isolationViolated: true } : {}),
+    txnId: run.txn?.txnId || null,
+    txnStatus: run.txn?.status || null,
     eventsCount: run.events.length,
     assistantText: run.assistantText || '',
     thoughtText: run.thoughtText || '',

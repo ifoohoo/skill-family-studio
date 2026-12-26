@@ -6,7 +6,17 @@ import { t, getLocale } from '../../i18n.mjs';
 import { createDom } from './shared-dom.mjs';
 import { createRepoMap, formatStudioHostLabel, getOrCreateRepoSlot } from './state-and-tree.mjs';
 
-export const MODEL_PROBE_TIMEOUT_MS = 8000;
+export const MODEL_PROBE_TIMEOUT_MS = 15000;
+
+function resolveReviewSlotEchoModel(reviewSlot, selectedHost) {
+  const modelId = typeof reviewSlot?.modelId === 'string' ? reviewSlot.modelId.trim() : '';
+  if (!modelId) return '';
+  const rawSlotHost = String(reviewSlot?.hostId || '').trim().toLowerCase();
+  if (!rawSlotHost || rawSlotHost === 'auto') return modelId;
+  const normSlot = normalizeReviewHostId(rawSlotHost);
+  const normSel = normalizeReviewHostId(selectedHost) || DEFAULT_REVIEW_HOST;
+  return (!normSlot || normSlot === normSel) ? modelId : '';
+}
 
 const HOST_ALIASES = Object.freeze({
   agy: 'antigravity',
@@ -128,11 +138,18 @@ export async function loadColdReviewHostModels(dlg, {
     const models = Array.isArray(payload?.models)
       ? payload.models.filter(m => m && typeof m === 'object' && String(m.id || '').trim() !== '')
       : [];
+    const prevCachedModels = Array.isArray(repoCache[host]?.models) ? repoCache[host].models : [];
+    const effectiveModels = models.length > 0
+      ? models
+      : ((payload?.degraded || payload?.timedOut) && prevCachedModels.length > 0 ? prevCachedModels : []);
+    const usedLocalPrevFallback = models.length === 0 && effectiveModels.length > 0;
     const entry = {
-      models,
+      models: effectiveModels,
       warning: payload?.warning || '',
       degraded: Boolean(payload?.degraded || payload?.timedOut),
       timedOut: Boolean(payload?.timedOut),
+      cachedFallback: Boolean(payload?.cachedFallback || usedLocalPrevFallback),
+      cachedAt: payload?.cachedAt || (usedLocalPrevFallback ? (repoCache[host]?.cachedAt || null) : null),
       heterogeneousHint: payload?.heterogeneousHint || '',
       source: payload?.source || '',
       stale: false,
@@ -144,11 +161,15 @@ export async function loadColdReviewHostModels(dlg, {
       return { stale: true, models: repoCache[host]?.models || [], warning: repoCache[host]?.warning || '', source: 'stale' };
     }
     const isTimeout = Boolean(timedOut || err?.timedOut);
+    const prevCachedModels = Array.isArray(repoCache[host]?.models) ? repoCache[host].models : [];
+    const hasPrev = prevCachedModels.length > 0;
     const entry = {
-      models: [],
+      models: hasPrev ? prevCachedModels : [],
       warning: isTimeout ? t('wizard_env.model_probe_timeout_degraded') : t('wizard_env.model_probe_failed_degraded'),
       degraded: true,
       timedOut: isTimeout,
+      cachedFallback: hasPrev,
+      cachedAt: hasPrev ? (repoCache[host]?.cachedAt || null) : null,
       source: isTimeout ? 'timeout' : 'error',
       stale: false,
     };
@@ -246,9 +267,11 @@ export function renderColdReviewHostControls(doc, {
   const applyProbeDisplay = (hostId, entry) => {
     const count = populateModelDatalist(doc, datalist, entry?.models || []);
     modelsHint.textContent = count > 0
-      ? t('wizard_env.list_length_count_model_item', { length: count })
+      ? (entry?.cachedFallback
+        ? t('wizard_env.model_probe_cached_fallback_hint', { length: count, cached_at: entry.cachedAt || '' })
+        : t('wizard_env.list_length_count_model_item', { length: count }))
       : (entry?.warning || t('wizard_env.current_host_back_model_list_leave_blank_default_manual'));
-    const showRetry = Boolean(entry?.degraded || entry?.timedOut || entry?.source === 'timeout' || entry?.source === 'error' || count === 0);
+    const showRetry = Boolean(entry?.degraded || entry?.timedOut || entry?.cachedFallback || entry?.source === 'timeout' || entry?.source === 'error' || count === 0);
     retryProbeBtn.hidden = !showRetry;
     retryProbeBtn.disabled = false;
     updateHeteroHint(hostId, entry);
@@ -282,8 +305,8 @@ export function renderColdReviewHostControls(doc, {
   hostSelect.addEventListener('change', () => {
     const nextHost = normalizeReviewHostId(hostSelect.value) || DEFAULT_REVIEW_HOST;
     dlg.coldReviewHostOverride = nextHost;
-    dlg.coldReviewModelOverride = '';
-    if (modelInputRef) modelInputRef.value = '';
+    dlg.coldReviewModelOverride = null;
+    if (modelInputRef) modelInputRef.value = resolveReviewSlotEchoModel(reviewSlot, nextHost);
     const cachedNow = dlg.coldReviewModelsByHost?.[curRepoId]?.[nextHost];
     if (Array.isArray(cachedNow?.models) && !cachedNow?.degraded) {
       applyProbeDisplay(nextHost, cachedNow);
@@ -301,11 +324,9 @@ export function renderColdReviewHostControls(doc, {
   modelInput.setAttribute('list', datalist.id);
   modelInput.setAttribute('data-testid', 'cold-review-model-input');
   modelInput.placeholder = t('dialogue.review_model_leave_blank_config');
-  const slotHost = normalizeReviewHostId(reviewSlot?.hostId);
-  const defaultModel = (!dlg.coldReviewModelOverride && selectedHost === (slotHost || DEFAULT_REVIEW_HOST))
-    ? (reviewSlot?.modelId || '')
-    : '';
-  modelInput.value = dlg.coldReviewModelOverride !== undefined && dlg.coldReviewModelOverride !== null
+  if (dlg.coldReviewModelOverride === undefined) dlg.coldReviewModelOverride = null;
+  const defaultModel = resolveReviewSlotEchoModel(reviewSlot, selectedHost);
+  modelInput.value = dlg.coldReviewModelOverride !== null
     ? String(dlg.coldReviewModelOverride)
     : defaultModel;
   modelInput.addEventListener('input', () => {

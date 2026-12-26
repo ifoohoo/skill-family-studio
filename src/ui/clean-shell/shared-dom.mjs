@@ -394,6 +394,36 @@ export function createDom(doc) {
   return { mk, badge, testBtn };
 }
 
+/**
+ * 统一绑定 `<details>` 展开/收起监听，严格比对状态变化防初始赋值或 DOM 恢复引发的 toggle 重渲染死循环。
+ * 回调仅允许原地刷新局部 DOM 与写入状态，严禁在 toggle 内触发整页重挂。
+ */
+export function bindDetailsToggle(fold, { getOpen, setOpen, onOpen, onClose } = {}) {
+  if (!fold) return null;
+  let prevOpen = Boolean(typeof getOpen === 'function' ? getOpen() : fold.open);
+  fold.open = prevOpen;
+  if (prevOpen) onOpen?.({ initial: true, fold });
+  const handleToggle = () => {
+    const openNow = Boolean(fold.open);
+    if (openNow === prevOpen) return;
+    prevOpen = openNow;
+    setOpen?.(openNow, { fold });
+    if (openNow) onOpen?.({ initial: false, fold });
+    else onClose?.({ initial: false, fold });
+  };
+  fold.addEventListener?.('toggle', handleToggle);
+  return {
+    syncOpen(nextOpen) {
+      const target = Boolean(nextOpen);
+      prevOpen = target;
+      if (Boolean(fold.open) !== target) fold.open = target;
+    },
+    destroy() {
+      fold.removeEventListener?.('toggle', handleToggle);
+    },
+  };
+}
+
 export function renderUserMessageBubble(doc, turn, text) {
   const { mk } = createDom(doc);
   const rawText = String(text || '');

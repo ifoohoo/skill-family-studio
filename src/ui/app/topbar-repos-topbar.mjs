@@ -511,12 +511,21 @@ export function collectTopbarHealthIssues(curRepo) {
       const reviewDetail = onlyMissingIndependent
         ? t('shell.human_confirmed_round_missing_independent', { approved: humanDecided, total: humanTotal, missing_indep: missingIndep })
         : (missingIndep > 0 ? t('shell.missingindep_doc_count_missing_heterogeneous_independent_review_archive_only_after_complete_advance_dev_and_release_pending_doc_count_requirement_row', { missing_indep: missingIndep }) : t('shell.not_yet_complete_human_review_doc_requirement_row_verify_progress_separate'));
+      const onStage2 = state.cleanTab === 'requirements' || state.cleanTab === 'graph';
       issues.push({
-        id: 'review', priority: 2, severity: 'blocker', title: reviewTitle, detail: reviewDetail,
-        ctaLabel: t('shell.go_stage_review'),
+        id: 'review', targetStageNum: 2, priority: 2, severity: 'blocker', title: reviewTitle, detail: reviewDetail,
+        ctaLabel: onStage2 ? t('shell.action_bar_locate_next_pending_doc') : t('shell.go_stage_review'),
+        nextAction: onStage2 ? 'stage2-locate-next-pending-doc' : 'topbar-health-jump-review',
         onJump: () => {
           closeTopbarHealthPopover();
-          ensureCleanShellState(state).requirements.subView = 'review';
+          const reqSt = ensureCleanShellState(state).requirements;
+          if (state.cleanTab === 'requirements' && reqSt.subView === 'review') {
+            const nxt = appActions.findNextPendingHumanItem?.(state.selectedUid)?.item || null;
+            if (nxt) { state._reviewUserSelected = true; state.selectedUid = nxt.uid; state.selectedAnchor = null; state.reviewMode = 'reader'; appActions.renderReviewPanel?.(); return; }
+            const coldEl = document.querySelector?.('[data-testid="stage2-cold-review-inline-host"], [data-testid="reader-missing-independent-review-strip"]');
+            if (coldEl) { coldEl.scrollIntoView?.({ behavior: 'smooth', block: 'center' }); return; }
+          }
+          reqSt.subView = 'review';
           appActions.switchCleanTab?.('requirements');
         },
       });
@@ -532,62 +541,46 @@ export function collectTopbarHealthIssues(curRepo) {
   const publishedRework = dualAssets.filter(a => Number(a?.publishedReturnedCount || 0) > 0 || a?.publishedStatus === 'rework');
   const draftRework = dualAssets.filter(a => Number(a?.draftReturnedCount || 0) > 0 || a?.draftStatus === 'rework');
   if (pendingConfirmCount > 0) {
+    const onStage1 = state.cleanTab === 'dialogue';
     issues.push({
-      id: 'pending-confirm',
-      code: 'GLOBAL_REWORK_ALERT',
-      priority: 4.2,
-      severity: 'warn',
+      id: 'pending-confirm', targetStageNum: 1, code: 'GLOBAL_REWORK_ALERT', priority: 4.2, severity: 'warn',
       title: t('shell.pending_confirm_revision_pendingconfirmcount', { pending_confirm_count: pendingConfirmCount }),
       detail: t('shell.current_repo_agent_revision_human_confirm_go_stage_check_change_count'),
-      ctaLabel: t('shell.go_stage'),
-      onJump: () => { closeTopbarHealthPopover(); appActions.switchCleanTab?.('dialogue'); },
+      ctaLabel: onStage1 ? t('shell.action_bar_locate_pending_revision') : t('shell.go_stage'),
+      nextAction: onStage1 ? 'other-sessions-pending-confirm-fold' : 'topbar-health-jump-pending-confirm',
+      onJump: () => {
+        closeTopbarHealthPopover();
+        if (onStage1 && typeof document !== 'undefined') {
+          const elTarget = document.querySelector?.('[data-testid="session-txn-diff-card"], [data-testid="other-sessions-pending-confirm-fold"]');
+          if (elTarget) { if (String(elTarget.tagName || '').toLowerCase() === 'details') elTarget.open = true; elTarget.scrollIntoView?.({ behavior: 'smooth', block: 'center' }); elTarget.focus?.(); return; }
+        }
+        appActions.switchCleanTab?.('dialogue');
+      },
     });
   }
   if (publishedRework.length > 0) {
     issues.push({
-      id: 'rework-published',
-      code: 'GLOBAL_REWORK_ALERT',
-      priority: 4.25,
-      severity: 'warn',
+      id: 'rework-published', code: 'GLOBAL_REWORK_ALERT', priority: 4.25, severity: 'warn',
       title: t('shell.stable_track_rework_alert_publishedrework_length', { length: publishedRework.length }),
-      detail: t('shell.online_stable_pending_separate_check_colleague'),
-      ctaLabel: t('shell.stable'),
-      onJump: () => {
-        closeTopbarHealthPopover();
-        appActions.switchCleanTab?.('release');
-      },
+      detail: t('shell.online_stable_pending_separate_check_colleague'), ctaLabel: t('shell.stable'),
+      onJump: () => { closeTopbarHealthPopover(); appActions.switchCleanTab?.('release'); },
     });
   }
   if (draftRework.length > 0) {
     issues.push({
-      id: 'rework-draft',
-      code: 'GLOBAL_REWORK_ALERT',
-      priority: 4.25,
-      severity: 'warn',
+      id: 'rework-draft', code: 'GLOBAL_REWORK_ALERT', priority: 4.25, severity: 'warn',
       title: t('shell.draft_track_rework_alert_draftrework_length', { length: draftRework.length }),
-      detail: t('shell.iteration_draft_track_rework_item_draft'),
-      ctaLabel: t('shell.draft'),
-      onJump: () => {
-        closeTopbarHealthPopover();
-        appActions.switchCleanTab?.('release');
-      },
+      detail: t('shell.iteration_draft_track_rework_item_draft'), ctaLabel: t('shell.draft'),
+      onJump: () => { closeTopbarHealthPopover(); appActions.switchCleanTab?.('release'); },
     });
   }
   if (reworkStages.length > 0 && publishedRework.length === 0 && draftRework.length === 0) {
     const firstStage = reworkStages[0];
     issues.push({
-      id: `rework-${firstStage.id}`,
-      code: 'GLOBAL_REWORK_ALERT',
-      priority: 4.25,
-      severity: 'warn',
+      id: `rework-${firstStage.id}`, code: 'GLOBAL_REWORK_ALERT', priority: 4.25, severity: 'warn',
       title: t('shell.reworkstages_length_count_stage_pending_rework_review', { length: reworkStages.length }),
-      detail: String(firstStage.reason || t('shell.upstream_content_updated_check_stage_confirm')),
-      ctaLabel: t('shell.rework'),
-      onJump: () => {
-        closeTopbarHealthPopover();
-        const targetTab = MACRO_STAGE_TO_CLEAN_TAB[firstStage.id] || 'requirements';
-        appActions.switchCleanTab?.(targetTab);
-      },
+      detail: String(firstStage.reason || t('shell.upstream_content_updated_check_stage_confirm')), ctaLabel: t('shell.rework'),
+      onJump: () => { closeTopbarHealthPopover(); appActions.switchCleanTab?.(MACRO_STAGE_TO_CLEAN_TAB[firstStage.id] || 'requirements'); },
     });
   }
 

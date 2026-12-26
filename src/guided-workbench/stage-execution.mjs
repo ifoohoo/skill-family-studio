@@ -18,6 +18,7 @@ import { readFileContained, writeFileAtomic } from 'skill-family-harness-node';
 import { inspectDownstreamExecutionReceipt } from '../alignment-inspector.mjs';
 import { sanitizePublicText } from '../markdown-render.mjs';
 import { buildStudioChildEnv, computePathDigest, defaultVersionLockQueue } from '../runtime-store.mjs';
+import { runDeterministicCausalWrite } from '../runtime-store/causal-bookkeeping.mjs';
 import { collectGraphTrackedMarkdown, scanReviewReceipts } from '../rollout-matrix-inspector.mjs';
 import { runSampleTrial } from '../stb-bridge.mjs';
 import {
@@ -276,6 +277,9 @@ function buildIdePromptForAction(actionId, repoName, { versionLockRefreshCmd = '
 export async function startStageExecutionJob({
   actionId,
   repoReal,
+  repoId = null,
+  homeDir = null,
+  runtimeBaseDir = null,
   resolvedRoot,
   params = {},
   env = process.env,
@@ -467,17 +471,40 @@ export async function startStageExecutionJob({
           return proc;
         };
 
-        const proc = actionId === 'version_lock_refresh'
-          ? await defaultWriteLeaseManager.withWriteLease(
-              { rootReal: repoReal, owner: 'stage-execution:version_lock_refresh', kind: 'deterministic' },
-              () => defaultVersionLockQueue.enqueue(computePathDigest(repoReal), runCliInsideExecRoot),
-            )
-          : await runCliInsideExecRoot();
+        let proc;
+        let relockRes = null;
+        if (actionId === 'version_lock_refresh' && !overlayReal) {
+          proc = await runDeterministicCausalWrite(
+            {
+              repoReal,
+              repoId,
+              homeDir,
+              runtimeBaseDir,
+              action: 'version_lock_refresh',
+              owner: 'stage-execution:version_lock_refresh',
+              onlyIfChanged: true,
+              leaseManager: defaultWriteLeaseManager,
+            },
+            async () => {
+              const cliProc = await defaultVersionLockQueue.enqueue(computePathDigest(repoReal), runCliInsideExecRoot);
+              if (cliProc.exitCode === 0) {
+                relockRes = await syncFoundationRelockForExplicitFiles(repoReal, [VERSION_LOCK_PATH]);
+              }
+              return cliProc;
+            },
+          );
+        } else if (actionId === 'version_lock_refresh') {
+          proc = await defaultWriteLeaseManager.withWriteLease(
+            { rootReal: repoReal, owner: 'stage-execution:version_lock_refresh', kind: 'deterministic' },
+            () => defaultVersionLockQueue.enqueue(computePathDigest(repoReal), runCliInsideExecRoot),
+          );
+        } else {
+          proc = await runCliInsideExecRoot();
+        }
         exitCode = proc.exitCode;
         summary = exitCode === 0 ? `${spec.title} 执行通过` : `${spec.title} 返回退出码 ${exitCode}`;
         if (actionId === 'version_lock_refresh' && exitCode === 0) {
-          if (!overlayReal) {
-            const relockRes = await syncFoundationRelockForExplicitFiles(repoReal, [VERSION_LOCK_PATH]);
+          if (!overlayReal && relockRes) {
             if (relockRes.relocked) {
               const syncedList = relockRes.registeredFiles?.length ? relockRes.registeredFiles.join('、') : VERSION_LOCK_PATH;
               emitLines('stdout', `已同步将 ${syncedList} 登记至 Foundation 文件注册表。\n`);

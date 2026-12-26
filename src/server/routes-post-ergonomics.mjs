@@ -53,6 +53,9 @@ export async function handlePostErgonomicsRoutes(ctx, mut, req, res, url, pathna
       refreshLockFn: async () => {
         await refreshRepoVersionLockIfPresent(record.realPath, {
           writtenRelPaths: ['artifacts/tests/sft-runs.json'],
+          homeDir: ctx.effectiveHomeDir,
+          runtimeBaseDir: ctx.runtimeBaseDir,
+          repoId: record.id || null,
         });
       },
     });
@@ -192,6 +195,7 @@ export async function handlePostErgonomicsRoutes(ctx, mut, req, res, url, pathna
     const writebackToken = csrfFields.nextCsrfToken || csrfFields.csrfToken || null;
     const prompt = `${result.prompt}${writebackToken ? `\n本次回写 csrfToken=${writebackToken}；仅在上述本地写接口使用，不要写入仓库文件。` : ''}`;
     ctx.broadcast?.('repo_changed', { repoId: record.id, reason: 'three_track_review_dispatched', track: result.assignment.track });
+    ctx.broadcast?.('runtime-change', { repoId: record.id, action: 'three-track-dispatch', track: result.assignment.track, at: new Date().toISOString() });
     sendJson(res, 200, { ...result, prompt, repoId: record.id, ...csrfFields });
     return true;
   }
@@ -269,6 +273,13 @@ export async function handlePostErgonomicsRoutes(ctx, mut, req, res, url, pathna
       reason: 'three_track_review_recorded',
       track: result.record.track,
       verdict: result.record.verdict,
+    });
+    ctx.broadcast?.('runtime-change', {
+      repoId: record.id,
+      action: 'three-track-review',
+      track: result.record.track,
+      verdict: result.record.verdict,
+      at: new Date().toISOString(),
     });
     sendJson(res, 200, {
       ...result,

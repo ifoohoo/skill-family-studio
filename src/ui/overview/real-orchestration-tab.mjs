@@ -33,6 +33,7 @@ import {
   getTaskStatusMeta,
   sanitizeRealInspectorCopy,
 } from './shared.mjs';
+import { partitionOrchestrationSessions, renderOtherAndArchivedSessionsFold } from './orchestration-session-scope.mjs';
 
 export function renderRealOrchestrationSubTab(doc, state, navState, orchData, opts, onStateChange) {
   const { mk, badge, testBtn } = createDom(doc);
@@ -61,8 +62,16 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
   const rawSessions = Array.isArray(orchData?.sessions) ? orchData.sessions : [];
   const bindings = Array.isArray(orchData?.bindings) ? orchData.bindings : [];
   const unboundIdsSet = new Set(Array.isArray(orchData?.unboundSessionIds) ? orchData.unboundSessionIds : []);
-  const sessions = rawSessions.filter(s => s && s.poolStatus !== 'archived' && s.status !== 'archived');
-  const isOrchEmpty = Boolean(orchData && tasks.length === 0 && sessions.length === 0 && milestones.length === 0);
+  const pendingConfirmItems = Array.isArray(opts?.pendingConfirmItems)
+    ? opts.pendingConfirmItems
+    : (Array.isArray(orchData?.pendingConfirmItems)
+      ? orchData.pendingConfirmItems
+      : (Array.isArray(state?._cleanShell?.dialogue?.txnsByRepo?.[opts?.repo?.id || state?.repoId || 'default']?.pendingConfirmItems)
+        ? state._cleanShell.dialogue.txnsByRepo[opts?.repo?.id || state?.repoId || 'default'].pendingConfirmItems
+        : []));
+  const partitioned = partitionOrchestrationSessions(rawSessions, { unboundIdsSet, pendingConfirmItems });
+  const sessions = partitioned.activeVisibleSessions;
+  const isOrchEmpty = Boolean(orchData && tasks.length === 0 && rawSessions.length === 0 && milestones.length === 0);
 
   const topHead = mk('div', null, 'st-focus-card-head');
   const hLeft = mk('div');
@@ -367,33 +376,19 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
   const sessCol = mk('div', null, 'pane-col');
   sessCol.setAttribute('data-testid', 'real-repo-orch-sessions');
 
-  const childrenByParent = new Map();
-  const unboundSessions = [];
-  const unboundRootIds = new Set();
-  const topSessions = [];
-
-  for (const s of sessions) {
-    if (!s || s.poolStatus === 'archived' || s.status === 'archived') continue;
-    const isUnbound = (s.poolStatus === 'unbound_pool' || unboundIdsSet.has(s.sessionId))
-      && (!Array.isArray(s.boundTaskIds) || s.boundTaskIds.length === 0)
-      && !s.parentSessionId;
-    if (isUnbound) {
-      unboundSessions.push(s);
-      unboundRootIds.add(s.sessionId);
-      continue;
-    }
-    if (s.parentSessionId && sessionsById.has(s.parentSessionId)) {
-      if (!childrenByParent.has(s.parentSessionId)) childrenByParent.set(s.parentSessionId, []);
-      childrenByParent.get(s.parentSessionId).push(s);
-    } else {
-      topSessions.push(s);
-    }
-  }
-  const archivedOrOtherSessionsCount = Math.max(0, rawSessions.length - topSessions.length - unboundSessions.length);
+  const { childrenByParent, unboundSessions, topSessions, otherAndArchivedSessions, pendingCountBySession } = partitioned;
+  const archivedOrOtherSessionsCount = otherAndArchivedSessions.length;
   const sessScopeNote = archivedOrOtherSessionsCount > 0
     ? t('orchestration.current_repo_unboundsessions_length_items_link_topsessions_length_items_repo_archived_archivedorothersessionscount_items', { length: unboundSessions.length, length_2: topSessions.length, archived_or_other_sessions_count: archivedOrOtherSessionsCount })
     : t('orchestration.link_topsessions_length_items_current_repo_unboundsessions_length_items', { length: topSessions.length, length_2: unboundSessions.length });
-  sessCol.append(mk('strong', t('orchestration.task_collab_session_sessscopenote', { sess_scope_note: sessScopeNote })));
+  const sessHeadRow = mk('div', null, 'st-focus-title-row');
+  sessHeadRow.append(
+    mk('strong', t('orchestration.task_collab_session_sessscopenote', { sess_scope_note: sessScopeNote })),
+    badge(t('orchestration.current_repo_bound_badge', { count: topSessions.length }), topSessions.length > 0 ? 'indigo' : 'zinc'),
+    badge(t('orchestration.current_repo_unbound_badge', { count: unboundSessions.length }), unboundSessions.length > 0 ? 'amber' : 'zinc'),
+    ...(archivedOrOtherSessionsCount > 0 ? [badge(t('orchestration.other_archived_badge', { count: archivedOrOtherSessionsCount }), 'zinc')] : []),
+  );
+  sessCol.append(sessHeadRow);
   const countDescendantSessions = (rootId, visited = new Set()) => {
     if (visited.has(rootId)) return 0;
     visited.add(rootId);
@@ -552,12 +547,22 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
       modelBadge.title = sess.modelId;
       rightMeta.append(modelBadge);
     }
+    const pendingConfirmCnt = pendingCountBySession.get(sess.sessionId) || 0;
+    if (pendingConfirmCnt > 0) {
+      const pcBadge = badge(t('orchestration.pending_confirm_session_badge', { count: pendingConfirmCnt }), 'amber', { withDot: true });
+      pcBadge.setAttribute('data-testid', `real-orch-pending-confirm-${sess.sessionId}`);
+      rightMeta.append(pcBadge);
+    }
     rightMeta.append(badge(statusMeta.label, statusMeta.tone));
     head.append(titleWrap, rightMeta);
     card.append(head);
 
     const sessSummaryText = sess.changeSummary
-      || (wPaths.length > 0 ? summarizePathsByCapability(wPaths, { verb: t('orchestration.change') }) : t('orchestration.readonly_source_file_suffix'));
+      || (wPaths.length > 0
+        ? summarizePathsByCapability(wPaths, { verb: t('orchestration.change') })
+        : (String(sess.dispatchTier || '').toLowerCase() === 'exec'
+          ? t('orchestration.exec_no_file_changes')
+          : t('orchestration.readonly_source_file_suffix')));
     card.append(mk('div', sanitizeRealInspectorCopy(sessSummaryText, navState), 'st-muted-xs'));
 
     // True window watermark bar
@@ -659,9 +664,10 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
   dualPane.append(taskCol, sessCol);
   root.append(dualPane);
 
-  // Bottom collapsible unbound exploration session pool
+  // Bottom collapsible unbound exploration session pool (default expanded when current repo has unbound sessions)
   const poolFold = mk('details', null, 'real-orch-unbound-fold');
   poolFold.setAttribute('data-testid', 'real-repo-unbound-pool');
+  if (unboundSessions.length > 0) poolFold.open = true;
   poolFold.append(mk('summary', t('orchestration.current_repo_explore_session_unboundsessions_length_items', { length: unboundSessions.length })));
 
   if (unboundSessions.length === 0) {
@@ -771,6 +777,11 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
     poolFold.append(poolList);
   }
   root.append(poolFold);
+
+  const otherFold = renderOtherAndArchivedSessionsFold({
+    mk, badge, t, sessions: otherAndArchivedSessions, navState, formatHostDisplayName, sanitizeRealInspectorCopy,
+  });
+  if (otherFold) root.append(otherFold);
 
   return root;
 }

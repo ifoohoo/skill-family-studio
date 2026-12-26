@@ -27,6 +27,7 @@ import {
   normalizePendingRelPath,
   readTxnRuntimeRecordForPending,
 } from './pending-confirm-batch.mjs';
+import { promotePendingEndSnapshotOnConfirm } from './causal-bookkeeping.mjs';
 export {
   PENDING_CONFIRM_AUDIT_FILENAME,
   analyzeSupersededPendingConfirms,
@@ -166,6 +167,7 @@ export async function recordPendingConfirmForTxn({
     const nowIso = new Date().toISOString();
     const entry = {
       txnId: String(txn.txnId),
+      ...(txn.causalRunId ? { causalRunId: String(txn.causalRunId) } : {}),
       sessionId: txn.sessionId ? String(txn.sessionId) : null,
       turnId: txn.turnId ? String(txn.turnId) : null,
       parentTxnId: parentTxnId ? String(parentTxnId) : null,
@@ -283,12 +285,22 @@ export async function confirmPendingTransaction({
     await writeAtomicWithFsync(cur.filePath, `${JSON.stringify(nextStore, null, 2)}\n`, {
       baseDir: layout.safeBaseBoundary,
     });
+    let causalPromoted = null;
+    if (found && matchedItem?.status === 'confirmed') {
+      causalPromoted = await promotePendingEndSnapshotOnConfirm({
+        runtimeDir: layout.runtimeDir,
+        txnId: cleanTxnId,
+        preferredRunId: matchedItem.causalRunId || matchedItem.turnId || null,
+        confirmedAt: nowIso,
+      }).catch(() => null);
+    }
     const pendingItems = nextItems.filter(i => i && i.status === 'pending_confirm');
     return {
       ok: true,
       found,
       txnId: cleanTxnId,
       item: matchedItem,
+      ...(causalPromoted?.promoted ? { causalRunId: causalPromoted.runId, causalPromoted: true } : {}),
       pendingItems,
       pendingConfirmCount: pendingItems.length,
     };

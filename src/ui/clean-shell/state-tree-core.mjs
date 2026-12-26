@@ -121,6 +121,8 @@ export function ensureCleanShellState(state) {
         otherSessionsPendingPageByRepo: createRepoMap(),
         treePrefixGroupOpenByRepo: createRepoMap(),
         coldReadInFlightByRepo: createRepoMap(),
+        coldReviewStreamsBySessionId: createRepoMap(),
+        coldReviewMetaBySessionId: createRepoMap(),
         coldReviewModelsByHost: createRepoMap(),
         connectionStatusByRepo: createRepoMap(),
         distillBusy: false,

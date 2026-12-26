@@ -243,6 +243,10 @@ export async function handlePostSetupTxnRoutes(ctx, mut, req, res, url, pathname
           await ctx.enqueueWrite(async () => {
             const refreshed = await refreshRepoVersionLockIfPresent(storageRoot, {
               writtenRelPaths,
+              homeDir: ctx.effectiveHomeDir,
+              runtimeBaseDir: ctx.runtimeBaseDir,
+              repoId: target.targetRecord?.id || null,
+              skipCausalBookkeeping: Boolean(txnRec?.outOfScopeWriteAlert || txnRec?.sourceMutationAlert),
               onRelockWarning: (warning) => { versionLockRefreshWarning = String(warning || ''); },
             });
             versionLockRefreshed = Boolean(refreshed);

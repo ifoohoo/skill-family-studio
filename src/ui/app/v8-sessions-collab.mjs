@@ -383,12 +383,16 @@ export async function openAnchorCollaborationSession(spec = {}) {
     state.execDrawerOpen = false;
     appActions.renderExecDrawer?.();
   }
-  const anchor = spec.anchor || null;
-  const anchorUid = anchor?.uid || spec.anchorUid || null;
-  const existingList = (anchorUid && !spec.forceNew)
+  const isolatedToken = typeof spec.isolatedToken === 'string' && spec.isolatedToken.trim()
+    ? spec.isolatedToken.trim()
+    : null;
+  const forceNewSession = Boolean(spec.forceNew || isolatedToken);
+  const anchor = isolatedToken ? null : (spec.anchor || null);
+  const anchorUid = isolatedToken ? null : (anchor?.uid || spec.anchorUid || null);
+  const existingList = (anchorUid && !forceNewSession)
     ? await loadStudioSessionsForRepo(repoId, { force: false })
     : [];
-  if (anchorUid && !spec.forceNew && !spec.skipAnchorChoice) {
+  if (anchorUid && !forceNewSession && !spec.skipAnchorChoice) {
     const completedHistory = findCompletedAnchorSessions(existingList, anchorUid);
     if (completedHistory.length > 0) {
       dlg.anchorWaveChoice = {
@@ -414,9 +418,9 @@ export async function openAnchorCollaborationSession(spec = {}) {
       return { pendingChoice: true, anchorUid, sessions: completedHistory };
     }
   }
-  // 若已存在同锚点会话且未强制新建，则优先复用该会话以便续聊
+  // 若已存在同锚点会话且未强制新建，则优先复用该会话以便续聊（物理隔离会话强制全新无状态）
   let matchedSession = null;
-  if (anchorUid && !spec.forceNew) {
+  if (anchorUid && !forceNewSession) {
     if (spec.resumeSessionId) {
       matchedSession = existingList.find(s => s?.sessionId === spec.resumeSessionId) || null;
     }
@@ -425,13 +429,18 @@ export async function openAnchorCollaborationSession(spec = {}) {
   }
   dlg.anchorWaveChoice = null;
 
-  const explicitToolProfile = spec.toolProfile === 'code_and_test' || spec.toolProfile === 'doc_edit'
-    ? spec.toolProfile
-    : null;
+  const explicitToolProfile = isolatedToken
+    ? 'readonly'
+    : (spec.toolProfile === 'code_and_test' || spec.toolProfile === 'doc_edit'
+      ? spec.toolProfile
+      : null);
 
   dlg.activeSessionMetaByRepo = dlg.activeSessionMetaByRepo || {};
   const targetSid = matchedSession?.sessionId || null;
   dlg.userClearedDraftByRepo = dlg.userClearedDraftByRepo || {};
+  dlg.pendingIsolatedTokenByRepo = dlg.pendingIsolatedTokenByRepo || {};
+  if (isolatedToken) dlg.pendingIsolatedTokenByRepo[repoId] = isolatedToken;
+  else delete dlg.pendingIsolatedTokenByRepo[repoId];
   if (targetSid) {
     delete dlg.userClearedDraftByRepo[repoId];
     let hydratedSession = matchedSession;
@@ -460,9 +469,10 @@ export async function openAnchorCollaborationSession(spec = {}) {
       sessionId: null,
       title: spec.title || anchor?.title || t('dialogue.create_collab_session'),
       anchor,
-      role: spec.role || (spec.dispatchTier === 'exec' ? 'revise' : 'clarify'),
+      role: isolatedToken ? 'review' : (spec.role || (spec.dispatchTier === 'exec' ? 'revise' : 'clarify')),
       hostId: spec.hostId || state.env?.preferredHostId || 'auto',
       ...(explicitToolProfile ? { toolProfile: explicitToolProfile } : {}),
+      ...(isolatedToken ? { isolatedToken, isolatedMode: spec.isolatedMode || null } : {}),
     };
     activateSessionBucket(dlg, repoId, null, {
       turns: [],
@@ -474,13 +484,14 @@ export async function openAnchorCollaborationSession(spec = {}) {
   dlg.pendingAnchorDispatch = {
     repoId,
     anchor,
-    dispatchTier: spec.dispatchTier || 'think',
+    dispatchTier: isolatedToken ? 'think' : (spec.dispatchTier || 'think'),
     toolProfile: explicitToolProfile,
-    role: spec.role || (spec.dispatchTier === 'exec' ? 'revise' : 'clarify'),
+    role: isolatedToken ? 'review' : (spec.role || (spec.dispatchTier === 'exec' ? 'revise' : 'clarify')),
     hostId: spec.hostId || null,
     title: spec.title || anchor?.title || '',
     prompt: String(spec.prompt || ''),
-    reviewTargets: Array.isArray(spec.reviewTargets) ? spec.reviewTargets : [],
+    reviewTargets: isolatedToken ? [] : (Array.isArray(spec.reviewTargets) ? spec.reviewTargets : []),
+    ...(isolatedToken ? { isolatedToken, isolatedMode: spec.isolatedMode || null } : {}),
     autoSend: Boolean(spec.autoSend && spec.prompt),
   };
   if (spec.prompt && !spec.autoSend) {

@@ -634,10 +634,13 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
     if (coldReviewPanel) foldBody.append(coldReviewPanel);
     const inboxFold = renderCrossRepoInboxFold(doc, {
       state,
+      dlg,
       curRepoId,
       writable,
+      apiJson,
       apiPost,
       onToast,
+      getComposerEl: () => refs.composerTa,
     });
     if (inboxFold) foldBody.append(inboxFold);
     foldBody.append(mk(
@@ -696,15 +699,19 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
     if (dlg.pendingAnchorDispatch && dlg.pendingAnchorDispatch.repoId === curRepoId) {
       const pending = dlg.pendingAnchorDispatch;
       dlg.pendingAnchorDispatch = null;
+      if (pending.isolatedToken && !pending.autoSend) {
+        dlg.pendingIsolatedTokenByRepo = dlg.pendingIsolatedTokenByRepo || {};
+        dlg.pendingIsolatedTokenByRepo[curRepoId] = pending.isolatedToken;
+      }
       if (pending.autoSend && pending.prompt && !dlg.streamingActive) {
         queueMicrotask(() => {
           void triggerSend(pending.prompt, {
-            dispatchTier: pending.dispatchTier || 'think',
-            ...(pending.toolProfile ? { toolProfile: pending.toolProfile } : {}),
-            role: pending.role,
-            anchor: pending.anchor,
+            dispatchTier: pending.isolatedToken ? 'think' : (pending.dispatchTier || 'think'),
+            ...(pending.isolatedToken ? { toolProfile: 'readonly', isolatedToken: pending.isolatedToken } : (pending.toolProfile ? { toolProfile: pending.toolProfile } : {})),
+            role: pending.isolatedToken ? 'review' : pending.role,
+            anchor: pending.isolatedToken ? null : pending.anchor,
             title: pending.title,
-            reviewTargets: pending.reviewTargets,
+            reviewTargets: pending.isolatedToken ? [] : pending.reviewTargets,
           });
         });
       }

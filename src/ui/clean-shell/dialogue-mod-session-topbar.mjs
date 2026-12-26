@@ -15,6 +15,8 @@
 import { t, resolveServerMessage } from '../../i18n.mjs';
 import { classifyWorkspaceFileGroup, humanizeDocumentBaseTitle } from '../../human-semantic-summary.mjs';
 import { renderTxnFileDiffDetails } from './dialogue-txn-diff-preview.mjs';
+import { resolveTopbarContextDisplay, startNewBlankDialogue } from './dialogue-topbar-helpers.mjs';
+export { startNewBlankDialogue };
 import { renderRestoredDerivedFilesBanner } from './restored-derived-banner.mjs';
 import { renderCompactAndCarryBackButtons, resolveBoundModelForTier } from './dialogue-review-and-compact.mjs';
 import { normalizeReviewHostId } from './dialogue-review-host-models.mjs';
@@ -50,47 +52,6 @@ function createPlusLineIcon(doc) {
   return wrap;
 }
 
-export function startNewBlankDialogue({
-  dlg,
-  curRepoId,
-  curRepoName,
-  writable = true,
-  rerenderDialogue,
-} = {}) {
-  if (!dlg || !curRepoId || writable === false) return false;
-  const prevSid = dlg.activeSessionId || dlg.activeSessionByRepo?.[curRepoId] || '';
-  if (prevSid && dlg.streamingActive) {
-    dlg.streamingBySessionId = dlg.streamingBySessionId || {};
-    dlg.streamingBySessionId[prevSid] = true;
-  }
-  dlg.streamSeq = (Number(dlg.streamSeq) || 0) + 1;
-  dlg.hydrateReqSeq = (Number(dlg.hydrateReqSeq) || 0) + 1;
-  dlg.userClearedDraftByRepo = dlg.userClearedDraftByRepo || {};
-  dlg.userClearedDraftByRepo[curRepoId] = true;
-  if (dlg.historyBannerDismissedByRepo) delete dlg.historyBannerDismissedByRepo[curRepoId];
-  try { dlg._hydrateAbortByRepo?.[curRepoId]?.abort?.(); } catch {}
-  if (dlg._hydrateAbortByRepo) delete dlg._hydrateAbortByRepo[curRepoId];
-  if (dlg.eventSource) {
-    try { dlg.eventSource.close(); } catch {}
-    dlg.eventSource = null;
-  }
-  dlg.streamingActive = false;
-  dlg.activeRunId = null;
-  dlg.turnsByRepo = dlg.turnsByRepo || {};
-  dlg.turnsByRepo[curRepoId] = [];
-  dlg.activeSessionId = null;
-  dlg.activeSessionByRepo = dlg.activeSessionByRepo || {};
-  dlg.activeSessionByRepo[curRepoId] = null;
-  dlg.activeSessionMetaByRepo = dlg.activeSessionMetaByRepo || {};
-  dlg.activeSessionMetaByRepo[curRepoId] = { sessionId: null, title: curRepoName, role: 'clarify' };
-  dlg.execProfileByRepo = dlg.execProfileByRepo || {};
-  dlg.execProfileByRepo[curRepoId] = 'doc_edit';
-  dlg.pendingExecPrefill = null;
-  dlg.historyPopoverOpen = false;
-  rerenderDialogue?.();
-  return true;
-}
-
 export function renderDialogueSessionTopbar(doc, {
   state,
   dlg,
@@ -120,16 +81,11 @@ export function renderDialogueSessionTopbar(doc, {
   const txnStat = dlg.txnStatusByRepo?.[curRepoId] || null;
   const queuedAhead = Number(txnStat?.queuedCount ?? txnStat?.waitingCount ?? 0) || 0;
   const isLeaseBusy = Boolean(txnStat?.locked || txnStat?.activeWriter);
-  const lastUsageTurn = [...turns].reverse().find(t => t?.usage);
-  const usageObj = lastUsageTurn?.usage || activeMeta.usage || null;
-  const totalTokens = usageObj
-    ? Number(usageObj.occupancyTokens ?? ((Number(usageObj.inputTokens || 0) + Number(usageObj.outputTokens || 0)) || 0))
-    : 0;
-  const ratioPct = usageObj?.windowRatioBp ? (Number(usageObj.windowRatioBp) / 100).toFixed(1) : null;
-  const hasCompletedAssistantTurn = turns.some(t => t && t.role === 'assistant' && !t.isStreaming);
-  const tokenText = totalTokens > 0
-    ? ratioPct ? t('dialogue.topbar_token_context_with_ratio', { tokens: totalTokens.toLocaleString(), ratio: ratioPct }) : t('dialogue.topbar_token_context', { tokens: totalTokens.toLocaleString() })
-    : (dlg.streamingActive ? t('dialogue.usage') : (hasCompletedAssistantTurn ? t('dialogue.engine_usage') : t('dialogue.none_dialogue_usage')));
+  const { tokenText, tokenTone, tokenTooltip, watermarkLevel, withDot } = resolveTopbarContextDisplay({
+    turns,
+    activeMeta,
+    streamingActive: Boolean(dlg.streamingActive),
+  });
 
   const stageLabel = dlg.streamingActive
     ? (queuedAhead > 0 ? t('dialogue.queuedahead_item_txn', { queued_ahead: queuedAhead }) : t('dialogue.running'))
@@ -140,6 +96,9 @@ export function renderDialogueSessionTopbar(doc, {
   chatHead.setAttribute('data-testid', 'studio-session-topbar');
   const chatHeadLeft = mk('div', null, 'st-graph-controls');
   const hostRoleBadge = badge(activeMeta?.role === 'review' ? t('dialogue.cold_read_review') : t('dialogue.session'), activeMeta?.role === 'review' ? 'amber' : 'indigo');
+  hostRoleBadge.setAttribute('data-testid', 'session-topbar-host-badge');
+  hostRoleBadge.setAttribute('data-host-id', activeHostId || 'auto');
+  hostRoleBadge.setAttribute('data-host-label', activeHostLabel);
   hostRoleBadge.title = activeMeta?.modelId ? t('dialogue.topbar_engine_title_with_model', { host: activeHostLabel, model: activeMeta.modelId }) : t('dialogue.topbar_engine_title', { host: activeHostLabel });
   chatHeadLeft.append(
     mk('strong', isUnconfigured ? t('dialogue.requirement_dialogue') : t('dialogue.collab_session_anchortitlelabel', { anchor_title_label: anchorTitleLabel }), 'st-primary-title'),
@@ -147,8 +106,10 @@ export function renderDialogueSessionTopbar(doc, {
     ...(activeMeta?.modelId ? [badge(String(activeMeta.modelId).slice(0, 28), 'zinc')] : []),
     badge(stageLabel, stageTone, { withDot: true }),
     (() => {
-      const tokEl = badge(tokenText, 'zinc');
+      const tokEl = badge(tokenText, tokenTone, { withDot });
       tokEl.setAttribute('data-testid', 'session-topbar-token-count');
+      tokEl.setAttribute('data-watermark-level', watermarkLevel);
+      if (tokenTooltip) tokEl.title = tokenTooltip;
       tokEl.className = `${tokEl.className} st-tabular`;
       return tokEl;
     })(),

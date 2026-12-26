@@ -1,16 +1,23 @@
 // @requirement REQ-STUDIO-039
 // @requirement REQ-STUDIO-041
+// @requirement REQ-STUDIO-044
 // @spec SPEC-STUDIO-20261224-2
 // @spec SPEC-STUDIO-20261225-2
-// 受控运行与冷读会话只读轮询接口（免锁、严禁轮换 CSRF）与受控取消接口。
+// @spec SPEC-STUDIO-20261227
+// 受控运行与冷读会话只读轮询/终态等待接口（免锁、严禁轮换 CSRF、跨仓归属 404）与受控取消接口。
 
 import { cleanString } from '../review-state.mjs';
-import { getActiveReviewRun } from '../review-state/review-runs.mjs';
+import { getActiveReviewRun, getReviewRunById } from '../review-state/review-runs.mjs';
 import { cancelQueuedRun, getRunStatus } from '../runtime-store.mjs';
 import { getRepoLiveTestStatus } from '../test-suite-runner.mjs';
 import { resolveRequestTestViewMode, sanitizeTestReceiptForView } from '../test-suite-runner/watchdog-and-diagnostics.mjs';
 import { isSafeLoopbackOrigin, maskDeepStringsWithSecrets, sendJson } from './http-security.mjs';
 import { getExpectedLoopbackPort, requireStrictHost, resolveGuardOrRunRepoRecord } from './routes-v018-shared.mjs';
+import {
+  buildExpectedRepoDigests,
+  handleExecutionRunWait,
+  isRunOwnedByRepo,
+} from './runs-wait-controller.mjs';
 
 const CANCEL_ROUTE_RE = /^\/api\/studio\/runs\/([^/]+)\/cancel$/;
 const TERMINAL_RUN_STATES = new Set([
@@ -69,9 +76,10 @@ function deriveStateRevFromRecord(record, fallback = 1) {
 
 export async function handleReadRunsControlRoutes(ctx, req, res, url, pathname, reqMethod) {
   const isExecStatus = pathname === '/api/studio/execution/runs/status';
+  const isExecWait = pathname === '/api/studio/execution/runs/wait';
   const isColdReadStatus = pathname === '/api/studio/reviews/cold-read/status';
   const isTestRunStatus = pathname === '/api/studio/tests/runs/status';
-  if (!isExecStatus && !isColdReadStatus && !isTestRunStatus) return false;
+  if (!isExecStatus && !isExecWait && !isColdReadStatus && !isTestRunStatus) return false;
 
   if (!requireStrictHost(ctx, req, res)) return true;
   if (reqMethod !== 'GET') {
@@ -94,6 +102,11 @@ export async function handleReadRunsControlRoutes(ctx, req, res, url, pathname, 
   const includeTranscript = String(url.searchParams.get('include') || '').trim().toLowerCase() === 'transcript';
   const bootId = ctx.bootId || null;
   const serverTime = new Date().toISOString();
+
+  if (isExecWait) {
+    await handleExecutionRunWait(ctx, req, res, url, record, bootId);
+    return true;
+  }
 
   if (isTestRunStatus) {
     const viewMode = await resolveRequestTestViewMode(ctx, url);
@@ -189,13 +202,17 @@ export async function handleReadRunsControlRoutes(ctx, req, res, url, pathname, 
       sendJson(res, 400, { ok: false, code: 'RUN_ID_REQUIRED', error: '必须提供 runId 参数。' });
       return true;
     }
+    const { storageRoot, expectedDigests } = buildExpectedRepoDigests(ctx, record);
 
-    // 1. 优先查询流式会话注册中心的实时/近期运行态
+    // 1. 优先查询流式会话注册中心的实时/近期运行态，并强制校验跨仓归属（不匹配一律 404 RUN_NOT_FOUND）
     const liveSnap = ctx.sessionRegistry?.getRunSnapshot?.(runId) || null;
     if (liveSnap) {
+      if (!isRunOwnedByRepo(liveSnap, record, expectedDigests)) {
+        sendJson(res, 404, { ok: false, code: 'RUN_NOT_FOUND', error: `未找到属于当前仓库的运行记录：${runId}` });
+        return true;
+      }
       let snapshot = undefined;
       if (includeTranscript && liveSnap.sessionId && typeof ctx.sessionRegistry?.getSession === 'function') {
-        const storageRoot = ctx.resolveStorageRootForRecord?.(record, true) || record.realPath;
         const sess = await ctx.sessionRegistry.getSession({
           workspaceRoot: storageRoot,
           homeDir: ctx.effectiveHomeDir,
@@ -271,14 +288,24 @@ export async function handleReadRunsControlRoutes(ctx, req, res, url, pathname, 
     sendJson(res, 400, { ok: false, code: 'SESSION_ID_REQUIRED', error: '必须提供 sessionId 参数。' });
     return true;
   }
+  const { storageRoot, expectedDigests } = buildExpectedRepoDigests(ctx, record);
 
-  const liveRun = (runIdParam && ctx.sessionRegistry?.getRunSnapshot?.(runIdParam))
-    || (sessionId && ctx.sessionRegistry?.getLatestRunForSession?.(sessionId))
-    || null;
+  const liveByRunId = runIdParam ? (ctx.sessionRegistry?.getRunSnapshot?.(runIdParam) || null) : null;
+  if (liveByRunId && !isRunOwnedByRepo(liveByRunId, record, expectedDigests)) {
+    sendJson(res, 404, { ok: false, code: 'COLD_READ_SESSION_NOT_FOUND', error: `未找到属于当前仓库的冷读审阅任务：${runIdParam}` });
+    return true;
+  }
+  const liveBySession = (!liveByRunId && sessionId)
+    ? (ctx.sessionRegistry?.getLatestRunForSession?.(sessionId) || null)
+    : null;
+  if (liveBySession && !isRunOwnedByRepo(liveBySession, record, expectedDigests)) {
+    sendJson(res, 404, { ok: false, code: 'COLD_READ_SESSION_NOT_FOUND', error: `未找到属于当前仓库的冷读审阅会话：${sessionId}` });
+    return true;
+  }
+  const liveRun = liveByRunId || liveBySession || null;
   if (liveRun) {
     let snapshot = undefined;
     if (includeTranscript && liveRun.sessionId && typeof ctx.sessionRegistry?.getSession === 'function') {
-      const storageRoot = ctx.resolveStorageRootForRecord?.(record, true) || record.realPath;
       const sess = await ctx.sessionRegistry.getSession({
         workspaceRoot: storageRoot,
         homeDir: ctx.effectiveHomeDir,
@@ -310,16 +337,15 @@ export async function handleReadRunsControlRoutes(ctx, req, res, url, pathname, 
     return true;
   }
 
-  // 磁盘会话兜底（含守护进程重启后自愈终态）
+  // 磁盘会话兜底（含守护进程重启后自愈终态，严格只读）
   if (sessionId && typeof ctx.sessionRegistry?.getSession === 'function') {
-    const storageRoot = ctx.resolveStorageRootForRecord?.(record, true) || record.realPath;
     const diskSession = await ctx.sessionRegistry.getSession({
       workspaceRoot: storageRoot,
       homeDir: ctx.effectiveHomeDir,
       runtimeBaseDir: ctx.runtimeBaseDir,
       sessionId,
     }).catch(() => null);
-    if (diskSession) {
+    if (diskSession && (!diskSession.repoId || diskSession.repoId === record.id)) {
       const turns = Array.isArray(diskSession.turns) ? diskSession.turns : [];
       const lastTurn = turns.length > 0 ? turns[turns.length - 1] : null;
       const rawStop = String(lastTurn?.stopReason || '').trim().toLowerCase();
@@ -360,14 +386,28 @@ export async function handleReadRunsControlRoutes(ctx, req, res, url, pathname, 
     }
   }
 
-  // 受管 ReviewRun 兜底
-  const activeReviewRun = await getActiveReviewRun({
-    rootReal: record.realPath,
-    repoId: record.id,
-    runtimeBaseDir: ctx.runtimeBaseDir,
-    homeDir: ctx.effectiveHomeDir,
-  }).catch(() => null);
-  if (activeReviewRun && (activeReviewRun.runId === sessionId || activeReviewRun.runId === runIdParam)) {
+  // 受管 ReviewRun 兜底（优先按 runId 精确查询，严禁调用会写盘的 ensureRecoveredForRoot）
+  const revLookupId = runIdParam || sessionId;
+  const matchedReviewRun = revLookupId
+    ? await getReviewRunById({
+        rootReal: record.realPath,
+        runId: revLookupId,
+        runtimeBaseDir: ctx.runtimeBaseDir,
+        homeDir: ctx.effectiveHomeDir,
+      }).catch(() => null)
+    : null;
+  const activeReviewRun = matchedReviewRun
+    || await getActiveReviewRun({
+      rootReal: record.realPath,
+      repoId: record.id,
+      runtimeBaseDir: ctx.runtimeBaseDir,
+      homeDir: ctx.effectiveHomeDir,
+    }).catch(() => null);
+  if (
+    activeReviewRun
+    && (!activeReviewRun.repoId || activeReviewRun.repoId === record.id)
+    && (activeReviewRun.runId === sessionId || activeReviewRun.runId === runIdParam)
+  ) {
     const runState = String(activeReviewRun.status || 'running');
     const terminal = TERMINAL_RUN_STATES.has(runState);
     sendJson(res, 200, {
@@ -388,7 +428,7 @@ export async function handleReadRunsControlRoutes(ctx, req, res, url, pathname, 
   sendJson(res, 404, {
     ok: false,
     code: 'COLD_READ_SESSION_NOT_FOUND',
-    error: `未找到指定的冷读审阅会话：${sessionId || runIdParam}`,
+    error: `未找到属于当前仓库的冷读审阅会话：${sessionId || runIdParam}`,
   });
   return true;
 }

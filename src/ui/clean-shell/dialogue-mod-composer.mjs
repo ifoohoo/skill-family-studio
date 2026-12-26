@@ -29,6 +29,7 @@ import {
   decideExecRecoveryAction,
   generateClientTurnId,
   renderStreamConnectionStatusBar,
+  syncActiveRunAndHostInPlace,
 } from './dialogue-send-controller.mjs';
 import {
   activateSessionBucket, captureBoundRedactionSendExtra, ensureSessionBucket, getSessionDraftText,
@@ -144,6 +145,7 @@ export function renderDialogueComposerAndClarify(doc, {
     if (dlg._lastSendSig === safePrompt && nowMs - (dlg._lastSendAt || 0) < 900) return;
     dlg._lastSendSig = safePrompt;
     dlg._lastSendAt = nowMs;
+    if (dlg.blankDialogueIsolatedByRepo) delete dlg.blankDialogueIsolatedByRepo[curRepoId];
     dlg._userScrolledUp = false;
     dlg._forceScrollBottomOnce = true;
     dlg.activeToolDrawer = null;
@@ -200,31 +202,51 @@ export function renderDialogueComposerAndClarify(doc, {
     let liveBucket = startBucket;
     try {
       const envData = resolveEnvData(opts, state, dlg);
-      const effectiveTierSlot = (sendExtra.role || activeMeta.role) === 'review' ? 'review' : ((sendExtra.dispatchTier || 'think') === 'exec' ? 'exec' : 'explore');
+      const resolvedIsolatedToken = String(
+        sendExtra.isolatedToken
+        || activeMeta.isolatedToken
+        || dlg.pendingIsolatedTokenByRepo?.[curRepoId]
+        || '',
+      ).trim() || null;
+      const effectiveTierSlot = (resolvedIsolatedToken || (sendExtra.role || activeMeta.role) === 'review')
+        ? 'review'
+        : ((sendExtra.dispatchTier || 'think') === 'exec' ? 'exec' : 'explore');
       const boundSlot = resolveBoundModelForTier(state, effectiveTierSlot, envData?.preferredHostId || 'auto');
       const resolvedSendHost = sendExtra.hostId || boundSlot.hostId || envData?.preferredHostId || 'auto';
       const resolvedSendModel = sendExtra.modelId || activeMeta.modelId || boundSlot.modelId || undefined;
       const started = typeof apiPost === 'function'
         ? await apiPost('/api/studio/sessions/send', {
             repo: curRepoId,
-            sessionId: sidAtStart || undefined,
+            sessionId: resolvedIsolatedToken ? undefined : (sidAtStart || undefined),
             turnId: clientTurnId,
             ...(retryOfTurnId ? { retryOf: retryOfTurnId } : {}),
             hostId: resolvedSendHost,
             ...(resolvedSendModel ? { modelId: resolvedSendModel } : {}),
-            ...(Array.isArray(sendExtra.addDirs) && sendExtra.addDirs.length > 0 ? { addDirs: sendExtra.addDirs } : {}),
-            dispatchTier: sendExtra.dispatchTier || 'think',
-            ...(sendExtra.toolProfile ? { toolProfile: sendExtra.toolProfile } : {}),
-            ...(Array.isArray(sendExtra.backfillModuleIds) && sendExtra.backfillModuleIds.length > 0 ? { backfillModuleIds: sendExtra.backfillModuleIds } : {}),
-            role: sendExtra.role || activeMeta.role || undefined,
-            anchor: sendExtra.anchor || activeMeta.anchor || undefined,
+            ...(resolvedIsolatedToken
+              ? { isolatedToken: resolvedIsolatedToken }
+              : (Array.isArray(sendExtra.addDirs) && sendExtra.addDirs.length > 0 ? { addDirs: sendExtra.addDirs } : {})),
+            dispatchTier: resolvedIsolatedToken ? 'think' : (sendExtra.dispatchTier || 'think'),
+            ...(resolvedIsolatedToken ? { toolProfile: 'readonly' } : (sendExtra.toolProfile ? { toolProfile: sendExtra.toolProfile } : {})),
+            ...(!resolvedIsolatedToken && Array.isArray(sendExtra.backfillModuleIds) && sendExtra.backfillModuleIds.length > 0 ? { backfillModuleIds: sendExtra.backfillModuleIds } : {}),
+            role: resolvedIsolatedToken ? 'review' : (sendExtra.role || activeMeta.role || undefined),
+            anchor: resolvedIsolatedToken ? undefined : (sendExtra.anchor || activeMeta.anchor || undefined),
             title: resolvedTitle,
-            reviewTargets: Array.isArray(sendExtra.reviewTargets) ? sendExtra.reviewTargets : undefined,
-            ...(Array.isArray(sendExtra.coldReviewTargetPaths) && sendExtra.coldReviewTargetPaths.length > 0 ? { coldReviewTargetPaths: sendExtra.coldReviewTargetPaths } : {}),
+            reviewTargets: resolvedIsolatedToken ? undefined : (Array.isArray(sendExtra.reviewTargets) ? sendExtra.reviewTargets : undefined),
+            ...(!resolvedIsolatedToken && Array.isArray(sendExtra.coldReviewTargetPaths) && sendExtra.coldReviewTargetPaths.length > 0 ? { coldReviewTargetPaths: sendExtra.coldReviewTargetPaths } : {}),
             prompt: promptToDispatch,
             message: promptToDispatch,
           })
         : { ok: true, localEcho: true };
+      if (resolvedIsolatedToken && started?.sessionId && started?.runId) {
+        dlg.isolatedRunBindingByToken = dlg.isolatedRunBindingByToken || {};
+        dlg.isolatedRunBindingByToken[resolvedIsolatedToken] = {
+          isolatedToken: resolvedIsolatedToken,
+          sessionId: started.sessionId,
+          runId: started.runId,
+          repoId: curRepoId,
+        };
+        if (dlg.pendingIsolatedTokenByRepo) delete dlg.pendingIsolatedTokenByRepo[curRepoId];
+      }
       if (started?.sessionId) {
         targetSid = started.sessionId;
         dlg.locallyStartedSessionIds = dlg.locallyStartedSessionIds || {}; dlg.locallyStartedSessionIds[targetSid] = true;
@@ -271,6 +293,17 @@ export function renderDialogueComposerAndClarify(doc, {
       if (started?.hostId) assistantTurn.hostId = started.hostId;
       if (started?.modelId || resolvedSendModel) assistantTurn.modelId = started?.modelId || resolvedSendModel;
       if (Number.isInteger(started?.turnIndex)) assistantTurn.serverTurnIndex = started.turnIndex;
+      syncActiveRunAndHostInPlace({
+        doc,
+        host,
+        state,
+        dlg,
+        curRepoId,
+        turn: assistantTurn,
+        started,
+        activeMeta: liveBucket.meta || activeMeta,
+        isViewing: isViewingBucket(liveBucket),
+      });
 
       if (started?.streamUrl && typeof EventSource !== 'undefined') {
         attachDialogueAuthoritativeStream({
@@ -348,7 +381,9 @@ export function renderDialogueComposerAndClarify(doc, {
     }
     await dispatchSendPrompt(prompt, sendExtra, { fromOverride });
   };
-  dlg._triggerDialogueSend = (overridePrompt, sendExtra = {}) => triggerSend(overridePrompt, sendExtra);
+  const composerTriggerSend = (overridePrompt, sendExtra = {}) => triggerSend(overridePrompt, sendExtra);
+  composerTriggerSend._isStudioComposerTrigger = true;
+  dlg._triggerDialogueSend = composerTriggerSend;
 
   const reviewGate = computeActiveReviewGateState(state, state?.snap || null, curRepoId);
   const activePrefill = (dlg.pendingExecPrefill && dlg.pendingExecPrefill.repoId === curRepoId)
@@ -402,7 +437,16 @@ export function renderDialogueComposerAndClarify(doc, {
   execProfileToggleBtn.hidden = Boolean(dlg.streamingActive) || !writable;
   execProfileToggleBtn.classList?.toggle('hidden', Boolean(dlg.streamingActive) || !writable);
 
+  const getTrimmedComposerPrompt = () => {
+    const curSid = dlg.activeSessionByRepo?.[curRepoId] ?? dlg.activeSessionId ?? null;
+    return String(compTa.value ?? getSessionDraftText(dlg, curRepoId, curSid) ?? '').trim();
+  };
   const sendBtn = testBtn(t('dialogue.generate_proposal'), 'clean-acp-send-btn', 'st-btn st-btn-send', () => {
+    if (!getTrimmedComposerPrompt()) {
+      onToast?.(t('dialogue.composer_empty_input_guard_hint'), { tone: 'warn' });
+      compTa.focus?.({ preventScroll: true });
+      return;
+    }
     dlg.pendingExecPrefill = null;
     void triggerSend();
   }, !writable || Boolean(dlg.streamingActive));
@@ -412,6 +456,11 @@ export function renderDialogueComposerAndClarify(doc, {
     'clean-acp-exec-btn',
     'st-btn st-btn-secondary',
     () => {
+    if (!getTrimmedComposerPrompt()) {
+      onToast?.(t('dialogue.composer_empty_exec_guard_hint'), { tone: 'warn' });
+      compTa.focus?.({ preventScroll: true });
+      return;
+    }
     const prefill = (dlg.pendingExecPrefill && dlg.pendingExecPrefill.repoId === curRepoId) ? dlg.pendingExecPrefill : null;
     dlg.pendingExecPrefill = null;
     const chosenProfile = reviewGate.blocked

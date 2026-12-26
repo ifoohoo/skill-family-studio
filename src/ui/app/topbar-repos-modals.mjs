@@ -129,6 +129,12 @@ export function openAddRepoModal(opts = {}) {
   guardBox.append(el('div', t('common.v018_guard_switch_disabled_notice'), 'st-muted-xs'));
   const readonlyTransitionHint = el('div', t('shell.import_dir_readonly_transition_hint'), 'st-muted-xs');
   readonlyTransitionHint.setAttribute('data-testid', 'repo-modal-readonly-transition-hint');
+  fPath.inp.addEventListener('input', () => {
+    const pickedDir = String(fPath.inp.value || '').trim().replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean).pop() || '';
+    readonlyTransitionHint.textContent = pickedDir
+      ? t('shell.import_dir_readonly_transition_hint_with_dir', { dir: pickedDir })
+      : t('shell.import_dir_readonly_transition_hint');
+  });
   guardBox.append(readonlyTransitionHint);
 
   const browseBtn = el('button', t('shell.select_folder'), 'st-btn st-btn-xs');

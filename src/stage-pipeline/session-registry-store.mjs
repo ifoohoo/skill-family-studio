@@ -231,6 +231,7 @@ const SESSION_SUMMARY_FIELD_WHITELIST = Object.freeze([
   'updatedAt',
   'anchor',
   'role',
+  'dispatchTier',
   'hostId',
   'hostBound',
   'modelId',
@@ -311,6 +312,10 @@ function deriveSessionSummaryFromRaw(raw, { safeSid, stat, pendingCountBySession
     || (running
       ? 'running'
       : (hasCompletedAssistantTurn ? 'completed' : (pendingTxnCount > 0 ? 'pending_confirm' : 'idle')));
+  const lastTurn = turns.length > 0 ? turns[turns.length - 1] : null;
+  const rawDispatchTier = typeof src.dispatchTier === 'string' && src.dispatchTier.trim()
+    ? src.dispatchTier.trim().toLowerCase()
+    : (typeof lastTurn?.dispatchTier === 'string' && lastTurn.dispatchTier.trim() ? lastTurn.dispatchTier.trim().toLowerCase() : null);
   return {
     schemaVersion: 2,
     sessionId: safeSid,
@@ -323,6 +328,7 @@ function deriveSessionSummaryFromRaw(raw, { safeSid, stat, pendingCountBySession
     updatedAt,
     anchor,
     role,
+    dispatchTier: rawDispatchTier,
     hostId,
     hostBound,
     modelId: typeof src.modelId === 'string' && src.modelId.trim() ? src.modelId.trim().slice(0, 120) : null,

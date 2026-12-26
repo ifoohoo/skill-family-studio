@@ -304,6 +304,8 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
           code,
           message: resolveServerMessage(err, 'release.commit_failed'),
           hookOutput: err?.payload?.hookOutput || err?.message || '',
+          hits: Array.isArray(err?.payload?.hits) ? err.payload.hits : [],
+          totalHits: Number(err?.payload?.totalHits) || 0,
         };
         onToast?.(gw.lastCommitError.message, { tone: 'warn' });
       } finally {
@@ -325,6 +327,16 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
       const errBox = mk('div', null, 'st-notice-banner is-warn st-focus-stack');
       errBox.setAttribute('data-testid', 'release-git-commit-error-banner');
       errBox.append(mk('div', gw.lastCommitError.message));
+      if (Array.isArray(gw.lastCommitError.hits) && gw.lastCommitError.hits.length > 0) {
+        const hitsBox = mk('div', null, 'st-focus-stack');
+        hitsBox.setAttribute('data-testid', 'release-git-commit-error-hits');
+        for (const h of gw.lastCommitError.hits) {
+          const lineTag = Number.isInteger(h?.line) ? `:${h.line}` : '';
+          const ruleTag = `[${h?.tier || 'T2'}/${h?.rule || 'sensitive'}]`;
+          hitsBox.append(mk('div', `${h?.file || ''}${lineTag} ${ruleTag}${h?.maskedSnippet ? ` | ${h.maskedSnippet}` : ''}`, 'st-muted-xs st-tabular'));
+        }
+        errBox.append(hitsBox);
+      }
       if (gw.lastCommitError.code === 'GIT_COMMIT_HOOK_OR_FAILED' && typeof onOpenAnchorSession === 'function') {
         const fixHookBtn = testBtn(t('release.hook_agent_fix'), 'release-git-hook-fix-btn', 'st-btn st-btn-xs', () => {
           onOpenAnchorSession({

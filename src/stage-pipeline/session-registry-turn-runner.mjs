@@ -6,9 +6,8 @@
  * sendTurn 轮次执行器：串行化执行链、写租约与工作树事务调度及流式宿主连接池复用。
  */
 
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, relative, resolve, sep } from 'node:path';
+import { realpath } from 'node:fs/promises';
+import { join } from 'node:path';
 import {
   ensureFixedDraftWorktree,
   executeWriteTransaction,
@@ -16,9 +15,8 @@ import {
   syncDraftWorktreeToOverlay,
 } from '../execution-txn-manager.mjs';
 import { buildStudioChildEnv } from '../runtime-store.mjs';
-import { isDirNoFollow, readManagedReplyFromTrace } from './environment.mjs';
-import { buildManagedSessionMetadata, resolveHostForExecution } from './sandbox.mjs';
-import { DEFAULT_EXPLORE_CONTEXT_WINDOW_MAP, buildExploratoryPrompt } from './session-helpers.mjs';
+import { isDirNoFollow } from './environment.mjs';
+import { DEFAULT_EXPLORE_CONTEXT_WINDOW_MAP } from './session-helpers.mjs';
 import {
   enforcePoolLimitForRoot,
   evictHostPoolEntry,
@@ -31,30 +29,29 @@ import {
   finalizeAndPersistTurn,
   resolveTurnStopReason,
 } from './session-registry-turn-finalize.mjs';
+import {
+  buildFallbackExploratoryRawPrompt,
+  mergeDriverPermissionDenials,
+  normalizeTouchedRelPath,
+  resolveEffectiveTurnBudgets,
+  runNonStreamingManagedFallbackTurn,
+  syncIsolatedTurnRuntimeState,
+} from './session-registry-isolation.mjs';
 
 export { resolveTurnStopReason };
 
-function normalizeTouchedRelPath(rawPath, cwdRoot, layoutRootReal) {
-  const s = String(rawPath || '').trim();
-  if (!s) return '';
-  if (s.startsWith('/') || /^[A-Za-z]:[\\/]/.test(s)) {
-    const relFromCwd = relative(cwdRoot, resolve(s)).split(sep).join('/');
-    if (relFromCwd && !relFromCwd.startsWith('..')) return relFromCwd;
-    const relFromRepo = relative(layoutRootReal, resolve(s)).split(sep).join('/');
-    if (relFromRepo && !relFromRepo.startsWith('..')) return relFromRepo;
-    return '';
-  }
-  return s.replace(/\\/g, '/').replace(/^\.\//, '');
-}
-
-function buildStage1CliPromptEnvelope(promptText, {
+/**
+ * 阶段①默认提示词信封；物理隔离评测（skipEnvelope 或 isolatedWorkspaceRoot 存在）必须彻底跳过本信封，绝不将模型引向主仓设计文档。
+ */
+export function buildStage1CliPromptEnvelope(promptText, {
   anchor = null,
   dispatchTier = 'think',
   anchorArtifactContext = '',
   sampleText = '',
+  skipEnvelope = false,
 } = {}) {
   const raw = String(promptText ?? '');
-  if (!raw.trim()) {
+  if (!raw.trim() || skipEnvelope) {
     return raw;
   }
   const anchorKind = anchor?.kind || 'stage';
@@ -134,25 +131,21 @@ async function runAgentCoreForTurn({
   idleTimeoutMs,
   maxActivePerRoot,
   initialHostSessionIdOut,
+  isolatedToken = null,
+  isolatedWorkspaceRoot = null,
+  isolationDenyReadPaths = [],
+  skipStage1PromptEnvelope = false,
+  useOsSandbox = true,
 }) {
   let stopReason = 'end_turn';
   let hostSessionIdOut = initialHostSessionIdOut;
   let timedOut = false;
   let timeoutKind = null;
   const agentTouchedPaths = [];
-  const turnBudgets = typeof driver?.resolveTurnTimeoutBudgets === 'function'
-    ? driver.resolveTurnTimeoutBudgets({
-        dispatchTier: effectiveDispatchTier,
-        toolProfile: effectiveToolProfile,
-      })
-    : {
-        turnIdleTimeoutMs: 240_000,
-        maxWallMs: effectiveToolProfile === 'code_and_test'
-          ? 1_200_000
-          : (effectiveToolProfile === 'doc_edit' || effectiveDispatchTier === 'review'
-            ? 600_000
-            : (effectiveDispatchTier === 'exec' ? 1_200_000 : 300_000)),
-      };
+  const turnBudgets = resolveEffectiveTurnBudgets(driver, {
+    dispatchTier: effectiveDispatchTier,
+    toolProfile: effectiveToolProfile,
+  });
 
   const recordTouched = (rawPath) => {
     const norm = normalizeTouchedRelPath(rawPath, cwdRoot, layout.rootReal);
@@ -175,6 +168,14 @@ async function runAgentCoreForTurn({
   };
 
   try {
+    const isIsolated = Boolean(isolatedWorkspaceRoot);
+    const effectiveCliPromptForTurn = buildStage1CliPromptEnvelope(safePrompt, {
+      anchor: isIsolated ? null : effectiveAnchor,
+      dispatchTier: effectiveDispatchTier,
+      anchorArtifactContext: isIsolated ? '' : anchorArtifactContext,
+      sampleText: isIsolated ? '' : safeSample,
+      skipEnvelope: Boolean(isIsolated || skipStage1PromptEnvelope),
+    });
     if (typeof mockRunner === 'function') {
       const mockOut = await mockRunner({
         role: latestSessionDoc.role || 'explore',
@@ -183,23 +184,28 @@ async function runAgentCoreForTurn({
         runId,
         turnIndex,
         hostId: resolvedHostId,
-        hostSessionId: latestSessionDoc.hostSessionId,
-        parentSessionId: latestSessionDoc.parentSessionId,
-        forkedAtTurnIndex: latestSessionDoc.forkedAtTurnIndex,
-        forkFromHostSessionId: latestSessionDoc.pendingForkFromHostSessionId,
-        checkpointPrefix: effectiveCheckpointPrefix,
-        graphContextSummary,
-        anchor: effectiveAnchor,
-        parentTxnId: cleanParentTxnId,
+        hostSessionId: isIsolated ? null : latestSessionDoc.hostSessionId,
+        parentSessionId: isIsolated ? null : latestSessionDoc.parentSessionId,
+        forkedAtTurnIndex: isIsolated ? null : latestSessionDoc.forkedAtTurnIndex,
+        forkFromHostSessionId: isIsolated ? null : latestSessionDoc.pendingForkFromHostSessionId,
+        checkpointPrefix: isIsolated ? '' : effectiveCheckpointPrefix,
+        graphContextSummary: isIsolated ? '' : graphContextSummary,
+        anchor: isIsolated ? null : effectiveAnchor,
+        parentTxnId: isIsolated ? null : cleanParentTxnId,
         workspaceRoot: cwdRoot,
         repoRootReal: layout.rootReal,
-        draftSliceId: resolvedDraftSliceId,
+        draftSliceId: isIsolated ? null : resolvedDraftSliceId,
         dispatchTier: effectiveDispatchTier,
         toolProfile: effectiveToolProfile,
         message: safePrompt,
-        sampleText: safeSample,
-        mentions: cleanMentions,
-        history: latestSessionDoc.turns,
+        effectivePrompt: effectiveCliPromptForTurn,
+        sampleText: isIsolated ? '' : safeSample,
+        mentions: isIsolated ? [] : cleanMentions,
+        isolatedToken,
+        isolatedWorkspaceRoot,
+        isolationDenyReadPaths,
+        skipStage1PromptEnvelope: Boolean(isIsolated || skipStage1PromptEnvelope),
+        history: isIsolated ? [] : latestSessionDoc.turns,
         signal: run.abortController.signal,
         emit: (evType, payload) => {
           if (evType === 'turn_complete' && (payload?.detectedModelId || payload?.resolvedModelId)) {
@@ -220,8 +226,16 @@ async function runAgentCoreForTurn({
       if (mockOut && typeof mockOut === 'object' && (mockOut.detectedModelId || mockOut.resolvedModelId)) {
         reportDetectedModel(mockOut.detectedModelId || mockOut.resolvedModelId, mockOut.hostId || resolvedHostId);
       }
+      syncIsolatedTurnRuntimeState(run, {
+        isIsolated,
+        isolatedToken,
+        isolationLevel: mockOut && typeof mockOut === 'object' ? mockOut.isolationLevel : null,
+        sandboxTier: mockOut && typeof mockOut === 'object' ? mockOut.sandboxTier : null,
+      });
 
-      if (run.abortController.signal.aborted || run.aborted) {
+      if (run.isolationViolated) {
+        stopReason = 'isolation_boundary_violated';
+      } else if (run.abortController.signal.aborted || run.aborted) {
         stopReason = 'aborted_by_user';
       } else {
         if (typeof mockOut === 'string' && mockOut.trim() && !run.assistantText) {
@@ -265,7 +279,7 @@ async function runAgentCoreForTurn({
       && (resolvedHostId === 'deepseek-harness' || ['codex', 'claude-code', 'kimi-code', 'antigravity'].includes(resolvedHostId))
     ) {
       const poolKey = `${layout.rootDigest}:${safeSessionId}:${resolvedHostId}`;
-      let poolEntry = hostPool.get(poolKey);
+      let poolEntry = isIsolated ? null : hostPool.get(poolKey);
       if (
         poolEntry
         && (
@@ -280,27 +294,36 @@ async function runAgentCoreForTurn({
         poolEntry = null;
       }
       if (!poolEntry) {
-        await enforcePoolLimitForRoot(hostPool, layout.rootDigest, maxActivePerRoot);
-        const agyAddDirExtraArgs = resolvedHostId === 'antigravity' && Array.isArray(cleanAddDirs) && cleanAddDirs.length > 0
+        if (!isIsolated) await enforcePoolLimitForRoot(hostPool, layout.rootDigest, maxActivePerRoot);
+        const agyAddDirExtraArgs = !isIsolated && resolvedHostId === 'antigravity' && Array.isArray(cleanAddDirs) && cleanAddDirs.length > 0
           ? cleanAddDirs.flatMap(dir => ['--add-dir', dir])
           : [];
         const hostSession = driver.createStreamingHostSession({
           hostId: resolvedHostId,
           studioSessionId: safeSessionId,
           workspaceRoot: cwdRoot,
-          resumeHostSessionId: latestSessionDoc.hostSessionId,
-          pendingForkFromHostSessionId: latestSessionDoc.pendingForkFromHostSessionId,
-          checkpointPrefix: effectiveCheckpointPrefix,
+          resumeHostSessionId: isIsolated ? null : latestSessionDoc.hostSessionId,
+          pendingForkFromHostSessionId: isIsolated ? null : latestSessionDoc.pendingForkFromHostSessionId,
+          checkpointPrefix: isIsolated ? '' : effectiveCheckpointPrefix,
           contextWindowTokens: effectiveWinTokens,
           toolProfile: effectiveToolProfile,
           ...(resolvedModelId ? { modelId: resolvedModelId } : {}),
           ...(agyAddDirExtraArgs.length > 0 ? { extraArgs: agyAddDirExtraArgs } : {}),
+          ...(isIsolated
+            ? {
+                isolatedReadOnly: true,
+                isolatedWorkspaceRoot: cwdRoot,
+                isolationDenyReadPaths,
+                ephemeral: true,
+                persistentTransport: 'disabled',
+              }
+            : {}),
           cliEnvInitScript: effectiveCliEnvInitScript,
           sourceEnv: buildStudioChildEnv(process.env),
           turnIdleTimeoutMs: turnBudgets.turnIdleTimeoutMs,
           maxWallMs: turnBudgets.maxWallMs,
           timeoutMs: turnBudgets.maxWallMs,
-          useOsSandbox: true,
+          useOsSandbox: useOsSandbox !== false,
         });
         poolEntry = {
           rootDigest: layout.rootDigest,
@@ -315,15 +338,10 @@ async function runAgentCoreForTurn({
           lastUsedAt: Date.now(),
         };
       }
-      touchHostPoolEntry(hostPool, poolKey, poolEntry, idleTimeoutMs);
+      if (!isIsolated) touchHostPoolEntry(hostPool, poolKey, poolEntry, idleTimeoutMs);
       run.activeHostSession = poolEntry.hostSession;
 
-      const effectiveCliPrompt = buildStage1CliPromptEnvelope(safePrompt, {
-        anchor: effectiveAnchor,
-        dispatchTier: effectiveDispatchTier,
-        anchorArtifactContext,
-        sampleText: safeSample,
-      });
+      const effectiveCliPrompt = effectiveCliPromptForTurn;
 
       if (poolEntry.idleTimer) {
         clearTimeout(poolEntry.idleTimer);
@@ -354,10 +372,18 @@ async function runAgentCoreForTurn({
         if (errDet) reportDetectedModel(errDet, resolvedHostId);
         throw turnErr;
       } finally {
-        if (!poolEntry.hostSession?.isClosed) {
+        if (isIsolated) {
+          await poolEntry.hostSession?.close?.().catch(() => {});
+        } else if (!poolEntry.hostSession?.isClosed) {
           touchHostPoolEntry(hostPool, poolKey, poolEntry, idleTimeoutMs);
         }
       }
+      syncIsolatedTurnRuntimeState(run, {
+        isIsolated,
+        isolatedToken,
+        isolationLevel: driverRes?.isolationLevel || poolEntry.hostSession?.isolationLevel || null,
+        sandboxTier: driverRes?.sandboxTier || poolEntry.hostSession?.sandboxTier || null,
+      });
       const resDetectedModel = driverRes?.detectedModelId
         || driverRes?.resolvedModelId
         || poolEntry.hostSession?.getTransportDiagnostics?.()?.detectedModelId
@@ -391,20 +417,14 @@ async function runAgentCoreForTurn({
           if (d?.filePath || d?.file) recordTouched(d.filePath || d.file);
         }
       }
-      if (Array.isArray(driverRes?.permissionDenials) && driverRes.permissionDenials.length > 0) {
-        if (!Array.isArray(run.permissionDenials)) run.permissionDenials = [];
-        for (const denial of driverRes.permissionDenials) {
-          if (!denial || typeof denial !== 'object') continue;
-          const sig = `${denial.toolName || ''}|${denial.sanitizedTarget || ''}|${denial.reason || ''}`;
-          if (!run.permissionDenials.some(x => x && `${x.toolName || ''}|${x.sanitizedTarget || ''}|${x.reason || ''}` === sig)) {
-            run.permissionDenials.push({ ...denial });
-          }
-        }
-      }
+      mergeDriverPermissionDenials(run, driverRes?.permissionDenials);
       if (driverRes?.diagnostic && typeof driverRes.diagnostic === 'object') {
         run.diagnostic = { ...driverRes.diagnostic };
       }
-      if (driverRes?.aborted) {
+      if (run.isolationViolated) {
+        run.aborted = true;
+        stopReason = 'isolation_boundary_violated';
+      } else if (driverRes?.aborted) {
         run.aborted = true;
         const hostAborted = String(driverRes?.stopReason || '').trim();
         stopReason = hostAborted && hostAborted !== 'permission_denied' ? hostAborted : 'aborted_by_user';
@@ -436,56 +456,30 @@ async function runAgentCoreForTurn({
         if (fbDiag) run.diagnostic = fbDiag;
       }
     } else {
-      const resolvedFallback = await resolveHostForExecution(resolvedHostId, driver, {
+      const fallbackPrompt = buildStage1CliPromptEnvelope(
+        isIsolated ? safePrompt : buildFallbackExploratoryRawPrompt(graphContextSummary, latestSessionDoc.turns, safeSample),
+        {
+          anchor: isIsolated ? null : effectiveAnchor,
+          dispatchTier: effectiveDispatchTier,
+          anchorArtifactContext: isIsolated ? '' : anchorArtifactContext,
+          skipEnvelope: Boolean(isIsolated || skipStage1PromptEnvelope),
+        },
+      );
+      await runNonStreamingManagedFallbackTurn({
+        resolvedHostId,
+        driver,
         homeDir,
         runtimeBaseDir,
-        usableCredential: securityCtx.usableCredential,
-      }).catch(() => ({ hostId: null, mode: null }));
-      if (resolvedFallback.hostId && resolvedFallback.mode === 'cli' && typeof driver.runManagedHostCliSession === 'function') {
-        const tmpBase = await realpath(tmpdir());
-        const traceDir = await mkdtemp(join(tmpBase, 'sfs-ws-stream-tr-'));
-        try {
-          const bundleId = `sfs-ws-${Date.now().toString(36)}`;
-          const sessionMeta = buildManagedSessionMetadata(safeSessionId, bundleId);
-          await driver.runManagedHostCliSession({
-            hostId: resolvedFallback.hostId,
-            prompt: buildStage1CliPromptEnvelope(
-              `${graphContextSummary ? `${graphContextSummary}\n` : ''}${buildExploratoryPrompt(
-                latestSessionDoc.turns.map(t => ({ role: 'user', content: t.prompt })),
-                safeSample,
-              )}`,
-              {
-                anchor: effectiveAnchor,
-                dispatchTier: effectiveDispatchTier,
-                anchorArtifactContext,
-              },
-            ),
-            workspaceRoot: cwdRoot,
-            toolProfile: effectiveToolProfile,
-            traceOutputDir: traceDir,
-            bundleId,
-            subject: sessionMeta.subject,
-            attempt: sessionMeta.attempt,
-            sourceEnv: buildStudioChildEnv(process.env),
-            launchRoleSpec: { role: 'worker', duty: '探索工作台对话' },
-            signal: run.abortController.signal,
-            turnIdleTimeoutMs: turnBudgets.turnIdleTimeoutMs,
-            maxWallMs: turnBudgets.maxWallMs,
-            timeoutMs: turnBudgets.maxWallMs,
-          });
-          const reply = await readManagedReplyFromTrace(traceDir, bundleId);
-          if (reply) {
-            emitFrame('message_delta', { blockId: `msg-${runId}`, deltaText: reply });
-          }
-        } finally {
-          await rm(traceDir, { recursive: true, force: true }).catch(() => {});
-        }
-      } else {
-        throw Object.assign(
-          new Error(`当前宿主 ${resolvedHostId} 尚未配置可用的本地流式运行通道。`),
-          { statusCode: 503, code: 'NO_AVAILABLE_HOST' },
-        );
-      }
+        securityCtx,
+        safeSessionId,
+        runId,
+        run,
+        emitFrame,
+        cwdRoot,
+        effectiveToolProfile,
+        turnBudgets,
+        prompt: fallbackPrompt,
+      });
     }
   } finally {
     run.activeMarkTouched = null;
@@ -536,6 +530,11 @@ export async function executeManagedTurnRun({
     resolvedDraftSliceId,
     resolvedDraftOverlayDir,
     effectiveReadOnlySourceFiles,
+    isolatedToken = null,
+    isolatedWorkspaceRoot = null,
+    isolationDenyReadPaths = [],
+    skipStage1PromptEnvelope = false,
+    useOsSandbox = true,
     effectiveLeaseManager,
     cleanParentTxnId,
     cleanReviewTargets,
@@ -609,6 +608,11 @@ export async function executeManagedTurnRun({
         idleTimeoutMs,
         maxActivePerRoot,
         initialHostSessionIdOut: hostSessionIdOut,
+        isolatedToken,
+        isolatedWorkspaceRoot,
+        isolationDenyReadPaths,
+        skipStage1PromptEnvelope,
+        useOsSandbox,
       });
       stopReason = res.stopReason;
       hostSessionIdOut = res.hostSessionIdOut;
@@ -621,9 +625,9 @@ export async function executeManagedTurnRun({
 
     try {
       if (effectiveDispatchTier === 'think') {
-        // 思考态（readonly）：不申请写租约；若存在活跃 v2 草稿则定位至固定路径工作树
-        let thinkCwd = layout.rootReal;
-        if (hasActiveDraft) {
+        // 思考态（readonly）：不申请写租约；隔离评测强制切至 isolatedWorkspaceRoot；否则若有活跃 v2 草稿定位至固定工作树
+        let thinkCwd = isolatedWorkspaceRoot || layout.rootReal;
+        if (!isolatedWorkspaceRoot && hasActiveDraft) {
           const fixedCandidate = join(layout.draftWorktreesDir, resolvedDraftSliceId);
           const leaseStatus = effectiveLeaseManager.getLeaseStatus(layout.rootReal, layout.rootDigest);
           if (leaseStatus.busy && (await isDirNoFollow(fixedCandidate))) {
@@ -653,6 +657,8 @@ export async function executeManagedTurnRun({
                 draftOverlayDir: resolvedDraftOverlayDir,
                 runtimeBaseDir,
                 homeDir,
+                repoId: run.repoId || null,
+                runId,
                 sessionId: safeSessionId,
                 turnId: runId,
                 owner: resolvedHostId,
@@ -727,7 +733,10 @@ export async function executeManagedTurnRun({
         }
       }
     } catch (err) {
-      if (run.abortController.signal.aborted || run.aborted) {
+      if (run.isolationViolated) {
+        run.aborted = true;
+        stopReason = 'isolation_boundary_violated';
+      } else if (run.abortController.signal.aborted || run.aborted) {
         run.aborted = true;
         stopReason = 'aborted_by_user';
       } else {

@@ -9,7 +9,7 @@
 
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { defaultWriteLeaseManager, listTransactions, readTransactionFileDiff } from '../execution-txn-manager.mjs';
+import { defaultWriteLeaseManager, listTransactions, readTransactionFileDiff, readTransactionRecord } from '../execution-txn-manager.mjs';
 import { cleanString } from '../review-state.mjs';
 import {
   assertSafePathWithinBase,
@@ -17,6 +17,7 @@ import {
   readPendingConfirmStore,
   readUiState,
 } from '../runtime-store.mjs';
+import { isZeroPathPendingItem } from '../runtime-store/pending-confirm-batch.mjs';
 import { buildTaskSessionOrchestration } from '../task-session-binding.mjs';
 import { listLocalReceiptCandidates } from '../test-suite-runner/local-receipt-candidates.mjs';
 import { collectSessionFleet } from '../session-fleet.mjs';
@@ -30,6 +31,102 @@ import {
   maskDeepStringsWithSecrets,
   sendJson,
 } from './http-security.mjs';
+
+function synthesizeLiveTxnStatus(txnId, { pendingByTxnId, txnByTxnId, fallbackStatus = null }) {
+  const cleanId = String(txnId || '').trim();
+  if (!cleanId) return fallbackStatus || null;
+  const pendingItem = pendingByTxnId.get(cleanId) || null;
+  const txnRec = txnByTxnId.get(cleanId) || null;
+  const txnStatusRaw = String(txnRec?.status || '').trim().toLowerCase();
+  const pendingStatusRaw = String(pendingItem?.status || '').trim().toLowerCase();
+  const clearReasonRaw = String(pendingItem?.clearReason || '').trim().toLowerCase();
+
+  if (txnStatusRaw === 'no_changes') return 'no_changes';
+  if (txnStatusRaw === 'rolled_back') return 'rolled_back';
+  if (txnStatusRaw === 'discarded') return 'discarded';
+  if (pendingStatusRaw === 'confirmed') return 'confirmed';
+  if (pendingStatusRaw === 'cleared') {
+    if (clearReasonRaw === 'no_changes' || clearReasonRaw === 'zero_path_empty_txn') return 'no_changes';
+    if (clearReasonRaw === 'rolled_back') return 'rolled_back';
+    return 'discarded';
+  }
+  if (pendingStatusRaw === 'pending_confirm') {
+    return isZeroPathPendingItem(pendingItem) ? 'no_changes' : 'pending_confirm';
+  }
+  if (pendingStatusRaw === 'superseded') return 'superseded';
+  if (txnStatusRaw === 'confirmed') return 'confirmed';
+  if (txnStatusRaw === 'aborted') return 'aborted';
+  if (txnStatusRaw === 'partially_discarded') return 'partially_discarded';
+  if (txnStatusRaw) return txnStatusRaw;
+  return fallbackStatus || null;
+}
+
+async function enrichSessionPayloadWithLiveTxnStatus(payload, { storageRoot, homeDir = null, runtimeBaseDir = null } = {}) {
+  if (!payload || typeof payload !== 'object' || !storageRoot) return payload;
+  const txnIds = new Set();
+  const collectFromList = list => {
+    if (!Array.isArray(list)) return;
+    for (const item of list) {
+      const tid = typeof item?.txnId === 'string' ? item.txnId.trim() : '';
+      if (tid) txnIds.add(tid);
+    }
+  };
+  collectFromList(payload.turns);
+  collectFromList(payload.messages);
+  if (payload.session && typeof payload.session === 'object') {
+    collectFromList(payload.session.turns);
+    collectFromList(payload.session.messages);
+  }
+  if (txnIds.size === 0) return payload;
+
+  const pendingRes = await readPendingConfirmStore({
+    workspaceRoot: storageRoot,
+    homeDir,
+    runtimeBaseDir,
+  }).catch(() => ({ items: [] }));
+  const pendingByTxnId = new Map();
+  for (const item of pendingRes?.items || []) {
+    const tid = typeof item?.txnId === 'string' ? item.txnId.trim() : '';
+    if (tid) pendingByTxnId.set(tid, item);
+  }
+  const txnByTxnId = new Map();
+  await Promise.all([...txnIds].map(async tid => {
+    const rec = await readTransactionRecord({
+      rootReal: storageRoot,
+      homeDir,
+      runtimeBaseDir,
+      txnId: tid,
+    }).catch(() => null);
+    if (rec && typeof rec === 'object') txnByTxnId.set(tid, rec);
+  }));
+
+  const enrichList = list => (
+    Array.isArray(list)
+      ? list.map(entry => {
+          const tid = typeof entry?.txnId === 'string' ? entry.txnId.trim() : '';
+          if (!tid) return entry;
+          const liveStatus = synthesizeLiveTxnStatus(tid, {
+            pendingByTxnId,
+            txnByTxnId,
+            fallbackStatus: entry.txnStatus || null,
+          });
+          return liveStatus ? { ...entry, txnStatus: liveStatus } : entry;
+        })
+      : list
+  );
+
+  const next = { ...payload };
+  if (Array.isArray(next.turns)) next.turns = enrichList(next.turns);
+  if (Array.isArray(next.messages)) next.messages = enrichList(next.messages);
+  if (next.session && typeof next.session === 'object') {
+    next.session = {
+      ...next.session,
+      ...(Array.isArray(next.session.turns) ? { turns: enrichList(next.session.turns) } : {}),
+      ...(Array.isArray(next.session.messages) ? { messages: enrichList(next.session.messages) } : {}),
+    };
+  }
+  return next;
+}
 
 export async function handleReadWorkbenchSessionRoutes(ctx, req, res, url, pathname, reqMethod) {
   if (pathname === '/api/studio/execution/stream') {
@@ -141,7 +238,12 @@ export async function handleReadWorkbenchSessionRoutes(ctx, req, res, url, pathn
           sessOut.coldReviewMeta = fullSessionDoc.coldReviewMeta;
         }
       }
-      sendJson(res, 200, maskDeepStringsWithSecrets(sessOut, extraSecrets, 'intranet_private'));
+      const enrichedSessOut = await enrichSessionPayloadWithLiveTxnStatus(sessOut, {
+        storageRoot,
+        homeDir: ctx.effectiveHomeDir,
+        runtimeBaseDir: ctx.runtimeBaseDir,
+      });
+      sendJson(res, 200, maskDeepStringsWithSecrets(enrichedSessOut, extraSecrets, 'intranet_private'));
       return;
     })();
     return true;
@@ -488,11 +590,17 @@ export async function handleReadWorkbenchSessionRoutes(ctx, req, res, url, pathn
         return;
       }
       try {
-        const sessionDoc = await ctx.sessionRegistry.getSession({
-          workspaceRoot: target.storageRoot || ctx.activeRootReal,
+        const sessionStorageRoot = target.storageRoot || ctx.activeRootReal;
+        const rawSessionDoc = await ctx.sessionRegistry.getSession({
+          workspaceRoot: sessionStorageRoot,
           homeDir: ctx.effectiveHomeDir,
           runtimeBaseDir: ctx.runtimeBaseDir,
           sessionId,
+        });
+        const sessionDoc = await enrichSessionPayloadWithLiveTxnStatus(rawSessionDoc, {
+          storageRoot: sessionStorageRoot,
+          homeDir: ctx.effectiveHomeDir,
+          runtimeBaseDir: ctx.runtimeBaseDir,
         });
         const extraSecrets = await ctx.getExtraSecrets();
         const payload = maskDeepStringsWithSecrets({ ok: true, session: sessionDoc, ...sessionDoc }, extraSecrets, 'intranet_private');

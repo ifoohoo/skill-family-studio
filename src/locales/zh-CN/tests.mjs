@@ -106,7 +106,6 @@ export default Object.freeze({
   "tests.collapse_minimal_sample_trial": "收起最小样例试跑",
   "tests.collapse_result": "收起结果",
   "tests.command_row_entry_verify": "命令行入口与参数检查",
-  "tests.completed_isolated_blindwalk_walkthrough": "已完成物理隔离盲测走查",
   "tests.config": "需先修复配置",
   "tests.config_error_config_error": "配置错误 (CONFIG_ERROR)",
   "tests.config_parse_contract_validate": "配置解析与契约检查",

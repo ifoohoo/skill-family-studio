@@ -51,12 +51,32 @@ import {
   shouldShowFirstRunOnboarding,
   syncFirstRunOnboardingBar,
 } from './onboarding-shell-onboarding.mjs';
+import { collectTopbarHealthIssues } from './topbar-repos-topbar.mjs';
+
+export function deriveCurrentCleanStageObservation({ lpOverride = null } = {}) {
+  const lp = lpOverride || (state.bootLoaded ? appActions.getEffectiveLifecycleProgress?.() : null) || state.lifecycleProgress || null;
+  const curRepo = Array.isArray(state.repos) ? (state.repos.find(r => r && r.id === state.repoId) || null) : null;
+  const roNow = Boolean(isCleanReadOnlyConsumer());
+  const isSyncingNow = Boolean(!state.bootLoaded || (curRepo && (!state.snap || state.snap.repoId !== curRepo.id)));
+  const globalHealthIssues = (roNow || isSyncingNow) ? [] : collectTopbarHealthIssues(curRepo);
+  const observation = deriveStageObservation({
+    cleanTab: state.cleanTab || 'dialogue',
+    state,
+    snap: state.snap,
+    repo: curRepo,
+    repoId: state.repoId,
+    lifecycleProgress: lp,
+    globalHealthIssues,
+    isReadOnlyConsumer: roNow,
+  });
+  return { lp, curRepo, roNow, globalHealthIssues, observation };
+}
 
 export function syncModuleTabStageStates(lpOverride = null) {
   if (typeof document === 'undefined') return;
   const tabBar = document.getElementById('studioModuleTabBar');
   if (!tabBar) return;
-  const lp = lpOverride || (state.bootLoaded ? appActions.getEffectiveLifecycleProgress() : null) || state.lifecycleProgress || null;
+  const { lp, curRepo: curRepoForTabs, observation } = deriveCurrentCleanStageObservation({ lpOverride });
   const stagesById = new Map((lp?.macroStages || []).map(s => [s.id, s]));
   const profileCtx = state?.snap?.profileContext || null;
   const isNonSkillProfile = Boolean(
@@ -85,19 +105,9 @@ export function syncModuleTabStageStates(lpOverride = null) {
     release: `⑤ ${releaseLabel}`,
   };
   const stageNumById = { clarify: '1', design: '2', build: '3', verify: '4', release: '5' };
-  const curRepoForTabs = state.repos.find(r => r.id === state.repoId) || null;
   const tabRevProg = curRepoForTabs ? countRepoProgress(curRepoForTabs) : { hasUnreviewedBlocking: false, blockingCount: 0, unresolvedAnnotations: 0 };
   const isReviewGateLocked = Boolean(tabRevProg.hasUnreviewedBlocking);
   const lockedForwardStages = new Set(['build', 'verify', 'release']);
-  const observation = deriveStageObservation({
-    cleanTab: state.cleanTab || 'dialogue',
-    state,
-    snap: state.snap,
-    repo: curRepoForTabs,
-    repoId: state.repoId,
-    lifecycleProgress: lp,
-    isReadOnlyConsumer: isCleanReadOnlyConsumer(),
-  });
   const cleanHostEl = document.getElementById('cleanShellHost');
   if (cleanHostEl) applyStageObservationAttributes(cleanHostEl, observation);
   tabBar.querySelectorAll('[data-stage-id]').forEach(node => {
@@ -291,6 +301,11 @@ export function switchCleanTab(nextCleanTab, { skipScrollReset = false, fromOnbo
   }
   if (targetTab === 'tests' || targetTab === 'release') {
     ensureCleanShellState(state).tests.needsStatusRefresh = true;
+  }
+  if (state.repoId && targetTab === 'requirements') {
+    const rqState = ensureCleanShellState(state).requirements;
+    rqState.inboxNeedsRefreshByRepo = rqState.inboxNeedsRefreshByRepo || {};
+    rqState.inboxNeedsRefreshByRepo[state.repoId] = true;
   }
   if (state.repoId && (targetTab === 'requirements' || targetTab === 'graph')) {
     rememberStage2TabSelection(ensureCleanShellState(state).requirements, state.repoId, { cleanTab: targetTab });

@@ -42,6 +42,7 @@ import {
   STAGE_ANCHOR_LABELS,
   STAGE_QUICK_PROMPTS,
   buildWaterfallStream,
+  hydrateCollabRailSessionAndTxns,
   resolveCollabAnchorTitle,
   syncCollabRedactionModalOverlay,
 } from './clean-collab-rail-stream.mjs';
@@ -210,25 +211,32 @@ export async function sendCollabMessage(dlg, curRepoId, rawPrompt, sendExtra = {
   dlg.streamingActive = true;
   renderCleanCollabRail();
 
+  const resolvedIsoToken = String(sendExtra.isolatedToken || activeMeta.isolatedToken || dlg.pendingIsolatedTokenByRepo?.[curRepoId] || '').trim() || null;
   let targetSid = sidAtStart;
   const postFn = typeof apiPostOverride === 'function' ? apiPostOverride : apiJsonWithSilentCsrf;
   try {
     const started = await postFn('/api/studio/sessions/send', {
       repo: curRepoId,
-      sessionId: sidAtStart || undefined,
+      sessionId: resolvedIsoToken ? undefined : (sidAtStart || undefined),
       turnId: clientTurnId,
       ...(retryOfTurnId ? { retryOf: retryOfTurnId } : {}),
       hostId: resolvedHost,
       ...(resolvedModel ? { modelId: resolvedModel } : {}),
-      dispatchTier: sendExtra.dispatchTier || 'think',
-      ...(sendExtra.toolProfile ? { toolProfile: sendExtra.toolProfile } : {}),
-      role: sendExtra.role || activeMeta.role || undefined,
-      anchor: stageAnchor,
+      ...(resolvedIsoToken ? { isolatedToken: resolvedIsoToken } : {}),
+      dispatchTier: resolvedIsoToken ? 'think' : (sendExtra.dispatchTier || 'think'),
+      ...(resolvedIsoToken ? { toolProfile: 'readonly' } : (sendExtra.toolProfile ? { toolProfile: sendExtra.toolProfile } : {})),
+      role: resolvedIsoToken ? 'review' : (sendExtra.role || activeMeta.role || undefined),
+      anchor: resolvedIsoToken ? undefined : stageAnchor,
       title: resolvedTitle,
-      reviewTargets: Array.isArray(sendExtra.reviewTargets) ? sendExtra.reviewTargets : undefined,
+      reviewTargets: resolvedIsoToken ? undefined : (Array.isArray(sendExtra.reviewTargets) ? sendExtra.reviewTargets : undefined),
       prompt,
       message: prompt,
     });
+    if (resolvedIsoToken && started?.sessionId && started?.runId) {
+      dlg.isolatedRunBindingByToken = dlg.isolatedRunBindingByToken || {};
+      dlg.isolatedRunBindingByToken[resolvedIsoToken] = { isolatedToken: resolvedIsoToken, sessionId: started.sessionId, runId: started.runId, repoId: curRepoId };
+      if (dlg.pendingIsolatedTokenByRepo) delete dlg.pendingIsolatedTokenByRepo[curRepoId];
+    }
     if (originPrefill) dlg.pendingExecPrefill = null;
     let liveBucket = startBucket;
     if (started?.sessionId) {
@@ -550,15 +558,11 @@ export function renderCleanCollabRail() {
       }
     }
   };
-  if (!dlg.sessionHydratedByRepo[curRepoId] && !dlg.sessionHydratingByRepo[curRepoId]) {
-    dlg.sessionHydratingByRepo[curRepoId] = true;
-    void apiJson(`/api/studio/explore/session?repo=${encodeURIComponent(curRepoId)}`).catch(() => null).then(sess => {
-      dlg.sessionHydratedByRepo[curRepoId] = true; dlg.sessionHydratingByRepo[curRepoId] = false;
-      if (sess?.ok && sess.sessionId && !dlg.activeSessionByRepo?.[curRepoId]) {
-        appActions.hydrateCleanExploreSession?.(curRepoId, { replaceTurns: false })?.then(() => renderCleanCollabRail());
-      }
-    });
-  }
+  hydrateCollabRailSessionAndTxns(dlg, curRepoId, {
+    apiJson,
+    hydrateSession: appActions.hydrateCleanExploreSession,
+    renderRail: () => renderCleanCollabRail(),
+  });
 
   const activeSid = dlg.activeSessionByRepo?.[curRepoId] ?? dlg.activeSessionId ?? null;
   const activeBucket = ensureSessionBucket(dlg, curRepoId, activeSid);
@@ -616,8 +620,9 @@ export function renderCleanCollabRail() {
 
   if (dlg.pendingAnchorDispatch && dlg.pendingAnchorDispatch.repoId === curRepoId) {
     const p = dlg.pendingAnchorDispatch; dlg.pendingAnchorDispatch = null;
+    if (p.isolatedToken && !p.autoSend) { dlg.pendingIsolatedTokenByRepo = dlg.pendingIsolatedTokenByRepo || {}; dlg.pendingIsolatedTokenByRepo[curRepoId] = p.isolatedToken; }
     if (p.autoSend && p.prompt && !activeBucket.streamingActive) {
-      queueMicrotask(() => void sendCollabMessage(dlg, curRepoId, p.prompt, { dispatchTier: p.dispatchTier || 'think', toolProfile: p.toolProfile || undefined, role: p.role, hostId: p.hostId || undefined, anchor: p.anchor, title: p.title, reviewTargets: p.reviewTargets }, { fromOverride: true }));
+      queueMicrotask(() => void sendCollabMessage(dlg, curRepoId, p.prompt, { dispatchTier: p.isolatedToken ? 'think' : (p.dispatchTier || 'think'), toolProfile: p.isolatedToken ? 'readonly' : (p.toolProfile || undefined), role: p.isolatedToken ? 'review' : p.role, hostId: p.hostId || undefined, anchor: p.isolatedToken ? null : p.anchor, title: p.title, reviewTargets: p.isolatedToken ? [] : p.reviewTargets, ...(p.isolatedToken ? { isolatedToken: p.isolatedToken } : {}) }, { fromOverride: true }));
     }
   }
 

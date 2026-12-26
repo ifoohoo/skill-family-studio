@@ -14,6 +14,7 @@
 import { t } from '../../i18n.mjs';
 import { preserveScrollAndFocus } from '../dom-preserve.mjs';
 import { renderRealOrchestrationSubTab } from '../overview-ui.mjs';
+import { partitionOrchestrationSessions } from '../overview/orchestration-session-scope.mjs';
 import { formatSignedOffArtifactPrefillBlock } from './orchestration-prefill-context.mjs';
 import { normalizeRequirementsPayload } from './requirements-mod-shared.mjs';
 import {
@@ -604,20 +605,16 @@ export function mountCleanOrchestrationModule(host, opts = {}) {
     const unboundIds = Array.isArray(orchData.unboundSessionIds)
       ? orchData.unboundSessionIds
       : (Array.isArray(orchData.unboundSessions) ? orchData.unboundSessions : []);
-    const unboundIdSet = new Set(unboundIds);
-    const boundSessionsCount = allOrchSessions.filter(s => (
-      s && ((Array.isArray(s.boundTaskIds) && s.boundTaskIds.length > 0) || s.poolStatus === 'bound')
-    )).length;
-    const unboundRootCount = allOrchSessions.filter(s => (
-      s
-      && !s.parentSessionId
-      && (!Array.isArray(s.boundTaskIds) || s.boundTaskIds.length === 0)
-      && (s.poolStatus === 'unbound_pool' || unboundIdSet.has(s.sessionId))
-    )).length;
-    const unboundCount = unboundRootCount;
-    const sessionsCount = boundSessionsCount;
-
-    const otherOrArchivedSessionsCount = Math.max(0, allOrchSessions.length - sessionsCount - unboundCount);
+    const pendingConfirmItems = Array.isArray(cleanState.dialogue?.txnsByRepo?.[curRepoId]?.pendingConfirmItems)
+      ? cleanState.dialogue.txnsByRepo[curRepoId].pendingConfirmItems
+      : (Array.isArray(orchData.pendingConfirmItems) ? orchData.pendingConfirmItems : []);
+    const { counts: sessCounts } = partitionOrchestrationSessions(allOrchSessions, {
+      unboundIdsSet: new Set(unboundIds),
+      pendingConfirmItems,
+    });
+    const sessionsCount = sessCounts.boundCount;
+    const unboundCount = sessCounts.unboundCount;
+    const otherOrArchivedSessionsCount = sessCounts.otherOrArchivedCount;
     const orchSessBreakdown = otherOrArchivedSessionsCount > 0
       ? t('orchestration.current_repo_unboundcount_items_repo_archived_otherorarchivedsessionscount_items_total_scan_allorchsessions_length_items_session', { unbound_count: unboundCount, other_or_archived_sessions_count: otherOrArchivedSessionsCount, length: allOrchSessions.length })
       : (unboundCount > 0 ? t('orchestration.current_repo_session_unboundcount_items', { unbound_count: unboundCount }) : '');
@@ -739,6 +736,7 @@ export function mountCleanOrchestrationModule(host, opts = {}) {
       {
         writable,
         reviewGateBlocked: Boolean(reviewGate.blocked),
+        pendingConfirmItems,
         onCreateTasksFromRequirements: () => {
           if (reviewGate.blocked) {
             onToast?.(t('orchestration.pre_review_gate_blocked_round_reviewgate_blockingcount_reviewgate_unresolvedannotations_items_done_review_go_phase', { blocking_count: reviewGate.blockingCount || reviewGate.unresolvedAnnotations }), { tone: 'warn' });

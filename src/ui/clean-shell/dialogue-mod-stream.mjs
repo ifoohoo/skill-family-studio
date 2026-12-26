@@ -13,7 +13,7 @@
 import { t, resolveServerMessage } from '../../i18n.mjs';
 import { StreamingBlockRenderer } from '../rich-content-sanitized-mount.mjs';
 import { createResilientEventSource } from '../tri-shell-state.mjs';
-import { createDom, renderUserMessageBubble } from './shared-dom.mjs';
+import { bindDetailsToggle, createDom, renderUserMessageBubble } from './shared-dom.mjs';
 import { stripArtifactDraftFences } from './artifact-draft-fence.mjs';
 import { mergeThoughtDisplay, splitThinkContent } from './dialogue-think-splitter.mjs';
 import { renderPermissionInterruptedCard } from './dialogue-mod-permission.mjs';
@@ -386,7 +386,10 @@ export function renderDialogueStreamSection(doc, {
       const turnLeft = mk('div', null, 'st-graph-controls');
       turnLeft.append(mk('strong', turn.role === 'user' ? t('dialogue.role_self_label') : t('dialogue.agent')));
       if (turn.role === 'assistant' && turn.hostId) {
-        turnLeft.append(badge(formatStudioHostLabel(turn.hostId), 'indigo'));
+        const hostBadgeEl = badge(formatStudioHostLabel(turn.hostId), 'indigo');
+        hostBadgeEl.setAttribute('data-clean-turn-host-badge', turn.id);
+        hostBadgeEl.setAttribute('data-host-id', turn.hostId);
+        turnLeft.append(hostBadgeEl);
       }
       const elapsedSec = turn.isStreaming && turn.startedAt
         ? Math.max(0.3, (Date.now() - turn.startedAt) / 1000).toFixed(1)
@@ -614,8 +617,6 @@ export function renderDialogueStreamSection(doc, {
     fold.setAttribute('data-testid', 'other-sessions-pending-confirm-fold');
     fold.setAttribute('data-preserve-key', 'other-sessions-pending-confirm-fold');
     fold.append(mk('summary', t('dialogue.session_othersessionpending_length_item_pending_confirm_revision_expand_change_count', { length: otherSessionPending.length })));
-    const isOpenByState = Boolean(dlg.otherSessionsPendingOpenByRepo?.[curRepoId]);
-    if (isOpenByState) fold.open = true;
     const pruneState = dlg.pruneSupersededState || {};
     const preview = pruneState.preview || null;
     const pruneBox = mk('div', null, 'st-focus-stack');
@@ -781,14 +782,14 @@ export function renderDialogueStreamSection(doc, {
       }
       foldBody.append(stack);
     };
-    if (isOpenByState) renderOpenBody();
-    fold.addEventListener('toggle', () => {
-      dlg.otherSessionsPendingOpenByRepo = dlg.otherSessionsPendingOpenByRepo || {};
-      const openNow = Boolean(fold.open);
-      dlg.otherSessionsPendingOpenByRepo[curRepoId] = openNow;
-      if (openNow) renderOpenBody();
-      else foldBody.replaceChildren();
-      rerenderDialogue?.();
+    bindDetailsToggle(fold, {
+      getOpen: () => Boolean(dlg.otherSessionsPendingOpenByRepo?.[curRepoId]),
+      setOpen: openNow => {
+        dlg.otherSessionsPendingOpenByRepo = dlg.otherSessionsPendingOpenByRepo || {};
+        dlg.otherSessionsPendingOpenByRepo[curRepoId] = openNow;
+      },
+      onOpen: () => { renderOpenBody(); },
+      onClose: () => { foldBody.replaceChildren(); },
     });
     fold.append(foldBody);
     streamEl.append(fold);

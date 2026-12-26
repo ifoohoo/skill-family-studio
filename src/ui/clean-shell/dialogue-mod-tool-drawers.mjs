@@ -183,6 +183,7 @@ export function renderDialogueToolPills(doc, {
       `st-seg-btn${active ? ' is-active' : ''}`,
       () => {
         opts.onUserBusinessAction?.();
+        dlg.returnToolDrawer = null;
         dlg.activeToolDrawer = active ? null : tKey;
         if (!active) {
           dlg.previewCollapsed = true;
@@ -240,6 +241,7 @@ export function renderDialogueExclusiveToolDrawer(doc, {
   const closeToolDrawer = () => {
     const wasProfiles = dlg.activeToolDrawer === 'profiles';
     dlg.activeToolDrawer = null;
+    dlg.returnToolDrawer = null;
     const retTab = wasProfiles ? (state.returnCleanTab || state.returnTabBeforeProfileDrawer) : null;
     const retSubView = wasProfiles ? state.returnSubView : null;
     if (wasProfiles) {
@@ -323,7 +325,9 @@ export function renderDialogueExclusiveToolDrawer(doc, {
       void loadWorkbenchToolData('code-backfill');
       rerenderDialogue();
     },
-    onSwitchToProfiles: () => {
+    onSwitchToProfiles: switchOpts => {
+      const originDrawer = switchOpts?.returnToolDrawer || (dlg.activeToolDrawer === 'code-backfill' ? 'code-backfill' : null);
+      if (originDrawer) dlg.returnToolDrawer = originDrawer;
       dlg.activeToolDrawer = 'profiles';
       state._profilesLoadError = null;
       state.wbProfilesData = null;
@@ -338,7 +342,7 @@ export function renderDialogueExclusiveToolDrawer(doc, {
       rerenderDialogue();
       resetDialogueViewportScroll(doc);
     },
-    onProfileApplied: () => {
+    onProfileApplied: async () => {
       if (cleanState?.requirements?.dataByRepo) delete cleanState.requirements.dataByRepo[curRepoId];
       if (cleanState?.tests) cleanState.tests.needsStatusRefresh = true;
       state.wbProfilesData = null;
@@ -349,6 +353,16 @@ export function renderDialogueExclusiveToolDrawer(doc, {
       state._profilesLoadError = null;
       state.wbCodeBackfill = null;
       state.wbRemediation = null;
+      const returnDrawer = dlg.returnToolDrawer;
+      await onRefreshRepo?.();
+      if (returnDrawer === 'code-backfill') {
+        dlg.returnToolDrawer = null;
+        dlg.activeToolDrawer = 'code-backfill';
+        void loadWorkbenchToolData('code-backfill');
+        rerenderDialogue();
+        resetDialogueViewportScroll(doc);
+      }
+      return true;
     },
   };
   if (dlg.activeToolDrawer === 'profiles') {

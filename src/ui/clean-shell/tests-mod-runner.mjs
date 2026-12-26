@@ -19,6 +19,7 @@ import { t, resolveServerMessage } from '../../i18n.mjs';
 import { describeDocumentIdentity, formatEntityHoverTooltip } from '../../human-semantic-summary.mjs';
 import { formatHumanDurationMs } from './state-and-tree.mjs';
 import { applyReadOnlyLockToButton } from './shared-dom.mjs';
+import { applyStageObservationAttributes, deriveStageObservation } from './stage-observation.mjs';
 import { renderRemoteOnlyExecToolbar } from './profile-verify-facets.mjs';
 import { renderTestFailureHighlightsCard } from './tests-mod-bugfix.mjs';
 import { renderTestConsoleDiagnostics } from './tests-mod-runner-diagnostics.mjs';
@@ -394,6 +395,19 @@ export function createTestsRunnerController({
     }
   };
 
+  const syncTestsHostObservation = (activeRunIdOverride = undefined) => {
+    const cleanHostEl = doc?.getElementById?.('cleanShellHost') || doc?.querySelector?.('#cleanShellHost') || null;
+    if (!cleanHostEl || !state) return;
+    const obs = deriveStageObservation({
+      state,
+      snap: state?.snap || null,
+      repoId: curRepoId || state?.repoId || '',
+      cleanTab: state?.cleanTab || 'tests',
+      ...(activeRunIdOverride !== undefined ? { activeRunId: String(activeRunIdOverride || '') } : {}),
+    });
+    applyStageObservationAttributes(cleanHostEl, obs);
+  };
+
   attachActiveTestRun = activeJobId => {
     const cleanId = String(activeJobId || tsState.conflictActiveJobId || '').trim();
     if (!cleanId) return;
@@ -409,6 +423,7 @@ export function createTestsRunnerController({
     tsState.consoleLogs = [`${t('tests.runner.attaching_active_run')}\n`];
     startLiveTicker();
     syncTestRunLiveBadges();
+    syncTestsHostObservation(cleanId);
     remountTestsIfActive();
     streamConnector.attachToJobStream({
       jobId: cleanId,
@@ -428,6 +443,7 @@ export function createTestsRunnerController({
     clearTestRunTicker();
     streamConnector.stopStatusPolling();
     if (tsState.eventSource) { try { tsState.eventSource.close(); } catch {} tsState.eventSource = null; }
+    tsState.activeJobId = null;
     tsState.runStatus = 'running';
     tsState.runningMode = mode;
     tsState.runningTestFile = testFile;
@@ -451,6 +467,7 @@ export function createTestsRunnerController({
     tsState.consoleLogs = [t('tests.in_progress_start_tests_run_modelabel_scripthint_n', { mode_label: modeLabel, script_hint: scriptHint })];
     startLiveTicker();
     syncTestRunLiveBadges();
+    syncTestsHostObservation('');
     remountTestsIfActive();
 
     try {
@@ -462,6 +479,7 @@ export function createTestsRunnerController({
         ...(statusQueryTrack ? { track: statusQueryTrack, sliceId: statusQuerySliceId } : {}),
       });
       tsState.activeJobId = started?.jobId || null;
+      syncTestsHostObservation(tsState.activeJobId || '');
       const streamUrl = started?.streamUrl
         || (started?.jobId ? `/api/studio/tests/stream?jobId=${encodeURIComponent(started.jobId)}` : null);
 

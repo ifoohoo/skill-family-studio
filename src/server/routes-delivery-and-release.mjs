@@ -137,7 +137,7 @@ export async function handlePostDeliveryAndReleaseRoutes(ctx, mut, req, res, url
         });
         sendJson(res, 200, { ...maskDeepStringsWithSecrets(out, extraSecrets), ...mut.issueNextCsrfFields() });
       } catch (err) {
-        sendJson(res, err?.statusCode || 500, {
+        const rawErrPayload = {
           ok: false,
           ...(err?.blocked ? { blocked: true } : {}),
           code: err?.code || 'GIT_COMMIT_FAILED',
@@ -147,7 +147,13 @@ export async function handlePostDeliveryAndReleaseRoutes(ctx, mut, req, res, url
           error: err?.message || '受控提交失败',
           ...(err?.reviewGate ? { reviewGate: err.reviewGate } : {}),
           ...(err?.reasons ? { reasons: err.reasons } : {}),
-          ...(err?.hookOutput ? { hookOutput: maskDeepStringsWithSecrets(err.hookOutput, extraSecrets) } : {}),
+          ...(Array.isArray(err?.hits) ? { hits: err.hits } : {}),
+          ...(Number.isInteger(err?.totalHits) ? { totalHits: err.totalHits } : {}),
+          ...(Number.isInteger(err?.maxScanBytes) ? { maxScanBytes: err.maxScanBytes } : {}),
+          ...(err?.hookOutput ? { hookOutput: err.hookOutput } : {}),
+        };
+        sendJson(res, err?.statusCode || 500, {
+          ...maskDeepStringsWithSecrets(rawErrPayload, extraSecrets),
           ...mut.issueNextCsrfFields(),
         });
       }

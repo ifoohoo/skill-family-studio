@@ -183,7 +183,10 @@ export function restorePreservationSnapshot(containerEl, snap, opts = {}) {
       details.forEach((det, idx) => {
         const key = getDetailsKey(det, idx);
         if (snap.detailsOpenMap.has(key)) {
-          det.open = Boolean(snap.detailsOpenMap.get(key));
+          const nextOpen = Boolean(snap.detailsOpenMap.get(key));
+          if (Boolean(det.open) !== nextOpen) {
+            det.open = nextOpen;
+          }
         }
       });
     } catch {}
