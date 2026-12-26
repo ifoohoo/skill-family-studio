@@ -39,6 +39,7 @@ import {
 } from './state-and-dom.mjs';
 import { showStudioToast } from './api-and-feedback.mjs';
 import {
+  applyGraphAutoFitIfNeeded,
   computeGraphNodeRelationSummary,
   createGraphArrowDefs,
   isGraphNodeIsolated,
@@ -255,16 +256,16 @@ export function renderGraphPanel() {
     });
     subBtn.title = GLOSSARY.subgraphOnly?.short || '';
     const zoomOutBtn = mkCtrl('－', false, () => {
-      state.zoom = Math.max(0.4, Number((state.zoom - 0.15).toFixed(2)));
+      state.graphUserAdjusted = true; state.zoom = Math.max(0.4, Number((state.zoom - 0.15).toFixed(2)));
       applyZoomInPlace();
     });
     zoomBadgeBtn = el('span', `${Math.round(state.zoom * 100)}%`, 'st-zoom-readout');
     const zoomInBtn = mkCtrl('＋', false, () => {
-      state.zoom = Math.min(2.4, Number((state.zoom + 0.15).toFixed(2)));
+      state.graphUserAdjusted = true; state.zoom = Math.min(2.4, Number((state.zoom + 0.15).toFixed(2)));
       applyZoomInPlace();
     });
     const resetBtn = mkCtrl(t('graph.text_ui_0376'), false, () => {
-      state.zoom = 1; state.panX = 0; state.panY = 0; state.focusSubgraph = false;
+      state.graphUserAdjusted = true; state.zoom = 1; state.panX = 0; state.panY = 0; state.focusSubgraph = false;
       subBtn.classList.remove('is-active');
       applyZoomInPlace();
       updateLocatorBar();
@@ -520,6 +521,7 @@ export function renderGraphPanel() {
         selectedUid: state.selectedUid,
       });
       currentLayout = layout;
+      applyGraphAutoFitIfNeeded(state, layout, viewport, zoomBadgeBtn);
       svg.replaceChildren();
       svg.setAttribute('viewBox', `0 0 ${layout.width} ${layout.height}`);
       svg.style.width = `${Math.round(layout.renderWidth * state.zoom)}px`;
@@ -691,7 +693,7 @@ export function renderGraphPanel() {
     viewport.addEventListener('wheel', ev => {
       if (ev.ctrlKey || ev.metaKey) {
         ev.preventDefault();
-        state.zoom = Math.min(2.4, Math.max(0.4, Number((state.zoom + (ev.deltaY < 0 ? 0.1 : -0.1)).toFixed(2))));
+        state.graphUserAdjusted = true; state.zoom = Math.min(2.4, Math.max(0.4, Number((state.zoom + (ev.deltaY < 0 ? 0.1 : -0.1)).toFixed(2))));
         if (svgRef && currentLayout) {
           svgRef.style.width = `${Math.round(currentLayout.renderWidth * state.zoom)}px`;
           svgRef.style.height = `${Math.round(currentLayout.height * state.zoom)}px`;
@@ -709,7 +711,7 @@ export function renderGraphPanel() {
     });
     window.addEventListener('mousemove', ev => {
       if (!dragging) return;
-      state.panX = ev.clientX - sx; state.panY = ev.clientY - sy;
+      state.graphUserAdjusted = true; state.panX = ev.clientX - sx; state.panY = ev.clientY - sy;
       svg.style.transform = `translate(${state.panX}px, ${state.panY}px)`;
     }, { signal: runtimeRefs.graphAbortCtrl.signal });
     window.addEventListener('mouseup', () => {

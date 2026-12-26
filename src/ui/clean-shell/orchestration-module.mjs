@@ -14,6 +14,7 @@
 import { t } from '../../i18n.mjs';
 import { preserveScrollAndFocus } from '../dom-preserve.mjs';
 import { renderRealOrchestrationSubTab } from '../overview-ui.mjs';
+import { formatSignedOffArtifactPrefillBlock } from './orchestration-prefill-context.mjs';
 import { normalizeRequirementsPayload } from './requirements-mod-shared.mjs';
 import {
   areModuleExitAssertionsAllPassed,
@@ -378,18 +379,21 @@ function resolveSpecSwitcherTargets({ snap, orchData, state, curRepoId }) {
   return out;
 }
 
-function launchTargetSession({ target, curRepoId, state, cleanState, onOpenAnchorSession, onToast, writable, remount }) {
+function launchTargetSession({ target, curRepoId, snap, state, cleanState, onOpenAnchorSession, onToast, writable, remount }) {
   if (!writable || typeof onOpenAnchorSession !== 'function') {
     if (!writable) onToast?.(t('requirements.current_places_readonly_mode_readonly_session'), { tone: 'warn' });
     return;
   }
-  if (target.blocked) {
+  const activeGate = computeActiveReviewGateState(state, snap || state?.snap || null, curRepoId);
+  if (target.blocked || activeGate.blocked) {
     onToast?.(t('orchestration.spec_launch_blocked'), { tone: 'warn' });
     return;
   }
-  const prompt = (target.kind === 'spec'
+  const basePrompt = (target.kind === 'spec'
     ? t('orchestration.launch_dev_spec_prompt', { title: target.title, code: target.code })
     : t('orchestration.launch_dev_requirement_prompt', { title: target.title, code: target.code })) + (target.path ? t('orchestration.dev_session_prompt_path', { path: target.path }) : '');
+  const readonlyArtifactsBlock = formatSignedOffArtifactPrefillBlock({ target, snap: snap || state?.snap || null, state, curRepoId });
+  const prompt = readonlyArtifactsBlock ? `${basePrompt}\n${readonlyArtifactsBlock}` : basePrompt;
   const anchor = {
     kind: target.kind === 'requirement' ? 'requirement' : 'artifact',
     uid: target.uid,
@@ -427,7 +431,7 @@ function launchTargetSession({ target, curRepoId, state, cleanState, onOpenAncho
   void onOpenAnchorSession(launchSpec);
 }
 
-function renderDevLaunchEntryCard(doc, { mk, testBtn, badge, target, specTargets = [], selectedSpecUid = null, curRepoId, writable, onOpenAnchorSession, onToast, state, cleanState, remount, orchState }) {
+function renderDevLaunchEntryCard(doc, { mk, testBtn, badge, target, specTargets = [], selectedSpecUid = null, curRepoId, snap, writable, onOpenAnchorSession, onToast, state, cleanState, remount, orchState }) {
   if (!target) return null;
   const card = mk('section', null, 'st-card st-wb-panel-card st-dev-launch-entry-card');
   card.setAttribute('data-testid', 'orch-dev-launch-entry-card');
@@ -478,7 +482,7 @@ function renderDevLaunchEntryCard(doc, { mk, testBtn, badge, target, specTargets
           t('orchestration.spec_launch_session'),
           `orch-spec-launch-${specKey}`,
           'st-btn st-btn-xs',
-          () => launchTargetSession({ target: spec, curRepoId, state, cleanState, onOpenAnchorSession, onToast, writable, remount }),
+          () => launchTargetSession({ target: spec, curRepoId, snap, state, cleanState, onOpenAnchorSession, onToast, writable, remount }),
           !writable,
         ));
       }
@@ -497,7 +501,7 @@ function renderDevLaunchEntryCard(doc, { mk, testBtn, badge, target, specTargets
       if (!writable) onToast?.(t('requirements.current_places_readonly_mode_readonly_session'), { tone: 'warn' });
       return;
     }
-    launchTargetSession({ target, curRepoId, state, cleanState, onOpenAnchorSession, onToast, writable, remount });
+    launchTargetSession({ target, curRepoId, snap, state, cleanState, onOpenAnchorSession, onToast, writable, remount });
   }, !writable);
   btn.setAttribute('data-dispatch', 'exec');
   card.append(btn);
@@ -693,7 +697,7 @@ export function mountCleanOrchestrationModule(host, opts = {}) {
         : resolveDevLaunchTarget(snap, cleanState, curRepoId);
       const badge = (text, tone = 'zinc') => mk('span', text, `st-badge st-badge-${tone}`);
       const devEntryCard = renderDevLaunchEntryCard(doc, {
-        mk, testBtn, badge, target: devTarget, specTargets, selectedSpecUid, curRepoId, writable, onOpenAnchorSession, onToast,
+        mk, testBtn, badge, target: devTarget, specTargets, selectedSpecUid, curRepoId, snap, writable, onOpenAnchorSession, onToast,
         state, cleanState, remount: remountOrchestrationIfActive, orchState,
       });
       if (devEntryCard) primaryCanvas.append(devEntryCard);

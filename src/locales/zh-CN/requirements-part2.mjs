@@ -538,5 +538,6 @@ export default Object.freeze({
   "requirements.procedure_preview_ready": "预览就绪：{command}（确认摘要：{digest}）",
   "requirements.procedure_preview_pending": "等待服务端生成确认摘要后方可执行。",
   "requirements.procedure_refresh_all_label": "全量重算所有文档版本锁",
-  "requirements.procedure_refresh_all_desc": "清理已提交干净文件上的历史孤立锁，勾选或取消后会重置下方人工确认。"
+  "requirements.procedure_refresh_all_desc": "清理已提交干净文件上的历史孤立锁，勾选或取消后会重置下方人工确认。",
+  "requirements.profile_hitl_readonly_transition_hint": "默认原文件夹只读上锁，经人工勾选下方确认项后才授权受控写入。"
 });

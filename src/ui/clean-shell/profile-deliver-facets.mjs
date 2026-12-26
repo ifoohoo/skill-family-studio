@@ -5,7 +5,7 @@
 // 方案 D 阶段 ⑤ 交付切面渲染器（单一交付就绪检查单，兼容同事只读视角，零 .skillpack/盲测噪音，零受三真值保护发布写调用）
 
 import { t } from '../../i18n.mjs';
-import { renderCausalAcceptanceCard } from './causal-acceptance-card.mjs';
+import { renderCausalAcceptanceCard, renderCausalUnknownActionStrip } from './causal-acceptance-card.mjs';
 import { renderStage5PendingCleanupCard } from './stage5-pending-cleanup-card.mjs';
 function toneForGateStatus(status) {
   if (status === 'completed') return 'emerald';
@@ -50,7 +50,19 @@ export function renderProfileDeliveryChecklistCard({
   const card = mk('section', null, 'st-card st-wb-panel-card');
   card.setAttribute('data-testid', 'profile-delivery-checklist-card');
   const causalCard = renderCausalAcceptanceCard({ mk, badge, causalAcceptance: deliverySummary?.causalAcceptance || null });
-  if (causalCard) card.append(causalCard);
+  if (causalCard) {
+    card.append(causalCard);
+    const unknownStrip = renderCausalUnknownActionStrip({
+      mk,
+      testBtn,
+      causalAcceptance: deliverySummary?.causalAcceptance || null,
+      isReadOnlyConsumer: roConsumer,
+      writable,
+      onOpenExecutionDrawer,
+      onOpenTab,
+    });
+    if (unknownStrip) card.append(unknownStrip);
+  }
 
   const openReturnCount = Number(deliverySummary?.openReturnCount || 0);
   const pendingConfirmCount = Math.max(

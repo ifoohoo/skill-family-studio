@@ -23,6 +23,7 @@ export function renderProfilesQaView(doc, state, opts) {
   const pData = state.wbProfilesData;
   const wrap = mk('div', null, 'st-wb-profile-shell');
   const scrollList = mk('div', null, 'st-wb-section-stack st-wb-profile-scroll');
+  scrollList.setAttribute('data-preserve-scroll', 'wb-profile-scroll');
   wrap.append(scrollList);
 
   if (state._profilesLoadError && !pData) {
@@ -400,16 +401,14 @@ export function renderProfilesQaView(doc, state, opts) {
     cCard.append(yamlFold);
 
     const applyBar = mk('div', null, 'st-wb-hitl-bar is-profile-sticky');
+    const readonlyTransitionHint = mk('div', t('requirements.profile_hitl_readonly_transition_hint'), 'st-muted-xs');
+    readonlyTransitionHint.setAttribute('data-testid', 'wb-profile-readonly-transition-hint');
     const chkWrap = mk('label', null, 'st-wb-check-label');
     const chk = mk('input');
     chk.type = 'checkbox';
     chk.id = 'st-wb-profile-hitl';
     chk.checked = Boolean(state.wbProfileHitl);
     chk.disabled = !writable;
-    chk.addEventListener('change', () => {
-      state.wbProfileHitl = chk.checked;
-      onStateChange();
-    });
     const hitlTxt = mk('span', t('requirements.confirm_update_project_profile_config_sync_project_graph_rule'));
     hitlTxt.title = t('requirements.write_artifact_profiles_project_yaml_sync_artifact_graph_config_yaml_profilepacks');
     chkWrap.append(chk, hitlTxt);
@@ -418,6 +417,10 @@ export function renderProfilesQaView(doc, state, opts) {
     applyBtn.type = 'button';
     applyBtn.id = 'st-wb-profile-apply-btn';
     applyBtn.disabled = !writable || !state.wbProfileHitl || Boolean(state.wbProfileApplying);
+    chk.addEventListener('change', () => {
+      state.wbProfileHitl = chk.checked;
+      applyBtn.disabled = !writable || !state.wbProfileHitl || Boolean(state.wbProfileApplying);
+    });
     applyBtn.addEventListener('click', async () => {
       state.wbProfileApplying = true;
       onStateChange();
@@ -457,7 +460,9 @@ export function renderProfilesQaView(doc, state, opts) {
         onStateChange();
       }
     });
-    applyBar.append(chkWrap, applyBtn);
+    const hitlLeft = mk('div', null, 'st-focus-stack');
+    hitlLeft.append(readonlyTransitionHint, chkWrap);
+    applyBar.append(hitlLeft, applyBtn);
     scrollList.append(cCard);
     wrap.append(applyBar);
   }

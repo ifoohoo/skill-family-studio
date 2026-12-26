@@ -2171,12 +2171,12 @@ details.st-upstream-capsule-bar,
 #st-toast-host,
 .st-toast-host {
   position: fixed;
-  left: 50%;
-  right: auto;
-  top: 64px;
-  bottom: auto;
-  transform: translateX(-50%);
-  align-items: center;
+  left: auto;
+  right: 20px;
+  top: auto;
+  bottom: 72px;
+  transform: none;
+  align-items: flex-end;
   z-index: 9200;
   max-width: min(420px, calc(100vw - 40px));
   display: flex;

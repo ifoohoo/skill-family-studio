@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.21.0] - 2026-12-26
+
+- **严格后进先出测试清理、SSE 安全收流与服务端单飞有界停机（CHG-V021-01）**：引入按测试上下文记忆化的 `createTestCleanup(t)` 后进先出清理栈与 `readSseUntil()` 有界收流工具，并完成全仓测试夹具迁移，根除先删临时目录后关服务导致的残留句柄与 `ENOTEMPTY` 竞态；将 `server.mjs` 的 `close` 监听与 `closeServer()` 合并为单一记忆化 `teardownOnce()`（拆出 `src/server/server-teardown.mjs`），按序分步排空实时推送、测试运行器、会话池、安装器、WebApp 监管、写租约与守护锁并回收残留连接，同步修复停机前活跃任务探测 `inspectActiveWork`。
+- **A 类门禁闭包加固、测试超时校准与防卡死静态守卫（CHG-V021-02a / 02b）**：为浏览器验收工具 `scripts/lib/playwright-browser.mjs` 的 `tracing.stop()`、`context.close()` 与 `browser.close()` 增加有界超时、定时器清理与 CDP 兜底并在超时时显式标记 `evidenceIncomplete: true`；为视觉签收脚本补充 `stderr` 批次进度且保持 `stdout` 唯一 JSON 收据纯净。统一经 `.projenrc.js` 校准根与 `skill-family-studio` 的 `check`、`test` 与 `test:smoke` 脚本（启用 `--stream`、`--test-concurrency=2` 与校准后的 `--test-timeout`，禁用 `--test-force-exit`），并新增窄粒度静态守卫拦截裸清理钩子与固定端口监听。
+- **阶段④测试看门狗、单源签发、三层脱敏诊断与 5 秒具名心跳（CHG-V021-03a / 03b）**：将套件默认超时基准上调至 300 秒并建立自洽的两段空闲看门狗——触发硬中止前通过异步进程树快照比对累计 CPU 时间，外部项目仍在计算时降级续发软告警不误杀；子进程退出后若孙进程仍占住管道，3 秒宽限到期即按 PID 复用安全方式清理进程组并强制判定失败。收口单一签发事实源，凡非正常终止（含退出码为 0 的管道挂起）均严禁签发 `passedSigned`；诊断快照经三层脱敏并在四个读取/流出口对同事与锁定消费视角零原地污染剥离。新增 5 秒具名 `event: heartbeat`（不含 `activePid`）、只读轮询接口 `GET /api/studio/tests/runs/status`（零 CSRF 轮换、跨仓 404 与磁盘收据回退）及同仓套件同步 409 互斥（支持已中止旧任务零竞态接棒）；前端拆分子模块并在 `tests-live-console` 原位呈现静默提醒、脱敏诊断折叠卡与 409 一键「附着查看当前测试」按钮。
+- **纯可观测运行环境记录（CHG-V021-04）**：阶段④测试启动事件与持久化收据新增 `runtimeEnvironment`（仅记录 Node 可执行文件名、版本号与目标仓 `engines.node` 原文，不暴露本机绝对路径），便于排查跨版本环境差异。
+- **阶段①与阶段③内联预览及交互打磨**：完善对话事务卡默认展开内联 Diff 预览、任务列表清晰分组与高频操作反馈，保持四区骨架与既有视觉令牌零漂移。
+
 ## [0.20.0] - 2026-12-25
 
 - **全五阶段常驻行动条与单一派生只读状态（CHG-V020-01）**：在阶段①至⑤主区顶部新增单行紧凑行动条（高度不超过 48px、按钮原生命中区不小于 44×44px、严禁占用实心 `.st-btn-primary` 主按钮配额），并通过单一纯函数派生器同步驱动行动条文案、页签 5 对 3 标记与 `#cleanShellHost` 上 8 项只读 `data-studio-*` 语义属性（非法状态回退 `blocked` 与 `stale`，同事只读视角物理零 DOM）。支持全局健康灯五级优先、多阻塞计数与非 `title` 独占详情浮层，并收敛阶段②唯一「归档本次冷读收据」写入口（行动条与右侧协作栏仅聚焦定位）。

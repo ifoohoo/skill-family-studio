@@ -45,7 +45,6 @@ import {
   mkdir,
   mkdtemp,
   realpath,
-  rm,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -98,6 +97,7 @@ import {
 } from './server/http-security.mjs';
 import { createServerContextHelpers } from './server/context-helpers.mjs';
 import { createStudioRealtimeController } from './server/server-watchers.mjs';
+import { createServerTeardown } from './server/server-teardown.mjs';
 import { createStudioRequestHandler } from './server/server-dispatch.mjs';
 import { createRuntimeFreshnessTracker } from './server/runtime-freshness.mjs';
 import { captureUiBundleSnapshot } from './server/ui-bundle-snapshot.mjs';
@@ -181,8 +181,10 @@ export async function createStudioServer({
   const effectiveHostHomeDir = hostHomeDir || (effectiveHomeDir ? effectiveHomeDir : null);
   const normalizedDefaultTab = normalizeStudioTab(defaultTab);
   const emptyScanDir = await mkdtemp(join(tmpdir(), 'sfs-scan-'));
+  const touchedWriteRoots = new Set([activeRootReal]);
   const enqueueWrite = (fn, opts = {}) => {
     const targetRoot = opts?.rootReal || activeRootReal;
+    if (targetRoot) touchedWriteRoots.add(targetRoot);
     return defaultWriteLeaseManager.withWriteLease(
       {
         rootReal: targetRoot,
@@ -323,7 +325,12 @@ export async function createStudioServer({
       ? { heartbeatIntervalMs: pipelineOverrides.heartbeatIntervalMs }
       : {}),
   });
-  const testRunner = new StudioTestSuiteRunner();
+  const testRunner = pipelineOverrides?.testRunner || new StudioTestSuiteRunner({
+    bootId,
+    ...(Number.isInteger(pipelineOverrides?.testHeartbeatIntervalMs) && pipelineOverrides.testHeartbeatIntervalMs > 0
+      ? { heartbeatIntervalMs: pipelineOverrides.testHeartbeatIntervalMs }
+      : {}),
+  });
   const setupInstaller = pipelineOverrides?.setupInstaller || createSetupInstallerController({
     ...(pipelineOverrides?.setupInstallerDeps || {}),
     onAfterInstall: async () => {
@@ -539,9 +546,9 @@ export async function createStudioServer({
     }),
     inspectActiveWork: () => {
       const reasons = [];
-      if (defaultWriteLeaseManager?.hasActiveLease?.() || defaultWriteLeaseManager?.activeLeases?.size > 0) reasons.push('写入事务进行中');
+      if (defaultWriteLeaseManager?.hasActiveLease?.([activeRootReal, ...touchedWriteRoots])) reasons.push('写入事务进行中');
       if (sessionRegistry?.hasRunningTurn?.() || (Array.isArray(sessionRegistry?.listSessions?.()) && sessionRegistry.listSessions().some(s => s?.running || s?.status === 'running'))) reasons.push('智能体会话运行中');
-      if (testRunner?.hasRunningJob?.() || (testRunner?.jobs && [...testRunner.jobs.values()].some(j => j?.status === 'running'))) reasons.push('自动化测试运行中');
+      if (testRunner?.hasRunningJob?.()) reasons.push('自动化测试运行中');
       if (setupInstaller?.hasRunningJob?.() || (setupInstaller?.jobs && [...setupInstaller.jobs.values()].some(j => j?.status === 'running'))) reasons.push('组件安装任务运行中');
       return { busy: reasons.length > 0, reasons };
     },
@@ -618,36 +625,45 @@ export async function createStudioServer({
     }
   });
 
-  server.on('close', () => {
-    try { setupInstaller.closeAll(); } catch {}
-    try { testRunner.closeAll(); } catch {}
-    Promise.resolve(sessionRegistry.closeAll()).catch(() => {});
-    realtime.closeRealtime();
-    for (const sup of webappSupervisors.values()) {
-      Promise.resolve(sup.stop?.()).catch(() => {});
-    }
-    webappSupervisors.clear();
-    if (activeDaemonLock?.release) {
+  const { teardownOnce } = createServerTeardown({
+    server,
+    realtime,
+    testRunner,
+    sessionRegistry,
+    setupInstaller,
+    webappSupervisors,
+    writeLeaseManager: defaultWriteLeaseManager,
+    getWriteLeaseRoots: () => {
+      const rootsSet = new Set([activeRootReal, ...touchedWriteRoots]);
+      for (const rec of cachedCatalog?.byId?.values() ?? []) {
+        if (rec?.realPath) rootsSet.add(rec.realPath);
+      }
+      return [...rootsSet].filter(Boolean);
+    },
+    takeDaemonLock: () => {
       const lockToRelease = activeDaemonLock;
       activeDaemonLock = null;
-      Promise.resolve(lockToRelease.release()).catch(() => {});
-    }
-    if (sandboxHandle?.releaseLock) {
-      Promise.resolve(sandboxHandle.releaseLock())
-        .catch(() => {})
-        .finally(() => {
-          if (sandboxHandle?.sandboxRoot) {
-            rm(sandboxHandle.sandboxRoot, { recursive: true, force: true }).catch(() => {});
-          }
-        });
-    }
-    rm(emptyScanDir, { recursive: true, force: true }).catch(() => {});
+      return lockToRelease;
+    },
+    takeSandboxHandle: () => {
+      const handle = sandboxHandle;
+      sandboxHandle = null;
+      return handle;
+    },
+    emptyScanDir,
+    timeouts: pipelineOverrides?.teardownTimeouts || null,
   });
+  ctx.closeServer = teardownOnce;
 
-  await new Promise((resolveListen, rejectListen) => {
-    server.once('error', rejectListen);
-    server.listen(port, '127.0.0.1', resolveListen);
-  });
+  try {
+    await new Promise((resolveListen, rejectListen) => {
+      server.once('error', rejectListen);
+      server.listen(port, '127.0.0.1', resolveListen);
+    });
+  } catch (listenErr) {
+    await teardownOnce().catch(() => {});
+    throw listenErr;
+  }
 
   const boundPort = server.address().port;
   const serverUrl = `http://127.0.0.1:${boundPort}/`;
@@ -679,25 +695,6 @@ export async function createStudioServer({
 
   getCatalog(false).then(cat => realtime.refreshRuntimeWatchers(cat)).catch(() => {});
 
-  const closeServer = async () => {
-    realtime.closeRealtime();
-    try { testRunner.closeAll(); } catch {}
-    try { setupInstaller.closeAll(); } catch {}
-    await Promise.resolve(sessionRegistry.closeAll()).catch(() => {});
-    for (const sup of webappSupervisors.values()) {
-      await Promise.resolve(sup.stop?.()).catch(() => {});
-    }
-    webappSupervisors.clear();
-    if (activeDaemonLock?.release) {
-      const lockToRelease = activeDaemonLock;
-      activeDaemonLock = null;
-      await Promise.resolve(lockToRelease.release()).catch(() => {});
-    }
-    server.closeAllConnections?.();
-    await new Promise(res => server.close(() => res()));
-  };
-  ctx.closeServer = closeServer;
-
   return {
     server,
     bootId,
@@ -707,6 +704,7 @@ export async function createStudioServer({
     url: serverUrl,
     zombieLockRecovered,
     recoveredJobsCount: startupRecoveredJobs.recoveredCount,
-    close: closeServer,
+    inspectActiveWork: ctx.inspectActiveWork,
+    close: teardownOnce,
   };
 }

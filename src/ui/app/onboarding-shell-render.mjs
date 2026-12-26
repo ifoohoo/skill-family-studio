@@ -249,8 +249,15 @@ export function renderCleanShell() {
       syncActionBarAndObservation();
     },
     onOpenAnchorSession: appActions.openAnchorCollaborationSession,
-    onSessionsChanged: () => {
-      if (state.repoId) void appActions.loadStudioSessionsForRepo(state.repoId, { force: true });
+    onTxnSettled: detail => {
+      appActions.reconcileSidebarSessionPendingState?.(detail?.repoId || state.repoId, detail);
+    },
+    onSessionsChanged: detail => {
+      if (detail && (detail.txnId || detail.outcome || Array.isArray(detail.pendingConfirmItems))) {
+        appActions.reconcileSidebarSessionPendingState?.(detail.repoId || state.repoId, detail);
+      }
+      if (state.repoId) return appActions.loadStudioSessionsForRepo(state.repoId, { force: true });
+      return Promise.resolve([]);
     },
   };
 

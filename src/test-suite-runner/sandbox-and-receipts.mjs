@@ -130,9 +130,8 @@ export async function writeTestRunReceiptToDisk({
       };
     }
 
-    const canSignFullPass = receipt.status === 'passed'
-      && (receipt.mode === 'smoke' || receipt.mode === 'full')
-      && !receipt.fingerprintDrifted;
+    // 单一签发事实源：直接消费运行器产出的 receipt.passedSigned（缺失按 false 处理）
+    const canSignFullPass = Boolean(receipt?.passedSigned);
     const lastPassedReceipt = canSignFullPass
       ? receipt
       : (prevDraftState.lastPassedReceipt || null);
@@ -178,9 +177,8 @@ export async function writeTestRunReceiptToDisk({
     };
   }
 
-  const canSignFullPass = receipt.status === 'passed'
-    && (receipt.mode === 'smoke' || receipt.mode === 'full')
-    && !receipt.fingerprintDrifted;
+  // 单一签发事实源：直接消费运行器产出的 receipt.passedSigned（缺失按 false 处理）
+  const canSignFullPass = Boolean(receipt?.passedSigned);
   const lastPassedReceipt = canSignFullPass
     ? receipt
     : (prevRepoState.lastPassedReceipt || null);

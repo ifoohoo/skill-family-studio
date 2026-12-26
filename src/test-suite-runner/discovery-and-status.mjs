@@ -5,7 +5,7 @@
 // @scenario S-027
 // 测试脚本发现、单脚本路径防逃逸校验与仓外运行收据实时状态推导。
 
-import { lstat, readdir, realpath } from 'node:fs/promises';
+import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import {
   computePathDigest,
@@ -21,9 +21,11 @@ import {
   isInsideBase,
   makeHttpError,
   readJsonSafeNoFollow,
+  resolveCommandExecutable,
   SKIP_FINGERPRINT_DIRS,
   TEST_FILE_EXT_RE,
 } from './shared.mjs';
+import { DEFAULT_SINGLE_PER_FILE_TIMEOUT_MS } from './watchdog-and-diagnostics.mjs';
 import {
   inspectRepoGitHeadAndCleanState,
   readEvaluatedRemoteTestReceipt,
@@ -304,14 +306,20 @@ export async function getRepoLiveTestStatus(repoRec, runtimeDir, options = {}) {
 
   const latestReceipt = stored.latestReceipt || null;
   const candidatePass = stored.lastPassedReceipt
-    || (latestReceipt?.status === 'passed' && latestReceipt?.mode !== 'single' && !latestReceipt?.fingerprintDrifted
+    || (Boolean(latestReceipt?.passedSigned)
+      && latestReceipt?.status === 'passed'
+      && latestReceipt?.mode !== 'single'
+      && !latestReceipt?.fingerprintDrifted
+      && !latestReceipt?.terminationReason
       ? latestReceipt
       : null);
   const lastPassedReceipt = (
     candidatePass
+    && Boolean(candidatePass.passedSigned)
     && candidatePass.status === 'passed'
     && candidatePass.mode !== 'single'
     && !candidatePass.fingerprintDrifted
+    && !candidatePass.terminationReason
   ) ? candidatePass : null;
   const scriptStatuses = stored.scriptStatuses && typeof stored.scriptStatuses === 'object'
     ? stored.scriptStatuses
@@ -352,5 +360,59 @@ export async function getRepoLiveTestStatus(repoRec, runtimeDir, options = {}) {
     remoteReceipt,
     remoteGitState,
     remoteRecommendedCommand: REMOTE_RECOMMENDED_COMMAND,
+  };
+}
+
+export async function resolveTargetPackageJson(execRoot) {
+  try {
+    const pkgPath = join(execRoot, 'package.json');
+    const st = await lstat(pkgPath);
+    if (!st.isSymbolicLink() && st.isFile()) {
+      return JSON.parse(await readFile(pkgPath, 'utf8'));
+    }
+  } catch {}
+  return null;
+}
+
+export async function resolveRunCommand({ execRoot, cleanMode, testFile, effectivePathEnv, pkg }) {
+  if (cleanMode === 'single') {
+    const checked = await validateSingleTestFile(execRoot, testFile);
+    return {
+      cmd: process.execPath,
+      args: ['--test', `--test-timeout=${DEFAULT_SINGLE_PER_FILE_TIMEOUT_MS}`, checked.realPath],
+      resolvedSingleRel: checked.relPath,
+    };
+  }
+  const scriptName = cleanMode === 'smoke' ? 'test:smoke' : 'test';
+  const hasScript = Boolean(pkg?.scripts && typeof pkg.scripts[scriptName] === 'string' && pkg.scripts[scriptName].trim());
+  if (hasScript) {
+    const pnpmBin = await resolveCommandExecutable('pnpm', effectivePathEnv);
+    const npmBin = await resolveCommandExecutable('npm', effectivePathEnv);
+    if (pnpmBin) {
+      return { cmd: pnpmBin, args: cleanMode === 'smoke' ? ['run', 'test:smoke'] : ['test'], resolvedSingleRel: null };
+    }
+    if (npmBin) {
+      return { cmd: npmBin, args: cleanMode === 'smoke' ? ['run', 'test:smoke'] : ['test'], resolvedSingleRel: null };
+    }
+    throw makeHttpError(500, '未找到可用的 pnpm 或 npm 命令执行 package.json 测试脚本。', 'PACKAGE_MANAGER_UNAVAILABLE');
+  }
+  const detailed = await discoverRepoTestFilesDetailed(execRoot);
+  const discovered = detailed.filter(d => d.runtimeKind === 'node').map(d => d.path);
+  const pythonFiles = detailed.filter(d => d.runtimeKind === 'python');
+  if (discovered.length === 0 && pythonFiles.length > 0) {
+    throw makeHttpError(
+      409,
+      `检测到 ${pythonFiles.length} 个 Python 测试脚本（仅支持远端工作站或隔离环境执行），本机 Studio 已拦截自动运行；请在远端执行「${REMOTE_RECOMMENDED_COMMAND}」后导入测试收据。`,
+      'REMOTE_EXECUTION_ONLY',
+    );
+  }
+  if (discovered.length === 0) {
+    throw makeHttpError(400, '未在当前仓库发现可执行的 *.test.mjs 测试脚本。', 'NO_TESTS_FOUND');
+  }
+  const selected = cleanMode === 'smoke' ? discovered.slice(0, 8) : discovered;
+  return {
+    cmd: process.execPath,
+    args: ['--test', ...selected.map(rel => join(execRoot, rel))],
+    resolvedSingleRel: null,
   };
 }

@@ -571,7 +571,23 @@ export function renderCleanCollabRail() {
     rerender: () => renderCleanCollabRail(),
     getRenderers: () => [railRenderers, drawerRenderers],
     onSessionsRefresh: rid => { void appActions.loadStudioSessionsForRepo?.(rid, { force: true }); },
-    opts: { snap: state.snap, onOpenExecutionDrawer: spec => appActions.openExecDrawer?.(spec) },
+    opts: {
+      snap: state.snap,
+      onOpenExecutionDrawer: spec => appActions.openExecDrawer?.(spec),
+      onTxnSettled: detail => {
+        appActions.reconcileSidebarSessionPendingState?.(detail?.repoId || curRepoId, detail);
+      },
+      onSessionsChanged: detail => {
+        if (detail && (detail.txnId || detail.outcome || Array.isArray(detail.pendingConfirmItems))) {
+          appActions.reconcileSidebarSessionPendingState?.(detail.repoId || curRepoId, detail);
+        }
+        return appActions.loadStudioSessionsForRepo?.(curRepoId, { force: true });
+      },
+      onRefreshEnvAndRail: async () => {
+        appActions.renderCleanCollabRail?.();
+        appActions.renderV8Sidebar?.();
+      },
+    },
   };
 
   if (dlg.pendingAnchorDispatch && dlg.pendingAnchorDispatch.repoId === curRepoId) {

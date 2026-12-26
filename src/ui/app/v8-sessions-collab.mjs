@@ -100,19 +100,76 @@ export function formatSidebarSessionRoleBadge(role) {
   return { label: t('dialogue.concept'), tone: 'zinc' };
 }
 
+export function reconcileSidebarSessionPendingState(repoId, detail = {}, stateObj = state) {
+  const key = String(repoId || stateObj?.repoId || '').trim();
+  if (!key || !stateObj) return false;
+  const targetSid = String(detail?.sessionId || '').trim();
+  const hasExplicitItems = Array.isArray(detail?.pendingConfirmItems);
+  const countBySid = new Map();
+  if (hasExplicitItems) {
+    for (const item of detail.pendingConfirmItems) {
+      const sid = String(item?.sessionId || '').trim();
+      if (sid) countBySid.set(sid, (countBySid.get(sid) || 0) + 1);
+    }
+  }
+  const updateList = list => {
+    if (!Array.isArray(list)) return false;
+    let touched = false;
+    for (const sess of list) {
+      if (!sess || typeof sess !== 'object') continue;
+      const sid = String(sess.sessionId || sess.id || '').trim();
+      const matchesTarget = Boolean(targetSid && sid === targetSid);
+      const shouldInspect = hasExplicitItems
+        ? (matchesTarget || countBySid.has(sid) || Number(sess.pendingConfirmCount || 0) > 0 || Number(sess.pendingTxnCount || 0) > 0 || Boolean(sess.hasPendingConfirm) || ['pending_confirm', 'waiting_confirm'].includes(String(sess.status || sess.runStatus || '').toLowerCase()))
+        : matchesTarget;
+      if (!shouldInspect) continue;
+      const nextCount = hasExplicitItems ? (countBySid.get(sid) || 0) : 0;
+      if (nextCount === 0) {
+        sess.pendingConfirmCount = 0;
+        sess.pendingTxnCount = 0;
+        sess.hasPendingConfirm = false;
+        if (['pending_confirm', 'waiting_confirm'].includes(String(sess.status || '').toLowerCase())) sess.status = 'completed';
+        if (['pending_confirm', 'waiting_confirm'].includes(String(sess.runStatus || '').toLowerCase())) sess.runStatus = 'completed';
+      } else {
+        sess.pendingConfirmCount = nextCount;
+        sess.pendingTxnCount = nextCount;
+        sess.hasPendingConfirm = true;
+      }
+      touched = true;
+    }
+    return touched;
+  };
+  const a = updateList(stateObj.studioSessionsByRepo?.[key]);
+  const b = updateList(stateObj.studioSessions);
+  notifySidebarRefresh();
+  return a || b;
+}
+
 export function isSidebarSessionPinned(sess) {
   if (!sess || typeof sess !== 'object') return false;
   const st = String(sess.status || sess.runStatus || '').toLowerCase();
-  if (st === 'running' || st === 'queued' || st === 'pending_confirm' || st === 'waiting_confirm') return true;
-  if (Number(sess.pendingConfirmCount || 0) > 0 || Number(sess.pendingTxnCount || 0) > 0 || Boolean(sess.hasPendingConfirm)) return true;
+  if (st === 'running' || st === 'queued') return true;
   const lastTurn = Array.isArray(sess.turns) && sess.turns.length > 0 ? sess.turns[sess.turns.length - 1] : null;
   if (lastTurn && (lastTurn.stopReason === 'permission_denied' || lastTurn.stopReason === 'running' || lastTurn.status === 'running')) return true;
+  let dlg = null;
   try {
-    const dlg = ensureCleanShellState(state).dialogue;
+    dlg = ensureCleanShellState(state).dialogue;
     const sid = String(sess.sessionId || sess.id || '').trim();
     if (sid && dlg?.streamingBySessionId?.[sid]) return true;
   } catch {}
-  return false;
+  const hasPendingSignal = st === 'pending_confirm'
+    || st === 'waiting_confirm'
+    || Number(sess.pendingConfirmCount || 0) > 0
+    || Number(sess.pendingTxnCount || 0) > 0
+    || Boolean(sess.hasPendingConfirm);
+  if (!hasPendingSignal) return false;
+  const repoKey = String(sess.repoId || state.repoId || '').trim();
+  const txnsBucket = repoKey ? dlg?.txnsByRepo?.[repoKey] : null;
+  if (txnsBucket && Array.isArray(txnsBucket.pendingConfirmItems) && txnsBucket.pendingConfirmItems.length === 0
+    && Number(txnsBucket.pendingConfirmCount ?? 0) === 0) {
+    return false;
+  }
+  return true;
 }
 
 export async function loadStudioSessionsForRepo(repoId, { force = false } = {}) {

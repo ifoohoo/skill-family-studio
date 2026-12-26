@@ -55,6 +55,7 @@ export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname
         homeDir: ctx.effectiveHomeDir,
         runtimeBaseDir: ctx.runtimeBaseDir,
         reviewsPath: ctx.reviewsPath || ctx.activeLayout.reviewsFile,
+        extraSecrets: ctx.cachedSecretLiterals || [],
         onComplete: receipt => {
           ctx.repoCache.delete(record.id);
           ctx.lifecycleCache.clear();

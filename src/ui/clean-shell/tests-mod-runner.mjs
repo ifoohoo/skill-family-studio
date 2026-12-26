@@ -3,6 +3,8 @@
 // @requirement REQ-STUDIO-018
 // @requirement REQ-STUDIO-019
 // @requirement REQ-STUDIO-025
+// @requirement REQ-STUDIO-042
+// @spec SPEC-STUDIO-20261226-1
 // @feature STU012
 // @feature STU020
 // @feature STU021
@@ -11,14 +13,15 @@
 // @scenario S-027
 // @scenario S-031
 // @design design-studio-ui-architecture
-// 测试流式执行控制器、实测工具栏与人类可读结构化测试结果面板（含可折叠原始日志）
+// 测试流式执行控制器、实测工具栏与人类可读结构化测试结果面板（含可折叠原始日志与阶段④轻量可观测渲染）
 
 import { t, resolveServerMessage } from '../../i18n.mjs';
 import { describeDocumentIdentity, formatEntityHoverTooltip } from '../../human-semantic-summary.mjs';
-import { createResilientEventSource } from '../tri-shell-state.mjs';
 import { formatHumanDurationMs } from './state-and-tree.mjs';
 import { renderRemoteOnlyExecToolbar } from './profile-verify-facets.mjs';
 import { renderTestFailureHighlightsCard } from './tests-mod-bugfix.mjs';
+import { renderTestConsoleDiagnostics } from './tests-mod-runner-diagnostics.mjs';
+import { createTestStreamConnector } from './tests-mod-runner-stream.mjs';
 import { humanizeTestScriptTitle } from './tests-mod-status.mjs';
 import { parseTestRunOutput } from './tests-tap-parser.mjs';
 
@@ -58,7 +61,9 @@ export function renderParsedTestResultsContent({
   curRepoId = '',
   curRepoName = '',
   canDispatch = false,
+  isAuthorView = true,
   onOpenAnchorSession = null,
+  onAttachActiveRun = null,
 }) {
   const frag = [];
   const parsed = parseTestRunOutput(tsState.consoleLogs, {
@@ -101,6 +106,27 @@ export function renderParsedTestResultsContent({
   summaryBox.append(pills);
   frag.push(summaryBox);
 
+  // 1b. 阶段④终端内轻量可观测渲染（409 一键附着、静默提醒、可读终止原因、作者视角脱敏进程诊断）
+  if (typeof testBtn === 'function' || tsState.terminationReason || tsState.hangDiagnostics || tsState.heartbeatSoftWarnMs) {
+    const diagNodes = renderTestConsoleDiagnostics({
+      mk,
+      badge,
+      testBtn: typeof testBtn === 'function'
+        ? testBtn
+        : ((label, tid, cls, fn, dis) => {
+            const b = mk('button', label, cls || 'st-btn st-btn-sm');
+            if (tid) b.setAttribute('data-testid', tid);
+            if (dis) b.disabled = true;
+            if (typeof fn === 'function') b.addEventListener?.('click', fn);
+            return b;
+          }),
+      tsState,
+      isAuthorView,
+      onAttachActiveRun,
+    });
+    for (const node of diagNodes) frag.push(node);
+  }
+
   // 2. 失败用例与错误高亮诊断区（含一键排查/派修 Bug）
   const failCard = renderTestFailureHighlightsCard({
     mk,
@@ -128,9 +154,7 @@ export function renderParsedTestResultsContent({
       const statusLabel = item.status === 'passed'
         ? t('tests.passed_ui_3218')
         : (item.status === 'failed' ? t('tests.failed_ui_3219') : (item.status === 'todo' ? t('tests.todo') : t('tests.skipped_ui_3220')));
-      const statusTone = item.status === 'passed'
-        ? 'emerald'
-        : (item.status === 'failed' ? 'rose' : 'amber');
+      const statusTone = item.status === 'passed' ? 'emerald' : (item.status === 'failed' ? 'rose' : 'amber');
       titleLine.append(
         badge(statusLabel, statusTone, { withDot: true }),
         mk('span', item.title, 'st-test-case-title'),
@@ -186,6 +210,7 @@ export function createTestsRunnerController({
   statusKey,
   testFiles,
   writable, reviewGateBlocked = false, reviewGateCount = 0,
+  apiJson = null,
   apiPost,
   onToast,
   onRefreshRepo,
@@ -200,6 +225,12 @@ export function createTestsRunnerController({
   let resultsBodyRef = null;
   let lastParsedSnapshot = null;
   let liveRefreshTimer = null;
+
+  const isAuthorView = Boolean(
+    state?.navState?.entryRole !== 'colleague'
+    && state?.navState?.previewRole !== 'colleague'
+    && state?.navState?.consumerLockMode !== 'locked_consumer',
+  );
 
   const computeElapsedSec = () => (
     tsState.startedAtMs ? Math.max(0, Math.floor((Date.now() - tsState.startedAtMs) / 1000)) : 0
@@ -217,11 +248,7 @@ export function createTestsRunnerController({
       testFile: tsState.runningTestFile,
     });
     lastParsedSnapshot = parsedSnapshot;
-    conclusionNode.textContent = buildStructuredConclusionText({
-      parsed: parsedSnapshot,
-      tsState,
-      elapsedSecNow: elapsedSec,
-    });
+    conclusionNode.textContent = buildStructuredConclusionText({ parsed: parsedSnapshot, tsState, elapsedSecNow: elapsedSec });
   };
 
   const syncTestRunLiveBadges = (elapsedSecOverride = null, { syncConclusion = true } = {}) => {
@@ -254,10 +281,8 @@ export function createTestsRunnerController({
           : t('tests.smoke_tests_running_elapsedsec_s', { elapsed_sec: elapsedSec });
       }
     }
-    if (syncConclusion && tsState.runStatus === 'running') {
-      refreshLiveConclusionTextOnly(elapsedSec);
-    }
-    opts.onBackgroundTestStateChange?.({
+    if (syncConclusion && tsState.runStatus === 'running') refreshLiveConclusionTextOnly(elapsedSec);
+    opts?.onBackgroundTestStateChange?.({
       running: tsState.runStatus === 'running',
       mode: tsState.runningMode,
       elapsedSec,
@@ -268,31 +293,37 @@ export function createTestsRunnerController({
     });
   };
 
+  const clearTestRunTicker = () => {
+    if (tsState.runTimer) { clearInterval(tsState.runTimer); tsState.runTimer = null; }
+    if (liveRefreshTimer) { clearTimeout(liveRefreshTimer); liveRefreshTimer = null; }
+  };
+
+  let attachActiveTestRun = null;
+
   const refreshStructuredResultsInPlace = () => {
     if (!resultsBodyRef) return;
     const elapsedSec = computeElapsedSec();
     const { frag, parsed } = renderParsedTestResultsContent({
       mk,
       badge,
+      testBtn,
       tsState,
       elapsedSecNow: elapsedSec,
+      curRepoId,
+      isAuthorView,
+      onAttachActiveRun: attachActiveTestRun,
     });
     lastParsedSnapshot = parsed;
     resultsBodyRef.replaceChildren(...frag);
     if (rawLogSummaryRef) {
       rawLogSummaryRef.textContent = t('tests.view_raw_terminal_log_total_parsed_rawlinecount_row', { raw_line_count: parsed.rawLineCount });
     }
-    if (tsState.runStatus === 'running') {
-      syncTestRunLiveBadges(elapsedSec, { syncConclusion: false });
-    }
+    if (tsState.runStatus === 'running') syncTestRunLiveBadges(elapsedSec, { syncConclusion: false });
   };
 
   const scheduleStructuredRefresh = (immediate = false) => {
     if (immediate) {
-      if (liveRefreshTimer) {
-        clearTimeout(liveRefreshTimer);
-        liveRefreshTimer = null;
-      }
+      if (liveRefreshTimer) { clearTimeout(liveRefreshTimer); liveRefreshTimer = null; }
       refreshStructuredResultsInPlace();
       return;
     }
@@ -318,17 +349,6 @@ export function createTestsRunnerController({
     scheduleStructuredRefresh(hasStructuralMarker);
   };
 
-  const clearTestRunTicker = () => {
-    if (tsState.runTimer) {
-      clearInterval(tsState.runTimer);
-      tsState.runTimer = null;
-    }
-    if (liveRefreshTimer) {
-      clearTimeout(liveRefreshTimer);
-      liveRefreshTimer = null;
-    }
-  };
-
   const trackLogProgress = text => {
     const lines = String(text || '').split(/\r?\n/);
     for (const ln of lines) {
@@ -347,68 +367,90 @@ export function createTestsRunnerController({
     syncTestRunLiveBadges();
   };
 
+  const streamConnector = createTestStreamConnector({
+    tsState,
+    curRepoId,
+    statusQueryTrack,
+    statusQuerySliceId,
+    statusKey,
+    apiJson,
+    onToast,
+    onRefreshRepo,
+    fetchTestsStatus,
+    remountTestsIfActive,
+    appendConsoleLine,
+    trackLogProgress,
+    clearTestRunTicker,
+    syncTestRunLiveBadges,
+  });
+
+  const startLiveTicker = () => {
+    if (typeof setInterval === 'function' && !tsState.runTimer) {
+      tsState.runTimer = setInterval(() => {
+        if (tsState.runStatus !== 'running') { clearTestRunTicker(); return; }
+        syncTestRunLiveBadges();
+      }, 1000);
+    }
+  };
+
+  attachActiveTestRun = activeJobId => {
+    const cleanId = String(activeJobId || tsState.conflictActiveJobId || '').trim();
+    if (!cleanId) return;
+    clearTestRunTicker();
+    streamConnector.stopStatusPolling();
+    tsState.activeJobId = cleanId;
+    tsState.conflictActiveJobId = null;
+    tsState.terminationReason = null;
+    tsState.hangDiagnostics = null;
+    tsState.runStatus = 'running';
+    tsState.startedAtMs = tsState.startedAtMs || Date.now();
+    tsState.lastOutputAtMs = Date.now();
+    tsState.consoleLogs = [`${t('tests.runner.attaching_active_run')}\n`];
+    startLiveTicker();
+    syncTestRunLiveBadges();
+    remountTestsIfActive();
+    streamConnector.attachToJobStream({
+      jobId: cleanId,
+      mode: tsState.runningMode || 'smoke',
+      testFile: tsState.runningTestFile || null,
+    });
+    void streamConnector.pollRunStatusOnce({
+      jobId: cleanId,
+      mode: tsState.runningMode || 'smoke',
+      testFile: tsState.runningTestFile || null,
+    });
+  };
+
   const startTestRun = async ({ mode, testFile = null }) => {
     if (!writable || tsState.runStatus === 'running') return;
-    opts.onUserBusinessAction?.();
+    opts?.onUserBusinessAction?.();
     clearTestRunTicker();
+    streamConnector.stopStatusPolling();
     if (tsState.eventSource) { try { tsState.eventSource.close(); } catch {} tsState.eventSource = null; }
     tsState.runStatus = 'running';
     tsState.runningMode = mode;
     tsState.runningTestFile = testFile;
     tsState.startedAtMs = Date.now();
+    tsState.lastOutputAtMs = Date.now();
     tsState.progressPassedCount = 0;
     tsState.progressFailedCount = 0;
     tsState.progressScriptCount = 0;
     tsState.exitCode = null;
     tsState.durationMs = null;
+    tsState.terminationReason = null;
+    tsState.hangDiagnostics = null;
+    tsState.conflictActiveJobId = null;
+    tsState.heartbeatSoftWarnMs = null;
+    tsState.heartbeatHardIdleKillMs = null;
     tsState.rawLogOpen = false;
     const modeLabel = mode === 'single' ? t('tests.single_script_trial') : (mode === 'smoke' ? t('tests.smoke_tests') : t('tests.full_regression_ui_3234'));
     const scriptHint = mode === 'single'
       ? (testFile ? ` | ${t('tests.runner.script_hint_file', { file: testFile })}` : '')
       : (testFiles.length > 0 ? ` | ${t('tests.runner.script_hint_expected', { count: testFiles.length })}` : '');
     tsState.consoleLogs = [t('tests.in_progress_start_tests_run_modelabel_scripthint_n', { mode_label: modeLabel, script_hint: scriptHint })];
-    if (typeof setInterval === 'function') {
-      tsState.runTimer = setInterval(() => {
-        if (tsState.runStatus !== 'running') {
-          clearTestRunTicker();
-          return;
-        }
-        syncTestRunLiveBadges();
-      }, 1000);
-    }
+    startLiveTicker();
     syncTestRunLiveBadges();
     remountTestsIfActive();
-    const scrollConsoleIntoView = () => {
-      try {
-        const consoleEl = doc?.querySelector?.('[data-testid="tests-live-console"]');
-        const toolbarEl = doc?.querySelector?.('[data-testid="tests-action-toolbar"]');
-        const rect = consoleEl?.getBoundingClientRect?.();
-        const tRect = toolbarEl?.getBoundingClientRect?.();
-        const winH = doc?.defaultView?.innerHeight || 800;
-        if (!consoleEl || !rect || rect.top <= winH - 120) return;
-        const scrollHost = doc?.getElementById?.('st-main-canvas');
-        if (scrollHost && typeof scrollHost.scrollTop === 'number' && tRect) {
-          const hostTop = scrollHost.getBoundingClientRect?.()?.top ?? 0;
-          const maxSafeScroll = Math.max(0, Math.floor(tRect.top - hostTop - 12));
-          const wantScroll = Math.max(0, Math.ceil(rect.top - (winH - 220)));
-          const delta = Math.min(wantScroll, maxSafeScroll);
-          if (delta > 0) {
-            if (typeof scrollHost.scrollBy === 'function') {
-              scrollHost.scrollBy({ top: delta, behavior: 'smooth' });
-            } else {
-              scrollHost.scrollTop += delta;
-            }
-          }
-        } else if (!tRect || tRect.top >= 120) {
-          (toolbarEl || consoleEl).scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
-        }
-      } catch {}
-    };
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(() => requestAnimationFrame(scrollConsoleIntoView));
-    } else {
-      scrollConsoleIntoView();
-    }
 
     try {
       if (typeof apiPost !== 'function') throw new Error(t('tests.tests_run'));
@@ -423,101 +465,7 @@ export function createTestsRunnerController({
         || (started?.jobId ? `/api/studio/tests/stream?jobId=${encodeURIComponent(started.jobId)}` : null);
 
       if (streamUrl && typeof EventSource !== 'undefined') {
-        const onDataChunk = ev => {
-          try {
-            const parsed = JSON.parse(ev.data || '{}');
-            const lineText = parsed.text ?? parsed.line ?? parsed.chunk ?? parsed.message;
-            if (typeof lineText === 'string') {
-              if (lineText.length > 0) {
-                const out = lineText.endsWith('\n') ? lineText : `${lineText}\n`;
-                appendConsoleLine(out);
-                trackLogProgress(out);
-              }
-            } else {
-              const out = `${ev.data || ''}\n`;
-              appendConsoleLine(out);
-              trackLogProgress(out);
-            }
-          } catch {
-            const out = `${ev.data || ''}\n`;
-            appendConsoleLine(out);
-            trackLogProgress(out);
-          }
-        };
-        const onStderrChunk = ev => {
-          try {
-            const parsed = JSON.parse(ev.data || '{}');
-            const lineText = parsed.text ?? parsed.line ?? parsed.chunk ?? parsed.message;
-            if (typeof lineText === 'string') {
-              if (lineText.length > 0) {
-                const out = `[stderr] ${lineText.endsWith('\n') ? lineText : `${lineText}\n`}`;
-                appendConsoleLine(out);
-                trackLogProgress(out);
-              }
-            } else {
-              const out = `[stderr] ${ev.data || ''}\n`;
-              appendConsoleLine(out);
-              trackLogProgress(out);
-            }
-          } catch {
-            const out = `[stderr] ${ev.data || ''}\n`;
-            appendConsoleLine(out);
-            trackLogProgress(out);
-          }
-        };
-        const es = createResilientEventSource(streamUrl, {
-          terminalEvents: ['done'],
-          events: {
-            stdout: onDataChunk,
-            stderr: onStderrChunk,
-            chunk: onDataChunk,
-            log: onDataChunk,
-            message: onDataChunk,
-            done: async ev => {
-              clearTestRunTicker();
-              tsState.eventSource = null;
-              let doneData = {};
-              try { doneData = JSON.parse(ev.data || '{}'); } catch {}
-              const exitCode = Number.isFinite(Number(doneData.exitCode)) ? Number(doneData.exitCode) : (doneData.ok === false ? 1 : 0);
-              const durationMs = Number(doneData.durationMs) || 0;
-              tsState.exitCode = exitCode;
-              tsState.durationMs = durationMs;
-              tsState.runStatus = exitCode === 0 ? 'passed' : 'failed';
-              syncTestRunLiveBadges();
-              if (testFile) {
-                tsState.singleRunResults[testFile] = { status: tsState.runStatus, exitCode, durationMs };
-              }
-              const humanDur = formatHumanDurationMs(durationMs);
-              const runSourcePrefix = testFile ? t('tests.single_script_tests') : (mode === 'full' ? t('tests.full_tests') : t('tests.smoke_tests_ui_3240'));
-              appendConsoleLine(t('tests.n_done_exit_code_exitcode_duration_humandur_n', { exit_code: exitCode, human_dur: humanDur }));
-              delete tsState.statusByKey[statusKey];
-              delete tsState.statusByRepo[curRepoId];
-              fetchTestsStatus(true);
-              await onRefreshRepo?.();
-              onToast?.(
-                exitCode === 0
-                  ? t('tests.runsourceprefix_passed_humandur', { run_source_prefix: runSourcePrefix, human_dur: humanDur })
-                  : t('tests.runsourceprefix_failed_exit_code_exitcode_duration_humandur', { run_source_prefix: runSourcePrefix, exit_code: exitCode, human_dur: humanDur }),
-                { tone: exitCode === 0 ? 'emerald' : 'warn' },
-              );
-              remountTestsIfActive();
-            },
-          },
-          onReconnecting: ({ attempt, maxRetries }) => {
-            appendConsoleLine(t('tests.n_reconnect_attempt_maxretries_in_progress_tests_log_n', { attempt: attempt, max_retries: maxRetries }));
-          },
-          onExhausted: () => {
-            clearTestRunTicker();
-            tsState.eventSource = null;
-            if (tsState.runStatus === 'running') {
-              tsState.runStatus = 'failed';
-              appendConsoleLine(`\n${t('tests.runner.stream_reconnect_exhausted')}\n`);
-            }
-            syncTestRunLiveBadges();
-            remountTestsIfActive();
-          },
-        });
-        tsState.eventSource = es;
+        streamConnector.attachToJobStream({ jobId: started?.jobId, streamUrl, mode, testFile });
         return;
       }
 
@@ -527,11 +475,7 @@ export function createTestsRunnerController({
       tsState.durationMs = Number(started?.durationMs) || 0;
       tsState.runStatus = code === 0 ? 'passed' : 'failed';
       if (testFile) {
-        tsState.singleRunResults[testFile] = {
-          status: tsState.runStatus,
-          exitCode: code,
-          durationMs: tsState.durationMs,
-        };
+        tsState.singleRunResults[testFile] = { status: tsState.runStatus, exitCode: code, durationMs: tsState.durationMs };
       }
       syncTestRunLiveBadges();
       if (started?.output) appendConsoleLine(started.output);
@@ -542,7 +486,14 @@ export function createTestsRunnerController({
       remountTestsIfActive();
     } catch (err) {
       clearTestRunTicker();
+      streamConnector.stopStatusPolling();
       tsState.runStatus = 'failed';
+      const errCode = err?.code || err?.data?.code || err?.body?.code || '';
+      const errStatus = Number(err?.statusCode ?? err?.status ?? 0);
+      const conflictId = err?.activeJobId || err?.data?.activeJobId || err?.body?.activeJobId || null;
+      if ((errStatus === 409 || errCode === 'TEST_RUN_ALREADY_ACTIVE') && typeof conflictId === 'string' && conflictId.trim()) {
+        tsState.conflictActiveJobId = conflictId.trim();
+      }
       syncTestRunLiveBadges();
       const startErrorMessage = resolveServerMessage(err, 'tests.runner.start_failed');
       appendConsoleLine(t('tests.runner.console_error', { message: startErrorMessage }));
@@ -558,123 +509,110 @@ export function createTestsRunnerController({
       : t('tests.runner.readonly_locked');
     if (isRemoteOnlySuite) {
       const { execBar, roleGuide } = renderRemoteOnlyExecToolbar({
-        mk,
-        testBtn,
-        testFilesCount: testFiles.length,
-        isRunning: tsState.runStatus === 'running',
-        writable,
-        reviewGateBlocked,
-        reviewGateCount,
+        mk, testBtn, testFilesCount: testFiles.length, isRunning: tsState.runStatus === 'running',
+        writable, reviewGateBlocked, reviewGateCount,
         onJumpToRemoteImport: () => {
           tsState.remoteImportOpen = true;
           tsState.remoteImportError = null;
           remountTestsIfActive();
           const targetEl = doc?.querySelector?.('[data-testid="tests-remote-receipt-card"]');
-          if (targetEl && typeof targetEl.scrollIntoView === 'function') {
-            targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          }
+          targetEl?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
         },
       });
       root.append(execBar, roleGuide);
     } else {
-    const smokeActionSpec = {
-      label: isRunningSmoke ? t('tests.smoke_tests_running_elapsedsecnow_s', { elapsed_sec_now: elapsedSecNow }) : t('tests.run_smoke'),
-      testId: 'tests-run-smoke-btn',
-      ...(isSmokeAvailable
-        ? { accentClass: isRunningSmoke ? 'st-btn is-loading' : 'st-btn-install-cta' }
-        : { className: `st-btn${isRunningSmoke ? ' is-loading' : ''}` }),
-      disabled: !isSmokeAvailable || tsState.runStatus === 'running' || execLocked,
-      ...(reviewGateBlocked ? { title: lockTip } : (!isSmokeAvailable ? { title: t('tests.current_project_none_independent_smoke_case_smoke_0_items_run_full_tests') } : {})),
-      onClick: () => { void startTestRun({ mode: 'smoke' }); },
-    };
-    const fullActionSpec = {
-      label: isRunningFull ? t('tests.full_tests_running_elapsedsecnow_s', { elapsed_sec_now: elapsedSecNow }) : t('tests.run_full_tests'),
-      testId: 'tests-run-full-btn',
-      ...(!isSmokeAvailable
-        ? { accentClass: isRunningFull ? 'st-btn is-loading' : 'st-btn-install-cta' }
-        : { className: `st-btn${isRunningFull ? ' is-loading' : ''}` }),
-      disabled: tsState.runStatus === 'running' || execLocked,
-      title: !execLocked ? t('tests.run_all_automated_tests_script_all_passed_unlock_official_publish') : lockTip,
-      onClick: () => { void startTestRun({ mode: 'full' }); },
-    };
-
-    const testsSecondary = [
-      {
-        label: tsState.sampleTrialOpen ? t('tests.collapse_minimal_sample_trial') : t('tests.minimal_sample_trial'),
-        testId: 'tests-run-sample-trial-btn',
-        className: `st-btn${tsState.sampleTrialOpen ? ' is-active' : ''}`,
-        disabled: tsState.runStatus === 'running' || !writable,
-        title: writable ? t('tests.expand_view_history_trial_record_prepare_minimal_input_preview') : t('tests.current_places_readonly_mode_none_start_minimal_sample_trial'),
-        onClick: () => {
-          if (!writable) return;
-          tsState.sampleTrialOpen = !tsState.sampleTrialOpen;
-          if (tsState.sampleTrialOpen && !state.trials && typeof onLoadTrials === 'function') {
-            void Promise.resolve(onLoadTrials()).finally(() => {
-              if ((!state.cleanTab || state.cleanTab === 'tests') && (!state.repoId || state.repoId === curRepoId)) {
-                remountTestsIfActive();
-              }
-            });
-          }
-          remountTestsIfActive();
+      const smokeActionSpec = {
+        label: isRunningSmoke ? t('tests.smoke_tests_running_elapsedsecnow_s', { elapsed_sec_now: elapsedSecNow }) : t('tests.run_smoke'),
+        testId: 'tests-run-smoke-btn',
+        ...(isSmokeAvailable ? { accentClass: isRunningSmoke ? 'st-btn is-loading' : 'st-btn-install-cta' } : { className: `st-btn${isRunningSmoke ? ' is-loading' : ''}` }),
+        disabled: !isSmokeAvailable || tsState.runStatus === 'running' || execLocked,
+        ...(reviewGateBlocked ? { title: lockTip } : (!isSmokeAvailable ? { title: t('tests.current_project_none_independent_smoke_case_smoke_0_items_run_full_tests') } : {})),
+        onClick: () => { void startTestRun({ mode: 'smoke' }); },
+      };
+      const fullActionSpec = {
+        label: isRunningFull ? t('tests.full_tests_running_elapsedsecnow_s', { elapsed_sec_now: elapsedSecNow }) : t('tests.run_full_tests'),
+        testId: 'tests-run-full-btn',
+        ...(!isSmokeAvailable ? { accentClass: isRunningFull ? 'st-btn is-loading' : 'st-btn-install-cta' } : { className: `st-btn${isRunningFull ? ' is-loading' : ''}` }),
+        disabled: tsState.runStatus === 'running' || execLocked,
+        title: !execLocked ? t('tests.run_all_automated_tests_script_all_passed_unlock_official_publish') : lockTip,
+        onClick: () => { void startTestRun({ mode: 'full' }); },
+      };
+      const testsSecondary = [
+        {
+          label: tsState.sampleTrialOpen ? t('tests.collapse_minimal_sample_trial') : t('tests.minimal_sample_trial'),
+          testId: 'tests-run-sample-trial-btn',
+          className: `st-btn${tsState.sampleTrialOpen ? ' is-active' : ''}`,
+          disabled: tsState.runStatus === 'running' || !writable,
+          title: writable ? t('tests.expand_view_history_trial_record_prepare_minimal_input_preview') : t('tests.current_places_readonly_mode_none_start_minimal_sample_trial'),
+          onClick: () => {
+            if (!writable) return;
+            tsState.sampleTrialOpen = !tsState.sampleTrialOpen;
+            if (tsState.sampleTrialOpen && !state.trials && typeof onLoadTrials === 'function') {
+              void Promise.resolve(onLoadTrials()).finally(() => {
+                if ((!state.cleanTab || state.cleanTab === 'tests') && (!state.repoId || state.repoId === curRepoId)) remountTestsIfActive();
+              });
+            }
+            remountTestsIfActive();
+          },
         },
-      },
-      isSmokeAvailable ? fullActionSpec : smokeActionSpec,
-    ];
-    if (tsState.runStatus === 'running') {
-      testsSecondary.push({
-        label: t('tests.stop_run'),
-        testId: 'tests-abort-run-btn',
-        className: 'st-btn st-btn-amber',
-        onClick: async () => {
-          clearTestRunTicker();
-          if (tsState.eventSource) { try { tsState.eventSource.close(); } catch {} tsState.eventSource = null; }
-          tsState.runStatus = 'aborted';
-          syncTestRunLiveBadges();
-          if (typeof apiPost === 'function' && tsState.activeJobId) {
-            await apiPost('/api/studio/tests/abort', { repo: curRepoId, jobId: tsState.activeJobId }).catch(() => null);
-          }
-          appendConsoleLine(`\n${t('tests.runner.aborted_log')}\n`);
-          remountTestsIfActive();
-        },
-      });
+        isSmokeAvailable ? fullActionSpec : smokeActionSpec,
+      ];
+      if (tsState.runStatus === 'running') {
+        testsSecondary.push({
+          label: t('tests.stop_run'),
+          testId: 'tests-abort-run-btn',
+          className: 'st-btn st-btn-amber',
+          onClick: async () => {
+            clearTestRunTicker();
+            streamConnector.stopStatusPolling();
+            if (tsState.eventSource) { try { tsState.eventSource.close(); } catch {} tsState.eventSource = null; }
+            tsState.runStatus = 'aborted';
+            tsState.terminationReason = 'aborted';
+            syncTestRunLiveBadges();
+            if (typeof apiPost === 'function' && tsState.activeJobId) {
+              await apiPost('/api/studio/tests/abort', { repo: curRepoId, jobId: tsState.activeJobId }).catch(() => null);
+            }
+            appendConsoleLine(`\n${t('tests.runner.aborted_log')}\n`);
+            remountTestsIfActive();
+          },
+        });
+      }
+      const buildExecActionBtn = spec => {
+        const cls = spec.accentClass ? `st-btn st-btn-xs ${spec.accentClass}` : (spec.className || 'st-btn st-btn-xs');
+        const b = testBtn(spec.label, spec.testId || null, cls, spec.onClick, Boolean(spec.disabled));
+        if (spec.title) b.title = spec.title;
+        return b;
+      };
+      const actionButtonEls = [
+        ...testsSecondary.map(buildExecActionBtn),
+        buildExecActionBtn(isSmokeAvailable ? smokeActionSpec : fullActionSpec),
+      ];
+      if (typeof renderCustomToolbar === 'function') {
+        root.append(renderCustomToolbar(actionButtonEls));
+      } else {
+        const execBar = mk('div', null, 'st-card st-tests-exec-toolbar');
+        execBar.setAttribute('data-testid', 'tests-action-toolbar');
+        const execBarLeft = mk('div', null, 'st-focus-title-row');
+        execBarLeft.append(
+          mk('strong', t('tests.local_measured_execute')),
+          mk('span', testFiles.length > 0 ? t('tests.full_coverage_testfiles_length_items_script_run_abort', { length: testFiles.length }) : t('tests.scan_execute_tests_script'), 'st-muted-xs'),
+        );
+        const execBarBtns = mk('div', null, 'st-graph-controls');
+        for (const btnEl of actionButtonEls) execBarBtns.append(btnEl);
+        execBar.append(execBarLeft, execBarBtns);
+        const roleGuide = mk(
+          'div',
+          isSmokeAvailable
+            ? t('tests.note_run_smoke_review_run_full_tests_all_script_unlock_publish_minimal_sample_trial_minimal')
+            : t('tests.note_run_full_tests_all_script_unlock_publish_project_none_independent_smoke_minimal_sample_trial'),
+          'st-tests-role-guide',
+        );
+        roleGuide.setAttribute('data-testid', 'tests-action-role-guide');
+        root.append(execBar, roleGuide);
+      }
     }
 
-    const buildExecActionBtn = spec => {
-      const cls = spec.accentClass ? `st-btn st-btn-xs ${spec.accentClass}` : (spec.className || 'st-btn st-btn-xs');
-      const b = testBtn(spec.label, spec.testId || null, cls, spec.onClick, Boolean(spec.disabled));
-      if (spec.title) b.title = spec.title;
-      return b;
-    };
-    const actionButtonEls = [
-      ...testsSecondary.map(buildExecActionBtn),
-      buildExecActionBtn(isSmokeAvailable ? smokeActionSpec : fullActionSpec),
-    ];
-    if (typeof renderCustomToolbar === 'function') {
-      root.append(renderCustomToolbar(actionButtonEls));
-    } else {
-      const execBar = mk('div', null, 'st-card st-tests-exec-toolbar');
-      execBar.setAttribute('data-testid', 'tests-action-toolbar');
-      const execBarLeft = mk('div', null, 'st-focus-title-row');
-      execBarLeft.append(
-        mk('strong', t('tests.local_measured_execute')),
-        mk('span', testFiles.length > 0 ? t('tests.full_coverage_testfiles_length_items_script_run_abort', { length: testFiles.length }) : t('tests.scan_execute_tests_script'), 'st-muted-xs'),
-      );
-      const execBarBtns = mk('div', null, 'st-graph-controls');
-      for (const btnEl of actionButtonEls) execBarBtns.append(btnEl);
-      execBar.append(execBarLeft, execBarBtns);
-      const roleGuide = mk(
-        'div',
-        isSmokeAvailable
-          ? t('tests.note_run_smoke_review_run_full_tests_all_script_unlock_publish_minimal_sample_trial_minimal')
-          : t('tests.note_run_full_tests_all_script_unlock_publish_project_none_independent_smoke_minimal_sample_trial'),
-        'st-tests-role-guide',
-      );
-      roleGuide.setAttribute('data-testid', 'tests-action-role-guide');
-      root.append(execBar, roleGuide);
-    }
-    }
-
-    const showConsole = tsState.runStatus !== 'idle' || tsState.consoleLogs.length > 0;
+    const showConsole = tsState.runStatus !== 'idle' || tsState.consoleLogs.length > 0 || Boolean(tsState.conflictActiveJobId);
     const consoleCard = mk('section', null, 'st-card st-wb-panel-card st-tests-result-card');
     consoleCard.setAttribute('data-testid', 'tests-live-console');
     consoleCard.hidden = !showConsole;
@@ -693,9 +631,7 @@ export function createTestsRunnerController({
         ? (() => {
             const idInfo = describeDocumentIdentity(tsState.runningTestFile, '');
             const baseName = String(tsState.runningTestFile || '').split('/').pop() || tsState.runningTestFile;
-            const customFallback = idInfo.title && idInfo.title !== tsState.runningTestFile && idInfo.title !== baseName
-              ? idInfo.title
-              : '';
+            const customFallback = idInfo.title && idInfo.title !== tsState.runningTestFile && idInfo.title !== baseName ? idInfo.title : '';
             return humanizeTestScriptTitle(tsState.runningTestFile, customFallback);
           })()
         : '';
@@ -710,46 +646,34 @@ export function createTestsRunnerController({
         headingEl.title = formatEntityHoverTooltip({ title: singleTitle || consoleHeading, path: tsState.runningTestFile });
       }
 
-      cHead.append(
-        headingEl,
-        (() => {
-          const g = mk('div', null, 'st-graph-controls');
-          g.append(
-            statusBadge,
-            (() => {
-              const rerunBtn = testBtn(t('tests.rerun_run'), 'tests-console-rerun-btn', 'st-btn st-btn-xs', () => {
-                void startTestRun({
-                  mode: tsState.runningMode || 'smoke',
-                  testFile: tsState.runningTestFile || null,
-                });
-              }, tsState.runStatus === 'running' || execLocked);
-              if (execLocked) rerunBtn.title = lockTip;
-              return rerunBtn;
-            })(),
-            testBtn(t('tests.clear_output'), 'tests-console-clear-btn', 'st-btn st-btn-xs', () => {
-              tsState.consoleLogs = [];
-              tsState.rawLogOpen = false;
-              remountTestsIfActive();
-            }, tsState.runStatus === 'running'),
-            testBtn(t('tests.collapse_result'), 'tests-console-close-btn', 'st-btn st-btn-xs', () => {
-              tsState.consoleLogs = [];
-              tsState.runStatus = 'idle';
-              tsState.rawLogOpen = false;
-              remountTestsIfActive();
-            }, tsState.runStatus === 'running'),
-          );
-          return g;
-        })(),
+      const controls = mk('div', null, 'st-graph-controls');
+      const rerunBtn = testBtn(t('tests.rerun_run'), 'tests-console-rerun-btn', 'st-btn st-btn-xs', () => {
+        void startTestRun({ mode: tsState.runningMode || 'smoke', testFile: tsState.runningTestFile || null });
+      }, tsState.runStatus === 'running' || execLocked);
+      if (execLocked) rerunBtn.title = lockTip;
+      controls.append(
+        statusBadge,
+        rerunBtn,
+        testBtn(t('tests.clear_output'), 'tests-console-clear-btn', 'st-btn st-btn-xs', () => {
+          tsState.consoleLogs = [];
+          tsState.rawLogOpen = false;
+          tsState.conflictActiveJobId = null;
+          remountTestsIfActive();
+        }, tsState.runStatus === 'running'),
+        testBtn(t('tests.collapse_result'), 'tests-console-close-btn', 'st-btn st-btn-xs', () => {
+          tsState.consoleLogs = [];
+          tsState.runStatus = 'idle';
+          tsState.rawLogOpen = false;
+          tsState.conflictActiveJobId = null;
+          tsState.terminationReason = null;
+          tsState.hangDiagnostics = null;
+          remountTestsIfActive();
+        }, tsState.runStatus === 'running'),
       );
+      cHead.append(headingEl, controls);
 
       const resultsHost = mk('div', null, 'st-tests-results-body');
       resultsHost.setAttribute('data-testid', 'tests-results-body');
-      const canDispatchBugfix = Boolean(
-        writable
-        && state?.navState?.entryRole !== 'colleague'
-        && state?.navState?.previewRole !== 'colleague'
-        && state?.navState?.consumerLockMode !== 'locked_consumer',
-      );
       const { frag, parsed } = renderParsedTestResultsContent({
         mk,
         badge,
@@ -758,8 +682,10 @@ export function createTestsRunnerController({
         elapsedSecNow,
         curRepoId,
         curRepoName: state?.snap?.projectName || state?.snap?.repoName || curRepoId,
-        canDispatch: canDispatchBugfix,
+        canDispatch: Boolean(writable && isAuthorView),
+        isAuthorView,
         onOpenAnchorSession: opts?.onOpenAnchorSession,
+        onAttachActiveRun: attachActiveTestRun,
       });
       lastParsedSnapshot = parsed;
       resultsHost.append(...frag);
@@ -794,5 +720,5 @@ export function createTestsRunnerController({
     root.append(consoleCard);
   };
 
-  return { startTestRun, renderExecToolbarAndConsole };
+  return { startTestRun, attachActiveTestRun, renderExecToolbarAndConsole };
 }

@@ -17,6 +17,7 @@ import {
 } from '../ecosystem.mjs';
 import { listInteractiveRequirements } from '../requirements-manager.mjs';
 import { getRepoLiveTestStatus, probeThreeTrackSummary } from '../test-suite-runner.mjs';
+import { projectTestPayloadForView, resolveRequestTestViewMode, sanitizeTestReceiptForView } from '../test-suite-runner/watchdog-and-diagnostics.mjs';
 import { STUDIO_FIVE_BEAT_MANUAL_STEPS, STUDIO_GUIDE_MODEL } from '../guide-content.mjs';
 import {
   buildStudioReviewSummary,
@@ -337,7 +338,8 @@ if (pathname === '/api/studio/repo') {
         evalVaultHumanOracleDigest: targetBundle.evalVaultHumanOracleDigest,
       };
     });
-    sendJson(res, 200, payload);
+    const viewMode = await resolveRequestTestViewMode(ctx, url);
+    sendJson(res, 200, projectTestPayloadForView(payload, viewMode));
     return;
   })();
   return true;
@@ -496,15 +498,16 @@ if (pathname === '/api/studio/tests/status') {
             hasSmokeScript = Boolean(pkgParsed?.scripts?.['test:smoke'] && String(pkgParsed.scripts['test:smoke']).trim());
           }
         } catch {}
+        const viewMode = await resolveRequestTestViewMode(ctx, url);
         const threeTrackSummary = await probeThreeTrackSummary({ repoReal: record.realPath, runtimeDir: ctx.activeLayout.runtimeDir, profileContext: entry.publicSnapshot.profileContext, liveStatus }).catch(() => ({ eligible: false }));
-        sendJson(res, 200, {
+        sendJson(res, 200, projectTestPayloadForView({
           ok: true, repoId: record.id, repoName: record.name, track: draftCtx.track, sliceId: draftCtx.sliceId, hasSmokeScript,
           hasValidPassReceipt: liveStatus.hasValidPassReceipt,
           currentFingerprint: liveStatus.currentFingerprint,
           currentCompositeFingerprint: liveStatus.currentCompositeFingerprint,
           dirtySinceLastPass: liveStatus.dirtySinceLastPass,
-          latestReceipt: liveStatus.latestReceipt,
-          lastPassedReceipt: liveStatus.lastPassedReceipt,
+          latestReceipt: sanitizeTestReceiptForView(liveStatus.latestReceipt, viewMode),
+          lastPassedReceipt: sanitizeTestReceiptForView(liveStatus.lastPassedReceipt, viewMode),
           scriptStatuses: liveStatus.scriptStatuses,
           discoveredTestFilesDetailed: liveStatus.discoveredTestFilesDetailed,
           discoveredRuntimeKinds: liveStatus.discoveredRuntimeKinds,
@@ -513,7 +516,7 @@ if (pathname === '/api/studio/tests/status') {
           activeJobs: ctx.testRunner.listActiveJobs(record.id),
           testSuite: entry.publicSnapshot.testSuite,
           threeTrackSummary,
-        });
+        }, viewMode));
         return;
   })();
   return true;
@@ -532,8 +535,9 @@ if (pathname === '/api/studio/tests/stream') {
           ?? url.searchParams.get('Last-Event-ID')
           ?? url.searchParams.get('lastEventId')
           ?? null;
+        const viewMode = await resolveRequestTestViewMode(ctx, url);
         const sub = jobId
-          ? ctx.testRunner.subscribeStream(jobId, res, { lastEventId })
+          ? ctx.testRunner.subscribeStream(jobId, res, { lastEventId, viewMode })
           : { ok: false, statusCode: 404, i18nKey: 'server.error.routes_read_core_8', i18nParams: {  }, error: '缺少测试任务编号 jobId。' };
         if (!sub.ok) {
           sendJson(res, sub.statusCode || 404, { ok: false, ...(sub.i18nKey ? { i18nKey: sub.i18nKey, i18nParams: sub.i18nParams || {} } : (sub.error ? { i18nKey: 'server.error.dynamic_detail', i18nParams: { detail: sub.error } } : { i18nKey: 'server.error.test_run_job_not_found', i18nParams: { jobId } })), error: sub.error || `未找到指定的测试运行任务：${jobId}` });

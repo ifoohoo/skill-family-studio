@@ -92,3 +92,58 @@ export function splitGraphNodeTwoLines(text, maxLine1, maxLine2) {
   const l2 = isTrunc ? `${rest.slice(0, Math.max(1, maxLine2 - 1)).replace(/\s+$/, '')}…` : rest;
   return { singleLine: false, line1: l1, line2: l2, isTrunc };
 }
+
+export const GRAPH_FIT_MIN_ZOOM = 0.65;
+export const GRAPH_FIT_MAX_ZOOM = 1;
+
+export function computeGraphFitToViewZoom({
+  layoutWidth,
+  layoutHeight,
+  viewportWidth,
+  viewportHeight,
+  minZoom = GRAPH_FIT_MIN_ZOOM,
+  maxZoom = GRAPH_FIT_MAX_ZOOM,
+  padding = 16,
+} = {}) {
+  const lw = Number(layoutWidth) || 0;
+  const lh = Number(layoutHeight) || 0;
+  const vw = Number(viewportWidth) || 0;
+  const vh = Number(viewportHeight) || 0;
+  const floor = Math.max(GRAPH_FIT_MIN_ZOOM, Number(minZoom) || GRAPH_FIT_MIN_ZOOM);
+  const ceil = Math.max(floor, Number(maxZoom) || GRAPH_FIT_MAX_ZOOM);
+  if (lw <= 0 || lh <= 0 || vw <= 0 || vh <= 0) return ceil;
+  const availW = Math.max(120, vw - padding);
+  const availH = Math.max(120, vh - padding);
+  const rawScale = Math.min(availW / lw, availH / lh, ceil);
+  return Number(Math.max(floor, Math.min(ceil, rawScale)).toFixed(2));
+}
+
+export function applyGraphAutoFitIfNeeded(state, layout, viewport, zoomBadgeBtn = null) {
+  if (!state || !layout || !Array.isArray(layout.nodes) || layout.nodes.length === 0) return false;
+  const repoKey = String(state.repoId || '');
+  if (state.graphAutoFitRepoId !== repoKey) {
+    state.graphAutoFitRepoId = repoKey;
+    state.graphUserAdjusted = false;
+    state.graphAutoFitApplied = false;
+  }
+  if (state.graphUserAdjusted || state.graphAutoFitApplied) return false;
+  const rawVw = Number(viewport?.clientWidth || 0);
+  const rawVh = Number(viewport?.clientHeight || 0);
+  const vw = rawVw > 0
+    ? rawVw
+    : Math.max(360, (typeof window !== 'undefined' ? window.innerWidth : 1280) - (state.fullscreenGraph ? 60 : 540));
+  const vh = rawVh > 0
+    ? rawVh
+    : Math.max(360, (typeof window !== 'undefined' ? window.innerHeight : 900) - 240);
+  state.zoom = computeGraphFitToViewZoom({
+    layoutWidth: layout.renderWidth || layout.width,
+    layoutHeight: layout.height,
+    viewportWidth: vw,
+    viewportHeight: vh,
+  });
+  state.panX = 0;
+  state.panY = 0;
+  if (rawVw > 0 && rawVh > 0) state.graphAutoFitApplied = true;
+  if (zoomBadgeBtn) zoomBadgeBtn.textContent = `${Math.round(state.zoom * 100)}%`;
+  return true;
+}

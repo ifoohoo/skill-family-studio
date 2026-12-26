@@ -7,6 +7,8 @@
 import { cleanString } from '../review-state.mjs';
 import { getActiveReviewRun } from '../review-state/review-runs.mjs';
 import { cancelQueuedRun, getRunStatus } from '../runtime-store.mjs';
+import { getRepoLiveTestStatus } from '../test-suite-runner.mjs';
+import { resolveRequestTestViewMode, sanitizeTestReceiptForView } from '../test-suite-runner/watchdog-and-diagnostics.mjs';
 import { isSafeLoopbackOrigin, maskDeepStringsWithSecrets, sendJson } from './http-security.mjs';
 import { getExpectedLoopbackPort, requireStrictHost, resolveGuardOrRunRepoRecord } from './routes-v018-shared.mjs';
 
@@ -68,7 +70,8 @@ function deriveStateRevFromRecord(record, fallback = 1) {
 export async function handleReadRunsControlRoutes(ctx, req, res, url, pathname, reqMethod) {
   const isExecStatus = pathname === '/api/studio/execution/runs/status';
   const isColdReadStatus = pathname === '/api/studio/reviews/cold-read/status';
-  if (!isExecStatus && !isColdReadStatus) return false;
+  const isTestRunStatus = pathname === '/api/studio/tests/runs/status';
+  if (!isExecStatus && !isColdReadStatus && !isTestRunStatus) return false;
 
   if (!requireStrictHost(ctx, req, res)) return true;
   if (reqMethod !== 'GET') {
@@ -91,6 +94,94 @@ export async function handleReadRunsControlRoutes(ctx, req, res, url, pathname, 
   const includeTranscript = String(url.searchParams.get('include') || '').trim().toLowerCase() === 'transcript';
   const bootId = ctx.bootId || null;
   const serverTime = new Date().toISOString();
+
+  if (isTestRunStatus) {
+    const viewMode = await resolveRequestTestViewMode(ctx, url);
+    const jobIdParam = cleanString(url.searchParams.get('jobId') || '', 240);
+    const activeJobs = ctx.testRunner?.listActiveJobs?.(record.id) || [];
+    const lookupJobId = jobIdParam || activeJobs[0]?.jobId || '';
+    if (lookupJobId) {
+      const memJob = ctx.testRunner?.getJob?.(lookupJobId, { viewMode }) || null;
+      if (memJob) {
+        if (memJob.repoId !== record.id) {
+          sendJson(res, 404, { ok: false, code: 'TEST_RUN_NOT_FOUND', error: `未找到属于当前仓库的测试运行任务：${lookupJobId}` });
+          return true;
+        }
+        const safeReceipt = sanitizeTestReceiptForView(memJob.receipt, viewMode);
+        sendJson(res, 200, {
+          ok: true,
+          source: 'memory',
+          repoId: record.id,
+          bootId: memJob.bootId || bootId,
+          receiptBootId: safeReceipt?.bootId || memJob.bootId || null,
+          stateRev: Number(memJob.stateRev) || 1,
+          jobId: memJob.jobId,
+          mode: memJob.mode || null,
+          testFile: memJob.testFile || null,
+          runState: memJob.status || 'running',
+          status: memJob.status || 'running',
+          terminal: memJob.status !== 'running',
+          lastSeq: Number(memJob.lastSeq) || 0,
+          softWarnMs: memJob.softWarnMs ?? null,
+          hardIdleKillMs: memJob.hardIdleKillMs ?? null,
+          terminationReason: memJob.terminationReason || null,
+          runtimeEnvironment: memJob.runtimeEnvironment || safeReceipt?.runtimeEnvironment || null,
+          receipt: safeReceipt,
+          serverTime,
+        });
+        return true;
+      }
+    }
+
+    const storageRoot = ctx.resolveStorageRootForRecord?.(record, true) || record.realPath;
+    const draftCtx = await ctx.resolveActiveDraftContext?.({
+      storageRoot,
+      requestedTrack: url.searchParams.get('track') || null,
+      requestedSliceId: url.searchParams.get('sliceId') || null,
+      allowAmbiguous: false,
+    }).catch(() => ({ track: 'release', sliceId: null, filesDir: null }));
+    const liveStatus = await getRepoLiveTestStatus(record, ctx.activeLayout.runtimeDir, {
+      track: draftCtx?.track || 'release',
+      sliceId: draftCtx?.sliceId || null,
+      draftFilesOverlayDir: draftCtx?.filesDir || null,
+      homeDir: ctx.effectiveHomeDir,
+      runtimeBaseDir: ctx.runtimeBaseDir,
+      reviewsPath: ctx.reviewsPath || ctx.activeLayout.reviewsFile,
+      repoId: record.id,
+    }).catch(() => null);
+
+    const diskCandidates = [liveStatus?.latestReceipt, liveStatus?.lastPassedReceipt].filter(Boolean);
+    const matchedDisk = jobIdParam
+      ? diskCandidates.find(r => r?.jobId === jobIdParam && (!r.repoId || r.repoId === record.id)) || null
+      : (diskCandidates[0] || null);
+    if (jobIdParam && !matchedDisk) {
+      sendJson(res, 404, { ok: false, code: 'TEST_RUN_NOT_FOUND', error: `未找到属于当前仓库的测试运行任务：${jobIdParam}` });
+      return true;
+    }
+    const safeDiskReceipt = sanitizeTestReceiptForView(matchedDisk, viewMode);
+    sendJson(res, 200, {
+      ok: true,
+      source: 'disk_receipt',
+      repoId: record.id,
+      bootId,
+      receiptBootId: safeDiskReceipt?.bootId || null,
+      stateRev: safeDiskReceipt ? deriveStateRevFromRecord(safeDiskReceipt, 2) : 1,
+      jobId: safeDiskReceipt?.jobId || null,
+      mode: safeDiskReceipt?.mode || null,
+      testFile: safeDiskReceipt?.testFile || null,
+      runState: safeDiskReceipt?.status || 'idle',
+      status: safeDiskReceipt?.status || 'idle',
+      terminal: true,
+      lastSeq: Number(safeDiskReceipt?.logLineCount) || 0,
+      softWarnMs: null,
+      hardIdleKillMs: null,
+      terminationReason: safeDiskReceipt?.terminationReason || null,
+      runtimeEnvironment: safeDiskReceipt?.runtimeEnvironment || null,
+      receipt: safeDiskReceipt,
+      serverTime,
+    });
+    return true;
+  }
 
   if (isExecStatus) {
     const runId = cleanString(url.searchParams.get('runId') || '', 240);

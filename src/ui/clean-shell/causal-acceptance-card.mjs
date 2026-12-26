@@ -10,12 +10,60 @@ function verdictTone(verdict) {
   return 'amber';
 }
 
+function verdictBadgeLabel(verdict) {
+  if (verdict === 'UNKNOWN') return t('common.v018_causal_verdict_unknown');
+  return verdict;
+}
+
+function hasUnknownVerdict(causalAcceptance) {
+  if (!causalAcceptance || typeof causalAcceptance !== 'object') return false;
+  if (String(causalAcceptance.verdict || '') === 'UNKNOWN') return true;
+  const rows = Array.isArray(causalAcceptance.rows) ? causalAcceptance.rows : [];
+  return rows.some(row => String(row?.verdict || '') === 'UNKNOWN');
+}
+
 function resolveSnapshotValue(snapshot) {
   if (!snapshot || typeof snapshot !== 'object') return null;
   const head = typeof snapshot.head === 'string' && snapshot.head ? snapshot.head : t('common.v018_causal_no_snapshot');
   const dirty = typeof snapshot.dirtyHash === 'string' && snapshot.dirtyHash ? snapshot.dirtyHash : t('common.v018_causal_bad_dirty');
   const runs = typeof snapshot.runsHash === 'string' && snapshot.runsHash ? snapshot.runsHash : t('common.v018_causal_bad_dirty');
   return { head, dirty, runs };
+}
+
+export function renderCausalUnknownActionStrip({
+  mk,
+  testBtn,
+  causalAcceptance,
+  isReadOnlyConsumer = false,
+  writable = true,
+  onOpenExecutionDrawer = null,
+  onOpenTab = null,
+} = {}) {
+  if (isReadOnlyConsumer || !mk || typeof mk !== 'function' || typeof testBtn !== 'function') return null;
+  if (!hasUnknownVerdict(causalAcceptance)) return null;
+  const canOpenDrawer = Boolean(writable && typeof onOpenExecutionDrawer === 'function');
+  const canOpenStage4 = typeof onOpenTab === 'function';
+  if (!canOpenDrawer && !canOpenStage4) return null;
+  const strip = mk('div', null, 'st-wb-subcard st-graph-controls st-causal-unknown-actions');
+  strip.setAttribute('data-testid', 'release-causal-unknown-actions');
+  strip.append(mk('span', t('common.v018_causal_unknown_hint'), 'st-muted-xs'));
+  if (canOpenDrawer) {
+    strip.append(testBtn(
+      t('common.v018_causal_open_lock_drawer_btn'),
+      'release-causal-open-lock-drawer-btn',
+      'st-btn st-btn-xs',
+      () => onOpenExecutionDrawer({ actionId: 'version_lock_refresh' }),
+    ));
+  }
+  if (canOpenStage4) {
+    strip.append(testBtn(
+      t('common.v018_causal_go_stage4_btn'),
+      'release-causal-go-stage4-btn',
+      'st-btn st-btn-xs',
+      () => onOpenTab('tests'),
+    ));
+  }
+  return strip;
 }
 
 export function renderCausalAcceptanceCard({ mk, badge, causalAcceptance } = {}) {
@@ -25,6 +73,7 @@ export function renderCausalAcceptanceCard({ mk, badge, causalAcceptance } = {})
   if (rows.length === 0) return null;
   const overallVerdict = String(causalAcceptance.verdict || 'UNKNOWN');
   const isUnmanaged = overallVerdict === 'UNMANAGED_EDITS';
+  const isUnknownOverall = overallVerdict === 'UNKNOWN';
   const card = mk('section', null, `st-card st-wb-panel-card st-causal-acceptance-card${isUnmanaged ? ' is-unmanaged is-warn' : ''}`);
   card.setAttribute('data-testid', 'causal-acceptance-card');
   card.setAttribute('data-verdict', overallVerdict);
@@ -32,10 +81,11 @@ export function renderCausalAcceptanceCard({ mk, badge, causalAcceptance } = {})
   if (isUnmanaged) card.setAttribute('role', 'alert');
 
   const head = mk('div', null, 'st-focus-card-head');
+  const overallLabel = verdictBadgeLabel(overallVerdict);
   head.append(
     mk('strong', t('common.v018_causal_title')),
     mk('span', t('common.v018_causal_readonly'), 'st-muted-xs'),
-    badge ? badge(overallVerdict, verdictTone(overallVerdict), { withDot: true }) : overallVerdict,
+    badge ? badge(overallLabel, verdictTone(overallVerdict), { withDot: true }) : overallLabel,
   );
   card.append(head);
 
@@ -44,6 +94,10 @@ export function renderCausalAcceptanceCard({ mk, badge, causalAcceptance } = {})
     alert.setAttribute('data-testid', 'causal-acceptance-alert');
     alert.setAttribute('role', 'alert');
     card.append(alert);
+  } else if (isUnknownOverall) {
+    const unknownHint = mk('div', t('common.v018_causal_unknown_hint'), 'st-notice-banner is-warn');
+    unknownHint.setAttribute('data-testid', 'causal-acceptance-unknown-hint');
+    card.append(unknownHint);
   }
 
   const anomalies = Array.isArray(causalAcceptance.anomalies) ? causalAcceptance.anomalies : [];
@@ -88,13 +142,19 @@ export function renderCausalAcceptanceCard({ mk, badge, causalAcceptance } = {})
     const left = mk('div', null, 'st-graph-controls');
     left.append(mk('strong', String(row?.label || rowKey)));
     if (row?.time) left.append(mk('span', `${t('common.v018_causal_time')}: ${String(row.time)}`, 'st-muted-xs st-tabular'));
+    const rowLabel = verdictBadgeLabel(rowVerdict);
     rowHead.append(
       left,
-      badge ? badge(rowVerdict, verdictTone(rowVerdict), { withDot: true }) : rowVerdict,
+      badge ? badge(rowLabel, verdictTone(rowVerdict), { withDot: true }) : rowLabel,
     );
     rowEl.append(rowHead);
 
     if (row?.summary) rowEl.append(mk('div', String(row.summary), 'st-muted-xs'));
+    if (rowVerdict === 'UNKNOWN') {
+      const rowUnknownHint = mk('div', t('common.v018_causal_row_unknown_hint'), 'st-muted-xs');
+      rowUnknownHint.setAttribute('data-testid', `causal-row-unknown-hint-${rowKey}`);
+      rowEl.append(rowUnknownHint);
+    }
     if (rowUnmanaged) {
       rowEl.append(mk('div', t('common.v018_causal_unmanaged_alert'), 'st-notice-banner is-danger'));
     }

@@ -534,5 +534,11 @@ export default Object.freeze({
   "orchestration.spec_review_blocked": "阶段②审阅未清阻断",
   "orchestration.spec_select": "选择该规格",
   "orchestration.spec_selected": "当前目标规格",
-  "orchestration.spec_switcher_title": "已审阅规格切换"
+  "orchestration.spec_switcher_title": "已审阅规格切换",
+  "orchestration.prefill_readonly_artifacts_header": "已签收的只读关联制品路径（仅供核对参考，未自动切换受控写入范围）：",
+  "orchestration.prefill_readonly_artifact_item": "- [{kind_label}] {path}",
+  "orchestration.artifact_kind_spec": "规格",
+  "orchestration.artifact_kind_design": "设计",
+  "orchestration.artifact_kind_feature": "特性",
+  "orchestration.artifact_kind_requirement": "需求"
 });

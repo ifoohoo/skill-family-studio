@@ -346,6 +346,7 @@ export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
         ok: false,
         ...(error?.blocked ? { blocked: true } : {}),
         ...(error?.code ? { code: error.code } : {}),
+        ...(typeof error?.activeJobId === 'string' && error.activeJobId.trim() ? { activeJobId: error.activeJobId.trim() } : {}),
         ...(error?.i18nKey ? { i18nKey: error.i18nKey, i18nParams: error.i18nParams && typeof error.i18nParams === 'object' ? error.i18nParams : {} } : {}),
         ...(error?.reviewGate ? { reviewGate: error.reviewGate } : {}),
         ...(error?.packId ? { packId: error.packId } : {}),

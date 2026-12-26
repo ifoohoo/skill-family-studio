@@ -123,6 +123,9 @@ export function openAddRepoModal(opts = {}) {
   });
   if (guardSwitchEl) guardBox.append(guardSwitchEl);
   guardBox.append(el('div', t('common.v018_guard_switch_disabled_notice'), 'st-muted-xs'));
+  const readonlyTransitionHint = el('div', t('shell.import_dir_readonly_transition_hint'), 'st-muted-xs');
+  readonlyTransitionHint.setAttribute('data-testid', 'repo-modal-readonly-transition-hint');
+  guardBox.append(readonlyTransitionHint);
 
   const browseBtn = el('button', t('shell.select_folder'), 'st-btn st-btn-xs');
   browseBtn.type = 'button';

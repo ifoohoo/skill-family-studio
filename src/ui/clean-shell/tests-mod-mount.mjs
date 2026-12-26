@@ -192,7 +192,7 @@ export function mountCleanTestsModule(host, opts = {}) {
     }
   };
 
-  const { startTestRun, renderExecToolbarAndConsole } = createTestsRunnerController({
+  const { startTestRun, attachActiveTestRun, renderExecToolbarAndConsole } = createTestsRunnerController({
     doc,
     mk,
     badge,
@@ -207,6 +207,7 @@ export function mountCleanTestsModule(host, opts = {}) {
     writable,
     reviewGateBlocked,
     reviewGateCount,
+    apiJson,
     apiPost,
     onToast,
     onRefreshRepo,

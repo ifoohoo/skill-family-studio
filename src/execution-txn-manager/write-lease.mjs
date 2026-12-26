@@ -155,6 +155,17 @@ export function canonicalizeRootPath(rootReal) {
 export function createWriteLeaseManager() {
   const roots = new Map();
   const activeLeaseStore = new AsyncLocalStorage();
+  const drainWaiters = new Set();
+
+  function notifyDrainWaiters() {
+    if (drainWaiters.size === 0) return;
+    for (const waiter of [...drainWaiters]) {
+      if (waiter.isDrained()) {
+        drainWaiters.delete(waiter);
+        waiter.resolve();
+      }
+    }
+  }
 
   function getBucket(rootKey) {
     let bucket = roots.get(rootKey);
@@ -170,6 +181,7 @@ export function createWriteLeaseManager() {
     if (!bucket || bucket.active || bucket.queue.length === 0) {
       if (bucket && !bucket.active && bucket.queue.length === 0) {
         roots.delete(rootKey);
+        notifyDrainWaiters();
       }
       return;
     }
@@ -302,10 +314,79 @@ export function createWriteLeaseManager() {
     };
   }
 
+  function hasActiveLease(rootReals = null) {
+    if (Array.isArray(rootReals) && rootReals.length > 0) {
+      for (const raw of rootReals) {
+        if (!raw) continue;
+        const key = computeRootDigest(canonicalizeRootPath(raw));
+        const bucket = roots.get(key);
+        if (bucket && (bucket.active || bucket.queue.length > 0)) return true;
+      }
+      return false;
+    }
+    for (const bucket of roots.values()) {
+      if (bucket && (bucket.active || bucket.queue.length > 0)) return true;
+    }
+    return false;
+  }
+
+  async function drain({ timeoutMs = 1500, rootReals = null } = {}) {
+    const targetKeys = Array.isArray(rootReals) && rootReals.length > 0
+      ? new Set(rootReals.filter(Boolean).map(raw => computeRootDigest(canonicalizeRootPath(raw))))
+      : null;
+
+    const countRemaining = () => {
+      let count = 0;
+      if (targetKeys) {
+        for (const key of targetKeys) {
+          const bucket = roots.get(key);
+          if (bucket && (bucket.active || bucket.queue.length > 0)) count += 1;
+        }
+        return count;
+      }
+      for (const bucket of roots.values()) {
+        if (bucket && (bucket.active || bucket.queue.length > 0)) count += 1;
+      }
+      return count;
+    };
+
+    if (countRemaining() === 0) {
+      return { drained: true, remaining: 0 };
+    }
+
+    const effectiveTimeoutMs = Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0
+      ? Math.round(Number(timeoutMs))
+      : 1500;
+
+    let timer = null;
+    let waiter = null;
+    try {
+      await new Promise(resolveDrain => {
+        waiter = {
+          isDrained: () => countRemaining() === 0,
+          resolve: resolveDrain,
+        };
+        drainWaiters.add(waiter);
+        timer = setTimeout(resolveDrain, effectiveTimeoutMs);
+      });
+    } finally {
+      if (waiter) drainWaiters.delete(waiter);
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    }
+
+    const remaining = countRemaining();
+    return { drained: remaining === 0, remaining };
+  }
+
   return {
     withWriteLease,
     withOrderedWriteLeases,
     getLeaseStatus,
+    hasActiveLease,
+    drain,
   };
 }
 

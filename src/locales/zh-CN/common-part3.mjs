@@ -148,5 +148,10 @@ export default Object.freeze({
   "common.v019_approval_reason_multiline": "审批理由必须是单行文本，不能包含换行符",
   "common.v019_approval_reason_too_long": "审批理由去除首尾空白后不能超过 500 字",
   "common.v019_approval_reason_readback": "已存审批理由：{reason}",
-  "common.v020_stage5_pending_cleanup_next_step": "清理已完成，下一步请核对闭环因果核收卡并点击刷新发布状态，确认无阻断后进入发布步骤。"
+  "common.v020_stage5_pending_cleanup_next_step": "清理已完成，下一步请核对闭环因果核收卡并点击刷新发布状态，确认无阻断后进入发布步骤。",
+  "common.v018_causal_verdict_unknown": "待核验（尚未采集到可验证证据）",
+  "common.v018_causal_unknown_hint": "尚未采集到可验证证据，因此暂不能自动放行；请人工核对或先完成阶段④测试与受控版本锁刷新，系统不会自动刷锁。",
+  "common.v018_causal_row_unknown_hint": "待核验：尚未识别到可验证证据，暂不能自动放行。",
+  "common.v018_causal_open_lock_drawer_btn": "打开受控刷锁抽屉",
+  "common.v018_causal_go_stage4_btn": "前往阶段④测试与验证"
 });

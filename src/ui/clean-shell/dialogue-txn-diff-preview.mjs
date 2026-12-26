@@ -18,6 +18,7 @@ export function renderTxnFileDiffDetails(doc, {
   curRepoId,
   apiJson,
   dlg,
+  defaultOpen = false,
 } = {}) {
   const { mk, badge } = createDom(doc);
   if (!txnId || typeof apiJson !== 'function') return null;
@@ -67,7 +68,7 @@ export function renderTxnFileDiffDetails(doc, {
     if (payload.truncated) {
       metaRow.append(badge(t('dialogue.text_ui_2170'), 'zinc'));
     }
-    if (metaRow.childNodes.length > 0) body.append(metaRow);
+    if ((metaRow.childNodes?.length || metaRow.children?.length || 0) > 0) body.append(metaRow);
 
     if (payload.omittedReason) {
       body.append(mk('div', OMITTED_REASON_LABELS[payload.omittedReason] || t('dialogue.skipped_row_diff_payload_omittedreason', { omitted_reason: payload.omittedReason }), 'st-muted-xs'));
@@ -95,8 +96,9 @@ export function renderTxnFileDiffDetails(doc, {
   };
 
   let loaded = false;
-  details.addEventListener('toggle', async () => {
-    if (!details.open || loaded) return;
+  let loading = false;
+  const loadDiffIfNeeded = async () => {
+    if (!details.open || loaded || loading) return;
     if (!normalizedPath || normalizedPath === t('dialogue.file')) {
       loaded = true;
       body.replaceChildren(mk('div', t('dialogue.none_file_path'), 'st-muted-xs'));
@@ -107,6 +109,7 @@ export function renderTxnFileDiffDetails(doc, {
       renderDiffPayload(dlg.txnDiffCache[cacheKey]);
       return;
     }
+    loading = true;
     body.replaceChildren(mk('div', t('dialogue.in_progress_load_row_diff'), 'st-muted-xs'));
     try {
       const repoParam = effectiveRepo ? `repo=${encodeURIComponent(effectiveRepo)}&` : '';
@@ -118,8 +121,20 @@ export function renderTxnFileDiffDetails(doc, {
       renderDiffPayload(res);
     } catch (err) {
       body.replaceChildren(mk('div', resolveServerMessage(err, 'dialogue.read_txn_diff_failed'), 'st-wb-inline-error'));
+    } finally {
+      loading = false;
     }
+  };
+
+  details.addEventListener('toggle', () => {
+    void loadDiffIfNeeded();
   });
+
+  if (defaultOpen) {
+    details.open = true;
+    if (typeof details.setAttribute === 'function') details.setAttribute('open', '');
+    void loadDiffIfNeeded();
+  }
 
   return details;
 }

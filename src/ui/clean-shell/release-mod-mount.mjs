@@ -36,7 +36,7 @@ import {
 import { renderProfileConfigInvalidCard } from './profile-verify-facets.mjs';
 import { renderProfileDeliveryChecklistCard } from './profile-deliver-facets.mjs';
 import { renderReleaseGitAndWorkflowPanel } from './release-git-and-workflow-panel.mjs';
-import { renderCausalAcceptanceCard } from './causal-acceptance-card.mjs';
+import { renderCausalAcceptanceCard, renderCausalUnknownActionStrip } from './causal-acceptance-card.mjs';
 import { renderStage5PendingCleanupCard } from './stage5-pending-cleanup-card.mjs';
 
 export function mountCleanReleaseModule(host, opts = {}) {
@@ -521,7 +521,19 @@ export function mountCleanReleaseModule(host, opts = {}) {
       relState.lastCausalAcceptanceByRepo[curRepoId] = cachedDeliverySummary.causalAcceptance;
     }
     const relCausalCard = renderCausalAcceptanceCard({ mk, badge, causalAcceptance: stableCausalAcceptance });
-    if (relCausalCard) primaryCanvas.append(relCausalCard);
+    if (relCausalCard) {
+      primaryCanvas.append(relCausalCard);
+      const unknownStrip = renderCausalUnknownActionStrip({
+        mk,
+        testBtn,
+        causalAcceptance: stableCausalAcceptance,
+        isReadOnlyConsumer,
+        writable,
+        onOpenExecutionDrawer: opts.onOpenExecutionDrawer,
+        onOpenTab,
+      });
+      if (unknownStrip) primaryCanvas.append(unknownStrip);
+    }
     const pendingConfirmForCleanup = Math.max(Number(cachedDeliverySummary?.pendingConfirmCount || 0), Number(lp?.threeTruthGate?.pendingConfirmCount || 0));
     const hasStage5CleanupDone = Boolean(relState.stage5CleanupByRepo?.[curRepoId]?.done);
     if (!isReadOnlyConsumer && (pendingConfirmForCleanup > 0 || hasStage5CleanupDone)) {

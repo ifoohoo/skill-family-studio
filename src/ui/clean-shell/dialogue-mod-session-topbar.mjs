@@ -607,6 +607,10 @@ export function renderTxnDiffCard(doc, {
     return [...map.entries()];
   };
 
+  const isPendingConfirm = Boolean(txnId && !isConfirmed && !isDiscarded && !opts?.isReadOnlyConsumer);
+  let autoOpenedDiffCount = 0;
+  const MAX_DEFAULT_OPEN_DIFFS = 3;
+
   const renderDiffGroup = (heading, items, tone) => {
     if (items.length === 0) return;
     const gBox = mk('div', null, 'st-txn-diff-group');
@@ -625,8 +629,12 @@ export function renderTxnDiffCard(doc, {
           badge(op, op === t('dialogue.delete') ? 'rose' : (op === t('dialogue.text_ui_1845') ? 'emerald' : 'indigo')),
           mk('span', humanizeDocumentBaseTitle(displayPath, '') || displayPath, 'st-primary-title'),
         );
+        const shouldDefaultOpen = Boolean(
+          isPendingConfirm && rawPath && rawPath !== t('dialogue.file') && autoOpenedDiffCount < MAX_DEFAULT_OPEN_DIFFS,
+        );
+        if (shouldDefaultOpen) autoOpenedDiffCount += 1;
         const diffFold = txnId
-          ? renderTxnFileDiffDetails(doc, { txnId, relPath: rawPath, curRepoId, apiJson, dlg })
+          ? renderTxnFileDiffDetails(doc, { txnId, relPath: rawPath, curRepoId, apiJson, dlg, defaultOpen: shouldDefaultOpen })
           : null;
         gBox.append(row);
         if (diffFold) gBox.append(diffFold);
@@ -651,10 +659,26 @@ export function renderTxnDiffCard(doc, {
     };
     dlg.txnsByRepo = dlg.txnsByRepo || {};
     const curBucket = dlg.txnsByRepo[curRepoId];
+    const settledRec = Array.isArray(curBucket?.pendingConfirmItems)
+      ? curBucket.pendingConfirmItems.find(p => p && p.txnId === txnId)
+      : null;
     if (curBucket && Array.isArray(curBucket.pendingConfirmItems)) {
       curBucket.pendingConfirmItems = curBucket.pendingConfirmItems.filter(p => p && p.txnId !== txnId);
       curBucket.pendingConfirmCount = curBucket.pendingConfirmItems.length;
     }
+    const targetSid = String(txnRec?.sessionId || settledRec?.sessionId || dlg.activeSessionByRepo?.[curRepoId] || dlg.activeSessionId || '').trim();
+    const remainForSid = Boolean(targetSid && Array.isArray(curBucket?.pendingConfirmItems) && curBucket.pendingConfirmItems.some(p => p && String(p.sessionId || '').trim() === targetSid));
+    const activeMetaRec = dlg.activeSessionMetaByRepo?.[curRepoId];
+    if (activeMetaRec && !remainForSid && (!targetSid || !activeMetaRec.sessionId || activeMetaRec.sessionId === targetSid)) {
+      activeMetaRec.pendingConfirmCount = 0;
+      activeMetaRec.pendingTxnCount = 0;
+      activeMetaRec.hasPendingConfirm = false;
+      if (['pending_confirm', 'waiting_confirm'].includes(String(activeMetaRec.status || '').toLowerCase())) activeMetaRec.status = 'completed';
+      if (['pending_confirm', 'waiting_confirm'].includes(String(activeMetaRec.runStatus || '').toLowerCase())) activeMetaRec.runStatus = 'completed';
+    }
+    const settledDetail = { repoId: curRepoId, txnId, sessionId: targetSid, outcome, pendingConfirmItems: curBucket?.pendingConfirmItems || [] };
+    opts.onTxnSettled?.(settledDetail);
+    return settledDetail;
   };
 
   if (txnId && !isConfirmed && !isDiscarded) {
@@ -673,7 +697,7 @@ export function renderTxnDiffCard(doc, {
             txnId,
             approveReviews: true,
           });
-          settleTxnCache('confirmed');
+          const settledDetail = settleTxnCache('confirmed');
           const staleAfterConfirm = (Number(dlg.hydrateReqSeq) || 0) !== reqSeqAtStart
             || Boolean(dlg.userClearedDraftByRepo?.[curRepoId]);
           if (!staleAfterConfirm && typeof apiJson === 'function') {
@@ -682,10 +706,10 @@ export function renderTxnDiffCard(doc, {
           if (!staleAfterConfirm) {
             await Promise.all([
               Promise.resolve(opts.onRefreshEnvAndRail?.()),
-              Promise.resolve(opts.onSessionsChanged?.()),
+              Promise.resolve(opts.onSessionsChanged?.(settledDetail)),
             ]);
           } else {
-            void opts.onSessionsChanged?.();
+            void opts.onSessionsChanged?.(settledDetail);
           }
           toastSpec = { message: t('dialogue.confirmed_accept_revision_txn'), opts: { tone: 'emerald' } };
         } catch (err) {
@@ -710,7 +734,7 @@ export function renderTxnDiffCard(doc, {
             repo: curRepoId,
             txnId,
           });
-          settleTxnCache('discarded');
+          const settledDetail = settleTxnCache('discarded');
           const staleAfterDiscard = (Number(dlg.hydrateReqSeq) || 0) !== reqSeqAtStart
             || Boolean(dlg.userClearedDraftByRepo?.[curRepoId]);
           if (!staleAfterDiscard && typeof apiJson === 'function') {
@@ -719,10 +743,10 @@ export function renderTxnDiffCard(doc, {
           if (!staleAfterDiscard) {
             await Promise.all([
               Promise.resolve(opts.onRefreshEnvAndRail?.()),
-              Promise.resolve(opts.onSessionsChanged?.()),
+              Promise.resolve(opts.onSessionsChanged?.(settledDetail)),
             ]);
           } else {
-            void opts.onSessionsChanged?.();
+            void opts.onSessionsChanged?.(settledDetail);
           }
           toastSpec = { message: t('dialogue.discard_revision_ui_1856'), opts: { tone: 'emerald' } };
         } catch (err) {

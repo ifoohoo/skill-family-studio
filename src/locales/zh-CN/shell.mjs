@@ -443,5 +443,6 @@ export default Object.freeze({
   "shell.action_bar_s5_cta_blocked": "定位重新检查",
   "shell.action_bar_s5_cta_done": "查看发布收据",
   "shell.action_bar_global_cta_default": "处理全局告警",
-  "shell.action_bar_invalid_state_blocker": "当前阶段状态数据异常，请刷新后复核"
+  "shell.action_bar_invalid_state_blocker": "当前阶段状态数据异常，请刷新后复核",
+  "shell.import_dir_readonly_transition_hint": "默认对原文件夹保持只读上锁；导入后须经人工逐项勾选确认，才会授权受控写入。"
 });

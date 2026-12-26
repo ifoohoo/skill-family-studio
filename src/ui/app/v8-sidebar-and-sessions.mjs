@@ -40,6 +40,7 @@ export {
 export {
   loadStudioSessionsForRepo,
   openAnchorCollaborationSession,
+  reconcileSidebarSessionPendingState,
 } from './v8-sessions-collab.mjs';
 export { renderV8Sidebar } from './v8-sessions-sidebar.mjs';
 export { renderSidebarRemoteStack } from './v8-sessions-remote.mjs';
