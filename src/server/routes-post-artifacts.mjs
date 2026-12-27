@@ -85,11 +85,18 @@ async function generateAgentDecomposeDraft(ctx, { repoRecord, requirementItem, o
   const driver = typeof ctx.pipelineOverrides?.loadExecutionDriver === 'function'
     ? await ctx.pipelineOverrides.loadExecutionDriver()
     : await loadExecutionDriver();
-  const resolved = await resolveHostForExecution(hostId || 'auto', driver);
+  const resolved = await resolveHostForExecution(hostId || 'auto', driver, {
+    homeDir: ctx.effectiveHomeDir ?? ctx.homeDir,
+    effectiveHomeDir: ctx.effectiveHomeDir ?? null,
+    env: ctx.env,
+    fallbackPreferences: typeof ctx.lastValidPreferences === 'object' ? ctx.lastValidPreferences : null,
+  });
   if (!resolved?.hostId || typeof driver.runManagedHostCliSession !== 'function') {
     throw Object.assign(
-      Object.assign(new Error('当前本机未检测到可用的受管智能体 CLI，请改用「按需求规则预填四联草案」或先绑定 CLI 宿主。'), { i18nKey: 'server.error.routes_post_artifacts_1', i18nParams: {  } }),
-      { statusCode: 503, code: 'NO_AVAILABLE_HOST' },
+      Object.assign(new Error(resolved?.preferredHostUnavailable
+        ? `当前显式锁定的宿主 ${resolved.preferredHostId} 暂不可用，已失败关闭，不会静默切换其他引擎。`
+        : '当前本机未检测到可用的受管智能体 CLI，请改用「按需求规则预填四联草案」或先绑定 CLI 宿主。'), { i18nKey: 'server.error.routes_post_artifacts_1', i18nParams: {  } }),
+      { statusCode: 503, code: 'NO_AVAILABLE_HOST', hostResolvedFrom: resolved?.hostResolvedFrom || 'auto', preferredHostId: resolved?.preferredHostId || 'auto', preferredHostUnavailable: Boolean(resolved?.preferredHostUnavailable) },
     );
   }
   const meta = await inspectRepoArtifactMeta({ repoRecord, draftFilesOverlayDir: overlayDir });
@@ -124,6 +131,8 @@ async function generateAgentDecomposeDraft(ctx, { repoRecord, requirementItem, o
       subject: sessionMeta.subject,
       attempt: sessionMeta.attempt,
       sourceEnv: buildStudioChildEnv(process.env),
+      cliEnvInitScript: resolved.cliEnvInitScript || undefined,
+      cliEnvHomeDir: ctx.effectiveHomeDir ?? ctx.homeDir ?? undefined,
       toolProfile: 'readonly',
       launchRoleSpec: { role: 'worker', duty: '单需求下游拆解草案生成' },
       timeoutMs: 90000,

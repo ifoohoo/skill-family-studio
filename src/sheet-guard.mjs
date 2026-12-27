@@ -19,7 +19,15 @@ export {
 } from './sheet-guard/core.mjs';
 
 export {
+  IDENTIFIER_EXEMPTION_POLICY,
+  LEGAL_REDACTION_RULES,
+  LEGAL_REDACTION_TIERS,
+  SAFE_MEDIA_EXTENSIONS,
+  SAFE_SOURCE_TEST_EXTENSIONS,
   computeShannonEntropy,
+  isProtocolEnumFieldValueExempt,
+  isValidPngFixtureBase64,
+  isValidSourceOrTestPath,
   maskSensitiveLiterals,
   inspectPublicChatSensitivity,
   resolveNumericThresholdSpec,

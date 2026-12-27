@@ -21,6 +21,8 @@ export async function inspectPreEntryReadiness({
   env = process.env,
   homeDir = undefined,
   effectiveHostId = null,
+  preferredHostId = null,
+  cliEnvInitScript = null,
   customPaths = {},
   probeHostsFn = null,
   disableGlobalFallbacks = false,
@@ -35,21 +37,31 @@ export async function inspectPreEntryReadiness({
   const [setup, cliProbes] = await Promise.all([
     inspectSetup({ root, env: effectiveEnv }),
     (typeof probeHostsFn === 'function'
-      ? probeHostsFn({ customPaths, homeDir: effectiveHome, env: effectiveEnv, disableGlobalFallbacks })
+      ? probeHostsFn({ customPaths, homeDir: effectiveHome, env: effectiveEnv, disableGlobalFallbacks, cliEnvInitScript })
       : (disableGlobalFallbacks || effectiveEnv?.STUDIO_DISABLE_GLOBAL_HOST_FALLBACKS === '1'
-        ? probeHostsIsolated({ homeDir: effectiveHome, env: effectiveEnv, disableGlobalFallbacks: true })
-        : probeAvailableHosts({ customPaths, homeDir: effectiveHome, env: effectiveEnv }))).catch(() => []),
+        ? probeHostsIsolated({ homeDir: effectiveHome, env: effectiveEnv, disableGlobalFallbacks: true, cliEnvInitScript })
+        : probeAvailableHosts({ customPaths, homeDir: effectiveHome, env: effectiveEnv, cliEnvInitScript }))).catch(() => []),
   ]);
 
   const hostList = Array.isArray(cliProbes) ? cliProbes : [];
   const availableCliHosts = hostList.filter(h => h && h.available);
   const hasAvailableCli = availableCliHosts.length > 0;
 
-  const resolvedHostId = hasAvailableCli
-    ? (effectiveHostId && availableCliHosts.some(h => h.hostId === effectiveHostId)
-        ? effectiveHostId
-        : availableCliHosts[0].hostId)
-    : null;
+  const preferredRaw = String(preferredHostId ?? 'auto').trim().toLowerCase();
+  const priority = ['claude-code', 'codex', 'antigravity', 'deepseek-harness', 'kimi-code'];
+  let resolvedHostId = null;
+  if (hasAvailableCli) {
+    if (preferredRaw && preferredRaw !== 'auto') {
+      resolvedHostId = availableCliHosts.some(h => h.hostId === preferredRaw) ? preferredRaw : null;
+    } else if (effectiveHostId && availableCliHosts.some(h => h.hostId === effectiveHostId)) {
+      resolvedHostId = effectiveHostId;
+    } else {
+      for (const id of priority) {
+        if (availableCliHosts.some(h => h.hostId === id)) { resolvedHostId = id; break; }
+      }
+      if (!resolvedHostId) resolvedHostId = availableCliHosts[0].hostId || null;
+    }
+  }
 
   const pluginClosure = await inspectHostWorkflowPlugins({
     hostId: resolvedHostId,
@@ -91,6 +103,9 @@ export async function inspectPreEntryReadiness({
     hasAvailableCli,
     needsAttention: !hasAvailableCli || needsPluginAttention,
     recommendedEngine: resolvedHostId,
+    hostResolvedFrom: preferredRaw && preferredRaw !== 'auto' ? 'explicit' : 'auto',
+    preferredHostId: preferredRaw && preferredRaw !== 'auto' ? preferredRaw : 'auto',
+    preferredHostUnavailable: Boolean(preferredRaw && preferredRaw !== 'auto' && !resolvedHostId),
     installGuidance,
     pluginClosure,
     cliHosts: hostList,

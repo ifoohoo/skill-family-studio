@@ -51,19 +51,24 @@ export async function handlePostSetupTxnRoutes(ctx, mut, req, res, url, pathname
         root: ctx.activeRoot,
         scanRoots: ctx.activeScanRoots,
         writable: ctx.activeWritable,
-        homeDir: ctx.effectiveHomeDir,
+        homeDir: ctx.effectiveHomeDir ?? ctx.homeDir,
+        effectiveHomeDir: ctx.effectiveHomeDir ?? null,
         runtimeBaseDir: ctx.runtimeBaseDir,
         env: ctx.env,
+        fallbackPreferences: typeof ctx.lastValidPreferences === 'object' ? ctx.lastValidPreferences : null,
+        preferredHostIdOverride: ctx.activePreferredHostId || undefined,
       });
       const preEntry = await ctx.ops.inspectPreEntryReadiness({
         root: ctx.activeRootReal,
         env: ctx.env,
-        homeDir: ctx.effectiveHomeDir,
+        homeDir: ctx.effectiveHomeDir ?? ctx.homeDir,
         effectiveHostId: envState?.effectiveHostId || null,
+        preferredHostId: envState?.preferredHostId || ctx.activePreferredHostId || 'auto',
+        cliEnvInitScript: envState?.cliEnvInitScript || '',
         probeHostsFn: () => (
           ctx.env?.STUDIO_DISABLE_GLOBAL_HOST_FALLBACKS === '1' && !ctx.pipelineOverrides?.probeAvailableHosts
-            ? probeHostsIsolated({ homeDir: ctx.effectiveHomeDir, env: ctx.env, disableGlobalFallbacks: true })
-            : ctx.ops.probeAvailableHosts({ homeDir: ctx.effectiveHomeDir, env: ctx.env })
+            ? probeHostsIsolated({ homeDir: ctx.effectiveHomeDir ?? ctx.homeDir, env: ctx.env, disableGlobalFallbacks: true, cliEnvInitScript: envState?.cliEnvInitScript || '' })
+            : ctx.ops.probeAvailableHosts({ homeDir: ctx.effectiveHomeDir ?? ctx.homeDir, env: ctx.env, cliEnvInitScript: envState?.cliEnvInitScript || '' })
         ),
       });
       const plan = ctx.setupInstaller.registerPlan(buildSetupInstallPlan({

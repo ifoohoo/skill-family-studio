@@ -356,6 +356,9 @@ export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
         ...(error?.threeTruthGate ? { threeTruthGate: error.threeTruthGate } : {}),
         ...(Array.isArray(error?.reworkReasons) ? { reworkReasons: error.reworkReasons } : {}),
         ...(error?.currentCompositeFingerprint ? { currentCompositeFingerprint: error.currentCompositeFingerprint } : {}),
+        ...(error?.hostResolvedFrom ? { hostResolvedFrom: error.hostResolvedFrom } : {}),
+        ...(error?.preferredHostId ? { preferredHostId: error.preferredHostId } : {}),
+        ...(error?.preferredHostUnavailable !== undefined ? { preferredHostUnavailable: Boolean(error.preferredHostUnavailable) } : {}),
         error: safeErrMsg,
         ...extraCsrf,
       });

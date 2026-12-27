@@ -307,7 +307,9 @@ export async function handlePostPipelineRoutes(ctx, mut, req, res, url, pathname
         await ctx.rebindActiveRoot(createdRoot, { scanRootsPatch: 'none', hasScanRootsPatch: true });
         await ctx.enqueueWrite(() => ctx.ops.updateStudioEnvironmentConfig({
           patch: { lastWorkspaceRoot: ctx.activeRootReal },
-          homeDir: ctx.homeDir,
+          homeDir: ctx.effectiveHomeDir ?? ctx.homeDir,
+          effectiveHomeDir: ctx.effectiveHomeDir ?? null,
+          runtimeBaseDir: ctx.runtimeBaseDir,
         })).catch(() => {});
         ctx.broadcast('catalog-change', { action: 'explore-distill', at: new Date().toISOString() });
       }

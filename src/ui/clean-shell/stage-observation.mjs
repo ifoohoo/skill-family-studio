@@ -4,6 +4,7 @@
 // CHG-V020-01 单一纯函数派生器：统一派生五阶段页签状态、顶部单行行动条与 #cleanShellHost 八项只读属性。
 
 import { t } from '../../i18n.mjs';
+import { collectSpecStatusConflicts } from '../../human-semantic-summary/completion-status.mjs';
 import { evaluateGuardHealthAlert } from './guard-ui.mjs';
 import { computeActiveReviewGateState, createDom, syncInPageReviewGateBannerDedup } from './shared-dom.mjs';
 
@@ -34,58 +35,45 @@ const HUMAN_APPROVAL_ACTION_IDS = new Set([
 ]);
 
 const ACTION_BAR_I18N_KEYS = Object.freeze({
-  regionLabel: 'shell.action_bar_region_label', stateIdle: 'shell.action_bar_state_idle',
-  stateRunning: 'shell.action_bar_state_running', stateAwaiting: 'shell.action_bar_state_awaiting_confirm',
-  stateBlocked: 'shell.action_bar_state_blocked', stateDone: 'shell.action_bar_state_done',
-  detailsBtn: 'shell.action_bar_details_btn', popoverTitle: 'shell.action_bar_popover_title',
-  popoverClose: 'shell.action_bar_popover_close', sourceGlobal: 'shell.action_bar_popover_source_global',
-  sourceStage: 'shell.action_bar_popover_source_stage', kindAuto: 'shell.action_bar_popover_kind_auto',
-  kindHuman: 'shell.action_bar_popover_kind_human', globalCtaDefault: 'shell.action_bar_global_cta_default',
-  invalidStateBlocker: 'shell.action_bar_invalid_state_blocker',
-  s1Idle: 'shell.action_bar_s1_idle', s1Running: 'shell.action_bar_s1_running',
-  s1Awaiting: 'shell.action_bar_s1_awaiting_confirm', s1Blocked: 'shell.action_bar_s1_blocked',
-  s1Done: 'shell.action_bar_s1_done', s1CtaIdle: 'shell.action_bar_s1_cta_idle',
-  s1CtaRunning: 'shell.action_bar_s1_cta_running', s1CtaAwaiting: 'shell.action_bar_s1_cta_awaiting',
-  s1CtaBlocked: 'shell.action_bar_s1_cta_blocked', s1CtaDone: 'shell.action_bar_s1_cta_done',
-  s2Idle: 'shell.action_bar_s2_idle', s2Running: 'shell.action_bar_s2_running',
-  s2Awaiting: 'shell.action_bar_s2_awaiting_confirm', s2Blocked: 'shell.action_bar_s2_blocked',
-  s2Done: 'shell.action_bar_s2_done', s2CtaIdle: 'shell.action_bar_s2_cta_idle',
-  s2CtaRunning: 'shell.action_bar_s2_cta_running', s2CtaAwaiting: 'shell.action_bar_s2_cta_awaiting',
-  s2CtaBlocked: 'shell.action_bar_s2_cta_blocked', s2CtaDone: 'shell.action_bar_s2_cta_done',
-  s3Idle: 'shell.action_bar_s3_idle', s3Running: 'shell.action_bar_s3_running',
-  s3Awaiting: 'shell.action_bar_s3_awaiting_confirm', s3Blocked: 'shell.action_bar_s3_blocked',
-  s3Done: 'shell.action_bar_s3_done', s3DoneProfile: 'shell.action_bar_s3_done_profile',
-  s3CtaIdle: 'shell.action_bar_s3_cta_idle', s3CtaRunning: 'shell.action_bar_s3_cta_running',
-  s3CtaAwaiting: 'shell.action_bar_s3_cta_awaiting', s3CtaBlocked: 'shell.action_bar_s3_cta_blocked',
-  s3CtaDone: 'shell.action_bar_s3_cta_done', s3CtaDoneProfile: 'shell.action_bar_s3_cta_done_profile',
-  s4Idle: 'shell.action_bar_s4_idle', s4IdleProfile: 'shell.action_bar_s4_idle_profile',
-  s4Running: 'shell.action_bar_s4_running', s4RunningProfile: 'shell.action_bar_s4_running_profile',
-  s4Awaiting: 'shell.action_bar_s4_awaiting_confirm', s4Blocked: 'shell.action_bar_s4_blocked',
-  s4BlockedProfile: 'shell.action_bar_s4_blocked_profile', s4Done: 'shell.action_bar_s4_done',
-  s4DoneProfile: 'shell.action_bar_s4_done_profile', s4CtaIdle: 'shell.action_bar_s4_cta_idle',
-  s4CtaRunning: 'shell.action_bar_s4_cta_running', s4CtaAwaiting: 'shell.action_bar_s4_cta_awaiting',
-  s4CtaBlocked: 'shell.action_bar_s4_cta_blocked', s4CtaBlockedProfile: 'shell.action_bar_s4_cta_blocked_profile',
-  s4CtaDone: 'shell.action_bar_s4_cta_done', s4CtaDoneProfile: 'shell.action_bar_s4_cta_done_profile',
+  regionLabel: 'shell.action_bar_region_label', stateIdle: 'shell.action_bar_state_idle', stateRunning: 'shell.action_bar_state_running', stateAwaiting: 'shell.action_bar_state_awaiting_confirm',
+  stateBlocked: 'shell.action_bar_state_blocked', stateDone: 'shell.action_bar_state_done', detailsBtn: 'shell.action_bar_details_btn', popoverTitle: 'shell.action_bar_popover_title',
+  popoverClose: 'shell.action_bar_popover_close', sourceGlobal: 'shell.action_bar_popover_source_global', sourceStage: 'shell.action_bar_popover_source_stage', kindAuto: 'shell.action_bar_popover_kind_auto',
+  kindHuman: 'shell.action_bar_popover_kind_human', globalCtaDefault: 'shell.action_bar_global_cta_default', invalidStateBlocker: 'shell.action_bar_invalid_state_blocker',
+  s1Idle: 'shell.action_bar_s1_idle', s1Running: 'shell.action_bar_s1_running', s1Awaiting: 'shell.action_bar_s1_awaiting_confirm', s1Blocked: 'shell.action_bar_s1_blocked',
+  s1Done: 'shell.action_bar_s1_done', s1CtaIdle: 'shell.action_bar_s1_cta_idle', s1CtaRunning: 'shell.action_bar_s1_cta_running', s1CtaAwaiting: 'shell.action_bar_s1_cta_awaiting',
+  s1CtaBlocked: 'shell.action_bar_s1_cta_blocked', s1CtaDone: 'shell.action_bar_s1_cta_done', s2Idle: 'shell.action_bar_s2_idle', s2Running: 'shell.action_bar_s2_running',
+  s2Awaiting: 'shell.action_bar_s2_awaiting_confirm', s2Blocked: 'shell.action_bar_s2_blocked', s2Done: 'shell.action_bar_s2_done', s2CtaIdle: 'shell.action_bar_s2_cta_idle',
+  s2CtaRunning: 'shell.action_bar_s2_cta_running', s2CtaAwaiting: 'shell.action_bar_s2_cta_awaiting', s2CtaBlocked: 'shell.action_bar_s2_cta_blocked', s2CtaDone: 'shell.action_bar_s2_cta_done',
+  s3Idle: 'shell.action_bar_s3_idle', s3Running: 'shell.action_bar_s3_running', s3Awaiting: 'shell.action_bar_s3_awaiting_confirm', s3Blocked: 'shell.action_bar_s3_blocked',
+  s3Done: 'shell.action_bar_s3_done', s3DoneProfile: 'shell.action_bar_s3_done_profile', s3CtaIdle: 'shell.action_bar_s3_cta_idle', s3CtaRunning: 'shell.action_bar_s3_cta_running',
+  s3CtaAwaiting: 'shell.action_bar_s3_cta_awaiting', s3CtaBlocked: 'shell.action_bar_s3_cta_blocked', s3CtaDone: 'shell.action_bar_s3_cta_done', s3CtaDoneProfile: 'shell.action_bar_s3_cta_done_profile',
+  s4Idle: 'shell.action_bar_s4_idle', s4IdleProfile: 'shell.action_bar_s4_idle_profile', s4Running: 'shell.action_bar_s4_running', s4RunningProfile: 'shell.action_bar_s4_running_profile',
+  s4Awaiting: 'shell.action_bar_s4_awaiting_confirm', s4Blocked: 'shell.action_bar_s4_blocked', s4BlockedProfile: 'shell.action_bar_s4_blocked_profile', s4Done: 'shell.action_bar_s4_done',
+  s4DoneProfile: 'shell.action_bar_s4_done_profile', s4CtaIdle: 'shell.action_bar_s4_cta_idle', s4CtaRunning: 'shell.action_bar_s4_cta_running', s4CtaAwaiting: 'shell.action_bar_s4_cta_awaiting',
+  s4CtaBlocked: 'shell.action_bar_s4_cta_blocked', s4CtaBlockedProfile: 'shell.action_bar_s4_cta_blocked_profile', s4CtaDone: 'shell.action_bar_s4_cta_done', s4CtaDoneProfile: 'shell.action_bar_s4_cta_done_profile',
   locatePendingRev: 'shell.action_bar_locate_pending_revision', locateNextPendingDoc: 'shell.action_bar_locate_next_pending_doc',
-  s5Idle: 'shell.action_bar_s5_idle', s5IdleProfile: 'shell.action_bar_s5_idle_profile',
-  s5Running: 'shell.action_bar_s5_running', s5RunningProfile: 'shell.action_bar_s5_running_profile',
-  s5Awaiting: 'shell.action_bar_s5_awaiting_confirm', s5AwaitingProfile: 'shell.action_bar_s5_awaiting_confirm_profile',
-  s5PublishedVerify: 'shell.action_bar_s5_published_awaiting_verify',
-  s5Blocked: 'shell.action_bar_s5_blocked', s5BlockedProfile: 'shell.action_bar_s5_blocked_profile',
-  s5Done: 'shell.action_bar_s5_done', s5DoneProfile: 'shell.action_bar_s5_done_profile',
-  s5CtaIdle: 'shell.action_bar_s5_cta_idle', s5CtaIdleProfile: 'shell.action_bar_s5_cta_idle_profile',
-  s5CtaRunning: 'shell.action_bar_s5_cta_running', s5CtaAwaiting: 'shell.action_bar_s5_cta_awaiting',
-  s5CtaVerify: 'shell.action_bar_s5_cta_verify', s5CtaBlocked: 'shell.action_bar_s5_cta_blocked',
-  s5CtaDone: 'shell.action_bar_s5_cta_done',
+  s5Idle: 'shell.action_bar_s5_idle', s5IdleProfile: 'shell.action_bar_s5_idle_profile', s5Running: 'shell.action_bar_s5_running', s5RunningProfile: 'shell.action_bar_s5_running_profile',
+  s5Awaiting: 'shell.action_bar_s5_awaiting_confirm', s5AwaitingProfile: 'shell.action_bar_s5_awaiting_confirm_profile', s5PublishedVerify: 'shell.action_bar_s5_published_awaiting_verify',
+  s5Blocked: 'shell.action_bar_s5_blocked', s5BlockedProfile: 'shell.action_bar_s5_blocked_profile', s5Done: 'shell.action_bar_s5_done', s5DoneProfile: 'shell.action_bar_s5_done_profile',
+  s5CtaIdle: 'shell.action_bar_s5_cta_idle', s5CtaIdleProfile: 'shell.action_bar_s5_cta_idle_profile', s5CtaRunning: 'shell.action_bar_s5_cta_running', s5CtaAwaiting: 'shell.action_bar_s5_cta_awaiting',
+  s5CtaVerify: 'shell.action_bar_s5_cta_verify', s5CtaBlocked: 'shell.action_bar_s5_cta_blocked', s5CtaDone: 'shell.action_bar_s5_cta_done',
 });
 
 const GLOBAL_ISSUE_SPECS = Object.freeze({
-  1: Object.freeze({ code: 'GLOBAL_ENGINE_UNAVAILABLE', action: 'topbar-health-jump-engine' }),
-  2: Object.freeze({ code: 'GLOBAL_STAGE2_REVIEW_PENDING', action: 'topbar-health-jump-review' }),
-  4: Object.freeze({ code: 'GLOBAL_STAGE4_SEVERE_BLOCKER', action: 'topbar-health-jump-tests' }),
-  4.2: Object.freeze({ code: 'GLOBAL_REWORK_ALERT', action: 'topbar-health-jump-rework' }),
-  4.5: Object.freeze({ code: 'GLOBAL_GUARD_NOT_ACTIVE', action: 'topbar-health-jump-guard' }),
-  5: Object.freeze({ code: 'GLOBAL_VERSION_LOCK_DRIFT', action: 'topbar-health-jump-version-lock' }),
+  1: Object.freeze({ code: 'GLOBAL_ENGINE_UNAVAILABLE', action: 'topbar-health-jump-engine' }), 2: Object.freeze({ code: 'GLOBAL_STAGE2_REVIEW_PENDING', action: 'topbar-health-jump-review' }), 4: Object.freeze({ code: 'GLOBAL_STAGE4_SEVERE_BLOCKER', action: 'topbar-health-jump-tests' }),
+  4.2: Object.freeze({ code: 'GLOBAL_REWORK_ALERT', action: 'topbar-health-jump-rework' }), 4.5: Object.freeze({ code: 'GLOBAL_GUARD_NOT_ACTIVE', action: 'topbar-health-jump-guard' }), 5: Object.freeze({ code: 'GLOBAL_VERSION_LOCK_DRIFT', action: 'topbar-health-jump-version-lock' }),
+});
+export const STAGE_TO_GLOBAL_BLOCKER_EQUIVALENTS = Object.freeze({
+  STAGE1_REWORK_REQUIRED: 'GLOBAL_REWORK_ALERT',
+  STAGE2_REWORK_REQUIRED: 'GLOBAL_REWORK_ALERT',
+  STAGE3_REWORK_REQUIRED: 'GLOBAL_REWORK_ALERT',
+  STAGE4_REWORK_REQUIRED: 'GLOBAL_REWORK_ALERT',
+  STAGE5_REWORK_REQUIRED: 'GLOBAL_REWORK_ALERT',
+  STAGE2_CHANGES_REQUESTED: 'GLOBAL_STAGE2_REVIEW_PENDING',
+  STAGE2_UNRESOLVED_ANNOTATIONS: 'GLOBAL_STAGE2_REVIEW_PENDING',
+  STAGE2_REVIEW_PENDING: 'GLOBAL_STAGE2_REVIEW_PENDING',
+  STAGE2_MISSING_INDEPENDENT_RECEIPT: 'GLOBAL_STAGE2_REVIEW_PENDING',
+  STAGE4_TESTS_FAILED: 'GLOBAL_STAGE4_SEVERE_BLOCKER',
 });
 
 export function mapStageStateToTabGlyph(stageState) {
@@ -368,6 +356,7 @@ function deriveSingleStageRaw(stageNum, { state, snap, repoId, lp, nonSf, releas
     const m = macroMap.get('build');
     const orch = state?.realOrchestration || state?.realOrchestrationByRepo?.[repoId] || null;
     const sessions = Array.isArray(orch?.sessions) ? orch.sessions : [];
+    if (collectSpecStatusConflicts(orch?.milestones || [], orch?.tasks || []).hasConflict) blockers.push({ code: 'STAGE3_STATUS_CONFLICT', title: t('shell.status_conflict_blocker') });
     if (sessions.some(s => ['failed', 'blocked', 'error', 'interrupted'].includes(String(s?.status || '').toLowerCase()))) blockers.push({ code: 'STAGE3_EXEC_BLOCKED', title: t(ACTION_BAR_I18N_KEYS.s3Blocked) });
     if (m?.status === 'rework') blockers.push({ code: 'STAGE3_REWORK_REQUIRED', title: sanitizeBlockerText(m.reason) || t(ACTION_BAR_I18N_KEYS.s3Blocked) });
     if (blockers.length > 0) return { stageState: 'blocked', blockers };
@@ -505,11 +494,25 @@ export function deriveStageObservation(input = {}) {
     topGlobal && topGlobal.code === 'GLOBAL_REWORK_ALERT' && activeStageNum >= 1 && activeStageNum <= 4 && stageBlockers.length > 0,
   );
   const orderedSourceBlockers = deferReworkForStageBlocker ? [...stageBlockers, ...globalIssues] : [...globalIssues, ...stageBlockers];
-  const seenCodes = new Set();
+  const seenGlobalCodes = new Set();
+  const seenStageCodes = new Set();
+  const seenKeys = new Set();
   const allBlockers = [];
   for (const item of orderedSourceBlockers) {
-    if (!item || !item.code || seenCodes.has(item.code)) continue;
-    seenCodes.add(item.code);
+    if (!item || !item.code) continue;
+    if (item.source === 'stage') {
+      const equiv = STAGE_TO_GLOBAL_BLOCKER_EQUIVALENTS[item.code] || '';
+      if (seenStageCodes.has(item.code) || (equiv && (seenKeys.has(`g:${equiv}`) || seenGlobalCodes.has(equiv)))) continue;
+      seenStageCodes.add(item.code);
+      if (equiv) seenKeys.add(`g:${equiv}`);
+      allBlockers.push(item);
+      continue;
+    }
+    const key = `g:${item.code}`;
+    const identityKey = `${key}:${item.id || ''}`;
+    if (seenKeys.has(key) || seenKeys.has(identityKey)) continue;
+    seenGlobalCodes.add(item.code);
+    seenKeys.add(identityKey);
     allBlockers.push(item);
   }
 
@@ -536,7 +539,8 @@ export function deriveStageObservation(input = {}) {
   }
 
   const nextActionKind = resolveActionKindForControl(nextAction);
-  const extraPendingCount = allBlockers.length > 1 ? (allBlockers.length - 1) : 0;
+  const totalPendingCount = allBlockers.length;
+  const extraPendingCount = totalPendingCount > 1 ? (totalPendingCount - 1) : 0;
   const activeRunId = resolveActiveRunId(input, state, repoId);
   const signature = [cleanTab, stageState, freshness, activeRunId, nextBlockerCode, nextAction, nextActionKind, String(extraPendingCount)].join('|');
   const stateRev = computeMonotonicStateRev(state, signature, input.stateRev);
@@ -561,7 +565,7 @@ export function deriveStageObservation(input = {}) {
     freshness, stateRev, activeRunId, nextBlocker: attributes['data-studio-next-blocker'],
     nextBlockerCode, nextAction, nextActionKind, displayMessage, ctaLabel, ctaFocusTarget,
     ctaActionKind: 'auto', navTab: globalAlertActive ? null : (stageCopy.navTab || null),
-    globalAlertActive, topGlobalIssue: topGlobal, allBlockers, extraPendingCount, stagesById, attributes,
+    globalAlertActive, topGlobalIssue: topGlobal, allBlockers, totalPendingCount, extraPendingCount, stagesById, attributes,
   };
 }
 

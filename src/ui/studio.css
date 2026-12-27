@@ -14406,6 +14406,9 @@ label.st-wizard-check-row {
   html[data-shell-mode="clean"] #studioModuleTabBar .st-clean-tab,
   .st-module-tabbar .st-clean-tab {
     min-height: 44px;
+    min-width: 44px;
+    padding-left: 8px;
+    padding-right: 8px;
   }
   html[data-shell-mode="clean"] .st-stage2-inline-subtabs .st-stage2-subtab,
   button.st-heading-anchor,
@@ -14624,20 +14627,42 @@ label.st-wizard-check-row {
     max-height: none;
     overflow-y: visible;
   }
-  .st-clean-center-pane {
-    padding: 8px 12px;
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"] .st-clean-page-stack {
     gap: 6px;
+    padding-bottom: 8px;
+  }
+  .st-clean-center-pane {
+    padding: 6px 10px;
+    gap: 4px;
   }
   .st-clean-center-pane .st-session-topbar {
-    gap: 6px;
+    gap: 4px;
     min-height: 0;
+    padding-top: 2px;
+    padding-bottom: 4px;
   }
-  .st-clean-center-pane .st-session-topbar .st-primary-title {
+  .st-session-topbar .st-graph-controls {
     min-width: 0;
+    max-width: 100%;
+  }
+  .st-session-topbar .st-graph-controls .st-primary-title {
+    min-width: 0;
+    max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     line-height: 1.25;
+  }
+  .st-clean-center-pane .st-focus-chat-input-row {
+    gap: 4px;
+  }
+  .st-clean-center-pane .st-composer-footer-bar {
+    gap: 4px;
+    padding-top: 0;
+    padding-bottom: 2px;
+  }
+  .st-clean-center-pane .st-focus-card-head {
+    gap: 4px;
   }
   .st-clean-center-pane .st-focus-chat-input-row .launcher-textarea,
   .st-clean-center-pane .st-focus-chat-input-row textarea {

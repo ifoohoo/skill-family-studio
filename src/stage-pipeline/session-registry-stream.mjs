@@ -156,6 +156,9 @@ export function getRunSnapshotFromMap(runs, runId) {
     terminal: TERMINAL_STREAM_STATUSES.has(runState),
     turnIndex: run.turnIndex,
     hostId: run.hostId,
+    hostResolvedFrom: run.hostResolvedFrom || 'auto',
+    ...(run.preferredHostId ? { preferredHostId: run.preferredHostId } : {}),
+    preferredHostUnavailable: Boolean(run.preferredHostUnavailable),
     track: run.track,
     status: runState,
     aborted: run.aborted,
@@ -332,11 +335,61 @@ export async function steerActiveRun(runs, { sessionId, runId = null, message = 
 /**
  * 立即停机回收整棵进程树（POSIX -pid / Win32 taskkill）并核实进程组静默。
  */
-export async function abortActiveRun({ runs, hostPool, driverLoader, sessionId, runId = null } = {}) {
+export async function abortActiveRun({ runs, hostPool, driverLoader, sessionId, runId = null, streamSeq = null, dialogueEpoch = null } = {}) {
   const cleanSession = sanitizeSegment(sessionId, '');
   const cleanRun = runId ? String(runId).trim() : null;
+  const hasStreamSeq = streamSeq !== null && streamSeq !== undefined && Number.isFinite(Number(streamSeq));
+  const hasDialogueEpoch = dialogueEpoch !== null && dialogueEpoch !== undefined && Number.isFinite(Number(dialogueEpoch));
+  const wantedStreamSeq = hasStreamSeq ? Number(streamSeq) : null;
+  const wantedDialogueEpoch = hasDialogueEpoch ? Number(dialogueEpoch) : null;
+  const hasStreamIdentity = hasStreamSeq || hasDialogueEpoch;
+  const matchesStreamIdentity = candidate => {
+    if (!candidate) return false;
+    if (hasStreamSeq) {
+      if (candidate.clientStreamSeq === null || candidate.clientStreamSeq === undefined) return false;
+      if (Number(candidate.clientStreamSeq) !== wantedStreamSeq) return false;
+    }
+    if (hasDialogueEpoch) {
+      if (candidate.clientDialogueEpoch === null || candidate.clientDialogueEpoch === undefined) return false;
+      if (Number(candidate.clientDialogueEpoch) !== wantedDialogueEpoch) return false;
+    }
+    return true;
+  };
   let targetRun = cleanRun ? runs.get(cleanRun) || null : null;
-  if (!targetRun && cleanSession) {
+  if (targetRun && cleanSession && targetRun.sessionId !== cleanSession) {
+    targetRun = null;
+  }
+  if (targetRun && hasStreamIdentity && !matchesStreamIdentity(targetRun)) {
+    return {
+      ok: true,
+      sessionId: targetRun.sessionId || cleanSession || null,
+      runId: targetRun.runId || cleanRun,
+      aborted: false,
+      streamMismatch: true,
+      processGroupQuiescent: Boolean(targetRun.processGroupQuiescent),
+    };
+  }
+  if (!targetRun && hasStreamIdentity) {
+    for (const candidate of [...runs.values()].reverse()) {
+      if (!candidate || candidate.status !== 'running') continue;
+      if (cleanSession && candidate.sessionId !== cleanSession) continue;
+      if (!matchesStreamIdentity(candidate)) continue;
+      targetRun = candidate;
+      break;
+    }
+    if (!targetRun) {
+      return {
+        ok: true,
+        sessionId: cleanSession || null,
+        runId: cleanRun,
+        aborted: false,
+        streamMismatch: true,
+        processGroupQuiescent: true,
+      };
+    }
+  }
+  if (!targetRun && !hasStreamIdentity && cleanSession) {
+    // 兼容旧调用：未携带流标识时才允许按会话查找；携带流标识时严禁按会话整杀。
     for (const candidate of [...runs.values()].reverse()) {
       if (candidate.sessionId === cleanSession && candidate.status === 'running') {
         targetRun = candidate;
@@ -350,7 +403,8 @@ export async function abortActiveRun({ runs, hostPool, driverLoader, sessionId, 
       ok: true,
       sessionId: cleanSession || null,
       runId: cleanRun,
-      aborted: true,
+      aborted: !hasStreamIdentity,
+      ...(hasStreamIdentity ? { streamMismatch: true } : {}),
       processGroupQuiescent: true,
     };
   }

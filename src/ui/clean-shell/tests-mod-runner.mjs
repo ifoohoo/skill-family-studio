@@ -438,8 +438,11 @@ export function createTestsRunnerController({
   };
 
   const startTestRun = async ({ mode, testFile = null }) => {
-    if (!writable || tsState.runStatus === 'running') return;
+    if (!writable || tsState.runStatus === 'running' || tsState.aborting) return;
     opts?.onUserBusinessAction?.();
+    const mySeq = tsState.startRunSeq = (tsState.startRunSeq || 0) + 1;
+    tsState.pendingAbortSeq = 0;
+    tsState.aborting = false;
     clearTestRunTicker();
     streamConnector.stopStatusPolling();
     if (tsState.eventSource) { try { tsState.eventSource.close(); } catch {} tsState.eventSource = null; }
@@ -478,6 +481,22 @@ export function createTestsRunnerController({
         ...(testFile ? { testFile } : {}),
         ...(statusQueryTrack ? { track: statusQueryTrack, sliceId: statusQuerySliceId } : {}),
       });
+      if (tsState.pendingAbortSeq === mySeq || tsState.startRunSeq !== mySeq) {
+        if (started?.jobId && typeof apiPost === 'function') {
+          await apiPost('/api/studio/tests/abort', { repo: curRepoId, jobId: started.jobId }).catch(() => null);
+        }
+        clearTestRunTicker();
+        streamConnector.stopStatusPolling();
+        tsState.aborting = false;
+        tsState.pendingAbortSeq = 0;
+        tsState.activeJobId = null;
+        tsState.runStatus = 'aborted';
+        tsState.terminationReason = 'aborted';
+        syncTestRunLiveBadges();
+        appendConsoleLine(`\n${t('tests.runner.aborted_log')}\n`);
+        remountTestsIfActive();
+        return;
+      }
       tsState.activeJobId = started?.jobId || null;
       syncTestsHostObservation(tsState.activeJobId || '');
       const streamUrl = started?.streamUrl
@@ -506,6 +525,7 @@ export function createTestsRunnerController({
     } catch (err) {
       clearTestRunTicker();
       streamConnector.stopStatusPolling();
+      if (tsState.startRunSeq === mySeq) { tsState.aborting = false; tsState.pendingAbortSeq = 0; }
       tsState.runStatus = 'failed';
       const errCode = err?.code || err?.data?.code || err?.body?.code || '';
       const errStatus = Number(err?.statusCode ?? err?.status ?? 0);
@@ -544,7 +564,7 @@ export function createTestsRunnerController({
         label: isRunningSmoke ? t('tests.smoke_tests_running_elapsedsecnow_s', { elapsed_sec_now: elapsedSecNow }) : t('tests.run_smoke'),
         testId: 'tests-run-smoke-btn',
         ...(isSmokeAvailable ? { accentClass: isRunningSmoke ? 'st-btn is-loading' : 'st-btn-install-cta' } : { className: `st-btn${isRunningSmoke ? ' is-loading' : ''}` }),
-        disabled: !isSmokeAvailable || tsState.runStatus === 'running' || execLocked,
+        disabled: !isSmokeAvailable || tsState.runStatus === 'running' || tsState.aborting === true || execLocked,
         title: reviewGateBlocked
           ? lockTip
           : (!writable
@@ -556,7 +576,7 @@ export function createTestsRunnerController({
         label: isRunningFull ? t('tests.full_tests_running_elapsedsecnow_s', { elapsed_sec_now: elapsedSecNow }) : t('tests.run_full_tests'),
         testId: 'tests-run-full-btn',
         ...(!isSmokeAvailable ? { accentClass: isRunningFull ? 'st-btn is-loading' : 'st-btn-install-cta' } : { className: `st-btn${isRunningFull ? ' is-loading' : ''}` }),
-        disabled: tsState.runStatus === 'running' || execLocked,
+        disabled: tsState.runStatus === 'running' || tsState.aborting === true || execLocked,
         title: !execLocked ? t('tests.run_all_automated_tests_script_all_passed_unlock_official_publish') : lockTip,
         onClick: () => { void startTestRun({ mode: 'full' }); },
       };
@@ -585,16 +605,26 @@ export function createTestsRunnerController({
           label: t('tests.stop_run'),
           testId: 'tests-abort-run-btn',
           className: 'st-btn st-btn-amber',
+          disabled: tsState.aborting === true,
           onClick: async () => {
+            const mySeq = tsState.startRunSeq || 0;
+            tsState.aborting = true;
+            tsState.pendingAbortSeq = mySeq;
             clearTestRunTicker();
             streamConnector.stopStatusPolling();
             if (tsState.eventSource) { try { tsState.eventSource.close(); } catch {} tsState.eventSource = null; }
+            syncTestRunLiveBadges();
+            remountTestsIfActive();
+            const jobId = tsState.activeJobId;
+            if (!jobId) return;
+            if (typeof apiPost === 'function') {
+              await apiPost('/api/studio/tests/abort', { repo: curRepoId, jobId }).catch(() => null);
+            }
+            tsState.aborting = false;
+            tsState.pendingAbortSeq = 0;
             tsState.runStatus = 'aborted';
             tsState.terminationReason = 'aborted';
             syncTestRunLiveBadges();
-            if (typeof apiPost === 'function' && tsState.activeJobId) {
-              await apiPost('/api/studio/tests/abort', { repo: curRepoId, jobId: tsState.activeJobId }).catch(() => null);
-            }
             appendConsoleLine(`\n${t('tests.runner.aborted_log')}\n`);
             remountTestsIfActive();
           },

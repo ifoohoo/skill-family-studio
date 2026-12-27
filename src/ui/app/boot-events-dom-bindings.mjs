@@ -37,6 +37,7 @@ import {
   closeRepoPopover,
   showStudioToast,
 } from './api-and-feedback.mjs';
+import { syncModuleTabBarFades } from './onboarding-shell-tabs.mjs';
 
 export function bindStudioBootDomEvents() {
   const toggleTheme = () => {
@@ -172,18 +173,18 @@ export function bindStudioBootDomEvents() {
     appActions.toggleUiMode?.();
   });
 
-  const syncModuleTabBarFades = () => {
-    const bar = document.getElementById('studioModuleTabBar');
-    if (!bar) return;
-    const maxScroll = Math.max(0, bar.scrollWidth - bar.clientWidth);
-    bar.classList.toggle('fade-left', maxScroll > 2 && bar.scrollLeft > 2);
-    bar.classList.toggle('fade-right', maxScroll > 2 && bar.scrollLeft < maxScroll - 2);
-  };
   const moduleTabBarEl = document.getElementById('studioModuleTabBar');
   if (moduleTabBarEl) {
-    moduleTabBarEl.addEventListener('scroll', syncModuleTabBarFades, { passive: true });
-    window.addEventListener('resize', syncModuleTabBarFades, { passive: true });
-    syncModuleTabBarFades();
+    const syncFades = () => syncModuleTabBarFades(moduleTabBarEl);
+    moduleTabBarEl.addEventListener('scroll', syncFades, { passive: true });
+    window.addEventListener('resize', syncFades, { passive: true });
+    if (typeof ResizeObserver === 'function') {
+      try {
+        const tabBarResizeObserver = new ResizeObserver(syncFades);
+        tabBarResizeObserver.observe(moduleTabBarEl);
+      } catch {}
+    }
+    syncFades();
   }
   if (typeof window !== 'undefined' && !window.__studioSidebarResizeBound) {
     window.__studioSidebarResizeBound = true;

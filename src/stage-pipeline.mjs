@@ -11,9 +11,17 @@ export { adoptHandoffToSession } from './handoff-collector.mjs';
 
 export {
   ALLOWED_PIPELINE_STAGES,
+  DEFAULT_HOST_PRIORITY,
   loadExecutionDriver,
   getStudioEnvironmentState,
   updateStudioEnvironmentConfig,
+  readPreferencesSafe,
+  writePreferencesSafe,
+  updatePreferencesSafe,
+  resolvePreferencesHome,
+  resolveEffectiveHostSelection,
+  computeCliEnvProbeConfigDigest,
+  selectEffectiveHostId,
   extractTextFromJsonlTranscript,
   readManagedReplyFromTrace,
 } from './stage-pipeline/environment.mjs';

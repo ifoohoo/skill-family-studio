@@ -127,6 +127,7 @@ function renderReviewReport({ trackKey, label, record, tsState, mk, badge, testB
   const details = mk('details', null, 'st-three-track-report');
   details.setAttribute('data-testid', `three-track-report-${trackKey}`);
   details.setAttribute('data-preserve-key', `three-track-report-${trackKey}`);
+  details.title = t('tests.hub.report_diagnostic_files_title');
   tsState.threeTrackReportOpen = tsState.threeTrackReportOpen || {};
   if (tsState.threeTrackReportOpen[trackKey]) details.open = true;
   details.addEventListener('toggle', () => { tsState.threeTrackReportOpen[trackKey] = Boolean(details.open); });
@@ -333,7 +334,7 @@ export function renderThreeTrackVerificationConsole({
   const t2CanDispatch = Boolean(writable && t1.visualPassed && t2FrameCount > 0 && typeof apiPost === 'function' && typeof onOpenAnchorSession === 'function');
   const c2MetaText = isHydrating
     ? t('tests.in_progress_read_walkthrough_record')
-    : formatReviewSummaryText(t2.record, Boolean(t2.stale), t('tests.not_yet_done_independent_host_freeze_snapshot_frame_structured_conclusion'));
+    : (t2.record ? '' : formatReviewSummaryText(null, false, t('tests.not_yet_done_independent_host_freeze_snapshot_frame_structured_conclusion')));
   const c2Actions = mk('div', null, 'st-three-track-actions');
   if (wuPanelEl && wuStatus?.enabled) {
     const wuMustAutoExpand = Boolean(wuStatus.blocked || wuStatus.errorCode === 'CONFIG_ERROR' || wuStatus.evidenceStale || wuStatus.stageDecision === 'SKIPPED_NOT_EVALUATED');
@@ -362,7 +363,7 @@ export function renderThreeTrackVerificationConsole({
   col2.append(
     c2Head,
     mk('p', t('tests.independent_host_read_source_doc_latest_snapshot_frame_first_use_entry_status'), 'st-three-track-desc'),
-    mk('div', c2MetaText, 'st-three-track-meta'),
+    ...(c2MetaText ? [mk('div', c2MetaText, 'st-three-track-meta')] : []),
     ...(formatAssignmentText(t2.latestAssignment) ? [mk('div', formatAssignmentText(t2.latestAssignment), 'st-three-track-meta')] : []),
     c2Actions,
   );
@@ -378,7 +379,7 @@ export function renderThreeTrackVerificationConsole({
   const c3FrameLine = isHydrating
     ? t('tests.in_progress_snapshot_screenshot')
     : (totalFrames > 0 ? t('tests.freeze_snapshot_totalframes_frame_dispatch_record_frame_path_sha_256', { total_frames: totalFrames }) : t('tests.current_none_snapshot_screenshot_run_automated'));
-  const c3ReviewLine = isHydrating ? '' : formatReviewSummaryText(t3.record, Boolean(t3.stale), t('tests.not_yet_done_none'));
+  const c3ReviewLine = isHydrating ? '' : (t3.record ? '' : formatReviewSummaryText(null, false, t('tests.not_yet_done_none')));
   const c3Actions = mk('div', null, 'st-three-track-actions');
   const launchT3Btn = testBtn(
     tsState.threeTrackDispatchBusy.track3 ? t('tests.in_progress_dispatch') : t('tests.dispatch_review'),

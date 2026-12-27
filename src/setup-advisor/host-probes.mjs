@@ -25,6 +25,7 @@ import {
 } from './fs-helpers.mjs';
 
 let cachedSetupProbeHosts = null;
+let cachedSetupCliEnvLoader = null;
 export async function probeAvailableHosts(opts) {
   if (!cachedSetupProbeHosts) {
     try {
@@ -33,6 +34,7 @@ export async function probeAvailableHosts(opts) {
         const localMod = await import(pathToFileURL(localPath).href);
         if (typeof localMod?.probeAvailableHosts === 'function') {
           cachedSetupProbeHosts = localMod.probeAvailableHosts;
+          cachedSetupCliEnvLoader = typeof localMod?.loadEnvFromCliInitScript === 'function' ? localMod.loadEnvFromCliInitScript : null;
         }
       }
     } catch {}
@@ -43,7 +45,7 @@ export async function probeAvailableHosts(opts) {
   return cachedSetupProbeHosts(opts);
 }
 
-export async function probeHostsIsolated({ homeDir, env = process.env, disableGlobalFallbacks = false } = {}) {
+export async function probeHostsIsolated({ homeDir, env = process.env, disableGlobalFallbacks = false, cliEnvInitScript = null } = {}) {
   const effectiveEnv = env && typeof env === 'object' ? env : process.env;
   const effectiveHome = resolve(
     typeof homeDir === 'string' && homeDir.trim()
@@ -54,13 +56,28 @@ export async function probeHostsIsolated({ homeDir, env = process.env, disableGl
   );
   const skipGlobal = Boolean(disableGlobalFallbacks || effectiveEnv?.STUDIO_DISABLE_GLOBAL_HOST_FALLBACKS === '1');
   if (!skipGlobal) {
-    return probeAvailableHosts({ homeDir: effectiveHome, env: effectiveEnv }).catch(() => []);
+    return probeAvailableHosts({ homeDir: effectiveHome, env: effectiveEnv, cliEnvInitScript }).catch(() => []);
+  }
+  const probeEnv = { ...effectiveEnv };
+  if (typeof cliEnvInitScript === 'string' && cliEnvInitScript.trim()) {
+    try {
+      if (!cachedSetupProbeHosts) await probeAvailableHosts({ homeDir: effectiveHome, env: effectiveEnv });
+      if (typeof cachedSetupCliEnvLoader === 'function') {
+        const loaded = cachedSetupCliEnvLoader(cliEnvInitScript, { homeDir: effectiveHome, baseEnv: effectiveEnv });
+        if (loaded?.ok && loaded.envVars && typeof loaded.envVars === 'object') {
+          for (const [key, val] of Object.entries(loaded.envVars)) {
+            if (key === 'PATH' && probeEnv.PATH) probeEnv.PATH = `${val}${process.platform === 'win32' ? ';' : ':'}${probeEnv.PATH}`;
+            else probeEnv[key] = val;
+          }
+        }
+      }
+    } catch {}
   }
   const results = [];
   for (const item of MANAGED_HOST_BINS) {
     const found = await isExecutableAvailable(item.bin, {
       homeDir: effectiveHome,
-      env: effectiveEnv,
+      env: probeEnv,
       disableGlobalFallbacks: true,
     });
     results.push({
@@ -70,6 +87,7 @@ export async function probeHostsIsolated({ homeDir, env = process.env, disableGl
       runtimeReady: found,
       executableSha256: null,
       localConfigPresent: false,
+      stale_ok: false,
     });
   }
   return results;

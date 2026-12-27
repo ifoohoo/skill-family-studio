@@ -28,6 +28,13 @@ import {
   validateVerifyOnlyClosure,
 } from './cold-review-rounds.mjs';
 
+import {
+  assertNoArtifactInboxTargets,
+  isArtifactInboxTargetPath,
+} from './artifact-inbox-guard.mjs';
+
+export { assertNoArtifactInboxTargets, isArtifactInboxTargetPath };
+
 const SLUG_RE = /^[a-z0-9][a-z0-9._-]{1,80}$/;
 const VALID_VERDICTS = new Set(['PASS', 'CONDITIONAL_PASS', 'REVISE', 'FAIL']);
 
@@ -78,6 +85,7 @@ function normalizeTargetRelPath(raw) {
 }
 
 async function computeContainedFileSha256(repoReal, relPath) {
+  await assertNoArtifactInboxTargets(repoReal, [relPath]);
   const norm = normalizeTargetRelPath(relPath);
   if (!norm) throw makeArchiveErr(400, 'INVALID_TARGET_PATH', `无效的审阅目标路径：${relPath}`);
   const absRepo = await realpath(resolve(repoReal)).catch(() => resolve(repoReal));
@@ -103,6 +111,7 @@ async function computeContainedFileSha256(repoReal, relPath) {
 }
 
 export async function snapshotReviewTargetHashes(repoReal, targetPaths = []) {
+  await assertNoArtifactInboxTargets(repoReal, targetPaths);
   const list = (Array.isArray(targetPaths) ? targetPaths : [])
     .map(normalizeTargetRelPath)
     .filter(Boolean);
@@ -271,6 +280,8 @@ export async function archiveIndependentReviewReceipt({
   if (hitlConfirmed !== true) {
     throw makeArchiveErr(400, 'HITL_CONFIRMATION_REQUIRED', '归档独立审阅收据必须经人工显式确认（hitlConfirmed: true）。');
   }
+  await assertNoArtifactInboxTargets(repoReal, targetSnapshots);
+  if (boundSession) await assertNoArtifactInboxTargets(repoReal, boundSession?.coldReviewMeta?.targetSnapshots || []);
   const rawSlug = String(slug ?? '').trim().toLowerCase();
   const explicitSlug = rawSlug || null;
   if (explicitSlug && !SLUG_RE.test(explicitSlug)) {
@@ -283,6 +294,7 @@ export async function archiveIndependentReviewReceipt({
       reviewerHostId,
       reviewerModelId,
     });
+    await assertNoArtifactInboxTargets(repoReal, boundReview.targetSnapshots);
     if (clientSnapshots.length > 0 && !targetSnapshotsStrictEqual(clientSnapshots, boundReview.targetSnapshots)) {
       throw makeArchiveErr(409, 'TARGET_SNAPSHOTS_MISMATCH', '客户端提交的 targetSnapshots 与服务端冻结快照不一致，已拒止归档。');
     }

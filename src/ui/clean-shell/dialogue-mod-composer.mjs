@@ -32,9 +32,15 @@ import {
   syncActiveRunAndHostInPlace,
 } from './dialogue-send-controller.mjs';
 import {
-  activateSessionBucket, captureBoundRedactionSendExtra, ensureSessionBucket, getSessionDraftText,
+  activateSessionBucket, beginSendingPendingWindow, bumpDialogueEpoch, captureBoundRedactionSendExtra,
+  clearSendingPendingWindow, ensureSessionBucket, getDialogueEpoch, getSessionDraftText,
   normalizeSessionSlotId, reconcileStartedSessionBucket, setSessionDraftText, shouldTriggerChatSendKeydown,
 } from './dialogue-mod-composer-keys.mjs';
+import {
+  abortOverwrittenStreamIfAuthorized,
+  prepareSameSessionStreamOverride,
+  stopActiveDialogueStream,
+} from './dialogue-send-guards.mjs';
 import {
   attachDialogueAuthoritativeStream,
   persistActiveClarifyScope,
@@ -140,11 +146,29 @@ export function renderDialogueComposerAndClarify(doc, {
     const sidAtStart = dlg.activeSessionByRepo?.[curRepoId] ?? dlg.activeSessionId ?? null;
     const startBucket = ensureSessionBucket(dlg, curRepoId, sidAtStart);
     if (!dlg.streamingActive && startBucket.streamingActive && !startBucket.eventSource) startBucket.streamingActive = false;
-    if (!safePrompt || startBucket.streamingActive || dlg.streamingActive) return;
+    if (!safePrompt) return;
+    if (startBucket.streamingActive || dlg.streamingActive) {
+      const overridden = prepareSameSessionStreamOverride({
+        dlg,
+        repoId: curRepoId,
+        sessionId: sidAtStart,
+        bucket: startBucket,
+        apiPost,
+      });
+      if (!overridden) return;
+    }
     const nowMs = Date.now();
     if (dlg._lastSendSig === safePrompt && nowMs - (dlg._lastSendAt || 0) < 900) return;
     dlg._lastSendSig = safePrompt;
     dlg._lastSendAt = nowMs;
+    const sendEpoch = bumpDialogueEpoch(dlg, 'new_send');
+    dlg.lastStreamActivityAt = nowMs;
+    const pendingWindow = beginSendingPendingWindow(dlg, {
+      repoId: curRepoId,
+      sessionId: sidAtStart,
+      epoch: sendEpoch,
+      nowMs,
+    });
     if (dlg.blankDialogueIsolatedByRepo) delete dlg.blankDialogueIsolatedByRepo[curRepoId];
     dlg._userScrolledUp = false;
     dlg._forceScrollBottomOnce = true;
@@ -186,9 +210,11 @@ export function renderDialogueComposerAndClarify(doc, {
     }
     const myStreamSeq = (startBucket.streamSeq = (Number(startBucket.streamSeq) || 0) + 1);
     dlg.streamSeq = myStreamSeq;
+    startBucket.dialogueEpoch = sendEpoch;
     startBucket.streamingActive = true;
     dlg.streamingActive = true;
-    startStreamTicker(assistantTurn, myStreamSeq);
+    dlg.lastStreamActivityAt = Date.now();
+    startStreamTicker(assistantTurn, myStreamSeq, sendEpoch);
     rerenderDialogue();
     scrollDialogueStreamToBottom(host, streamEl, dlg, true);
 
@@ -233,10 +259,25 @@ export function renderDialogueComposerAndClarify(doc, {
             title: resolvedTitle,
             reviewTargets: resolvedIsolatedToken ? undefined : (Array.isArray(sendExtra.reviewTargets) ? sendExtra.reviewTargets : undefined),
             ...(!resolvedIsolatedToken && Array.isArray(sendExtra.coldReviewTargetPaths) && sendExtra.coldReviewTargetPaths.length > 0 ? { coldReviewTargetPaths: sendExtra.coldReviewTargetPaths } : {}),
+            streamSeq: myStreamSeq,
+            dialogueEpoch: sendEpoch,
             prompt: promptToDispatch,
             message: promptToDispatch,
           })
         : { ok: true, localEcho: true };
+      if (getDialogueEpoch(dlg) !== sendEpoch) {
+        clearSendingPendingWindow(dlg, pendingWindow);
+        abortOverwrittenStreamIfAuthorized({
+          dlg,
+          repoId: curRepoId,
+          sessionId: sidAtStart,
+          streamSeq: myStreamSeq,
+          dialogueEpoch: sendEpoch,
+          started,
+          apiPost,
+        });
+        return;
+      }
       if (resolvedIsolatedToken && started?.sessionId && started?.runId) {
         dlg.isolatedRunBindingByToken = dlg.isolatedRunBindingByToken || {};
         dlg.isolatedRunBindingByToken[resolvedIsolatedToken] = {
@@ -283,9 +324,17 @@ export function renderDialogueComposerAndClarify(doc, {
       if (liveBucket.streamSeq !== myStreamSeq || !liveBucket.streamingActive) {
         assistantTurn.isStreaming = false;
         assistantTurn.aborted = true;
-        if (typeof apiPost === 'function' && started?.runId) {
-          void apiPost('/api/studio/sessions/abort', { sessionId: targetSid || dlg.activeSessionId, runId: started.runId }).catch(() => null);
-        }
+        clearSendingPendingWindow(dlg, pendingWindow);
+        abortOverwrittenStreamIfAuthorized({
+          dlg,
+          repoId: curRepoId,
+          sessionId: sidAtStart,
+          streamSeq: myStreamSeq,
+          dialogueEpoch: sendEpoch,
+          started,
+          fallbackSessionId: targetSid,
+          apiPost,
+        });
         rerenderDialogue();
         return;
       }
@@ -305,9 +354,11 @@ export function renderDialogueComposerAndClarify(doc, {
         isViewing: isViewingBucket(liveBucket),
       });
 
+      clearSendingPendingWindow(dlg, pendingWindow);
       if (started?.streamUrl && typeof EventSource !== 'undefined') {
         attachDialogueAuthoritativeStream({
           doc, host, streamEl, dlg, opts, curRepoId, targetSid, liveBucket, myStreamSeq,
+          dialogueEpoch: sendEpoch,
           started, assistantTurn, safePrompt, sendExtra, activeMeta, clientTurnId,
           apiJson, clearStreamTicker, rerenderDialogue, isViewingBucket,
         });
@@ -322,6 +373,8 @@ export function renderDialogueComposerAndClarify(doc, {
       opts.onSessionsChanged?.();
       rerenderDialogue();
     } catch (err) {
+      clearSendingPendingWindow(dlg, pendingWindow);
+      if (getDialogueEpoch(dlg) !== sendEpoch) return;
       clearStreamTicker();
       dlg._lastSendSig = '';
       dlg._lastSendAt = 0;
@@ -368,7 +421,13 @@ export function renderDialogueComposerAndClarify(doc, {
     const curBucket = ensureSessionBucket(dlg, curRepoId, curSid);
     if (!dlg.streamingActive && curBucket.streamingActive && !curBucket.eventSource) curBucket.streamingActive = false;
     const prompt = String(overridePrompt ?? compTa.value ?? getSessionDraftText(dlg, curRepoId, curSid) ?? '').trim();
-    if (!prompt || curBucket.streamingActive || dlg.streamingActive) return;
+    if (!prompt) return;
+    if (curBucket.streamingActive || dlg.streamingActive) {
+      const curSlot = normalizeSessionSlotId(curSid);
+      const activeSlotNow = normalizeSessionSlotId(dlg.activeSessionByRepo?.[curRepoId] ?? dlg.activeSessionId);
+      const canOverrideSameSession = Boolean(curSid) && curSlot === activeSlotNow && curBucket.streamingActive;
+      if (!canOverrideSameSession) return;
+    }
     const isIntranetTier = state?.navState?.securityTier === 'intranet' || state?.navState?.securityTier === 'intranet_private';
     if (!isIntranetTier) {
       const sensCheck = inspectClientChatSensitivity(prompt);
@@ -534,26 +593,13 @@ export function renderDialogueComposerAndClarify(doc, {
   const abortBtn = testBtn(t('dialogue.stop_ui_1723'), 'clean-acp-abort-btn', 'st-btn st-btn-amber clean-acp-abort-btn', async () => {
     const curSid = dlg.activeSessionByRepo?.[curRepoId] ?? dlg.activeSessionId ?? null;
     const curBucket = ensureSessionBucket(dlg, curRepoId, curSid);
-    curBucket.streamSeq = (Number(curBucket.streamSeq) || 0) + 1;
-    dlg.streamSeq = curBucket.streamSeq;
-    clearStreamTicker();
-    if (curBucket.eventSource) { try { curBucket.eventSource.close(); } catch {} curBucket.eventSource = null; }
-    if (dlg.eventSource) { try { dlg.eventSource.close(); } catch {} dlg.eventSource = null; }
-    const runIdToAbort = curBucket.activeRunId || dlg.activeRunId;
-    curBucket.streamingActive = false;
-    curBucket.activeRunId = null;
-    dlg.streamingActive = false;
-    dlg.activeRunId = null;
-    const repoTurns = Array.isArray(curBucket.turns) ? curBucket.turns : [];
-    for (const turn of repoTurns) {
-      if (turn && turn.isStreaming) {
-        if (turn.startedAt) {
-          turn.thoughtSeconds = Math.max(0.3, (Date.now() - turn.startedAt) / 1000).toFixed(1);
-        }
-        turn.isStreaming = false;
-        turn.aborted = true;
-      }
-    }
+    const { overwrittenStreamSeq, overwrittenEpoch, runIdToAbort } = stopActiveDialogueStream({
+      dlg,
+      repoId: curRepoId,
+      sessionId: curSid,
+      bucket: curBucket,
+      clearTicker: clearStreamTicker,
+    });
     rerenderDialogue();
     const focusComposer = () => {
       try {
@@ -564,7 +610,12 @@ export function renderDialogueComposerAndClarify(doc, {
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(focusComposer);
     else focusComposer();
     if (typeof apiPost === 'function' && runIdToAbort) {
-      await apiPost('/api/studio/sessions/abort', { sessionId: curSid, runId: runIdToAbort }).catch(() => null);
+      await apiPost('/api/studio/sessions/abort', {
+        sessionId: curSid,
+        runId: runIdToAbort,
+        streamSeq: overwrittenStreamSeq,
+        dialogueEpoch: overwrittenEpoch,
+      }).catch(() => null);
     }
     onToast?.(t('dialogue.stop_current_input_restored_continue_send'), { tone: 'amber' });
   });

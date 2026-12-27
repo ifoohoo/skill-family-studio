@@ -27,7 +27,32 @@ import {
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { probeHostsIsolated } from '../setup-advisor.mjs';
 import { assertSafePathWithinBase, inspectAppInstallStatus, resolveDefaultStudioPaths } from '../app-installer.mjs';
-import { writeAtomicWithFsync } from '../runtime-store.mjs';
+import {
+  ALLOWED_PREFERRED_HOSTS,
+  ALLOWED_UI_MODES,
+  PREFERRED_HOST_ALIASES,
+  cacheLastValidPreferences,
+  enqueuePreferenceWrite,
+  getLastValidPreferencesSnapshot,
+  normalizeCliEnvInitScript,
+  normalizePreferencesDocument,
+  normalizePreferredCredentialId,
+  normalizePreferredHostIdForPreference,
+  readPreferencesSafe,
+  resolvePreferencesContext,
+  resolvePreferencesHome,
+  updatePreferencesSafe,
+  writePreferencesAtomicUnlocked,
+  writePreferencesSafe,
+} from './environment-preferences.mjs';
+
+export {
+  getLastValidPreferencesSnapshot,
+  readPreferencesSafe,
+  resolvePreferencesHome,
+  updatePreferencesSafe,
+  writePreferencesSafe,
+};
 
 async function loadDriverCapabilitiesSyncInit() {
   try {
@@ -77,16 +102,7 @@ export const ALLOWED_PIPELINE_STAGES = Object.freeze([
   'activate_or_publish',
 ]);
 
-const ALLOWED_PREFERRED_HOSTS = new Set([
-  'auto',
-  'claude-code',
-  'codex',
-  'deepseek-harness',
-  'kimi-code',
-  'antigravity',
-]);
-
-const DEFAULT_HOST_PRIORITY = Object.freeze([
+export const DEFAULT_HOST_PRIORITY = Object.freeze([
   'claude-code',
   'codex',
   'antigravity',
@@ -94,7 +110,6 @@ const DEFAULT_HOST_PRIORITY = Object.freeze([
   'kimi-code',
 ]);
 
-const ALLOWED_UI_MODES = new Set(['auto', 'focus', 'architect']);
 export const MAX_PIPELINE_JOBS = 40;
 export const MAX_PIPELINE_SSE_CLIENTS = 16;
 export const pipelineJobs = new Map();
@@ -121,45 +136,6 @@ export async function loadExecutionDriver() {
   return {
     probeAvailableHosts: async () => [],
     runManagedHostCliSession: null,
-  };
-}
-
-function normalizeCliEnvInitScript(raw) {
-  if (raw === null || raw === undefined) return '';
-  if (typeof raw !== 'string') return undefined;
-  const trimmed = raw.trim();
-  if (!trimmed) return '';
-  if (trimmed.length > 512 || /[\0\r\n]/.test(trimmed)) return undefined;
-  return trimmed;
-}
-
-function normalizePreferredCredentialId(raw) {
-  if (raw === null || raw === undefined) return null;
-  if (typeof raw !== 'string' && typeof raw !== 'number') return undefined;
-  const trimmed = String(raw).trim();
-  if (!trimmed) return null;
-  if (
-    trimmed === '.'
-    || trimmed === '..'
-    || ['__proto__', 'constructor', 'prototype'].includes(trimmed)
-    || !/^[A-Za-z0-9._-]{1,64}$/.test(trimmed)
-  ) {
-    return undefined;
-  }
-  return trimmed;
-}
-
-function defaultPreferencesDoc(defaultProjectsRoot) {
-  return {
-    schemaVersion: 1,
-    defaultWorkspaceRoot: defaultProjectsRoot,
-    lastWorkspaceRoot: null,
-    preferredHostId: 'auto',
-    preferredReviewerHostId: 'auto',
-    preferredCredentialId: null,
-    cliEnvInitScript: '',
-    uiMode: 'auto',
-    readonly: false,
   };
 }
 
@@ -202,51 +178,6 @@ export function deriveSafeProjectSlug(rawTitle, fallbackPrefix = 'custom-skill')
   }
   const digest = createHash('sha256').update(raw || String(Date.now()), 'utf8').digest('hex').slice(0, 6);
   return `${fallbackPrefix}-${digest}`;
-}
-
-export async function readPreferencesSafe(homeDir) {
-  const paths = resolveDefaultStudioPaths({ homeDir });
-  const defaults = defaultPreferencesDoc(paths.defaultProjectsRoot);
-  try {
-    await assertSafePathWithinBase(paths.homeDir, paths.prefsFile);
-    if (!(await isRegularFileNoFollow(paths.prefsFile))) {
-      return { paths, preferences: defaults };
-    }
-    const parsed = JSON.parse(await readFile(paths.prefsFile, 'utf8'));
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return { paths, preferences: defaults };
-    }
-    const parsedPrefCred = normalizePreferredCredentialId(parsed.preferredCredentialId);
-    const parsedCliInit = normalizeCliEnvInitScript(parsed.cliEnvInitScript);
-    return {
-      paths,
-      preferences: {
-        schemaVersion: 1,
-        defaultWorkspaceRoot: paths.defaultProjectsRoot,
-        lastWorkspaceRoot: typeof parsed.lastWorkspaceRoot === 'string' && parsed.lastWorkspaceRoot.trim()
-          ? parsed.lastWorkspaceRoot.trim()
-          : null,
-        preferredHostId: ALLOWED_PREFERRED_HOSTS.has(parsed.preferredHostId) ? parsed.preferredHostId : 'auto',
-        preferredReviewerHostId: ALLOWED_PREFERRED_HOSTS.has(parsed.preferredReviewerHostId) ? parsed.preferredReviewerHostId : 'auto',
-        preferredCredentialId: parsedPrefCred === undefined ? null : parsedPrefCred,
-        cliEnvInitScript: parsedCliInit === undefined ? '' : parsedCliInit,
-        uiMode: ALLOWED_UI_MODES.has(parsed.uiMode) ? parsed.uiMode : 'auto',
-        readonly: Boolean(parsed.readonly),
-      },
-    };
-  } catch {
-    return { paths, preferences: defaults };
-  }
-}
-
-export async function writePreferencesSafe(paths, preferences) {
-  await assertSafePathWithinBase(paths.homeDir, paths.prefsDir);
-  await mkdir(paths.prefsDir, { recursive: true });
-  await assertSafePathWithinBase(paths.homeDir, paths.defaultProjectsRoot);
-  await mkdir(paths.defaultProjectsRoot, { recursive: true });
-  await writeAtomicWithFsync(paths.prefsFile, `${JSON.stringify(preferences, null, 2)}\n`, {
-    baseDir: paths.homeDir,
-  });
 }
 
 async function listManagedProjects(defaultProjectsRoot) {
@@ -334,17 +265,54 @@ export function pickUsableCredentialProfile(profiles = [], preferredCredentialId
   return candidates[0];
 }
 
-export function selectEffectiveHostId(availableHosts, preferredHostId = 'auto') {
+export function resolveEffectiveHostSelection(availableHosts, preferredHostId = 'auto') {
   const hosts = Array.isArray(availableHosts) ? availableHosts : [];
-  if (preferredHostId && preferredHostId !== 'auto') {
-    const matched = hosts.find(h => h?.hostId === preferredHostId && h.available);
-    if (matched) return matched.hostId;
+  const requested = String(preferredHostId ?? 'auto').trim().toLowerCase();
+  const normalized = requested === '' || requested === 'auto'
+    ? 'auto'
+    : (PREFERRED_HOST_ALIASES.get(requested) || requested);
+  const hostIdOf = h => h?.hostId || h?.id || null;
+  if (normalized !== 'auto') {
+    const candidate = hosts.find(h => hostIdOf(h) === normalized && h?.available && h?.runtimeReady !== false);
+    const staleBlocked = Boolean(candidate && candidate.stale_ok === true);
+    const matched = staleBlocked ? null : candidate;
+    return {
+      hostId: matched ? hostIdOf(matched) : null,
+      hostResolvedFrom: 'explicit',
+      preferredHostId: normalized,
+      preferredHostUnavailable: !matched,
+      ...(staleBlocked ? { preferredHostStale: true } : {}),
+    };
   }
   for (const id of DEFAULT_HOST_PRIORITY) {
-    const hit = hosts.find(h => h?.hostId === id && h.available && h.runtimeReady);
-    if (hit) return hit.hostId;
+    const hit = hosts.find(h => hostIdOf(h) === id && h?.available && h?.runtimeReady);
+    if (hit) {
+      return {
+        hostId: hostIdOf(hit),
+        hostResolvedFrom: 'auto',
+        preferredHostId: 'auto',
+        preferredHostUnavailable: false,
+      };
+    }
   }
-  return null;
+  return { hostId: null, hostResolvedFrom: 'auto', preferredHostId: 'auto', preferredHostUnavailable: false };
+}
+
+export function selectEffectiveHostId(availableHosts, preferredHostId = 'auto') {
+  return resolveEffectiveHostSelection(availableHosts, preferredHostId).hostId;
+}
+
+export function computeCliEnvProbeConfigDigest(driver, cliEnvInitScript, { homeDir = null, env = process.env } = {}) {
+  const safeEnv = env && typeof env === 'object' ? env : process.env;
+  let loaded = null;
+  if (typeof driver?.loadEnvFromCliInitScript === 'function') {
+    loaded = driver.loadEnvFromCliInitScript(cliEnvInitScript || '', { homeDir: homeDir || safeEnv?.HOME || undefined, baseEnv: safeEnv });
+  }
+  return createHash('sha256').update(JSON.stringify({
+    configDigest: loaded?.configDigest || String(cliEnvInitScript || ''),
+    homeHash: homeDir ? createHash('sha256').update(String(homeDir), 'utf8').digest('hex') : null,
+    envHash: createHash('sha256').update(JSON.stringify(Object.keys(safeEnv).sort().map(k => [k, String(safeEnv[k] ?? '')]))).digest('hex'),
+  }), 'utf8').digest('hex');
 }
 
 /**
@@ -355,20 +323,46 @@ export async function getStudioEnvironmentState({
   scanRoots = null,
   writable = true,
   homeDir = homedir(),
+  effectiveHomeDir = undefined,
   runtimeBaseDir = null,
   env = process.env,
+  fallbackPreferences = null,
+  preferredHostIdOverride = undefined,
 } = {}) {
   const driver = await loadExecutionDriver();
-  const [probedHosts, { paths, preferences }, appInstallStatus] = await Promise.all([
+  const prefsHomeInput = {
+    effectiveHomeDir: effectiveHomeDir ?? null,
+    homeDir: typeof homeDir === 'string' ? homeDir : null,
+  };
+  let prefsRead;
+  const memoryFallback = (fallbackPreferences && typeof fallbackPreferences === 'object')
+    ? fallbackPreferences
+    : getLastValidPreferencesSnapshot(prefsHomeInput);
+  try {
+    prefsRead = await readPreferencesSafe(prefsHomeInput, {
+      fallbackPreferences: memoryFallback,
+    });
+  } catch (err) {
+    if (!preferredHostIdOverride) throw err;
+    const fallbackPaths = resolveDefaultStudioPaths({ homeDir: resolvePreferencesHome(prefsHomeInput) });
+    prefsRead = {
+      paths: fallbackPaths,
+      preferences: normalizePreferencesDocument({ preferredHostId: preferredHostIdOverride }, fallbackPaths),
+      readError: err,
+      degraded: true,
+    };
+  }
+  const { paths, preferences } = prefsRead;
+  const probeHomeDir = paths.homeDir;
+  const cliEnvInitScript = preferences.cliEnvInitScript || '';
+  const [probedHosts, appInstallStatus] = await Promise.all([
     (env?.STUDIO_DISABLE_GLOBAL_HOST_FALLBACKS === '1'
-      ? probeHostsIsolated({ homeDir, env, disableGlobalFallbacks: true })
-      : driver.probeAvailableHosts({ homeDir, env })).catch(() => []),
-    readPreferencesSafe(homeDir),
-    inspectAppInstallStatus({ homeDir }),
+      ? probeHostsIsolated({ homeDir: probeHomeDir, env, disableGlobalFallbacks: true, cliEnvInitScript })
+      : driver.probeAvailableHosts({ homeDir: probeHomeDir, env, cliEnvInitScript })).catch(() => []),
+    inspectAppInstallStatus({ homeDir: probeHomeDir }),
   ]);
 
   const availableHosts = Array.isArray(probedHosts) ? [...probedHosts] : [];
-
   const managedProjects = await listManagedProjects(paths.defaultProjectsRoot);
 
   let activeRoot = null;
@@ -384,14 +378,14 @@ export async function getStudioEnvironmentState({
     hasExplicitRoot = false;
   }
 
-  const effectiveHostId = selectEffectiveHostId(availableHosts, preferences.preferredHostId);
+  const selection = resolveEffectiveHostSelection(availableHosts, preferences.preferredHostId);
+  const effectiveHostId = selection.hostId;
   const effectiveUiMode = await computeEffectiveUiMode({
     uiMode: preferences.uiMode,
     activeRoot,
     defaultProjectsRoot: paths.defaultProjectsRoot,
     hasExplicitRoot,
   });
-  const cliEnvInitScript = preferences.cliEnvInitScript || '';
   let cliEnvInitStatus = {
     configured: false,
     exists: false,
@@ -402,7 +396,7 @@ export async function getStudioEnvironmentState({
   };
   if (cliEnvInitScript && typeof driver.loadEnvFromCliInitScript === 'function') {
     const probed = driver.loadEnvFromCliInitScript(cliEnvInitScript, {
-      homeDir,
+      homeDir: probeHomeDir,
       baseEnv: env,
     });
     cliEnvInitStatus = {
@@ -430,6 +424,14 @@ export async function getStudioEnvironmentState({
     cliEnvInitScript,
     cliEnvInitStatus,
     effectiveHostId,
+    hostResolvedFrom: selection.hostResolvedFrom,
+    preferredHostUnavailable: selection.preferredHostUnavailable,
+    hostUnavailable: selection.preferredHostUnavailable,
+    effectiveHostStatus: effectiveHostId
+      ? 'ready'
+      : (selection.preferredHostUnavailable ? 'temporarily_unavailable' : (availableHosts.length === 0 ? 'no_cli_available' : 'unavailable')),
+    hostProbeStaleOk: availableHosts.some(h => h && h.stale_ok === true),
+    ...(prefsRead.readError ? { preferencesReadError: true } : {}),
     writable: Boolean(writable) && !Boolean(preferences.readonly),
     uiMode: preferences.uiMode,
     effectiveUiMode,
@@ -470,7 +472,12 @@ async function validateExternalWorkspaceRoot(rawPath) {
 /**
  * 原子更新 ~/.skill-family-studio/preferences.json，支持安全创建空白托管项目目录。
  */
-export async function updateStudioEnvironmentConfig({ patch = {}, homeDir = homedir() } = {}) {
+export async function updateStudioEnvironmentConfig({
+  patch = {},
+  homeDir = homedir(),
+  effectiveHomeDir = undefined,
+  runtimeBaseDir = null,
+} = {}) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
     throw Object.assign(new Error('配置更新参数须为对象。'), { statusCode: 400 });
   }
@@ -479,104 +486,115 @@ export async function updateStudioEnvironmentConfig({ patch = {}, homeDir = home
       throw Object.assign(new Error('包含受保护的原型属性名，已拒绝执行。'), { statusCode: 400 });
     }
   }
-
-  const { paths, preferences } = await readPreferencesSafe(homeDir);
-  const nextPrefs = { ...preferences };
-
-  if (patch.preferredHostId !== undefined) {
-    const val = String(patch.preferredHostId ?? '').trim();
-    if (!ALLOWED_PREFERRED_HOSTS.has(val)) {
-      throw Object.assign(new Error(`不支持的首选宿主引擎：${val}`), { statusCode: 400 });
-    }
-    nextPrefs.preferredHostId = val;
-  }
-
-  if (patch.preferredReviewerHostId !== undefined) {
-    const val = String(patch.preferredReviewerHostId ?? '').trim();
-    if (!ALLOWED_PREFERRED_HOSTS.has(val)) {
-      throw Object.assign(new Error(`不支持的独立审阅宿主引擎：${val}`), { statusCode: 400 });
-    }
-    nextPrefs.preferredReviewerHostId = val;
-  }
-
-  if (Object.prototype.hasOwnProperty.call(patch, 'preferredCredentialId')) {
-    const normCred = normalizePreferredCredentialId(patch.preferredCredentialId);
-    if (normCred === undefined) {
-      throw Object.assign(
-        new Error(`非法的外部模型配置标识 preferredCredentialId：${String(patch.preferredCredentialId ?? '')}`),
-        { statusCode: 400 },
-      );
-    }
-    nextPrefs.preferredCredentialId = normCred;
-  }
-
-  if (Object.prototype.hasOwnProperty.call(patch, 'cliEnvInitScript')) {
-    const normInit = normalizeCliEnvInitScript(patch.cliEnvInitScript);
-    if (normInit === undefined) {
-      throw Object.assign(
-        new Error('非法的启动前置环境脚本路径 cliEnvInitScript（不能包含换行或空字节，且长度不超过 512 字符）。'),
-        { statusCode: 400 },
-      );
-    }
-    nextPrefs.cliEnvInitScript = normInit;
-  }
-
-  if (patch.uiMode !== undefined) {
-    const val = String(patch.uiMode ?? '').trim();
-    if (!ALLOWED_UI_MODES.has(val)) {
-      throw Object.assign(new Error(`不支持的界面模式：${val}`), { statusCode: 400 });
-    }
-    nextPrefs.uiMode = val;
-  }
-
-  if (patch.readonly !== undefined) {
-    nextPrefs.readonly = Boolean(patch.readonly);
-  }
-
-  let createdProjectRoot = null;
-  if (typeof patch.createProjectTitle === 'string' && patch.createProjectTitle.trim()) {
-    await assertSafePathWithinBase(paths.homeDir, paths.defaultProjectsRoot);
-    await mkdir(paths.defaultProjectsRoot, { recursive: true });
-    const baseSlug = deriveSafeProjectSlug(patch.createProjectTitle.trim(), 'studio-project');
-    let slug = baseSlug;
-    let idx = 2;
-    while (existsSync(join(paths.defaultProjectsRoot, slug))) {
-      slug = `${baseSlug}-${idx}`;
-      idx += 1;
-    }
-    const candidateDir = join(paths.defaultProjectsRoot, slug);
-    await assertSafePathWithinBase(paths.defaultProjectsRoot, candidateDir);
-    await mkdir(candidateDir, { recursive: true });
-    createdProjectRoot = candidateDir;
-    nextPrefs.lastWorkspaceRoot = candidateDir;
-  } else if (patch.lastWorkspaceRoot !== undefined) {
-    if (patch.lastWorkspaceRoot === null || patch.lastWorkspaceRoot === '') {
-      nextPrefs.lastWorkspaceRoot = null;
-    } else {
-      nextPrefs.lastWorkspaceRoot = await validateExternalWorkspaceRoot(patch.lastWorkspaceRoot);
-    }
-  } else if (patch.root !== undefined) {
-    if (patch.root === null || patch.root === '') {
-      nextPrefs.lastWorkspaceRoot = null;
-    } else {
-      nextPrefs.lastWorkspaceRoot = await validateExternalWorkspaceRoot(patch.root);
-    }
-  }
-
-  await writePreferencesSafe(paths, nextPrefs);
-  const effectiveUiMode = await computeEffectiveUiMode({
-    uiMode: nextPrefs.uiMode,
-    activeRoot: nextPrefs.lastWorkspaceRoot || paths.defaultProjectsRoot,
-    defaultProjectsRoot: paths.defaultProjectsRoot,
-    hasExplicitRoot: Boolean(nextPrefs.lastWorkspaceRoot),
-  });
-
-  return {
-    ok: true,
-    preferences: nextPrefs,
-    createdProjectRoot,
-    effectiveUiMode,
+  const prefsHomeInput = {
+    effectiveHomeDir: effectiveHomeDir ?? null,
+    homeDir: typeof homeDir === 'string' ? homeDir : null,
   };
+  const ctx = resolvePreferencesContext(prefsHomeInput, { runtimeBaseDir });
+  const { paths } = ctx;
+  return enqueuePreferenceWrite(paths.prefsFile, async () => {
+    const { paths: readPaths, preferences } = await readPreferencesSafe(prefsHomeInput, { ...ctx, _inQueue: true });
+    const nextPrefs = { ...preferences };
+
+    if (patch.preferredHostId !== undefined) {
+      const rawVal = String(patch.preferredHostId ?? '').trim().toLowerCase();
+      const val = normalizePreferredHostIdForPreference(rawVal, { fallback: '' });
+      if (!val || !ALLOWED_PREFERRED_HOSTS.has(val)) {
+        throw Object.assign(new Error(`不支持的首选宿主引擎：${rawVal}`), { statusCode: 400 });
+      }
+      nextPrefs.preferredHostId = val;
+    }
+
+    if (patch.preferredReviewerHostId !== undefined) {
+      const rawVal = String(patch.preferredReviewerHostId ?? '').trim().toLowerCase();
+      const val = normalizePreferredHostIdForPreference(rawVal, { fallback: '' });
+      if (!val || !ALLOWED_PREFERRED_HOSTS.has(val)) {
+        throw Object.assign(new Error(`不支持的独立审阅宿主引擎：${rawVal}`), { statusCode: 400 });
+      }
+      nextPrefs.preferredReviewerHostId = val;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(patch, 'preferredCredentialId')) {
+      const normCred = normalizePreferredCredentialId(patch.preferredCredentialId);
+      if (normCred === undefined) {
+        throw Object.assign(
+          new Error(`非法的外部模型配置标识 preferredCredentialId：${String(patch.preferredCredentialId ?? '')}`),
+          { statusCode: 400 },
+        );
+      }
+      nextPrefs.preferredCredentialId = normCred;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(patch, 'cliEnvInitScript')) {
+      const normInit = normalizeCliEnvInitScript(patch.cliEnvInitScript);
+      if (normInit === undefined) {
+        throw Object.assign(
+          new Error('非法的启动前置环境脚本路径 cliEnvInitScript（不能包含换行或空字节，且长度不超过 512 字符）。'),
+          { statusCode: 400 },
+        );
+      }
+      nextPrefs.cliEnvInitScript = normInit;
+    }
+
+    if (patch.uiMode !== undefined) {
+      const val = String(patch.uiMode ?? '').trim();
+      if (!ALLOWED_UI_MODES.has(val)) {
+        throw Object.assign(new Error(`不支持的界面模式：${val}`), { statusCode: 400 });
+      }
+      nextPrefs.uiMode = val;
+    }
+
+    if (patch.readonly !== undefined) {
+      nextPrefs.readonly = Boolean(patch.readonly);
+    }
+
+    let createdProjectRoot = null;
+    if (typeof patch.createProjectTitle === 'string' && patch.createProjectTitle.trim()) {
+      await assertSafePathWithinBase(readPaths.homeDir, readPaths.defaultProjectsRoot);
+      await mkdir(readPaths.defaultProjectsRoot, { recursive: true });
+      const baseSlug = deriveSafeProjectSlug(patch.createProjectTitle.trim(), 'studio-project');
+      let slug = baseSlug;
+      let idx = 2;
+      while (existsSync(join(readPaths.defaultProjectsRoot, slug))) {
+        slug = `${baseSlug}-${idx}`;
+        idx += 1;
+      }
+      const candidateDir = join(readPaths.defaultProjectsRoot, slug);
+      await assertSafePathWithinBase(readPaths.defaultProjectsRoot, candidateDir);
+      await mkdir(candidateDir, { recursive: true });
+      createdProjectRoot = candidateDir;
+      nextPrefs.lastWorkspaceRoot = candidateDir;
+    } else if (patch.lastWorkspaceRoot !== undefined) {
+      if (patch.lastWorkspaceRoot === null || patch.lastWorkspaceRoot === '') {
+        nextPrefs.lastWorkspaceRoot = null;
+      } else {
+        nextPrefs.lastWorkspaceRoot = await validateExternalWorkspaceRoot(patch.lastWorkspaceRoot);
+      }
+    } else if (patch.root !== undefined) {
+      if (patch.root === null || patch.root === '') {
+        nextPrefs.lastWorkspaceRoot = null;
+      } else {
+        nextPrefs.lastWorkspaceRoot = await validateExternalWorkspaceRoot(patch.root);
+      }
+    }
+
+    const normalizedPrefs = normalizePreferencesDocument(nextPrefs, readPaths, { preserveExtras: true });
+    await writePreferencesAtomicUnlocked(readPaths, normalizedPrefs);
+    cacheLastValidPreferences(readPaths, normalizedPrefs);
+    const effectiveUiMode = await computeEffectiveUiMode({
+      uiMode: normalizedPrefs.uiMode,
+      activeRoot: normalizedPrefs.lastWorkspaceRoot || readPaths.defaultProjectsRoot,
+      defaultProjectsRoot: readPaths.defaultProjectsRoot,
+      hasExplicitRoot: Boolean(normalizedPrefs.lastWorkspaceRoot),
+    });
+
+    return {
+      ok: true,
+      preferences: normalizedPrefs,
+      createdProjectRoot,
+      effectiveUiMode,
+    };
+  });
 }
 
 export function extractTextFromJsonlTranscript(rawText) {

@@ -37,9 +37,8 @@ import {
   isRegularFileNoFollow,
   loadExecutionDriver,
   readManagedReplyFromTrace,
-  readPreferencesSafe,
   sanitizeSegment,
-  writePreferencesSafe,
+  updatePreferencesSafe,
 } from './environment.mjs';
 import {
   assertSafeChatOrSampleInput,
@@ -504,11 +503,13 @@ export async function distillExploratoryToDraftSkill({
   let resolvedExec = null;
   if (typeof mockRunner !== 'function') {
     driver = await loadExecutionDriver();
-    resolvedExec = await resolveHostForExecution(hostId, driver);
+    resolvedExec = await resolveHostForExecution(hostId, driver, { homeDir, env: process.env });
     if (!resolvedExec.hostId) {
       throw Object.assign(
-        new Error('当前本机未检测到可用的受管智能体 CLI，请安装 Claude Code、Codex、Kimi Code 或 DeepSeek Harness（dsh） 后再提炼技能草稿。'),
-        { statusCode: 503, code: 'NO_AVAILABLE_HOST' },
+        new Error(resolvedExec.preferredHostUnavailable
+          ? `当前显式锁定的宿主 ${resolvedExec.preferredHostId} 暂不可用，已失败关闭，不会静默切换其他引擎。`
+          : '当前本机未检测到可用的受管智能体 CLI，请安装 Claude Code、Codex、Kimi Code 或 DeepSeek Harness（dsh） 后再提炼技能草稿。'),
+        { statusCode: 503, code: 'NO_AVAILABLE_HOST', hostResolvedFrom: resolvedExec.hostResolvedFrom || 'auto', preferredHostId: resolvedExec.preferredHostId || 'auto', preferredHostUnavailable: Boolean(resolvedExec.preferredHostUnavailable) },
       );
     }
   }
@@ -551,6 +552,8 @@ export async function distillExploratoryToDraftSkill({
         subject: sessionMeta.subject,
         attempt: sessionMeta.attempt,
         sourceEnv: buildStudioChildEnv(process.env),
+        cliEnvInitScript: resolvedExec.cliEnvInitScript || undefined,
+        cliEnvHomeDir: homeDir || undefined,
         extraArgs: resolvedExec.hostId === 'claude-code' ? ['--tools', ''] : [],
         launchRoleSpec: { role: 'worker', duty: '提炼技能步骤流草稿' },
         timeoutMs: 90000,
@@ -633,9 +636,10 @@ export async function distillExploratoryToDraftSkill({
     baseDir: draftLayout.safeBaseBoundary,
   });
 
-  const { preferences } = await readPreferencesSafe(homeDir);
-  preferences.lastWorkspaceRoot = projectRoot;
-  await writePreferencesSafe(paths, preferences);
+  await updatePreferencesSafe({ homeDir }, (preferences) => {
+    preferences.lastWorkspaceRoot = projectRoot;
+    return preferences;
+  });
 
   return {
     ok: true,

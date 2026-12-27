@@ -38,6 +38,7 @@ import {
 } from './onboarding-shell-mode.mjs';
 import { syncCleanModuleTabs } from './onboarding-shell-tabs.mjs';
 import { renderCleanShell } from './onboarding-shell-render.mjs';
+import { registerPendingCleanRemountClearer } from '../clean-shell/pending-clean-remount.mjs';
 
 const MAX_DEFERRED_REMOUNT_MS = 3000;
 let explicitRefreshSeq = 0;
@@ -117,6 +118,8 @@ export function clearPendingCleanRemount() {
   }
 }
 
+registerPendingCleanRemountClearer(clearPendingCleanRemount);
+
 export function getPendingCleanRemountState() {
   return { pendingRemount, hasTimer: Boolean(pendingRemountTimer) };
 }
@@ -180,6 +183,12 @@ export async function silentRefreshRepoAndState({
   fromSse = false,
 } = {}) {
   const reqRepoId = state.repoId || null;
+  const dialogueEpochAtStart = Number(state._cleanShell?.dialogue?.dialogueEpoch) || 0;
+  const isDialogueEpochStale = () => {
+    const dlgNow = state._cleanShell?.dialogue;
+    if (!dlgNow) return false;
+    return (Number(dlgNow.dialogueEpoch) || 0) !== dialogueEpochAtStart;
+  };
   const myExplicitSeq = fromSse ? explicitRefreshSeq : ++explicitRefreshSeq;
   const explicitSeqAtStart = explicitRefreshSeq;
   const mySseSeq = fromSse ? ++sseRefreshSeq : sseRefreshSeq;
@@ -230,7 +239,7 @@ export async function silentRefreshRepoAndState({
     reqRepoId ? appActions.hydrateRepoReturnSamples(reqRepoId) : Promise.resolve(null),
     txnsUrl ? apiJson(txnsUrl, { cache: 'no-store' }).catch(() => null) : Promise.resolve(null),
   ]);
-  if (isStaleRefresh()) return null;
+  if (isStaleRefresh() || isDialogueEpochStale()) return null;
   const completedAtMs = Date.now();
   const repoCacheKey = reqRepoId || '__default__';
   const prevApplied = lastAppliedByRepo.get(repoCacheKey);
@@ -299,11 +308,11 @@ export async function silentRefreshRepoAndState({
   }
   if (includeOrch && state.repoId) {
     await appActions.fetchRealOrchestration(state.repoId, { force: true }).catch(() => null);
-    if (isStaleRefresh()) return null;
+    if (isStaleRefresh() || isDialogueEpochStale()) return null;
   }
   if (includeSession || activeModule === 'dialogue') {
     await hydrateCleanExploreSession(state.repoId || null, { replaceTurns: false }).catch(() => null);
-    if (isStaleRefresh()) return null;
+    if (isStaleRefresh() || isDialogueEpochStale()) return null;
   }
   const csForTests = ensureCleanShellState(state);
   if (reqRepoId && freshTxns && freshTxns.ok !== false && csForTests?.dialogue) {
@@ -354,7 +363,7 @@ export async function silentRefreshRepoAndState({
       `/api/studio/workbench/remediation?repo=${encodeURIComponent(state.repoId)}${effectiveRefresh ? '&refresh=1' : ''}`,
       { cache: 'no-store' },
     ).catch(() => null);
-    if (isStaleRefresh()) return null;
+    if (isStaleRefresh() || isDialogueEpochStale()) return null;
     if (remRes) state.wbRemediation = remRes;
   }
   csForTests.tests.needsStatusRefresh = true;
@@ -368,7 +377,7 @@ export async function silentRefreshRepoAndState({
       { useReleaseSelectedTrack: state.cleanTab === 'release' },
     );
     const tsRes = await apiJson(statusUrl, { cache: 'no-store' }).catch(() => null);
-    if (isStaleRefresh()) return null;
+    if (isStaleRefresh() || isDialogueEpochStale()) return null;
     if (tsRes?.ok) {
       cs.tests.statusByKey[statusKey] = tsRes;
       cs.tests.statusByRepo[curRepoId] = tsRes;

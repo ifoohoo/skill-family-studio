@@ -15,7 +15,7 @@ import {
   createAuthoritativeStreamMonitor,
   decideExecRecoveryAction,
 } from './dialogue-send-controller.mjs';
-import { routeStreamPayloadToBucket } from './dialogue-mod-composer-keys.mjs';
+import { getDialogueEpoch, routeStreamPayloadToBucket } from './dialogue-mod-composer-keys.mjs';
 
 export function resolveClarifyScopeKey(dlg, curRepoId) {
   const sid = String(dlg?.activeSessionByRepo?.[curRepoId] ?? dlg?.activeSessionId ?? '').trim();
@@ -89,6 +89,7 @@ export function attachDialogueAuthoritativeStream({
   targetSid,
   liveBucket,
   myStreamSeq,
+  dialogueEpoch: streamDialogueEpoch = null,
   started,
   assistantTurn,
   safePrompt,
@@ -102,9 +103,21 @@ export function attachDialogueAuthoritativeStream({
 }) {
   if (liveBucket.eventSource) { try { liveBucket.eventSource.close(); } catch {} }
   const boundRunId = started.runId || null;
+  const isStreamEpochCurrent = () => (
+    (streamDialogueEpoch === null || streamDialogueEpoch === undefined || getDialogueEpoch(dlg) === Number(streamDialogueEpoch))
+    && liveBucket.streamSeq === myStreamSeq
+  );
   const routeEvent = applyFn => {
+    if (!isStreamEpochCurrent()) return { routed: false, isActiveSession: false, staleEpoch: true };
     dlg.lastStreamActivityAt = Date.now();
-    return routeStreamPayloadToBucket(dlg, { repoId: curRepoId, sessionId: targetSid, runId: boundRunId, streamSeq: myStreamSeq, applyFn });
+    return routeStreamPayloadToBucket(dlg, {
+      repoId: curRepoId,
+      sessionId: targetSid,
+      runId: boundRunId,
+      streamSeq: myStreamSeq,
+      dialogueEpoch: streamDialogueEpoch,
+      applyFn,
+    });
   };
   const syncThoughtDom = isActive => {
     if (!isActive) return;
@@ -119,6 +132,7 @@ export function attachDialogueAuthoritativeStream({
   const isColdReadSend = (sendExtra.role || activeMeta.role) === 'review'
     || Boolean(Array.isArray(sendExtra.coldReviewTargetPaths) && sendExtra.coldReviewTargetPaths.length > 0);
   const settleTerminalAuthoritative = async () => {
+    if (!isStreamEpochCurrent()) return;
     if (typeof apiJson === 'function') {
       const sliceId = String(dlg.activeSessionMetaByRepo?.[curRepoId]?.anchor?.sliceId || dlg.activeSessionMetaByRepo?.[curRepoId]?.clarifySliceId || '').trim();
       const clarifyUrl = `/api/studio/clarify-state?repo=${encodeURIComponent(curRepoId)}${sliceId ? `&sliceId=${encodeURIComponent(sliceId)}` : ''}`;
@@ -126,6 +140,7 @@ export function attachDialogueAuthoritativeStream({
         apiJson(clarifyUrl).catch(() => null),
         apiJson(`/api/studio/txns?repo=${encodeURIComponent(curRepoId)}&limit=10`).catch(() => null),
       ]);
+      if (!isStreamEpochCurrent()) return;
       if (cRes?.ok !== false && cRes) {
         const scopeKey = targetSid ? `session:${targetSid}` : resolveClarifyScopeKey(dlg, curRepoId);
         dlg.clarifyStateBySession = dlg.clarifyStateBySession || {};
@@ -141,11 +156,11 @@ export function attachDialogueAuthoritativeStream({
       }
       if (tRes?.ok !== false && tRes) setRepoSlot(dlg.txnsByRepo, curRepoId, tRes);
     }
-    if (liveBucket.streamSeq !== myStreamSeq) return;
+    if (!isStreamEpochCurrent()) return;
     if (dlg.connectionStatusByRepo) setRepoSlot(dlg.connectionStatusByRepo, curRepoId, null);
     opts.onSessionsChanged?.();
     await opts.onRefreshEnvAndRail?.();
-    if (liveBucket.streamSeq !== myStreamSeq) return;
+    if (!isStreamEpochCurrent()) return;
     if (isViewingBucket(liveBucket)) {
       dlg._forceScrollBottomOnce = true;
       rerenderDialogue();
@@ -264,10 +279,12 @@ export function attachDialogueAuthoritativeStream({
       },
     },
     onStatusChange(connStatus) {
+      if (!isStreamEpochCurrent()) return;
       if (dlg.connectionStatusByRepo) setRepoSlot(dlg.connectionStatusByRepo, curRepoId, connStatus);
       if (isViewingBucket(liveBucket) && connStatus?.degraded) rerenderDialogue();
     },
     onTranscriptGapFill(payload) {
+      if (!isStreamEpochCurrent()) return;
       const snapTxt = String(payload?.snapshot?.assistantText || '').trim();
       if (snapTxt && snapTxt.length > String(assistantTurn.text || '').length) {
         assistantTurn.text = snapTxt;
@@ -276,6 +293,7 @@ export function attachDialogueAuthoritativeStream({
     },
     async onTransientError() {
       if ((sendExtra.dispatchTier || 'think') !== 'exec') return;
+      if (!isStreamEpochCurrent()) return;
       const decision = await decideExecRecoveryAction({
         apiJson,
         repoId: curRepoId,
@@ -285,6 +303,7 @@ export function attachDialogueAuthoritativeStream({
         originalTurnId: clientTurnId,
         trigger: 'transient_error',
       });
+      if (!isStreamEpochCurrent()) return;
       if (decision.downgradeToReadonly) {
         liveBucket.downgradedExec = {
           showRestoreCta: true,
@@ -298,6 +317,7 @@ export function attachDialogueAuthoritativeStream({
       }
     },
     async onTerminalRefresh(termPayload) {
+      if (!isStreamEpochCurrent()) return;
       const res = routeEvent((b, { isActiveSession }) => {
         if (termPayload?.snapshot?.assistantText && !String(assistantTurn.text || '').trim()) {
           assistantTurn.text = String(termPayload.snapshot.assistantText);

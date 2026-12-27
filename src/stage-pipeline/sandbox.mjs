@@ -31,9 +31,11 @@ import { ensureFixedDraftWorktree } from '../execution-txn-manager.mjs';
 import { listBoundCredentialProfiles, loadBoundCredentialSecrets, readUiState } from '../runtime-store.mjs';
 import { inspectPublicChatSensitivity, maskSensitiveLiterals } from '../sheet-guard.mjs';
 import {
+  getLastValidPreferencesSnapshot,
   isRegularFileNoFollow,
   pickUsableCredentialProfile,
   readPreferencesSafe,
+  resolveEffectiveHostSelection,
   sanitizeSegment,
   selectEffectiveHostId,
 } from './environment.mjs';
@@ -62,7 +64,7 @@ export async function resolveSecurityContext({
     readUiState({ workspaceRoot: workspaceRoot || '.', homeDir, runtimeBaseDir }).catch(() => null),
     loadBoundCredentialSecrets({ homeDir, runtimeBaseDir }).catch(() => ({ profiles: [], secretLiterals: [] })),
     listBoundCredentialProfiles({ homeDir, runtimeBaseDir }).catch(() => ({ ok: true, profiles: [] })),
-    readPreferencesSafe(homeDir).catch(() => ({ preferences: {} })),
+    readPreferencesSafe({ effectiveHomeDir: null, homeDir }, { fallbackPreferences: getLastValidPreferencesSnapshot({ homeDir }) }).catch(() => ({ preferences: {} })),
   ]);
   const endpointTier = uiRead?.state?.securityTier === 'intranet' ? 'intranet_private' : 'public_cloud';
   const profiles = Array.isArray(bound?.profiles) ? bound.profiles : [];
@@ -124,27 +126,68 @@ export function maskStructuredDeep(val, options = {}, seen = new WeakSet()) {
 export async function resolveHostForExecution(
   hostId,
   driver,
+  options = {},
 ) {
-  const hosts = await driver.probeAvailableHosts().catch(() => []);
-  const requested = typeof hostId === 'string' && hostId.trim() ? hostId.trim().toLowerCase() : 'auto';
-
+  const requestedRaw = typeof hostId === 'string' && hostId.trim() ? hostId.trim().toLowerCase() : 'auto';
+  const requested = requestedRaw === 'dsh'
+    ? 'deepseek-harness'
+    : (requestedRaw === 'claude' ? 'claude-code' : (requestedRaw === 'kimi' ? 'kimi-code' : (requestedRaw === 'agy' ? 'antigravity' : requestedRaw)));
   if (requested === 'loopback-api-key') {
-    return { hostId: null, mode: null };
+    return {
+      hostId: null,
+      mode: null,
+      hostResolvedFrom: 'explicit',
+      preferredHostId: 'loopback-api-key',
+      preferredHostUnavailable: true,
+    };
   }
-
-  if (requested !== 'auto') {
-    const exact = hosts.find(h => h?.hostId === requested && h.available);
-    if (exact && typeof driver?.runManagedHostCliSession === 'function') {
-      return { hostId: exact.hostId, mode: 'cli' };
+  let preferences = null;
+  try {
+    if (options?.preferredHostId === undefined && options?.cliEnvInitScript === undefined
+      && (options?.homeDir || options?.effectiveHomeDir)) {
+      const res = await readPreferencesSafe({
+        effectiveHomeDir: options?.effectiveHomeDir ?? null,
+        homeDir: options?.homeDir ?? null,
+      }, { fallbackPreferences: options?.fallbackPreferences ?? null });
+      preferences = res.preferences;
     }
-    return { hostId: null, mode: null };
+  } catch {
+    preferences = null;
   }
-
-  const cliHost = selectEffectiveHostId(hosts, 'auto');
-  if (cliHost && typeof driver?.runManagedHostCliSession === 'function') {
-    return { hostId: cliHost, mode: 'cli' };
+  const cliEnvInitScript = typeof options?.cliEnvInitScript === 'string'
+    ? options.cliEnvInitScript
+    : (preferences?.cliEnvInitScript || '');
+  const preferredHostId = requested === 'auto'
+    ? (options?.preferredHostId || preferences?.preferredHostId || 'auto')
+    : requested;
+  const probeHome = options?.homeDir || options?.effectiveHomeDir || undefined;
+  const probeEnv = options?.env && typeof options.env === 'object' ? options.env : process.env;
+  let hosts = [];
+  try {
+    hosts = await driver.probeAvailableHosts({
+      ...(probeHome ? { homeDir: probeHome } : {}),
+      env: probeEnv,
+      cliEnvInitScript,
+      ...(options?.forceRefresh ? { forceRefresh: true } : {}),
+    });
+  } catch {
+    hosts = [];
   }
-  return { hostId: null, mode: null };
+  const selection = resolveEffectiveHostSelection(hosts, preferredHostId);
+  if (!selection.hostId || typeof driver?.runManagedHostCliSession !== 'function') {
+    return {
+      hostId: null,
+      mode: null,
+      ...selection,
+      cliEnvInitScript,
+    };
+  }
+  return {
+    hostId: selection.hostId,
+    mode: 'cli',
+    ...selection,
+    cliEnvInitScript,
+  };
 }
 
 export async function resolvePipelineOverlayDir(draftFilesOverlayDir, { createIfMissing = false } = {}) {

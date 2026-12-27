@@ -22,6 +22,7 @@ import {
   parseMarkdownPlanDoc,
   parseSpecFrontmatter,
 } from './plan-parser.mjs';
+import { reconcileSpecTaskStatusConflicts } from '../human-semantic-summary/completion-status.mjs';
 
 async function readSafeWorkspaceDocs(workspaceRoot) {
   const rootReal = resolve(String(workspaceRoot || '.'));
@@ -413,6 +414,8 @@ export async function deriveBusinessTaskTree({
       overnightPolicy: null,
     });
   }
+
+  reconcileSpecTaskStatusConflicts(milestones, tasks);
 
   return {
     sourcePriorityOrder: [...SOURCE_PRIORITY_ORDER],

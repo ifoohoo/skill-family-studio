@@ -12,6 +12,7 @@ import { issueProcedurePreview } from '../guided-workbench/procedure-confirm.mjs
 import { composeWorkbenchProfilesWithCustom, runSopReverseEngineering } from '../guided-workbench.mjs';
 import { maskDeepStringsWithSecrets, sendJson } from './http-security.mjs';
 import { handlePostArtifactLifecycleRoutes } from './routes-post-artifacts.mjs';
+import { resolveEffectiveHostSelection } from '../stage-pipeline/environment.mjs';
 
 export async function handlePostReadonlyAllowedRoutes(ctx, mut, req, res, url, pathname, reqMethod) {
 if (pathname === '/api/studio/env') {
@@ -89,7 +90,12 @@ if (pathname === '/api/studio/env') {
             });
             return;
           }
-          const updated = await ctx.enqueueWrite(() => ctx.ops.updateStudioEnvironmentConfig({ patch, homeDir: ctx.homeDir }));
+          const updated = await ctx.enqueueWrite(() => ctx.ops.updateStudioEnvironmentConfig({
+            patch,
+            homeDir: ctx.effectiveHomeDir ?? ctx.homeDir,
+            effectiveHomeDir: ctx.effectiveHomeDir ?? null,
+            runtimeBaseDir: ctx.runtimeBaseDir,
+          }));
           const nextRoot = updated?.createdProjectRoot
             || updated?.activeRoot
             || updated?.lastWorkspaceRoot
@@ -115,10 +121,10 @@ if (pathname === '/api/studio/env') {
             ctx.activeWritable = ctx.readonlyLocked === true ? false : !Boolean(updated?.preferences?.readonly ?? patch.readonly);
           }
           if (Object.hasOwn(patch, 'preferredHostId')) {
-            ctx.activePreferredHostId = patch.preferredHostId;
+            ctx.activePreferredHostId = updated?.preferences?.preferredHostId || patch.preferredHostId;
           }
           if (Object.hasOwn(patch, 'uiMode')) {
-            ctx.activeUiMode = patch.uiMode;
+            ctx.activeUiMode = updated?.preferences?.uiMode || patch.uiMode;
           }
           ctx.cliHostsProbeAt = 0;
           ctx.broadcast('catalog-change', { action: 'env-switch', at: new Date().toISOString() });
@@ -126,19 +132,24 @@ if (pathname === '/api/studio/env') {
             root: ctx.activeRoot,
             scanRoots: ctx.activeScanRoots,
             writable: ctx.activeWritable,
-            homeDir: ctx.effectiveHomeDir,
+            homeDir: ctx.effectiveHomeDir ?? ctx.homeDir,
+            effectiveHomeDir: ctx.effectiveHomeDir ?? null,
             runtimeBaseDir: ctx.runtimeBaseDir,
             env: ctx.env,
+            fallbackPreferences: typeof ctx.lastValidPreferences === 'object' ? ctx.lastValidPreferences : null,
+            preferredHostIdOverride: ctx.activePreferredHostId || undefined,
           });
           const rawPreEntry = await ctx.ops.inspectPreEntryReadiness({
             root: ctx.activeRootReal,
             env: ctx.env,
-            homeDir: ctx.effectiveHomeDir,
+            homeDir: ctx.effectiveHomeDir ?? ctx.homeDir,
             effectiveHostId: envState?.effectiveHostId || null,
+            preferredHostId: envState?.preferredHostId || ctx.activePreferredHostId || 'auto',
+            cliEnvInitScript: envState?.cliEnvInitScript || '',
             probeHostsFn: () => (
               ctx.env?.STUDIO_DISABLE_GLOBAL_HOST_FALLBACKS === '1' && !ctx.pipelineOverrides?.probeAvailableHosts
-                ? probeHostsIsolated({ homeDir: ctx.effectiveHomeDir, env: ctx.env, disableGlobalFallbacks: true })
-                : ctx.ops.probeAvailableHosts({ homeDir: ctx.effectiveHomeDir, env: ctx.env })
+                ? probeHostsIsolated({ homeDir: ctx.effectiveHomeDir ?? ctx.homeDir, env: ctx.env, disableGlobalFallbacks: true, cliEnvInitScript: envState?.cliEnvInitScript || '' })
+                : ctx.ops.probeAvailableHosts({ homeDir: ctx.effectiveHomeDir ?? ctx.homeDir, env: ctx.env, cliEnvInitScript: envState?.cliEnvInitScript || '' })
             ),
           }).catch(() => null);
           const preEntryReadiness = rawPreEntry
@@ -166,17 +177,22 @@ if (pathname === '/api/studio/agents/recheck') {
               root: ctx.activeRoot,
               scanRoots: ctx.activeScanRoots,
               writable: ctx.activeWritable,
-              homeDir: ctx.effectiveHomeDir,
+              homeDir: ctx.effectiveHomeDir ?? ctx.homeDir,
+              effectiveHomeDir: ctx.effectiveHomeDir ?? null,
               runtimeBaseDir: ctx.runtimeBaseDir,
               env: ctx.env,
+              fallbackPreferences: typeof ctx.lastValidPreferences === 'object' ? ctx.lastValidPreferences : null,
+              preferredHostIdOverride: ctx.activePreferredHostId || undefined,
             }),
             ctx.getCliHostsCached(true),
           ]);
           const rawPreEntry = await ctx.ops.inspectPreEntryReadiness({
             root: ctx.activeRootReal,
             env: ctx.env,
-            homeDir: ctx.effectiveHomeDir,
+            homeDir: ctx.effectiveHomeDir ?? ctx.homeDir,
             effectiveHostId: envState?.effectiveHostId || null,
+            preferredHostId: envState?.preferredHostId || ctx.activePreferredHostId || 'auto',
+            cliEnvInitScript: envState?.cliEnvInitScript || '',
             probeHostsFn: async () => cliHosts,
           }).catch(() => null);
           const preEntryReadiness = rawPreEntry
@@ -190,9 +206,14 @@ if (pathname === '/api/studio/agents/recheck') {
           const firstRecheckReady = Array.isArray(unifiedRecheckHosts)
             ? (unifiedRecheckHosts.find(h => h && (h.available || h.ready))?.hostId || null)
             : null;
-          const unifiedRecheckEffective = (envState?.effectiveHostId && envState.effectiveHostId !== 'auto')
-            ? envState.effectiveHostId
-            : (firstRecheckReady || envState?.effectiveHostId || null);
+          const recheckHostResolvedFrom = envState?.hostResolvedFrom || ((envState?.preferredHostId && envState.preferredHostId !== 'auto') ? 'explicit' : 'auto');
+          const recheckExplicitUnavailable = recheckHostResolvedFrom === 'explicit' && (envState?.preferredHostUnavailable === true || envState?.effectiveHostId === null);
+          let unifiedRecheckEffective = (envState?.effectiveHostId && envState.effectiveHostId !== 'auto') ? envState.effectiveHostId : null;
+          if (!unifiedRecheckEffective && !recheckExplicitUnavailable) {
+            unifiedRecheckEffective = recheckHostResolvedFrom === 'auto' && Array.isArray(unifiedRecheckHosts) && unifiedRecheckHosts.length > 0
+              ? (resolveEffectiveHostSelection(unifiedRecheckHosts, 'auto').hostId || firstRecheckReady || null)
+              : (firstRecheckReady || null);
+          }
           sendJson(res, 200, {
             ...envState,
             ...(Array.isArray(unifiedRecheckHosts) ? { availableHosts: unifiedRecheckHosts } : {}),

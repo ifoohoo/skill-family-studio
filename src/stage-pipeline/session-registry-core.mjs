@@ -200,6 +200,9 @@ export class WorkspaceSessionRegistry {
       runId: meta.runId,
       turnIndex: meta.turnIndex,
       hostId: meta.resolvedHostId,
+      hostResolvedFrom: meta.hostResolvedFrom || 'auto',
+      preferredHostId: meta.preferredHostId || meta.resolvedHostId,
+      preferredHostUnavailable: Boolean(meta.preferredHostUnavailable),
       role: meta.persistedSession.role,
       sliceTrack: meta.persistedSession.sliceTrack,
       anchor: meta.effectiveAnchor,
@@ -400,13 +403,15 @@ export class WorkspaceSessionRegistry {
   /**
    * 立即停机回收整棵进程树（POSIX -pid / Win32 taskkill）并核实进程组静默。
    */
-  async abortRun({ sessionId, runId = null } = {}) {
+  async abortRun({ sessionId, runId = null, streamSeq = null, dialogueEpoch = null, clientStreamSeq = null, clientDialogueEpoch = null } = {}) {
     return abortActiveRun({
       runs: this.#runs,
       hostPool: this.#hostPool,
       driverLoader: this.#driverLoader,
       sessionId,
       runId,
+      streamSeq: streamSeq ?? clientStreamSeq ?? null,
+      dialogueEpoch: dialogueEpoch ?? clientDialogueEpoch ?? null,
     });
   }
 

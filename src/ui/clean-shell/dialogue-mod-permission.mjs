@@ -5,7 +5,7 @@
 import { t, formatList, resolveServerMessage } from '../../i18n.mjs';
 import { createResilientEventSource } from '../tri-shell-state.mjs';
 import { computeActiveReviewGateState, createDom } from './shared-dom.mjs';
-import { ensureSessionBucket, routeStreamPayloadToBucket } from './dialogue-mod-composer-keys.mjs';
+import { bumpDialogueEpoch, ensureSessionBucket, getDialogueEpoch, routeStreamPayloadToBucket } from './dialogue-mod-composer-keys.mjs';
 import { extractInlineArtifactDraftFromText } from './dialogue-mod-draft-card.mjs';
 
 export function pushPermissionDenial(turn, data) {
@@ -41,6 +41,7 @@ export function continuePermissionRailStream({
   const sid = cont?.sessionId || originTurn.serverSessionId || dlg.activeSessionId || curRepoId;
   const bucket = ensureSessionBucket(dlg, curRepoId, sid);
   const mySeq = (bucket.streamSeq = (Number(bucket.streamSeq) || 0) + 1);
+  const continueEpoch = bumpDialogueEpoch(dlg, 'continue_stream');
   const nowMs = Date.now();
   const contTurn = {
     id: `a-auth-${nowMs}`,
@@ -62,7 +63,7 @@ export function continuePermissionRailStream({
   dlg.streamingActive = true;
   if (cont?.streamUrl && typeof EventSource !== 'undefined') {
     const runId = cont.runId || null;
-    const route = applyFn => routeStreamPayloadToBucket(dlg, { repoId: curRepoId, sessionId: sid, runId, streamSeq: mySeq, applyFn });
+    const route = applyFn => routeStreamPayloadToBucket(dlg, { repoId: curRepoId, sessionId: sid, runId, streamSeq: mySeq, dialogueEpoch: continueEpoch, applyFn });
     const syncThought = isActive => {
       if (!isActive || typeof document === 'undefined') return;
       const thEl = document.querySelector?.(`[data-clean-thought-body="${contTurn.id}"]`);

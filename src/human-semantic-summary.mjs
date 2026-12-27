@@ -38,3 +38,12 @@ export {
   humanizeCanonicalProfileSpec,
   humanizeCanonicalProfileSpecList,
 } from './human-semantic-summary/profile-labels.mjs';
+export {
+  COMPLETED_STATUS_TOKENS,
+  collectSpecStatusConflicts,
+  compareDeterministicListItems,
+  evaluateSpecSubtaskConflict,
+  isCompletedStatus,
+  normalizeCompletionStatusToken,
+  reconcileSpecTaskStatusConflicts,
+} from './human-semantic-summary/completion-status.mjs';

@@ -28,7 +28,8 @@ import {
 } from '../../human-semantic-summary.mjs';
 import { ensureCleanShellState } from '../clean-shell-modules-ui.mjs';
 import { resolveRepoSidebarRequirementCount } from '../clean-shell/state-and-tree.mjs';
-import { activateSessionBucket } from '../clean-shell/dialogue-mod-composer-keys.mjs';
+import { activateSessionBucket, clearPendingStreamOverwriteAuthorizations, clearSendingPendingWindow } from '../clean-shell/dialogue-mod-composer-keys.mjs';
+import { clearPendingCleanRemount } from '../clean-shell/pending-clean-remount.mjs';
 import { hasValidSelectedRepo } from '../clean-shell/shared-dom.mjs';
 import { createDefaultTaskFleetState } from '../overview-ui.mjs';
 import { createStatusDotNode } from '../tri-shell-state.mjs';
@@ -300,6 +301,9 @@ export function renderV8Sidebar() {
       dlg.activeToolDrawer = null;
       dlg.pendingExecPrefill = null;
       dlg.pendingAnchorDispatch = null;
+      clearPendingCleanRemount();
+      clearSendingPendingWindow(dlg);
+      clearPendingStreamOverwriteAuthorizations(dlg);
       dlg.hydrateReqSeq = (Number(dlg.hydrateReqSeq) || 0) + 1;
       if (curRepoId) {
         dlg.userClearedDraftByRepo = dlg.userClearedDraftByRepo || {};

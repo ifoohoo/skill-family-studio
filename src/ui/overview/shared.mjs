@@ -10,6 +10,7 @@
 // 全局总览共享 DOM 构造器、术语净化、状态徽标映射与子页签游标工具
 
 import { t } from '../../i18n.mjs';
+import { isCompletedStatus } from '../../human-semantic-summary/completion-status.mjs';
 import {
   applyVocabularyGuard,
   createStatusBadgeNode,
@@ -138,7 +139,8 @@ export function getRealOrchSelection(state) {
 
 export function getTaskStatusMeta(status) {
   const s = String(status || 'todo').toLowerCase();
-  if (s === 'done' || s === 'completed' || s === 'passed') return { label: t('orchestration.completed'), tone: 'emerald' };
+  if (s === 'status_conflict') return { label: t('orchestration.status_conflict'), tone: 'rose' };
+  if (isCompletedStatus(s)) return { label: t('orchestration.completed'), tone: 'emerald' };
   if (s === 'in_progress' || s === 'running' || s === 'active') return { label: t('orchestration.in_progress'), tone: 'indigo' };
   if (s === 'waiting_gate' || s === 'waiting') return { label: t('orchestration.gate_release_gate'), tone: 'amber' };
   if (s === 'blocked' || s === 'failed' || s === 'error') return { label: t('orchestration.blocked_alert'), tone: 'rose' };

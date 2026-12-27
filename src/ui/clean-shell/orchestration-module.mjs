@@ -12,6 +12,7 @@
 // @design design-studio-ui-architecture
 
 import { t } from '../../i18n.mjs';
+import { compareDeterministicListItems, evaluateSpecSubtaskConflict, isCompletedStatus } from '../../human-semantic-summary/completion-status.mjs';
 import { preserveScrollAndFocus } from '../dom-preserve.mjs';
 import { renderRealOrchestrationSubTab } from '../overview-ui.mjs';
 import { partitionOrchestrationSessions } from '../overview/orchestration-session-scope.mjs';
@@ -73,7 +74,7 @@ function renderRequirementTaskPickerCard(doc, {
   }
   if (!Array.isArray(orchState.deriveSelectedIdsByRepo[curRepoId]) && displayItems.length > 0) {
     const actionable = displayItems.filter(it => (
-      !['done', 'verified', 'accepted'].includes(String(it?.status || ''))
+      !isCompletedStatus(it?.status)
       && it?.satisfaction !== 'verified_satisfied'
       && it?.computedSatisfaction !== 'verified_satisfied'
     ));
@@ -243,8 +244,8 @@ function resolveDevLaunchTarget(snap, cleanState, curRepoId) {
   const excludedSpecStatuses = new Set(['draft', 'planned', 'deprecated', 'abandoned', 'rework']);
   const specNodes = nodes.filter(n => n && n.type === 'spec' && !n.isMachineContract
     && !excludedSpecStatuses.has(String(n.status || '').toLowerCase()));
-  const approvedStatuses = new Set(['approved', 'verified', 'done', 'accepted']);
-  const specNode = specNodes.find(n => approvedStatuses.has(String(n.status || '').toLowerCase())) || specNodes[0] || null;
+  const approvedStatuses = new Set(['approved']);
+  const specNode = specNodes.find(n => approvedStatuses.has(String(n.status || '').toLowerCase()) || isCompletedStatus(n.status)) || specNodes[0] || null;
   if (specNode) {
     const code = String(specNode.code || specNode.id || '').trim();
     const rawUid = String(specNode.uid || '').trim();
@@ -260,13 +261,13 @@ function resolveDevLaunchTarget(snap, cleanState, curRepoId) {
   const payload = cleanState?.requirements?.dataByRepo?.[curRepoId] || null;
   const items = Array.isArray(payload?.requirements) ? payload.requirements : [];
   const activeReq = items.find(it => it && !['abandoned', 'merged'].includes(String(it.disposition || '').toLowerCase())
-    && !['done', 'verified', 'accepted'].includes(String(it.status || '').toLowerCase())) || items.find(it => it && String(it.disposition || 'retained') === 'retained') || items[0] || null;
+    && !isCompletedStatus(it.status)) || items.find(it => it && String(it.disposition || 'retained') === 'retained') || items[0] || null;
   if (activeReq) {
     const code = String(activeReq.id || activeReq.reqId || '').trim();
     const uid = String(activeReq.uid || `requirement:${code}`);
     return { kind: 'requirement', uid, code, path: String(activeReq.path || activeReq.sourcePath || ''), title: String(activeReq.title || code || uid) };
   }
-  const reqNode = nodes.find(n => n && n.type === 'requirement' && !['done', 'verified', 'accepted', 'deprecated', 'abandoned'].includes(String(n.status || '').toLowerCase())) || null;
+  const reqNode = nodes.find(n => n && n.type === 'requirement' && !['deprecated', 'abandoned'].includes(String(n.status || '').toLowerCase()) && !isCompletedStatus(n.status)) || null;
   if (reqNode) {
     const code = String(reqNode.code || reqNode.id || '').trim();
     const uid = String(reqNode.uid || `requirement:${code}`);
@@ -288,9 +289,10 @@ function isCompletedCachedSession(sess) {
 }
 
 function resolveSpecSwitcherTargets({ snap, orchData, state, curRepoId }) {
-  const approvedStatuses = new Set(['approved', 'verified', 'done', 'accepted']);
+  const approvedStatuses = new Set(['approved']);
   const excludedStatuses = new Set(['draft', 'planned', 'deprecated', 'abandoned', 'rework']);
   const byUid = new Map();
+  const taskStatusesBySpec = new Map();
   const addSpec = (raw) => {
     if (!raw) return;
     const code = String(raw.code || raw.specId || raw.id || '').trim();
@@ -310,13 +312,15 @@ function resolveSpecSwitcherTargets({ snap, orchData, state, curRepoId }) {
         path: relPath,
         title,
         status,
+        version: String(raw.version || raw.specVersion || ''),
+        updatedAt: raw.updatedAt || raw.recordedAt || '',
         taskIds: [],
-        explicitApproved: approvedStatuses.has(status),
+        explicitApproved: approvedStatuses.has(status) || isCompletedStatus(status),
       });
     } else {
       if (!prev.title && title) prev.title = title;
       if (!prev.path && relPath) prev.path = relPath;
-      if (approvedStatuses.has(status)) prev.explicitApproved = true;
+      if (approvedStatuses.has(status) || isCompletedStatus(status)) prev.explicitApproved = true;
       if (!prev.code && code) prev.code = code;
     }
   };
@@ -336,6 +340,10 @@ function resolveSpecSwitcherTargets({ snap, orchData, state, curRepoId }) {
     addSpec({ uid: task.specUid, code: task.specId, title: task.specTitle || task.title, status: task.specStatus, path: task.specPath });
     const rec = byUid.get(task.specUid);
     if (rec && task.taskId && !rec.taskIds.includes(task.taskId)) rec.taskIds.push(task.taskId);
+    if (task.specUid) {
+      if (!taskStatusesBySpec.has(task.specUid)) taskStatusesBySpec.set(task.specUid, []);
+      taskStatusesBySpec.get(task.specUid).push(task.status);
+    }
   }
   const reviewItems = Array.isArray(snap?.reviewItems) ? snap.reviewItems : [];
   const decisions = state?.decisions && typeof state.decisions === 'object' ? state.decisions : {};
@@ -367,17 +375,26 @@ function resolveSpecSwitcherTargets({ snap, orchData, state, curRepoId }) {
     if (approved && annotations.some(a => a && !a.resolved && String(a.target || '') === String(item?.target || spec.uid))) {
       approved = false;
     }
+    const statusConflict = evaluateSpecSubtaskConflict(spec.status, taskStatusesBySpec.get(spec.uid) || []).hasConflict;
     out.push({
       kind: 'spec',
       uid: spec.uid,
       code: spec.code || spec.uid.replace(/^spec:/, ''),
       path: spec.path,
       title: spec.title,
+      status: spec.status,
+      version: spec.version,
+      updatedAt: spec.updatedAt,
+      statusConflict,
       blocked: !approved,
       taskIds: spec.taskIds,
     });
   }
-  out.sort((a, b) => (a.blocked ? 1 : 0) - (b.blocked ? 1 : 0) || a.uid.localeCompare(b.uid));
+  out.sort((a, b) => compareDeterministicListItems(a, b, {
+    getId: item => item.uid,
+    getStatus: item => item.status,
+    isConflict: item => item.statusConflict,
+  }));
   return out;
 }
 
@@ -455,8 +472,10 @@ function renderDevLaunchEntryCard(doc, { mk, testBtn, badge, target, specTargets
       row.setAttribute('data-testid', `orch-spec-option-${specKey}`);
       row.setAttribute('data-spec-uid', spec.uid);
       row.setAttribute('data-spec-blocked', spec.blocked ? '1' : '0');
+      row.setAttribute('data-status-conflict', spec.statusConflict ? '1' : '0');
       const isSelected = selectedSpecUid ? selectedSpecUid === spec.uid : (spec.uid === target.uid);
       row.append(mk('strong', spec.title || spec.code || spec.uid, 'st-strong-sm'), badge(spec.blocked ? t('orchestration.spec_review_blocked') : t('orchestration.spec_approved'), spec.blocked ? 'amber' : 'emerald', { withDot: true }));
+      if (spec.statusConflict) row.append(badge(t('orchestration.status_conflict'), 'rose', { withDot: true }));
       if (spec.blocked) {
         row.append(mk('span', t('orchestration.spec_launch_blocked'), 'st-muted-xs'), testBtn(t('orchestration.spec_select'), `orch-spec-select-${specKey}`, 'st-btn st-btn-xs', () => {}, true));
       } else {

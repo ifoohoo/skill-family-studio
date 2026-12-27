@@ -302,6 +302,7 @@ export async function openStudioSessionById(sessionObjOrId, deps = {}) {
     turns: [],
     meta: skeletonMeta,
   });
+  const switchDialogueEpoch = Number(dlg.dialogueEpoch) || 0;
   dlg.sessionSwitching = true;
   if (activeActions.isCleanShellActive?.()) {
     if (typeof deps.onPresent === 'function') deps.onPresent();
@@ -316,7 +317,7 @@ export async function openStudioSessionById(sessionObjOrId, deps = {}) {
       `/api/studio/sessions/${encodeURIComponent(sid)}?repo=${encodeURIComponent(repoId)}`,
       { cache: 'no-store', ...(switchAbort ? { signal: switchAbort.signal } : {}) },
     ).catch(() => null);
-    if (dlg._sessionSwitchSeq !== mySwitchSeq || switchAbort?.signal?.aborted) {
+    if (dlg._sessionSwitchSeq !== mySwitchSeq || switchAbort?.signal?.aborted || (Number(dlg.dialogueEpoch) || 0) !== switchDialogueEpoch) {
       return { switched: false, stale: true, sessionId: sid };
     }
     const fetched = detail?.session || (detail && detail.ok !== false ? detail : null);
@@ -324,7 +325,7 @@ export async function openStudioSessionById(sessionObjOrId, deps = {}) {
       fullSess = fullSess ? { ...fullSess, ...fetched } : fetched;
     }
   }
-  if (dlg._sessionSwitchSeq !== mySwitchSeq) {
+  if (dlg._sessionSwitchSeq !== mySwitchSeq || (Number(dlg.dialogueEpoch) || 0) !== switchDialogueEpoch) {
     return { switched: false, stale: true, sessionId: sid };
   }
 

@@ -16,6 +16,13 @@ import { t, resolveServerMessage } from '../../i18n.mjs';
 import { classifyWorkspaceFileGroup, humanizeDocumentBaseTitle } from '../../human-semantic-summary.mjs';
 import { renderTxnFileDiffDetails } from './dialogue-txn-diff-preview.mjs';
 import { resolveTopbarContextDisplay, startNewBlankDialogue } from './dialogue-topbar-helpers.mjs';
+import {
+  bumpDialogueEpoch,
+  clearPendingStreamOverwriteAuthorizations,
+  clearSendingPendingWindow,
+  getDialogueEpoch,
+  isSendingPendingWindowActive,
+} from './dialogue-mod-composer-keys.mjs';
 export { startNewBlankDialogue };
 import { renderRestoredDerivedFilesBanner } from './restored-derived-banner.mjs';
 import { renderCompactAndCarryBackButtons, resolveBoundModelForTier } from './dialogue-review-and-compact.mjs';
@@ -183,6 +190,11 @@ export function renderDialogueSessionTopbar(doc, {
         anchor: activeMeta.anchor || undefined,
       });
       if (forked?.sessionId) {
+        bumpDialogueEpoch(dlg, 'switch_session');
+        clearSendingPendingWindow(dlg);
+        clearPendingStreamOverwriteAuthorizations(dlg);
+        try { dlg.stopStreamTicker?.(); } catch {}
+        dlg.streamingActive = false;
         dlg.activeSessionId = forked.sessionId;
         dlg.activeSessionByRepo[curRepoId] = forked.sessionId;
         dlg.activeSessionMetaByRepo[curRepoId] = forked.session || {
@@ -375,6 +387,10 @@ export function renderDialogueSessionTopbar(doc, {
                 dlg.streamingBySessionId = dlg.streamingBySessionId || {};
                 dlg.streamingBySessionId[prevSid] = true;
               }
+              const jumpEpoch = bumpDialogueEpoch(dlg, 'switch_session');
+              clearSendingPendingWindow(dlg);
+              clearPendingStreamOverwriteAuthorizations(dlg);
+              try { dlg.stopStreamTicker?.(); } catch {}
               dlg.streamSeq = (dlg.streamSeq || 0) + 1;
               dlg.hydrateReqSeq = (Number(dlg.hydrateReqSeq) || 0) + 1;
               if (dlg.userClearedDraftByRepo) delete dlg.userClearedDraftByRepo[curRepoId];
@@ -384,6 +400,7 @@ export function renderDialogueSessionTopbar(doc, {
                 dlg.eventSource = null;
               }
               const detail = await apiJson(`/api/studio/sessions/${encodeURIComponent(sid)}?repo=${encodeURIComponent(curRepoId)}`);
+              if (getDialogueEpoch(dlg) !== jumpEpoch) return;
               const sessObj = detail?.session || detail;
               if (sessObj) {
                 dlg.activeSessionId = sid;
@@ -656,6 +673,11 @@ export function renderTxnDiffCard(doc, {
         dlg.txnInFlightById[txnId] = true;
         rerenderDialogue();
         const reqSeqAtStart = Number(dlg.hydrateReqSeq) || 0;
+        const epochAtStart = getDialogueEpoch(dlg);
+        const isConfirmStaleNow = () => (Number(dlg.hydrateReqSeq) || 0) !== reqSeqAtStart
+          || Boolean(dlg.userClearedDraftByRepo?.[curRepoId])
+          || getDialogueEpoch(dlg) !== epochAtStart
+          || isSendingPendingWindowActive(dlg, { repoId: curRepoId });
         let toastSpec = null;
         try {
           await apiPost('/api/studio/txn/confirm', {
@@ -664,19 +686,18 @@ export function renderTxnDiffCard(doc, {
             approveReviews: true,
           });
           const settledDetail = settleTxnCache('confirmed');
-          const staleAfterConfirm = (Number(dlg.hydrateReqSeq) || 0) !== reqSeqAtStart
-            || Boolean(dlg.userClearedDraftByRepo?.[curRepoId]);
+          let staleAfterConfirm = isConfirmStaleNow();
           if (!staleAfterConfirm && typeof apiJson === 'function') {
             dlg.txnsByRepo[curRepoId] = await apiJson(`/api/studio/txns?repo=${encodeURIComponent(curRepoId)}&limit=10`).catch(() => dlg.txnsByRepo[curRepoId]);
+            staleAfterConfirm = isConfirmStaleNow();
           }
           if (!staleAfterConfirm) {
             await Promise.all([
               Promise.resolve(opts.onRefreshEnvAndRail?.()),
               Promise.resolve(opts.onSessionsChanged?.(settledDetail)),
             ]);
-          } else {
-            void opts.onSessionsChanged?.(settledDetail);
           }
+          // 过期/被新对话或发送打断时仅保留 settleTxnCache 已同步的左栏待确认状态，绝不二次触发全量 hydrate。
           toastSpec = { message: t('dialogue.confirmed_accept_revision_txn'), opts: { tone: 'emerald' } };
         } catch (err) {
           dlg.txnActionMsgById = dlg.txnActionMsgById || {};
@@ -694,6 +715,11 @@ export function renderTxnDiffCard(doc, {
         dlg.txnInFlightById[txnId] = true;
         rerenderDialogue();
         const reqSeqAtStart = Number(dlg.hydrateReqSeq) || 0;
+        const epochAtStart = getDialogueEpoch(dlg);
+        const isDiscardStaleNow = () => (Number(dlg.hydrateReqSeq) || 0) !== reqSeqAtStart
+          || Boolean(dlg.userClearedDraftByRepo?.[curRepoId])
+          || getDialogueEpoch(dlg) !== epochAtStart
+          || isSendingPendingWindowActive(dlg, { repoId: curRepoId });
         let toastSpec = null;
         try {
           await apiPost('/api/studio/txn/discard', {
@@ -701,18 +727,16 @@ export function renderTxnDiffCard(doc, {
             txnId,
           });
           const settledDetail = settleTxnCache('discarded');
-          const staleAfterDiscard = (Number(dlg.hydrateReqSeq) || 0) !== reqSeqAtStart
-            || Boolean(dlg.userClearedDraftByRepo?.[curRepoId]);
+          let staleAfterDiscard = isDiscardStaleNow();
           if (!staleAfterDiscard && typeof apiJson === 'function') {
             dlg.txnsByRepo[curRepoId] = await apiJson(`/api/studio/txns?repo=${encodeURIComponent(curRepoId)}&limit=10`).catch(() => dlg.txnsByRepo[curRepoId]);
+            staleAfterDiscard = isDiscardStaleNow();
           }
           if (!staleAfterDiscard) {
             await Promise.all([
               Promise.resolve(opts.onRefreshEnvAndRail?.()),
               Promise.resolve(opts.onSessionsChanged?.(settledDetail)),
             ]);
-          } else {
-            void opts.onSessionsChanged?.(settledDetail);
           }
           toastSpec = { message: t('dialogue.discard_revision_ui_1856'), opts: { tone: 'emerald' } };
         } catch (err) {

@@ -18,9 +18,10 @@ import {
 import { maskSensitiveLiterals } from '../sheet-guard.mjs';
 import { registerAnchorSession } from '../task-session-binding.mjs';
 import {
+  getLastValidPreferencesSnapshot,
   readPreferencesSafe,
+  resolveEffectiveHostSelection,
   sanitizeSegment,
-  selectEffectiveHostId,
 } from './environment.mjs';
 import { assertSafeChatOrSampleInput, resolveSecurityContext } from './sandbox.mjs';
 import {
@@ -45,51 +46,92 @@ import {
 } from './session-registry-isolation.mjs';
 import { bindIsolatedUsabilitySession } from '../guided-workbench/isolated-blindwalk.mjs';
 
-export async function resolveTurnHostId({
+export async function resolveTurnHostSelection({
   requestedHost,
   hasMock,
   driver,
   effectiveCliEnvInitScript,
   preferredHostId,
   hasCustomDriverLoader,
+  homeDir = null,
+  env = process.env,
 }) {
-  let resolvedHostId = requestedHost;
-  if (hasMock) {
-    if (resolvedHostId === 'auto') {
-      const avail = typeof driver.probeAvailableHosts === 'function'
-        ? await driver.probeAvailableHosts({ cliEnvInitScript: effectiveCliEnvInitScript }).catch(() => [])
-        : [];
-      const picked = selectEffectiveHostId(avail, preferredHostId || 'auto');
-      resolvedHostId = picked
-        ? normalizeExploreHostId(picked, { allowAuto: false, allowDeepseekHarness: true })
-        : 'claude-code';
-    }
-  } else if (resolvedHostId === 'auto') {
-    const avail = typeof driver.probeAvailableHosts === 'function'
-      ? await driver.probeAvailableHosts({ cliEnvInitScript: effectiveCliEnvInitScript }).catch(() => [])
-      : [];
-    const picked = selectEffectiveHostId(avail, preferredHostId || 'auto');
-    if (picked) {
-      resolvedHostId = normalizeExploreHostId(picked, { allowAuto: false, allowDeepseekHarness: true });
-    } else {
-      throw Object.assign(
-        new Error('当前本机未检测到可用的受管智能体 CLI，请安装 Antigravity (agy)、Claude Code、Codex、Kimi Code 或 DeepSeek Harness（dsh） 后重试。'),
-        { statusCode: 503, code: 'NO_AVAILABLE_HOST' },
-      );
-    }
-  } else {
-    const avail = typeof driver.probeAvailableHosts === 'function'
-      ? await driver.probeAvailableHosts({ cliEnvInitScript: effectiveCliEnvInitScript }).catch(() => [])
-      : [];
-    const exactReady = Array.isArray(avail) && avail.some(h => h?.hostId === resolvedHostId && h.available && h.runtimeReady);
-    if (!exactReady && !(hasCustomDriverLoader && typeof driver.createStreamingHostSession === 'function')) {
-      throw Object.assign(
-        new Error(`当前宿主 ${resolvedHostId} 尚未就绪或未配置可用的本地流式运行通道，请安装并就绪 Antigravity (agy)、Claude Code、Codex、Kimi Code 或 DeepSeek Harness（dsh）。`),
-        { statusCode: 503, code: 'NO_AVAILABLE_HOST' },
-      );
-    }
+  let availableHosts = [];
+  if (typeof driver?.probeAvailableHosts === 'function') {
+    availableHosts = await driver.probeAvailableHosts({
+      cliEnvInitScript: effectiveCliEnvInitScript || '',
+      ...(homeDir ? { homeDir } : {}),
+      env: env && typeof env === 'object' ? env : process.env,
+    }).catch(() => []);
   }
-  return resolvedHostId;
+  if (!Array.isArray(availableHosts)) availableHosts = [];
+  const requested = requestedHost || 'auto';
+  const effectivePreferred = requested !== 'auto'
+    ? requested
+    : (preferredHostId && preferredHostId !== '' ? preferredHostId : 'auto');
+  const selection = resolveEffectiveHostSelection(availableHosts, effectivePreferred);
+  if (selection.hostId) {
+    return {
+      ...selection,
+      resolvedHostId: normalizeExploreHostId(selection.hostId, { allowAuto: false, allowDeepseekHarness: true }),
+    };
+  }
+  if (hasMock && requested !== 'auto' && availableHosts.length === 0) {
+    return {
+      hostId: requested,
+      hostResolvedFrom: 'explicit',
+      preferredHostId: requested,
+      preferredHostUnavailable: false,
+      resolvedHostId: normalizeExploreHostId(requested, { allowAuto: false, allowDeepseekHarness: true }),
+    };
+  }
+  if (hasMock && selection.hostResolvedFrom === 'auto' && !selection.preferredHostUnavailable) {
+    return {
+      hostId: 'claude-code',
+      hostResolvedFrom: 'auto',
+      preferredHostId: 'auto',
+      preferredHostUnavailable: false,
+      resolvedHostId: 'claude-code',
+    };
+  }
+  if (
+    hasCustomDriverLoader
+    && typeof driver?.createStreamingHostSession === 'function'
+    && availableHosts.length === 0
+    && !(selection.hostResolvedFrom === 'explicit' && preferredHostId && preferredHostId !== 'auto' && requested === 'auto')
+  ) {
+    const fallback = requested !== 'auto'
+      ? requested
+      : (preferredHostId && preferredHostId !== 'auto' ? preferredHostId : 'claude-code');
+    return {
+      hostId: fallback,
+      hostResolvedFrom: (requested !== 'auto' || (preferredHostId && preferredHostId !== 'auto')) ? 'explicit' : 'auto',
+      preferredHostId: preferredHostId && preferredHostId !== 'auto' ? preferredHostId : (requested !== 'auto' ? requested : 'auto'),
+      preferredHostUnavailable: false,
+      resolvedHostId: normalizeExploreHostId(fallback, { allowAuto: false, allowDeepseekHarness: true }),
+    };
+  }
+  if (selection.hostResolvedFrom === 'explicit' || selection.preferredHostUnavailable) {
+    throw Object.assign(
+      new Error(`当前显式锁定的宿主 ${selection.preferredHostId} 暂不可用，已失败关闭，不会静默切换其他引擎。`),
+      {
+        statusCode: 503,
+        code: 'NO_AVAILABLE_HOST',
+        hostResolvedFrom: 'explicit',
+        preferredHostId: selection.preferredHostId,
+        preferredHostUnavailable: true,
+      },
+    );
+  }
+  throw Object.assign(
+    new Error('当前本机未检测到可用的受管智能体 CLI，请安装 Antigravity (agy)、Claude Code、Codex、Kimi Code 或 DeepSeek Harness（dsh） 后重试。'),
+    { statusCode: 503, code: 'NO_AVAILABLE_HOST', hostResolvedFrom: 'auto', preferredHostId: 'auto', preferredHostUnavailable: false },
+  );
+}
+
+export async function resolveTurnHostId(options = {}) {
+  const selection = await resolveTurnHostSelection(options);
+  return selection.resolvedHostId;
 }
 
 export async function prepareAndPersistTurnStart({
@@ -174,19 +216,59 @@ export async function prepareAndPersistTurnStart({
   await ensureStudioRuntimeDirs(layout);
   const driver = await Promise.resolve(driverLoader()).catch(() => ({}));
   const hasMock = typeof mockRunner === 'function';
-  const { preferences: studioPrefs } = await readPreferencesSafe(homeDir || homedir()).catch(() => ({ preferences: {} }));
-  const effectiveCliEnvInitScript = typeof studioPrefs?.cliEnvInitScript === 'string' && studioPrefs.cliEnvInitScript.trim()
+  let studioPrefs = {};
+  const prefsInput = { effectiveHomeDir: options?.effectiveHomeDir ?? null, homeDir };
+  const turnPrefsFallback = (options?.fallbackPreferences && typeof options.fallbackPreferences === 'object')
+    ? options.fallbackPreferences
+    : getLastValidPreferencesSnapshot(prefsInput);
+  try {
+    const prefsRead = await readPreferencesSafe(
+      prefsInput,
+      { fallbackPreferences: turnPrefsFallback },
+    );
+    studioPrefs = prefsRead.preferences || {};
+  } catch (err) {
+    if (options?.preferredHostIdOverride) {
+      studioPrefs = {
+        preferredHostId: options.preferredHostIdOverride,
+        cliEnvInitScript: options?.cliEnvInitScriptOverride || '',
+      };
+    } else {
+      throw err;
+    }
+  }
+  const effectiveCliEnvInitScript = (typeof studioPrefs?.cliEnvInitScript === 'string' && studioPrefs.cliEnvInitScript.trim())
     ? studioPrefs.cliEnvInitScript.trim()
-    : null;
+    : (typeof options?.cliEnvInitScriptOverride === 'string' && options.cliEnvInitScriptOverride.trim() ? options.cliEnvInitScriptOverride.trim() : null);
 
-  let resolvedHostId = await resolveTurnHostId({
+  let existingBoundPreview = null;
+  if (requestedHost === 'auto' && !isolatedToken && typeof sessionId === 'string' && sessionId.trim()) {
+    const previewSessionId = sanitizeSegment(sessionId, '');
+    if (previewSessionId) {
+      try {
+        const preview = await loadSessionFromDisk(layout, previewSessionId, 'claude-code', { homeDir, runtimeBaseDir });
+        if (preview.exists && preview.session?.hostBound && preview.session?.hostId) existingBoundPreview = preview.session;
+      } catch {}
+    }
+  }
+  const preferredHostForSelection = existingBoundPreview?.hostId
+    || studioPrefs?.preferredHostId
+    || options?.preferredHostIdOverride
+    || 'auto';
+  const hostSelection = await resolveTurnHostSelection({
     requestedHost,
     hasMock,
     driver,
     effectiveCliEnvInitScript,
-    preferredHostId: studioPrefs?.preferredHostId,
+    preferredHostId: preferredHostForSelection,
     hasCustomDriverLoader,
+    homeDir: homeDir || homedir(),
+    env: options?.env || process.env,
   });
+  let resolvedHostId = hostSelection.resolvedHostId;
+  let hostResolvedFrom = hostSelection.hostResolvedFrom;
+  let preferredHostId = hostSelection.preferredHostId;
+  let preferredHostUnavailable = hostSelection.preferredHostUnavailable;
 
   const rawIsolatedToken = typeof isolatedToken === 'string' && isolatedToken.trim() ? isolatedToken.trim() : null;
   if (!rawIsolatedToken && typeof isolatedWorkspaceRoot === 'string' && isolatedWorkspaceRoot.trim()) {
@@ -249,7 +331,7 @@ export async function prepareAndPersistTurnStart({
       ? sliceTrack.trim().slice(0, 64)
       : null);
 
-  const cleanModelId = typeof modelId === 'string' && modelId.trim()
+  let cleanModelId = typeof modelId === 'string' && modelId.trim()
     ? modelId.trim().slice(0, 120)
     : null;
   const cleanAddDirs = isIsolatedSession
@@ -260,7 +342,7 @@ export async function prepareAndPersistTurnStart({
           .filter(Boolean),
       )].slice(0, 8);
   const inferFamilyFn = typeof driver?.inferModelFamily === 'function' ? driver.inferModelFamily : null;
-  const resolvedModelFamily = inferFamilyFn ? inferFamilyFn(resolvedHostId, cleanModelId) : null;
+  let resolvedModelFamily = inferFamilyFn ? inferFamilyFn(resolvedHostId, cleanModelId) : null;
 
   // 宿主与模型家族首轮绑定不可原地覆写：若已有绑定会话收到不同 hostId 或 modelFamily，必走带摘要分叉派生新会话
   let activeSessionId = requestedSessionId;
@@ -273,8 +355,15 @@ export async function prepareAndPersistTurnStart({
     : await loadSessionFromDisk(layout, requestedSessionId, resolvedHostId, { homeDir, runtimeBaseDir });
   if (preCheck.exists && preCheck.session.hostBound) {
     if (requestedHost === 'auto') {
+      if (resolvedHostId !== preCheck.session.hostId) {
+        hostResolvedFrom = 'explicit';
+        preferredHostId = preCheck.session.hostId;
+        preferredHostUnavailable = false;
+      }
       resolvedHostId = preCheck.session.hostId;
     }
+    if (!cleanModelId && preCheck.session.modelId) cleanModelId = preCheck.session.modelId;
+    if (!resolvedModelFamily && preCheck.session.modelFamily) resolvedModelFamily = preCheck.session.modelFamily;
     const familySwitched = Boolean(
       resolvedModelFamily
       && preCheck.session.modelFamily
@@ -519,12 +608,17 @@ export async function prepareAndPersistTurnStart({
     sessionId: safeSessionId,
     repoId: repoId ? String(repoId).slice(0, 160) : (persistedSession?.repoId || null),
     clientTurnId: typeof options?.turnId === 'string' && options.turnId.trim() ? options.turnId.trim() : null,
+    clientStreamSeq: Number.isInteger(Number(options?.clientStreamSeq)) ? Number(options.clientStreamSeq) : null,
+    clientDialogueEpoch: Number.isInteger(Number(options?.clientDialogueEpoch)) ? Number(options.clientDialogueEpoch) : null,
     bootId: bootId || null,
     stateRev: 1,
     rootDigest: layout.rootDigest,
     layout,
     turnIndex,
     hostId: resolvedHostId,
+    hostResolvedFrom,
+    preferredHostId,
+    preferredHostUnavailable,
     modelId: cleanModelId,
     modelFamily: resolvedModelFamily,
     track,
@@ -586,6 +680,9 @@ export async function prepareAndPersistTurnStart({
       sliceId,
       contextWindowTokens,
       resolvedHostId,
+      hostResolvedFrom,
+      preferredHostId,
+      preferredHostUnavailable,
       resolvedModelId: cleanModelId,
       resolvedModelFamily,
       cleanAddDirs,

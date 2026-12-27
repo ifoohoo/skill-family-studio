@@ -34,9 +34,16 @@ const redactionCore = existsSync(localRedactionCorePath)
 
 export const {
   IDENTIFIER_EXEMPTION_POLICY,
+  LEGAL_REDACTION_RULES,
+  LEGAL_REDACTION_TIERS,
+  SAFE_MEDIA_EXTENSIONS,
+  SAFE_SOURCE_TEST_EXTENSIONS,
   computeShannonEntropy,
   isExemptArtifactIdAssignment,
   isExemptSourceIdentifierAssignment,
+  isProtocolEnumFieldValueExempt,
+  isValidPngFixtureBase64,
+  isValidSourceOrTestPath,
   redactText,
 } = redactionCore;
 

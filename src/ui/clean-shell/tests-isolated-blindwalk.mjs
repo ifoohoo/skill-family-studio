@@ -110,6 +110,7 @@ export function renderIsolatedBlindwalkCard(doc, {
 
   // 归档本次盲测结论到 artifacts/tests/sft-runs.json（强绑定服务端 isolatedToken + sessionId + runId，无默认 PASS 兜底）
   const recWrap = mk('div', null, 'st-wb-subcard st-focus-stack');
+  recWrap.title = t('tests.hub.report_diagnostic_files_title');
   recWrap.append(mk('strong', t('tests.archive_walkthrough_conclusion_measured_ledger_sft_runs_json')));
   const recRow = mk('div', null, 'st-graph-controls');
   const verdictSel = mk('select', null, 'st-select');

@@ -104,6 +104,9 @@ export function ensureCleanShellState(state) {
         activeSessionMetaByRepo: createRepoMap(),
         userClearedDraftByRepo: createRepoMap(),
         hydrateReqSeq: 0,
+        dialogueEpoch: 0,
+        sendingPendingSession: null,
+        _pendingStreamOverwrites: {},
         streamingBySessionId: createRepoMap(),
         execProfileByRepo: createRepoMap(),
         lastStreamActivityAt: 0,
@@ -326,6 +329,9 @@ export function ensureCleanShellState(state) {
     ensureNullProtoRepoMap(cs.dialogue, key);
   }
   cs.dialogue.hydrateReqSeq = Number(cs.dialogue.hydrateReqSeq) || 0;
+  cs.dialogue.dialogueEpoch = Number(cs.dialogue.dialogueEpoch) || 0;
+  if (!('sendingPendingSession' in cs.dialogue)) cs.dialogue.sendingPendingSession = null;
+  if (!cs.dialogue._pendingStreamOverwrites || typeof cs.dialogue._pendingStreamOverwrites !== 'object') cs.dialogue._pendingStreamOverwrites = {};
   cs.dialogue.streamingBySessionId ??= createRepoMap();
   cs.dialogue.lastStreamActivityAt = Number(cs.dialogue.lastStreamActivityAt) || 0;
   cs.dialogue.sheetPreviewByPath ??= createRepoMap();

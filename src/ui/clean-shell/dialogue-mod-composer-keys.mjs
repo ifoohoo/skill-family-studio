@@ -7,9 +7,121 @@
 
 import { inspectClientChatSensitivity } from './sensitivity-guard.mjs';
 
+export const SENDING_PENDING_WINDOW_MS = 15000;
+
 export function normalizeSessionSlotId(sessionId) {
   const s = String(sessionId ?? '').trim();
   return s || '__draft__';
+}
+
+export function getDialogueEpoch(dlg) {
+  return Number(dlg?.dialogueEpoch) || 0;
+}
+
+export function bumpDialogueEpoch(dlg, reason = '') {
+  if (!dlg || typeof dlg !== 'object') return 0;
+  dlg.dialogueEpoch = (Number(dlg.dialogueEpoch) || 0) + 1;
+  if (reason) {
+    dlg._lastEpochChange = { reason, epoch: dlg.dialogueEpoch, at: Date.now() };
+  }
+  return dlg.dialogueEpoch;
+}
+
+export function isDialogueEpochCurrent(dlg, epoch) {
+  return getDialogueEpoch(dlg) === Number(epoch || 0);
+}
+
+export function beginSendingPendingWindow(dlg, {
+  repoId = 'default',
+  sessionId = null,
+  epoch = null,
+  nowMs = Date.now(),
+  ttlMs = SENDING_PENDING_WINDOW_MS,
+} = {}) {
+  if (!dlg || typeof dlg !== 'object') return null;
+  const boundedTtl = Math.max(1000, Math.min(SENDING_PENDING_WINDOW_MS, Number(ttlMs) || SENDING_PENDING_WINDOW_MS));
+  const pending = {
+    active: true,
+    repoId: String(repoId || 'default'),
+    sessionId: String(sessionId ?? '').trim() || null,
+    epoch: epoch === null || epoch === undefined ? getDialogueEpoch(dlg) : Number(epoch),
+    startedAt: Number(nowMs) || Date.now(),
+    expiresAt: (Number(nowMs) || Date.now()) + boundedTtl,
+  };
+  dlg.sendingPendingSession = pending;
+  return pending;
+}
+
+export function clearSendingPendingWindow(dlg, pending = null) {
+  if (!dlg || typeof dlg !== 'object') return;
+  if (!pending || dlg.sendingPendingSession === pending) dlg.sendingPendingSession = null;
+}
+
+export function isSendingPendingWindowActive(dlg, { repoId = null, sessionId = undefined, nowMs = Date.now() } = {}) {
+  const pending = dlg?.sendingPendingSession;
+  if (!pending || pending.active === false) return false;
+  const now = Number(nowMs) || Date.now();
+  if (Number(pending.expiresAt || 0) <= now) return false;
+  if (repoId && String(pending.repoId || 'default') !== String(repoId || 'default')) return false;
+  if (sessionId !== undefined) {
+    const pendingSlot = normalizeSessionSlotId(pending.sessionId);
+    const targetSlot = normalizeSessionSlotId(sessionId);
+    if (pendingSlot !== targetSlot) return false;
+  }
+  return true;
+}
+
+export function isDraftSendingPendingActive(dlg, repoId, sessionId = null, nowMs = Date.now()) {
+  if (!isSendingPendingWindowActive(dlg, { repoId, sessionId, nowMs })) return false;
+  return normalizeSessionSlotId(dlg?.sendingPendingSession?.sessionId) === '__draft__';
+}
+
+export function recordStreamOverwriteAuthorization(dlg, {
+  repoId = 'default',
+  sessionId = null,
+  streamSeq = 0,
+  dialogueEpoch = 0,
+  runId = null,
+  reason = 'stream_overwrite',
+} = {}) {
+  if (!dlg || typeof dlg !== 'object') return null;
+  dlg._pendingStreamOverwrites = dlg._pendingStreamOverwrites && typeof dlg._pendingStreamOverwrites === 'object'
+    ? dlg._pendingStreamOverwrites
+    : {};
+  const record = Object.freeze({
+    repoId: String(repoId || 'default'),
+    sessionId: String(sessionId ?? '').trim() || null,
+    slotId: normalizeSessionSlotId(sessionId),
+    streamSeq: Number(streamSeq) || 0,
+    dialogueEpoch: Number(dialogueEpoch) || 0,
+    runId: runId || null,
+    reason,
+    recordedAt: Date.now(),
+  });
+  const key = `${record.repoId}::${record.slotId}::${record.streamSeq}::${record.dialogueEpoch}`;
+  dlg._pendingStreamOverwrites[key] = record;
+  return record;
+}
+
+export function consumeStreamOverwriteAuthorization(dlg, {
+  repoId = 'default',
+  sessionId = null,
+  streamSeq = 0,
+  dialogueEpoch = 0,
+} = {}) {
+  const store = dlg?._pendingStreamOverwrites;
+  if (!store || typeof store !== 'object') return null;
+  const key = `${String(repoId || 'default')}::${normalizeSessionSlotId(sessionId)}::${Number(streamSeq) || 0}::${Number(dialogueEpoch) || 0}`;
+  const found = store[key] || null;
+  if (found) delete store[key];
+  return found;
+}
+
+export function clearPendingStreamOverwriteAuthorizations(dlg) {
+  if (!dlg || typeof dlg !== 'object') return;
+  if (dlg._pendingStreamOverwrites && typeof dlg._pendingStreamOverwrites === 'object') {
+    dlg._pendingStreamOverwrites = {};
+  }
 }
 
 export function makeSessionIsolationKey(repoId, sessionId) {
@@ -109,10 +221,21 @@ export function activateSessionBucket(dlg, repoId, sessionId, { turns, meta, res
   const normRepo = String(repoId ?? '').trim() || 'default';
   const rawSid = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null;
   if (!dlg || typeof dlg !== 'object') return ensureSessionBucket(null, normRepo, rawSid);
+  dlg.activeSessionByRepo = dlg.activeSessionByRepo || {};
+  const prevRepoForEpoch = dlg._activeRepoId || normRepo;
+  const prevSidForEpoch = dlg.activeSessionByRepo[prevRepoForEpoch] ?? dlg.activeSessionId ?? null;
+  const prevKey = makeSessionIsolationKey(prevRepoForEpoch, prevSidForEpoch);
+  const nextKey = makeSessionIsolationKey(normRepo, rawSid);
+  const bucketChanged = prevKey !== nextKey || Boolean(resetDraft);
   dlg._activeRepoId = normRepo;
   dlg.activeSessionId = rawSid;
-  dlg.activeSessionByRepo = dlg.activeSessionByRepo || {};
   dlg.activeSessionByRepo[normRepo] = rawSid;
+  if (bucketChanged) {
+    bumpDialogueEpoch(dlg, resetDraft ? 'new_blank' : 'switch_session');
+    clearPendingStreamOverwriteAuthorizations(dlg);
+    clearSendingPendingWindow(dlg);
+    try { dlg.stopStreamTicker?.(); } catch {}
+  }
   const bucket = ensureSessionBucket(dlg, normRepo, rawSid);
   if (resetDraft) bucket.draftText = '';
   if (Array.isArray(turns) && !bucket.streamingActive) bucket.turns = turns;
@@ -224,8 +347,12 @@ export function promoteDraftSessionBucket(dlg, repoId, newSessionId, sourceSessi
   return reconcileStartedSessionBucket(dlg, repoId, null, newSessionId);
 }
 
-export function routeStreamPayloadToBucket(dlg, { repoId, sessionId, runId = null, streamSeq = null, applyFn } = {}) {
+export function routeStreamPayloadToBucket(dlg, { repoId, sessionId, runId = null, streamSeq = null, dialogueEpoch = null, epoch = null, applyFn } = {}) {
   const bucket = ensureSessionBucket(dlg, repoId, sessionId);
+  const expectedEpoch = dialogueEpoch !== null && dialogueEpoch !== undefined ? dialogueEpoch : epoch;
+  if (expectedEpoch !== null && expectedEpoch !== undefined && Number(getDialogueEpoch(dlg)) !== Number(expectedEpoch)) {
+    return { routed: false, isActiveSession: false, bucket, staleEpoch: true };
+  }
   if (streamSeq !== null && streamSeq !== undefined && Number(bucket.streamSeq || 0) !== Number(streamSeq)) {
     return { routed: false, isActiveSession: false, bucket };
   }

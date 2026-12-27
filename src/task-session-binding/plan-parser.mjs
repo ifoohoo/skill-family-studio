@@ -15,6 +15,7 @@ import {
   normalizeRelativeWritePath,
   normalizeTaskStatus,
 } from './constants-and-metrics.mjs';
+import { reconcileSpecTaskStatusConflicts } from '../human-semantic-summary/completion-status.mjs';
 
 const DEPRECATED_SPEC_STATUSES = new Set(['deprecated', 'abandoned', 'archived', 'dropped', 'obsolete', 'retired']);
 
@@ -740,6 +741,7 @@ export function parseMarkdownPlanDoc(rawMarkdown, sourceKind = 'execution_plan',
       t.relatedRequirements = [...specMeta.relatedRequirements];
     }
     specMilestone.status = tasks.every(t => t.status === 'done') ? 'done' : (tasks.some(t => t.status === 'in_progress') ? 'in_progress' : 'todo');
+    reconcileSpecTaskStatusConflicts([specMilestone], tasks.filter(t => t.milestoneId === specMilestone.milestoneId));
   }
   for (const t of tasks) {
     finalizeTaskSemanticFields(t, titleMap);

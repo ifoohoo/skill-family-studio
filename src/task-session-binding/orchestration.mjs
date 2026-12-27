@@ -20,6 +20,7 @@ import {
 } from './constants-and-metrics.mjs';
 import { listSessionSummaries } from '../stage-pipeline/session-registry-store.mjs';
 import { buildWorkspaceArtifactTitleMap, deriveBusinessTaskTree } from './task-tree.mjs';
+import { reconcileSpecTaskStatusConflicts } from '../human-semantic-summary/completion-status.mjs';
 import {
   doesSessionMatchExplicitTaskId,
   readTaskBindingsStore,
@@ -292,6 +293,7 @@ function evaluateMilestoneBlockers(milestones, tasks, sessionsById, store) {
       ms.status = 'in_progress';
     }
   }
+  reconcileSpecTaskStatusConflicts(milestones, tasks);
   // 下游依赖传递阻断（例如 M3 未放行/受阻前，依赖 M3 的 M4 保持 blocked）
   for (let i = 0; i < milestones.length; i += 1) {
     const ms = milestones[i];

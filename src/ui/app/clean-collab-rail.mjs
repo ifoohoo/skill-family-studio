@@ -11,7 +11,11 @@ import { deriveStage2EmptyQuickPrompts } from '../clean-shell/requirements-mod-s
 export { deriveStage2EmptyQuickPrompts };
 import { hasValidSelectedRepo } from '../clean-shell/shared-dom.mjs';
 import {
+  beginSendingPendingWindow,
+  bumpDialogueEpoch,
+  clearSendingPendingWindow,
   ensureSessionBucket,
+  getDialogueEpoch,
   getSessionDraftText,
   normalizeSessionSlotId,
   reconcileStartedSessionBucket,
@@ -19,6 +23,21 @@ import {
   setSessionDraftText,
   shouldTriggerChatSendKeydown,
 } from '../clean-shell/dialogue-mod-composer-keys.mjs';
+import {
+  abortOverwrittenStreamIfAuthorized,
+  prepareSameSessionStreamOverride,
+  stopActiveDialogueStream,
+} from '../clean-shell/dialogue-send-guards.mjs';
+import {
+  isLeftSidebarExpandedForRail,
+  resolveGraphCollabRailAutoCollapse,
+  observeCollabRailViewportHeight,
+  readCollabRailWidth,
+  readCollapsedPref,
+  readCollabWidthPref,
+  scheduleCollabRailViewportHeight,
+  syncCollabRailViewportHeight,
+} from './collab-rail-layout.mjs';
 import {
   isSensitiveInterceptError,
   openSharedRedactionModal,
@@ -50,63 +69,6 @@ import { appActions, el, state } from './state-and-dom.mjs';
 
 const railRenderers = new Map();
 const drawerRenderers = new Map();
-let railGeometryObserver = null;
-let railGeometryFrame = 0;
-
-function syncCollabRailViewportHeight(rail) {
-  if (!rail || rail.hidden || typeof window === 'undefined') return;
-  const top = typeof rail.getBoundingClientRect === 'function' ? rail.getBoundingClientRect().top : 0;
-  const available = Math.max(180, Math.floor(window.innerHeight - top - 12));
-  rail.style.setProperty('--st-collab-rail-available-h', `${available}px`);
-}
-
-function readCollabRailWidth(rail) {
-  const width = typeof rail?.getBoundingClientRect === 'function'
-    ? Math.round(rail.getBoundingClientRect().width)
-    : 0;
-  return width || 380;
-}
-
-function scheduleCollabRailViewportHeight(rail) {
-  if (typeof requestAnimationFrame !== 'function') { syncCollabRailViewportHeight(rail); return; }
-  if (railGeometryFrame) {
-    if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(railGeometryFrame);
-    railGeometryFrame = 0;
-  }
-  railGeometryFrame = requestAnimationFrame(() => {
-    railGeometryFrame = 0;
-    syncCollabRailViewportHeight(rail);
-  });
-}
-
-function observeCollabRailViewportHeight(rail) {
-  if (railGeometryObserver || typeof ResizeObserver !== 'function') return;
-  railGeometryObserver = new ResizeObserver(() => scheduleCollabRailViewportHeight(rail));
-  for (const node of [document.getElementById('st-main-canvas'), document.getElementById('st-banner-stack'), document.getElementById('cleanShellHost')]) {
-    if (node) railGeometryObserver.observe(node);
-  }
-  window.addEventListener('resize', () => scheduleCollabRailViewportHeight(rail), { passive: true });
-}
-
-function readCollapsedPref() {
-  if (typeof state.collabRailCollapsed === 'boolean') return state.collabRailCollapsed;
-  try { state.collabRailCollapsed = typeof localStorage !== 'undefined' && localStorage.getItem('studio.collabRail.collapsed') === '1'; } catch {}
-  return Boolean(state.collabRailCollapsed);
-}
-
-function isCollabRailAutoCollapseViewport() {
-  const vw = typeof window !== 'undefined' && Number(window.innerWidth) > 0 ? Number(window.innerWidth) : 0;
-  return vw >= 1024 && vw <= 1360;
-}
-
-function isLeftSidebarExpandedForRail() {
-  if (typeof document === 'undefined') return true;
-  if (document.body?.classList?.contains?.('is-sidebar-collapsed')) return false;
-  const sidebar = document.getElementById?.('agentSidebar');
-  if (sidebar?.classList?.contains?.('is-collapsed')) return false;
-  return true;
-}
-
 function bindCollabRailResizeRerender() {
   if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
   if (window.__studioCollabRailResizeBound) return;
@@ -114,15 +76,6 @@ function bindCollabRailResizeRerender() {
   window.addEventListener('resize', () => {
     if (state.cleanTab === 'graph') renderCleanCollabRail();
   }, { passive: true });
-}
-
-function readCollabWidthPref() {
-  if (Number.isFinite(state.collabRailWidth) && state.collabRailWidth >= 260 && state.collabRailWidth <= 520) return state.collabRailWidth;
-  try {
-    const n = typeof localStorage !== 'undefined' ? Number(localStorage.getItem('studio.collabRail.width')) : NaN;
-    if (Number.isFinite(n) && n >= 260 && n <= 520) { state.collabRailWidth = Math.round(n); return state.collabRailWidth; }
-  } catch {}
-  return null;
 }
 
 export function toggleCollabRailCollapsed(forceCollapsed = null) {
@@ -164,7 +117,16 @@ export async function sendCollabMessage(dlg, curRepoId, rawPrompt, sendExtra = {
   if (!prompt || !state.writable || !curRepoId) return;
   const sidAtStart = dlg.activeSessionByRepo?.[curRepoId] ?? dlg.activeSessionId ?? null;
   const startBucket = ensureSessionBucket(dlg, curRepoId, sidAtStart);
-  if (startBucket.streamingActive) return;
+  if (startBucket.streamingActive) {
+    const overridden = prepareSameSessionStreamOverride({
+      dlg,
+      repoId: curRepoId,
+      sessionId: sidAtStart,
+      bucket: startBucket,
+      apiPost: apiJsonWithSilentCsrf,
+    });
+    if (!overridden) return;
+  }
 
   const isIntranet = state.navState?.securityTier === 'intranet' || state.navState?.securityTier === 'intranet_private';
   if (!isIntranet && !sendExtra._confirmedMasked) {
@@ -187,6 +149,9 @@ export async function sendCollabMessage(dlg, curRepoId, rawPrompt, sendExtra = {
   dlg.redactionModal = null;
 
   const nowMs = Date.now();
+  const sendEpoch = bumpDialogueEpoch(dlg, 'new_send');
+  dlg.lastStreamActivityAt = nowMs;
+  const pendingWindow = beginSendingPendingWindow(dlg, { repoId: curRepoId, sessionId: sidAtStart, epoch: sendEpoch, nowMs });
   const activeMeta = dlg.activeSessionMetaByRepo?.[curRepoId] || startBucket.meta || {};
   const cleanFirst = prompt.replace(/\s+/g, ' ').trim();
   const resolvedTitle = sendExtra.title || activeMeta.title || (cleanFirst.length > 14 ? `${cleanFirst.slice(0, 14)}…` : cleanFirst);
@@ -207,8 +172,10 @@ export async function sendCollabMessage(dlg, curRepoId, rawPrompt, sendExtra = {
   if (!fromOverride) { setSessionDraftText(dlg, curRepoId, sidAtStart, ''); syncDraftAcrossInputs(''); }
   if (startBucket.eventSource) { try { startBucket.eventSource.close(); } catch {} startBucket.eventSource = null; }
   const mySeq = (startBucket.streamSeq = (Number(startBucket.streamSeq) || 0) + 1);
+  startBucket.dialogueEpoch = sendEpoch;
   startBucket.streamingActive = true;
   dlg.streamingActive = true;
+  dlg.lastStreamActivityAt = Date.now();
   renderCleanCollabRail();
 
   const resolvedIsoToken = String(sendExtra.isolatedToken || activeMeta.isolatedToken || dlg.pendingIsolatedTokenByRepo?.[curRepoId] || '').trim() || null;
@@ -229,9 +196,24 @@ export async function sendCollabMessage(dlg, curRepoId, rawPrompt, sendExtra = {
       anchor: resolvedIsoToken ? undefined : stageAnchor,
       title: resolvedTitle,
       reviewTargets: resolvedIsoToken ? undefined : (Array.isArray(sendExtra.reviewTargets) ? sendExtra.reviewTargets : undefined),
+      streamSeq: mySeq,
+      dialogueEpoch: sendEpoch,
       prompt,
       message: prompt,
     });
+    if (getDialogueEpoch(dlg) !== sendEpoch) {
+      clearSendingPendingWindow(dlg, pendingWindow);
+      abortOverwrittenStreamIfAuthorized({
+        dlg,
+        repoId: curRepoId,
+        sessionId: sidAtStart,
+        streamSeq: mySeq,
+        dialogueEpoch: sendEpoch,
+        started,
+        apiPost: apiJsonWithSilentCsrf,
+      });
+      return;
+    }
     if (resolvedIsoToken && started?.sessionId && started?.runId) {
       dlg.isolatedRunBindingByToken = dlg.isolatedRunBindingByToken || {};
       dlg.isolatedRunBindingByToken[resolvedIsoToken] = { isolatedToken: resolvedIsoToken, sessionId: started.sessionId, runId: started.runId, repoId: curRepoId };
@@ -255,16 +237,27 @@ export async function sendCollabMessage(dlg, curRepoId, rawPrompt, sendExtra = {
     if (liveBucket.streamSeq !== mySeq || !liveBucket.streamingActive) {
       assistantTurn.isStreaming = false;
       assistantTurn.aborted = true;
-      if (started?.runId) void apiJsonWithSilentCsrf('/api/studio/sessions/abort', { sessionId: targetSid, runId: started.runId }).catch(() => null);
+      clearSendingPendingWindow(dlg, pendingWindow);
+      abortOverwrittenStreamIfAuthorized({
+        dlg,
+        repoId: curRepoId,
+        sessionId: sidAtStart,
+        streamSeq: mySeq,
+        dialogueEpoch: sendEpoch,
+        started,
+        fallbackSessionId: targetSid,
+        apiPost: apiJsonWithSilentCsrf,
+      });
       renderCleanCollabRail();
       return;
     }
     assistantTurn.serverSessionId = targetSid;
     if (started?.hostId) assistantTurn.hostId = started.hostId;
 
+    clearSendingPendingWindow(dlg, pendingWindow);
     if (started?.streamUrl && typeof EventSource !== 'undefined') {
       const runId = started.runId || null;
-      const route = applyFn => routeStreamPayloadToBucket(dlg, { repoId: curRepoId, sessionId: targetSid, runId, streamSeq: mySeq, applyFn });
+      const route = applyFn => routeStreamPayloadToBucket(dlg, { repoId: curRepoId, sessionId: targetSid, runId, streamSeq: mySeq, dialogueEpoch: sendEpoch, applyFn });
       const es = createAuthoritativeStreamMonitor({
         streamUrl: started.streamUrl,
         repoId: curRepoId,
@@ -378,6 +371,8 @@ export async function sendCollabMessage(dlg, curRepoId, rawPrompt, sendExtra = {
     void appActions.loadStudioSessionsForRepo?.(curRepoId, { force: true });
     renderCleanCollabRail();
   } catch (err) {
+    clearSendingPendingWindow(dlg, pendingWindow);
+    if (getDialogueEpoch(dlg) !== sendEpoch) return;
     const { status, code } = extractErrorCodeAndStatus(err);
     startBucket.streamingActive = false;
     dlg.streamingActive = false;
@@ -480,13 +475,21 @@ function buildComposerFooter(dlg, curRepoId, activeSid, activeBucket, { inputTes
     abortBtn.type = 'button';
     abortBtn.setAttribute('data-testid', 'collab-rail-abort-btn');
     abortBtn.addEventListener('click', async () => {
-      activeBucket.streamSeq = (Number(activeBucket.streamSeq) || 0) + 1;
-      if (activeBucket.eventSource) { try { activeBucket.eventSource.close(); } catch {} activeBucket.eventSource = null; }
-      const runToAbort = activeBucket.activeRunId;
-      activeBucket.streamingActive = false; activeBucket.activeRunId = null; dlg.streamingActive = false;
-      for (const turn of activeBucket.turns) { if (turn?.isStreaming) { turn.isStreaming = false; turn.aborted = true; } }
+      const { overwrittenStreamSeq, overwrittenEpoch, runIdToAbort } = stopActiveDialogueStream({
+        dlg,
+        repoId: curRepoId,
+        sessionId: activeSid,
+        bucket: activeBucket,
+      });
       renderCleanCollabRail();
-      if (runToAbort) await apiJsonWithSilentCsrf('/api/studio/sessions/abort', { sessionId: activeSid, runId: runToAbort }).catch(() => null);
+      if (runIdToAbort) {
+        await apiJsonWithSilentCsrf('/api/studio/sessions/abort', {
+          sessionId: activeSid,
+          runId: runIdToAbort,
+          streamSeq: overwrittenStreamSeq,
+          dialogueEpoch: overwrittenEpoch,
+        }).catch(() => null);
+      }
     });
     btnGroup.append(abortBtn);
   } else {
@@ -584,11 +587,12 @@ export function renderCleanCollabRail() {
   const anchorTitle = resolveCollabAnchorTitle(activeMeta.anchor, activeClean);
   const persistedCollapsed = readCollapsedPref();
   if (state.cleanTab !== 'graph') state.collabRailGraphManualExpanded = false;
-  const autoCollapsedGraph = state.cleanTab === 'graph'
-    && !persistedCollapsed
-    && !state.collabRailGraphManualExpanded
-    && isCollabRailAutoCollapseViewport()
-    && isLeftSidebarExpandedForRail();
+  const autoCollapsedGraph = resolveGraphCollabRailAutoCollapse({
+    cleanTab: state.cleanTab,
+    persistedCollapsed,
+    manualExpanded: state.collabRailGraphManualExpanded,
+    sidebarExpanded: isLeftSidebarExpandedForRail(),
+  });
   const isCollapsed = persistedCollapsed || autoCollapsedGraph;
   const customW = readCollabWidthPref();
   bindCollabRailResizeRerender();

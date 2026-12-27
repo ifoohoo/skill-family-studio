@@ -11,6 +11,7 @@ import {
 } from '../guided-workbench/isolated-blindwalk.mjs';
 import {
   archiveIndependentReviewReceipt,
+  assertNoArtifactInboxTargets,
   buildColdReadReviewPrompt,
   extractStudioReviewReceiptBlock,
   snapshotReviewTargetHashes,
@@ -383,6 +384,24 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
         return;
       }
       const targetRepoReal = target.targetRepoReal || ctx.activeRootReal;
+      try {
+        await assertNoArtifactInboxTargets(targetRepoReal, [
+          ...(Array.isArray(mut.body.targetPaths) ? mut.body.targetPaths : (mut.body.targetPaths ? [mut.body.targetPaths] : [])),
+          ...(Array.isArray(mut.body.targetSnapshots) ? mut.body.targetSnapshots : []),
+          ...(Array.isArray(mut.body.reviewTargets) ? mut.body.reviewTargets : []),
+        ]);
+      } catch (err) {
+        const status = Number.isInteger(err?.statusCode) && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 403;
+        sendJson(res, status, {
+          ok: false,
+          code: err?.code || 'ARTIFACT_INBOX_PATH_FORBIDDEN',
+          i18nKey: 'server.error.artifact_inbox_path_forbidden',
+          i18nParams: {},
+          error: err?.message || '审阅入口禁止访问项目收件箱路径。',
+          ...mut.issueNextCsrfFields(),
+        });
+        return;
+      }
       const snapshots = await snapshotReviewTargetHashes(targetRepoReal, mut.body.targetPaths || []);
       const roundStates = await inspectColdReviewRoundStates({
         repoReal: targetRepoReal,
@@ -442,6 +461,24 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
       const receiptPayload = mut.body.receiptPayload
         || (typeof mut.body.assistantText === 'string' ? extractStudioReviewReceiptBlock(mut.body.assistantText) : null);
       const targetRepoReal = target.targetRepoReal || ctx.activeRootReal;
+      try {
+        await assertNoArtifactInboxTargets(targetRepoReal, [
+          ...(Array.isArray(mut.body.targetSnapshots) ? mut.body.targetSnapshots : []),
+          ...(Array.isArray(mut.body.targetPaths) ? mut.body.targetPaths : (mut.body.targetPaths ? [mut.body.targetPaths] : [])),
+          ...(Array.isArray(mut.body.reviewTargets) ? mut.body.reviewTargets : []),
+        ]);
+      } catch (err) {
+        const status = Number.isInteger(err?.statusCode) && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 403;
+        sendJson(res, status, {
+          ok: false,
+          code: err?.code || 'ARTIFACT_INBOX_PATH_FORBIDDEN',
+          i18nKey: 'server.error.artifact_inbox_path_forbidden',
+          i18nParams: {},
+          error: err?.message || '审阅入口禁止访问项目收件箱路径。',
+          ...mut.issueNextCsrfFields(),
+        });
+        return;
+      }
       const repoRecord = resolveTargetRecord(target, ctx.activeRootReal);
       const boundSessionId = typeof mut.body.sessionId === 'string' ? mut.body.sessionId.trim() : '';
       let boundSession = null;

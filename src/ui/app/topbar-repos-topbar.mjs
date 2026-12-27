@@ -38,6 +38,7 @@ import {
 import { renderTopbarReviewRunPill } from './review-run-banner.mjs';
 import { syncConsumerZeroDomGuard } from './onboarding-shell-mode.mjs';
 import { evaluateGuardHealthAlert, focusTopbarGuardPanel, syncTopbarGuardHealthDom } from '../clean-shell/guard-ui.mjs';
+import { deriveStageObservation } from '../clean-shell/stage-observation.mjs';
 import { apiJson, apiJsonWithSilentCsrf, showStudioToast } from './api-and-feedback.mjs';
 const REVIEW_SUMMARY_KEYS = Object.freeze({ base: 'shell.review_approved_base', changes: 'shell.review_approved_changes', unresolved: 'shell.review_approved_unresolved', changesUnresolved: 'shell.review_approved_changes_unresolved',
   baseBaseline: 'shell.review_approved_base_with_baseline', changesBaseline: 'shell.review_approved_changes_with_baseline', unresolvedBaseline: 'shell.review_approved_unresolved_with_baseline', fullBaseline: 'shell.review_approved_full_with_baseline' });
@@ -646,6 +647,14 @@ export function renderTopbarHealthLight() {
   syncTopbarGuardHealthDom(document, state, { isSyncing, apiPost: apiJsonWithSilentCsrf, apiJson, onToast: showStudioToast, onHealthUpdated: () => renderTopbarHealthLight() });
   const issues = isSyncing ? [] : collectTopbarHealthIssues(curRepo);
   const topIssue = issues[0] || null;
+  const pendingObs = topIssue
+    ? deriveStageObservation({
+        cleanTab: state.cleanTab || 'dialogue', state, snap: state.snap, repo: curRepo, repoId: state.repoId,
+        lifecycleProgress: (state.bootLoaded ? appActions.getEffectiveLifecycleProgress?.() : null) || state.lifecycleProgress || null,
+        globalHealthIssues: issues, isReadOnlyConsumer: Boolean(appActions.isCleanReadOnlyConsumer?.()),
+      })
+    : null;
+  const pendingRestCount = Number(pendingObs?.extraPendingCount || 0);
   const healthState = isSyncing
     ? 'syncing'
     : (!topIssue ? 'ready' : (topIssue.severity === 'blocker' ? 'blocker' : 'warn'));
@@ -662,7 +671,7 @@ export function renderTopbarHealthLight() {
   dot.setAttribute('aria-hidden', 'true');
   const shortLabel = isSyncing || !topIssue
     ? ''
-    : (issues.length > 1 ? t('shell.health_pending_multiple_short', { count: issues.length, title: topIssue.title }) : topIssue.title);
+    : (pendingRestCount > 0 ? t('shell.health_pending_multiple_short', { count: pendingRestCount, title: topIssue.title }) : topIssue.title);
   if (shortLabel) {
     btn.replaceChildren(dot, el('span', shortLabel));
   } else {

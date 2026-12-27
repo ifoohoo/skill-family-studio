@@ -7,12 +7,10 @@
 import { t, getLocale, resolveServerMessage } from '../../i18n.mjs';
 import { bindDetailsToggle, computeActiveReviewGateState, createDom } from './shared-dom.mjs';
 import {
-  formatInboxStatusMeta,
-  getInboxDisplayId,
-  isPendingInboxStatus,
-  truncateInboxTitle,
-} from './inbox-display-helpers.mjs';
-import { setSessionDraftText } from './dialogue-mod-composer-keys.mjs';
+  bumpDialogueEpoch,
+  clearPendingStreamOverwriteAuthorizations,
+  clearSendingPendingWindow,
+} from './dialogue-mod-composer-keys.mjs';
 import {
   MAX_CONCURRENT_COLD_READ_PER_REPO,
   countActiveColdReadStreams,
@@ -35,6 +33,11 @@ export {
   renderStage2PanelReceiptArchiveCards,
   resolveArchivedReviewReceipt,
 } from './stage2-receipt-archive.mjs';
+
+export {
+  MAX_STAGE1_INBOX_ITEMS,
+  renderCrossRepoInboxFold,
+} from './stage1-inbox-fold.mjs';
 
 export function resolveBoundModelForTier(state, tier, fallbackHostId = 'auto') {
   const mb = state?.navState?.modelBindings || null;
@@ -82,6 +85,11 @@ export function renderCompactAndCarryBackButtons(doc, {
             anchor: activeMeta.anchor || undefined,
           });
           if (forked?.sessionId) {
+            bumpDialogueEpoch(dlg, 'switch_session');
+            clearSendingPendingWindow(dlg);
+            clearPendingStreamOverwriteAuthorizations(dlg);
+            try { dlg.stopStreamTicker?.(); } catch {}
+            dlg.streamingActive = false;
             dlg.activeSessionId = forked.sessionId;
             dlg.activeSessionByRepo[curRepoId] = forked.sessionId;
             dlg.activeSessionMetaByRepo[curRepoId] = forked.session || {
@@ -117,6 +125,11 @@ export function renderCompactAndCarryBackButtons(doc, {
         const snippet = String(lastAssistant.text || '').trim().slice(0, 800);
         const targetSid = activeMeta.parentSessionId;
         dlg.composerText = activeMeta.role === 'review' ? t('dialogue.review_carry_back_review', { snippet: snippet }) : t('dialogue.review_carry_back_explore', { snippet: snippet });
+        bumpDialogueEpoch(dlg, 'switch_session');
+        clearSendingPendingWindow(dlg);
+        clearPendingStreamOverwriteAuthorizations(dlg);
+        try { dlg.stopStreamTicker?.(); } catch {}
+        dlg.streamingActive = false;
         dlg.activeSessionId = targetSid;
         dlg.activeSessionByRepo[curRepoId] = targetSid;
         onToast?.(t('dialogue.session_conclusion_session_input'), { tone: 'emerald' });
@@ -532,210 +545,6 @@ export function renderColdReviewLauncherPanel(doc, {
     startHintEl,
   );
   body.append(sel, hostSelect, datalist, modelInput, modelsHint, row);
-  fold.append(body);
-  return fold;
-}
-
-export function renderCrossRepoInboxFold(doc, {
-  state,
-  dlg = null,
-  curRepoId,
-  writable,
-  apiJson = null,
-  apiPost,
-  onToast,
-  getComposerEl = null,
-}) {
-  const isLockedOrColleague = Boolean(
-    state?.isReadOnlyConsumer
-    || state?.repoAccessRole === 'colleague'
-    || state?.navState?.entryRole === 'colleague'
-    || state?.navState?.previewRole === 'colleague'
-    || state?.navState?.consumerLockMode === 'locked_consumer',
-  );
-  if (isLockedOrColleague || !writable || typeof apiPost !== 'function') return null;
-  const repos = Array.isArray(state?.repos) ? state.repos : [];
-  if (repos.length === 0) return null;
-  const { mk, badge, testBtn } = createDom(doc);
-  const fold = mk('details', null, 'st-wb-subcard');
-  fold.setAttribute('data-testid', 'cross-repo-inbox-fold');
-  fold.setAttribute('data-preserve-key', 'cross-repo-inbox-fold');
-  fold.append(mk('summary', t('dialogue.cross_repo_inbox_studio_upstream_repo')));
-
-  const body = mk('div', null, 'st-focus-stack');
-  const repoSel = mk('select', null, 'st-select');
-  repoSel.setAttribute('data-testid', 'cross-repo-inbox-repo-select');
-  for (const r of repos) {
-    const rid = r.id || r.repoId;
-    if (!rid) continue;
-    const o = mk('option', rid === curRepoId ? t('dialogue.review_repo_option_current', { name: r.displayName || r.name || rid }) : String(r.displayName || r.name || rid));
-    o.value = rid;
-    if (rid === curRepoId) o.selected = true;
-    repoSel.append(o);
-  }
-  const titleInp = mk('input', null, 'st-input');
-  titleInp.type = 'text';
-  titleInp.setAttribute('data-testid', 'cross-repo-inbox-title-input');
-  titleInp.placeholder = t('dialogue.input_requirement_title_workbench_button_upstream');
-
-  const bodyInp = mk('textarea', null, 'st-textarea');
-  bodyInp.rows = 2;
-  bodyInp.setAttribute('data-testid', 'cross-repo-inbox-body-input');
-  bodyInp.placeholder = t('dialogue.description_public_auto_sensitive_intercept');
-
-  const inboxListBox = mk('div', null, 'st-focus-stack');
-  inboxListBox.setAttribute('data-testid', 'stage1-inbox-readonly-list');
-
-  const inboxCache = (dlg && (dlg.stage1InboxByRepo ||= {})) || {};
-  const inboxLoadState = (dlg && (dlg.stage1InboxLoadingByRepo ||= {})) || {};
-  const inboxErrState = (dlg && (dlg.stage1InboxErrorByRepo ||= {})) || {};
-  const inboxOpenState = (dlg && (dlg.crossRepoInboxFoldOpenByRepo ||= {})) || {};
-
-  const paintReadonlyInboxList = () => {
-    inboxListBox.replaceChildren();
-    inboxListBox.append(mk('div', t('dialogue.stage1_inbox_readonly_heading'), 'st-muted-xs'));
-    if (inboxLoadState[curRepoId]) {
-      inboxListBox.append(mk('div', t('requirements.inbox_loading'), 'st-muted-xs'));
-      return;
-    }
-    if (inboxErrState[curRepoId]) {
-      inboxListBox.append(mk('div', inboxErrState[curRepoId], 'st-wb-inline-error'));
-      return;
-    }
-    const cached = inboxCache[curRepoId];
-    if (!cached) return;
-    if (cached.missing) {
-      inboxListBox.append(mk('div', t('requirements.inbox_missing'), 'st-muted-xs'));
-      return;
-    }
-    const items = (Array.isArray(cached.items) ? cached.items : []).filter(it => isPendingInboxStatus(it?.status));
-    if (items.length === 0) {
-      inboxListBox.append(mk('div', t('requirements.inbox_empty_filtered'), 'st-muted-xs'));
-      return;
-    }
-    for (const item of items.slice(0, 20)) {
-      const displayId = getInboxDisplayId(item);
-      const rawTitle = String(item?.title || '').trim() || t('requirements.inbox_untitled_item');
-      const trunc = truncateInboxTitle(rawTitle, 72);
-      const statusMeta = formatInboxStatusMeta(item?.status);
-      const row = mk('div', null, 'list-row');
-      row.setAttribute('data-testid', `stage1-inbox-item-${displayId || 'unknown'}`);
-      if (displayId) row.setAttribute('data-idea-id', displayId);
-
-      const left = mk('div', null, 'st-focus-stack');
-      const titleEl = mk('strong', trunc.text, 'st-primary-title');
-      titleEl.title = trunc.fullText;
-      const meta = mk('div', null, 'st-graph-controls');
-      if (displayId) {
-        const idSpan = mk('span', displayId, 'st-muted-xs st-tabular');
-        idSpan.setAttribute('data-idea-id', displayId);
-        meta.append(idSpan);
-      }
-      meta.append(badge(statusMeta.label, statusMeta.tone));
-      left.append(titleEl, meta);
-
-      const bringBtn = testBtn(
-        t('dialogue.stage1_inbox_bring_draft_btn'),
-        `stage1-inbox-bring-draft-btn-${displayId || 'unknown'}`,
-        'st-btn st-btn-xs',
-        () => {
-          const summaryText = String(item?.summary || '').trim();
-          const draftPrompt = summaryText && summaryText !== rawTitle
-            ? `${rawTitle}\n${summaryText}`.slice(0, 2000)
-            : rawTitle.slice(0, 2000);
-          if (dlg) {
-            const curSid = dlg.activeSessionByRepo?.[curRepoId] ?? dlg.activeSessionId ?? null;
-            setSessionDraftText(dlg, curRepoId, curSid, draftPrompt);
-          }
-          const compEl = typeof getComposerEl === 'function'
-            ? getComposerEl()
-            : doc?.querySelector?.('[data-testid="clean-acp-composer-input"]');
-          if (compEl) {
-            compEl.value = draftPrompt;
-            compEl.focus?.({ preventScroll: true });
-          }
-          onToast?.(t('dialogue.stage1_inbox_brought_toast'), { tone: 'emerald' });
-        },
-      );
-      bringBtn.setAttribute('data-auto-send', 'false');
-      row.append(left, bringBtn);
-      inboxListBox.append(row);
-    }
-  };
-
-  const loadStage1Inbox = ({ force = false } = {}) => {
-    if (typeof apiJson !== 'function' || inboxLoadState[curRepoId]) return;
-    if (!force && inboxCache[curRepoId]) {
-      paintReadonlyInboxList();
-      return;
-    }
-    inboxLoadState[curRepoId] = true;
-    inboxErrState[curRepoId] = null;
-    if (fold.open) paintReadonlyInboxList();
-    Promise.resolve(apiJson(`/api/studio/inbox/list?repo=${encodeURIComponent(curRepoId)}`, { cache: 'no-store' }))
-      .then(res => {
-        if (!res || res.ok === false) throw new Error(res?.error || 'inbox_load_failed');
-        inboxCache[curRepoId] = {
-          items: Array.isArray(res.items) ? res.items : [],
-          missing: res.missing === true,
-        };
-      })
-      .catch(err => {
-        inboxErrState[curRepoId] = resolveServerMessage(err, 'requirements.inbox_load_failed');
-      })
-      .finally(() => {
-        inboxLoadState[curRepoId] = false;
-        if (fold.open) paintReadonlyInboxList();
-      });
-  };
-
-  const submitBtn = testBtn(t('dialogue.repo_inbox'), 'cross-repo-inbox-submit-btn', 'st-btn st-btn-xs', async () => {
-    const title = String(titleInp.value || '').trim();
-    if (!title) {
-      onToast?.(t('dialogue.inbox_item_title'), { tone: 'warn' });
-      return;
-    }
-    try {
-      const targetRepoId = repoSel.value || curRepoId;
-      const res = await apiPost('/api/studio/inbox/add', {
-        targetRepoId,
-        title,
-        body: String(bodyInp.value || '').trim(),
-        tags: ['studio-feedback'],
-        hitlConfirmed: true,
-      });
-      const rqState = state?._cleanShell?.requirements;
-      if (rqState && targetRepoId) {
-        rqState.inboxNeedsRefreshByRepo = rqState.inboxNeedsRefreshByRepo || {};
-        rqState.inboxNeedsRefreshByRepo[targetRepoId] = true;
-        if (rqState.inboxPanelOpenByRepo?.[targetRepoId]) {
-          rqState.inboxRefreshByRepo?.[targetRepoId]?.({ force: true });
-        }
-      }
-      if (targetRepoId === curRepoId && fold.open) {
-        loadStage1Inbox({ force: true });
-      }
-      titleInp.value = '';
-      bodyInp.value = '';
-      onToast?.(t('dialogue.review_inbox_entry_created', { id: res.id || res.entryId || t('dialogue.review_inbox_entry_id_fallback') }), { tone: 'emerald' });
-    } catch (err) {
-      onToast?.(resolveServerMessage(err, 'dialogue.cross_repo_inbox_failed'), { tone: 'warn' });
-    }
-  });
-  body.append(repoSel, titleInp, bodyInp, submitBtn, inboxListBox);
-  bindDetailsToggle(fold, {
-    getOpen: () => Boolean(inboxOpenState[curRepoId]),
-    setOpen: openNow => {
-      inboxOpenState[curRepoId] = openNow;
-    },
-    onOpen: () => {
-      loadStage1Inbox({ force: !inboxCache[curRepoId] });
-      paintReadonlyInboxList();
-    },
-    onClose: () => {
-      inboxListBox.replaceChildren();
-    },
-  });
   fold.append(body);
   return fold;
 }

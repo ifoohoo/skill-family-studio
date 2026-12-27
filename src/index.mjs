@@ -261,6 +261,12 @@ export {
   startManagedPipelineJob,
   subscribePipelineJob,
   updateStudioEnvironmentConfig,
+  readPreferencesSafe,
+  writePreferencesSafe,
+  updatePreferencesSafe,
+  resolvePreferencesHome,
+  resolveEffectiveHostSelection,
+  DEFAULT_HOST_PRIORITY,
 } from './stage-pipeline.mjs';
 
 export {

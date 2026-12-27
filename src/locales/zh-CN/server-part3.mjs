@@ -436,5 +436,6 @@ export default Object.freeze({
   "server.a2.clarify_dim_c3_legacy_title": "价值效用", "server.a2.clarify_dim_c3_description": "受益对象、省工范围与业务价值", "server.a2.clarify_dim_c4_title": "操作步骤与红线",
   "server.a2.clarify_dim_c4_legacy_title": "做法与错例验收", "server.a2.clarify_dim_c4_description": "关键处理步骤、例外处置与错例拦截验收", "server.a2.clarify_rework_upstream_c1": "前序第 1 维（工具定位与范围）口径已变动，请重新核对本维依据与结论。",
   "server.a2.clarify_rework_upstream_c4": "前序范围、依据或完成标准发生改动，操作步骤与红线须同步复核。", "server.a2.clarify_rework_incomplete": "未满足完成条件（{reasons}）", "server.a2.clarify_sub_rework_parent": "父维 {parent} 已调整或待复核，子问题需重新确认。",
-  "server.a2.clarify_sub_rework_incomplete": "子问题待补充有效结论与依据。", "server.a2.default_return_sample_summary": "同事标记为错判退回待重审"
+  "server.a2.clarify_sub_rework_incomplete": "子问题待补充有效结论与依据。", "server.a2.default_return_sample_summary": "同事标记为错判退回待重审",
+  "server.error.artifact_inbox_path_forbidden": "审阅入口禁止访问项目收件箱路径。"
 });

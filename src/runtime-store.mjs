@@ -17,6 +17,7 @@ export {
   STUDIO_UI_STATE_SCHEMA_VERSION,
   STUDIO_RELEASE_POINTER_SCHEMA,
   STUDIO_SESSION_ENV_KEY,
+  CANONICAL_HOST_ALIASES,
   buildStudioChildEnv,
   getStudioNowMs,
   getStudioNowIso,

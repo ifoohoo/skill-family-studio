@@ -641,6 +641,7 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
       apiPost,
       onToast,
       getComposerEl: () => refs.composerTa,
+      opts,
     });
     if (inboxFold) foldBody.append(inboxFold);
     foldBody.append(mk(

@@ -8,7 +8,15 @@
 import { t, resolveServerMessage } from '../../i18n.mjs';
 import { createDom } from './shared-dom.mjs';
 import { ensureCleanShellState, formatStudioHostLabel, getOrCreateRepoSlot, setRepoSlot } from './state-and-tree.mjs';
-import { ensureSessionBucket, reconcileStartedSessionBucket, routeStreamPayloadToBucket } from './dialogue-mod-composer-keys.mjs';
+import {
+  beginSendingPendingWindow,
+  bumpDialogueEpoch,
+  clearSendingPendingWindow,
+  ensureSessionBucket,
+  getDialogueEpoch,
+  reconcileStartedSessionBucket,
+  routeStreamPayloadToBucket,
+} from './dialogue-mod-composer-keys.mjs';
 import { applyStageObservationAttributes, deriveStageObservation } from './stage-observation.mjs';
 import { MAX_AUTO_RECONNECTS, createAuthoritativeStreamMonitor, generateClientTurnId } from './dialogue-stream-monitor.mjs';
 export * from './dialogue-stream-monitor.mjs';
@@ -218,6 +226,8 @@ export function createDialogueSendController({
       const turnId = String(sendExtra.turnId || generateClientTurnId('turn'));
       const retryOf = sendExtra.retryOf ? String(sendExtra.retryOf) : undefined;
       const nowMs = Date.now();
+      const plannedStreamSeq = (Number(dlg._coldReadStreamSeq) || 0) + 1;
+      dlg._coldReadStreamSeq = plannedStreamSeq;
       const seqId = ++localTurnSeq;
       const resolvedTitle = String(sendExtra.title || prompt.slice(0, 14)).trim();
       const userTurn = { id: `u-${nowMs}-${seqId}`, role: 'user', text: prompt, turnId };
@@ -256,12 +266,14 @@ export function createDialogueSendController({
           dispatchTier: sendExtra.dispatchTier || 'think',
           toolProfile: sendExtra.toolProfile || 'readonly',
           role: 'review',
+          addDirs: Array.isArray(sendExtra.addDirs) ? sendExtra.addDirs : [],
           anchor: sendExtra.anchor || undefined,
           title: resolvedTitle,
           ...(Array.isArray(sendExtra.reviewTargets) ? { reviewTargets: sendExtra.reviewTargets } : {}),
           ...(Array.isArray(sendExtra.coldReviewTargetPaths) && sendExtra.coldReviewTargetPaths.length > 0
             ? { coldReviewTargetPaths: sendExtra.coldReviewTargetPaths }
             : {}),
+          streamSeq: plannedStreamSeq,
           prompt,
           message: prompt,
         });
@@ -272,7 +284,7 @@ export function createDialogueSendController({
         assistantTurn.serverSessionId = targetSid;
         if (started?.hostId) assistantTurn.hostId = started.hostId;
         if (started?.modelId || sendExtra.modelId) assistantTurn.modelId = started?.modelId || sendExtra.modelId;
-        const mySeq = (liveBucket.streamSeq = (Number(liveBucket.streamSeq) || 0) + 1);
+        const mySeq = (liveBucket.streamSeq = plannedStreamSeq);
         liveBucket.activeRunId = started?.runId || null;
         liveBucket.streamingActive = true;
         dlg.coldReviewMetaBySessionId = dlg.coldReviewMetaBySessionId || Object.create(null);
@@ -428,6 +440,9 @@ export function createDialogueSendController({
       const turnId = String(sendExtra.turnId || generateClientTurnId('turn'));
       const retryOf = sendExtra.retryOf ? String(sendExtra.retryOf) : undefined;
       const nowMs = Date.now();
+      const sendEpoch = bumpDialogueEpoch(dlg, 'new_send');
+      dlg.lastStreamActivityAt = nowMs;
+      const pendingWindow = beginSendingPendingWindow(dlg, { repoId, sessionId: sidAtStart, epoch: sendEpoch, nowMs });
       const seqId = ++localTurnSeq;
       const activeMeta = (dlg.activeSessionMetaByRepo && dlg.activeSessionMetaByRepo[repoId]) || {};
       const resolvedTitle = String(sendExtra.title || activeMeta.title || prompt.slice(0, 14)).trim();
@@ -461,8 +476,10 @@ export function createDialogueSendController({
       }
       const mySeq = (startBucket.streamSeq = (Number(startBucket.streamSeq) || 0) + 1);
       dlg.streamSeq = mySeq;
+      startBucket.dialogueEpoch = sendEpoch;
       startBucket.streamingActive = true;
       dlg.streamingActive = true;
+      dlg.lastStreamActivityAt = Date.now();
       onRerender?.();
 
       try {
@@ -479,9 +496,15 @@ export function createDialogueSendController({
           anchor: sendExtra.anchor || activeMeta.anchor || undefined,
           title: resolvedTitle,
           ...(Array.isArray(sendExtra.reviewTargets) ? { reviewTargets: sendExtra.reviewTargets } : {}),
+          streamSeq: mySeq,
+          dialogueEpoch: sendEpoch,
           prompt,
           message: prompt,
         });
+        if (getDialogueEpoch(dlg) !== sendEpoch) {
+          clearSendingPendingWindow(dlg, pendingWindow);
+          return { ok: false, stale: true, turnId };
+        }
 
         const targetSid = started?.sessionId || sidAtStart;
         const liveBucket = targetSid
@@ -518,11 +541,13 @@ export function createDialogueSendController({
         });
 
         if (started?.streamUrl && typeof EventSourceCtor === 'function') {
+          clearSendingPendingWindow(dlg, pendingWindow);
           const route = applyFn => routeStreamPayloadToBucket(dlg, {
             repoId,
             sessionId: targetSid,
             runId: started.runId || null,
             streamSeq: mySeq,
+            dialogueEpoch: sendEpoch,
             applyFn,
           });
           const monitor = createAuthoritativeStreamMonitor({
@@ -576,10 +601,12 @@ export function createDialogueSendController({
               },
             },
             onStatusChange: st => {
+              if (getDialogueEpoch(dlg) !== sendEpoch) return;
               if (dlg.connectionStatusByRepo) setRepoSlot(dlg.connectionStatusByRepo, repoId, st);
               onConnectionStatusChange?.(st);
             },
             onTranscriptGapFill: payload => {
+              if (getDialogueEpoch(dlg) !== sendEpoch) return;
               const snapText = String(payload?.snapshot?.assistantText || '').trim();
               if (snapText) {
                 assistantTurn.text = snapText;
@@ -587,6 +614,7 @@ export function createDialogueSendController({
               }
             },
             onTerminalRefresh: async () => {
+              if (getDialogueEpoch(dlg) !== sendEpoch) return;
               liveBucket.streamingActive = false;
               liveBucket.activeRunId = null;
               dlg.streamingActive = false;
@@ -595,6 +623,7 @@ export function createDialogueSendController({
               if (targetSid && dlg.streamingBySessionId) dlg.streamingBySessionId[targetSid] = false;
               onSessionsChanged?.();
               await Promise.resolve(onRefreshEnvAndRail?.());
+              if (getDialogueEpoch(dlg) !== sendEpoch) return;
               onRerender?.();
             },
           });
@@ -603,6 +632,7 @@ export function createDialogueSendController({
           dlg.eventSource = monitor;
           monitor.start();
         } else {
+          clearSendingPendingWindow(dlg, pendingWindow);
           liveBucket.streamingActive = false;
           liveBucket.activeRunId = null;
           dlg.streamingActive = false;
@@ -611,10 +641,13 @@ export function createDialogueSendController({
           assistantTurn.text = started?.reply || started?.message || '';
           onSessionsChanged?.();
           await Promise.resolve(onRefreshEnvAndRail?.());
+          if (getDialogueEpoch(dlg) !== sendEpoch) return { ok: false, stale: true, turnId };
           onRerender?.();
         }
         return { ok: true, sessionId: targetSid, runId: started?.runId || null, turnId };
       } catch (err) {
+        clearSendingPendingWindow(dlg, pendingWindow);
+        if (getDialogueEpoch(dlg) !== sendEpoch) return { ok: false, stale: true, turnId };
         startBucket.streamingActive = false;
         startBucket.activeRunId = null;
         dlg.streamingActive = false;

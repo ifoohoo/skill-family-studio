@@ -52,6 +52,7 @@ import { dirname, join, resolve } from 'node:path';
 import { probeAvailableHosts } from 'skill-family-execution-driver';
 import { FOUNDATION_PACKAGE_VERSION } from 'skill-family-harness-node';
 import { discoverStudioRepos, inspectProjectRepo } from './ecosystem.mjs';
+import { computeCliEnvProbeConfigDigest, readPreferencesSafe } from './stage-pipeline/environment.mjs';
 import { defaultWriteLeaseManager } from './execution-txn-manager.mjs';
 import { StudioTestSuiteRunner } from './test-suite-runner.mjs';
 import { createSetupInstallerController } from './setup-installer.mjs';
@@ -181,6 +182,26 @@ export async function createStudioServer({
   const effectiveHomeDir = homeDir ?? null;
   const effectiveHostHomeDir = hostHomeDir || (effectiveHomeDir ? effectiveHomeDir : null);
   const normalizedDefaultTab = normalizeStudioTab(defaultTab);
+  let lastValidPreferences = null;
+  const readServerPreferences = async ({ fallbackToCurrent = true } = {}) => {
+    const currentFallback = fallbackToCurrent
+      ? (lastValidPreferences || (activePreferredHostId ? { preferredHostId: activePreferredHostId } : null))
+      : null;
+    const res = await readPreferencesSafe(
+      { effectiveHomeDir, homeDir },
+      { fallbackPreferences: currentFallback },
+    );
+    lastValidPreferences = res.preferences;
+    return res;
+  };
+  try {
+    const startupPrefs = await readPreferencesSafe({ effectiveHomeDir, homeDir });
+    lastValidPreferences = startupPrefs.preferences;
+    activePreferredHostId = startupPrefs.preferences.preferredHostId || 'auto';
+    activeUiMode = startupPrefs.preferences.uiMode || 'auto';
+  } catch {
+    // 偏好读取异常时严禁回写磁盘或洗回 auto，保留内存态待后续恢复
+  }
   const emptyScanDir = await mkdtemp(join(tmpdir(), 'sfs-scan-'));
   const touchedWriteRoots = new Set([activeRootReal]);
   const enqueueWrite = (fn, opts = {}) => {
@@ -351,6 +372,7 @@ export async function createStudioServer({
   let sandboxHandle = null;
   let cachedSecretLiterals = [];
   let cachedCliHostsProbe = null;
+  let cachedCliHostsProbeKey = null;
   let cliHostsProbeAt = 0;
 
   const getBoundSecretsInfo = async () => {
@@ -376,7 +398,22 @@ export async function createStudioServer({
 
   let cliHostsProbeInflight = null;
   const getCliHostsCached = async (force = false) => {
-    if (!force && Array.isArray(cachedCliHostsProbe) && Date.now() - cliHostsProbeAt < 20000) {
+    let prefsForProbe = lastValidPreferences;
+    try {
+      const prefRes = await readServerPreferences();
+      prefsForProbe = prefRes.preferences;
+    } catch {
+      prefsForProbe = lastValidPreferences || (activePreferredHostId ? { preferredHostId: activePreferredHostId } : null);
+    }
+    const cliEnvInitScript = prefsForProbe?.cliEnvInitScript || '';
+    const probeHome = effectiveHomeDir || homeDir || null;
+    let probeDigest = '';
+    try {
+      probeDigest = computeCliEnvProbeConfigDigest(execDriverMod, cliEnvInitScript, { homeDir: probeHome, env });
+    } catch {
+      probeDigest = JSON.stringify(cliEnvInitScript || '');
+    }
+    if (!force && Array.isArray(cachedCliHostsProbe) && cachedCliHostsProbeKey === probeDigest && Date.now() - cliHostsProbeAt < 20000) {
       return cachedCliHostsProbe;
     }
     if (!force && cliHostsProbeInflight) {
@@ -384,10 +421,11 @@ export async function createStudioServer({
     }
     const runProbe = Promise.resolve(
       env?.STUDIO_DISABLE_GLOBAL_HOST_FALLBACKS === '1' && !pipelineOverrides?.probeAvailableHosts
-        ? probeHostsIsolated({ homeDir: effectiveHomeDir, env, disableGlobalFallbacks: true })
-        : ops.probeAvailableHosts({ homeDir: effectiveHomeDir, env }),
+        ? probeHostsIsolated({ homeDir: probeHome, env, disableGlobalFallbacks: true, cliEnvInitScript })
+        : ops.probeAvailableHosts({ homeDir: probeHome, env, cliEnvInitScript }),
     ).catch(() => []).then(hosts => {
       cachedCliHostsProbe = Array.isArray(hosts) ? hosts : [];
+      cachedCliHostsProbeKey = probeDigest;
       cliHostsProbeAt = Date.now();
       return cachedCliHostsProbe;
     }).finally(() => {
@@ -567,7 +605,8 @@ export async function createStudioServer({
     },
     closeServer: null,
     repoCache, lifecycleCache,
-    getExtraSecrets, getCliHostsCached, getFastEnvReadiness, getCatalog,
+    getExtraSecrets, getCliHostsCached, getFastEnvReadiness, getCatalog, readServerPreferences,
+    get lastValidPreferences() { return lastValidPreferences; },
     getLifecyclePayload, getRepoEntry, getLegacyFallback,
     sseClients: realtime.sseClients,
     globalSseBuffer: realtime.globalSseBuffer,

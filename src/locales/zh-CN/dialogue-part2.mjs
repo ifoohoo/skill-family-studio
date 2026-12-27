@@ -471,7 +471,7 @@ export default Object.freeze({
   "dialogue.txn_diff_wide_btn": "宽屏只读查看",
   "dialogue.txn_diff_wide_readonly_badge": "只读预览",
   "dialogue.txn_diff_wide_dialog_aria": "事务文件差异只读宽屏查看：{path}",
-  "dialogue.stage1_inbox_readonly_heading": "本仓收件箱只读列表（点击可带入下方输入框草稿，不会自动发送）",
+  "dialogue.stage1_inbox_readonly_heading": "本仓收件箱待处理条目（最多展示与勾选 10 条，可多选后查重预填或发起只读预评审，不会自动发送）",
   "dialogue.stage1_inbox_bring_draft_btn": "带入对话草稿",
   "dialogue.stage1_inbox_brought_toast": "已带入下方对话草稿（未自动发送，可补充后再发）",
   "dialogue.composer_empty_input_guard_hint": "请先在输入框填写内容后再发送，当前预填配置已保留。",

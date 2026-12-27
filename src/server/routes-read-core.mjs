@@ -44,6 +44,7 @@ import {
 } from './http-security.mjs';
 import { getReadOnlyShortCacheForContext, withReadOnlyShortCache } from './read-only-short-cache.mjs';
 import { resolveGuardHealthForRequest } from './routes-guard.mjs';
+import { resolveEffectiveHostSelection } from '../stage-pipeline/environment.mjs';
 
 export async function handleReadCoreRoutes(ctx, req, res, url, pathname, reqMethod) {
 if (pathname === '/api/health') {
@@ -120,15 +121,20 @@ if (pathname === '/api/studio/env' && req.method === 'GET') {
           root: ctx.activeRoot,
           scanRoots: ctx.activeScanRoots,
           writable: ctx.activeWritable,
-          homeDir: ctx.effectiveHomeDir,
+          homeDir: ctx.effectiveHomeDir ?? ctx.homeDir,
+          effectiveHomeDir: ctx.effectiveHomeDir ?? null,
           runtimeBaseDir: ctx.runtimeBaseDir,
           env: ctx.env,
+          fallbackPreferences: typeof ctx.lastValidPreferences === 'object' ? ctx.lastValidPreferences : null,
+          preferredHostIdOverride: ctx.activePreferredHostId || undefined,
         });
         const rawPreEntry = await ctx.ops.inspectPreEntryReadiness({
           root: ctx.activeRootReal,
           env: ctx.env,
-          homeDir: ctx.effectiveHomeDir,
+          homeDir: ctx.effectiveHomeDir ?? ctx.homeDir,
           effectiveHostId: envState?.effectiveHostId || null,
+          preferredHostId: envState?.preferredHostId || ctx.activePreferredHostId || 'auto',
+          cliEnvInitScript: envState?.cliEnvInitScript || '',
           probeHostsFn: () => ctx.getCliHostsCached(false),
         }).catch(() => null);
         const preEntryReadiness = rawPreEntry
@@ -144,9 +150,14 @@ if (pathname === '/api/studio/env' && req.method === 'GET') {
         const firstReadyHostId = Array.isArray(unifiedAvailableHosts)
           ? (unifiedAvailableHosts.find(h => h && (h.available || h.ready))?.hostId || null)
           : null;
-        const unifiedEffectiveHostId = (envState?.effectiveHostId && envState.effectiveHostId !== 'auto')
-          ? envState.effectiveHostId
-          : (firstReadyHostId || envState?.effectiveHostId || null);
+        const hostResolvedFrom = envState?.hostResolvedFrom || ((envState?.preferredHostId && envState.preferredHostId !== 'auto') ? 'explicit' : 'auto');
+        const explicitUnavailable = hostResolvedFrom === 'explicit' && (envState?.preferredHostUnavailable === true || envState?.effectiveHostId === null);
+        let unifiedEffectiveHostId = (envState?.effectiveHostId && envState.effectiveHostId !== 'auto') ? envState.effectiveHostId : null;
+        if (!unifiedEffectiveHostId && !explicitUnavailable) {
+          unifiedEffectiveHostId = hostResolvedFrom === 'auto' && Array.isArray(unifiedAvailableHosts) && unifiedAvailableHosts.length > 0
+            ? (resolveEffectiveHostSelection(unifiedAvailableHosts, 'auto').hostId || firstReadyHostId || null)
+            : (firstReadyHostId || null);
+        }
         const csrf = issueDriverCsrfToken();
         sendJson(res, 200, {
           ...envState,

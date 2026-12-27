@@ -473,7 +473,8 @@ if (pathname === '/api/studio/explore/send' || pathname === '/api/studio/session
           const resolvedModelIdArg = typeof mut.body.modelId === 'string' && mut.body.modelId.trim()
             ? mut.body.modelId.trim().slice(0, 120)
             : null;
-          const resolvedHostIdArg = mut.body.hostId || ctx.activePreferredHostId || 'auto';
+          const rawBodyHostId = typeof mut.body.hostId === 'string' && mut.body.hostId.trim() ? mut.body.hostId.trim() : '';
+          const resolvedHostIdArg = rawBodyHostId || 'auto';
           const payloadHash = computeTurnPayloadHash({
             sessionId: mut.body.sessionId || null,
             repoId: target.targetRecord?.id || null,
@@ -503,6 +504,10 @@ if (pathname === '/api/studio/explore/send' || pathname === '/api/studio/session
               turnId: reqTurnId || null,
               repoId: target.targetRecord?.id || null,
               hostId: resolvedHostIdArg,
+              preferredHostIdOverride: ctx.activePreferredHostId || undefined,
+              fallbackPreferences: typeof ctx.lastValidPreferences === 'object' ? ctx.lastValidPreferences : null,
+              effectiveHomeDir: ctx.effectiveHomeDir ?? null,
+              env: ctx.env,
               modelId: resolvedModelIdArg,
               addDirs: isIsolatedTurn ? [] : addDirsFromReadOnly,
               role: isIsolatedTurn ? 'review' : (mut.body.role || null),
@@ -540,6 +545,8 @@ if (pathname === '/api/studio/explore/send' || pathname === '/api/studio/session
               onTurnFinalized: ctx.handleL3TurnFinalized,
               mockRunner: ctx.mockRunner,
               coldReviewMeta: isIsolatedTurn ? null : serverColdReviewMeta,
+              clientStreamSeq: Number.isInteger(Number(mut.body.streamSeq)) ? Number(mut.body.streamSeq) : (Number.isInteger(Number(mut.body.clientStreamSeq)) ? Number(mut.body.clientStreamSeq) : null),
+              clientDialogueEpoch: Number.isInteger(Number(mut.body.dialogueEpoch)) ? Number(mut.body.dialogueEpoch) : (Number.isInteger(Number(mut.body.clientDialogueEpoch)) ? Number(mut.body.clientDialogueEpoch) : null),
             }),
           });
           const sent = dedupOut.result;
@@ -613,6 +620,10 @@ if (pathname === '/api/studio/explore/abort' || pathname === '/api/studio/sessio
           const aborted = await ctx.sessionRegistry.abortRun({
             sessionId: mut.body.sessionId || '',
             runId: mut.body.runId || null,
+            streamSeq: Number.isInteger(Number(mut.body.streamSeq)) ? Number(mut.body.streamSeq) : null,
+            dialogueEpoch: Number.isInteger(Number(mut.body.dialogueEpoch)) ? Number(mut.body.dialogueEpoch) : null,
+            clientStreamSeq: Number.isInteger(Number(mut.body.clientStreamSeq)) ? Number(mut.body.clientStreamSeq) : null,
+            clientDialogueEpoch: Number.isInteger(Number(mut.body.clientDialogueEpoch)) ? Number(mut.body.clientDialogueEpoch) : null,
           });
           sendJson(res, 200, { ...aborted, ...mut.issueNextCsrfFields() });
           return;

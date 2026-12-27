@@ -332,6 +332,7 @@ export async function runNonStreamingManagedFallbackTurn({
     homeDir,
     runtimeBaseDir,
     usableCredential: securityCtx.usableCredential,
+    env: process.env,
   }).catch(() => ({ hostId: null, mode: null }));
   if (!resolvedFallback.hostId || resolvedFallback.mode !== 'cli' || typeof driver.runManagedHostCliSession !== 'function') {
     throw Object.assign(
@@ -354,6 +355,8 @@ export async function runNonStreamingManagedFallbackTurn({
       subject: sessionMeta.subject,
       attempt: sessionMeta.attempt,
       sourceEnv: buildStudioChildEnv(process.env),
+      cliEnvInitScript: resolvedFallback.cliEnvInitScript || undefined,
+      cliEnvHomeDir: homeDir || undefined,
       launchRoleSpec: { role: 'worker', duty: '探索工作台对话' },
       signal: run.abortController.signal,
       turnIdleTimeoutMs: turnBudgets.turnIdleTimeoutMs,

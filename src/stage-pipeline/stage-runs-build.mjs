@@ -172,11 +172,13 @@ export async function runBuildTestAndVerifyPipeline(
           : String(trialRes?.output || trialRes?.reply || `已完成「${meta.title}」沙箱样例试跑：全部规则核验通过。`).trim();
       } else {
         const driver = await loadExecutionDriver();
-        const resolved = await resolveHostForExecution(hostId, driver);
+        const resolved = await resolveHostForExecution(hostId, driver, { homeDir, env: process.env });
         if (!resolved.hostId) {
           throw Object.assign(
-            new Error('当前本机未检测到可用的受管智能体 CLI，禁止在无引擎环境下伪造试跑通过，请先安装 Claude Code、Codex、Kimi Code 或 DeepSeek Harness（dsh）。'),
-            { statusCode: 503, code: 'NO_AVAILABLE_HOST' },
+            new Error(resolved.preferredHostUnavailable
+              ? `当前显式锁定的宿主 ${resolved.preferredHostId} 暂不可用，已失败关闭，不会静默切换其他引擎。`
+              : '当前本机未检测到可用的受管智能体 CLI，禁止在无引擎环境下伪造试跑通过，请先安装 Claude Code、Codex、Kimi Code 或 DeepSeek Harness（dsh）。'),
+            { statusCode: 503, code: 'NO_AVAILABLE_HOST', hostResolvedFrom: resolved.hostResolvedFrom || 'auto', preferredHostId: resolved.preferredHostId || 'auto', preferredHostUnavailable: Boolean(resolved.preferredHostUnavailable) },
           );
         }
         const skillMd = await readOverlayAwareContained(repoReal, overlayReal, `skills/${meta.slug}/SKILL.md`);
@@ -193,6 +195,8 @@ export async function runBuildTestAndVerifyPipeline(
             subject: sessionMeta.subject,
             attempt: sessionMeta.attempt,
             sourceEnv: buildStudioChildEnv(process.env),
+            cliEnvInitScript: resolved.cliEnvInitScript || undefined,
+            cliEnvHomeDir: homeDir || undefined,
             extraArgs: resolved.hostId === 'claude-code' ? ['--tools', ''] : [],
             launchRoleSpec: { role: 'worker', duty: '隔离沙箱样例试跑' },
             signal: job.abortController?.signal ?? null,

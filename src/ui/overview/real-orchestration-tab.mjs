@@ -11,27 +11,13 @@
 
 import { t } from '../../i18n.mjs';
 import {
-  computeDisambiguatedLabels,
-  formatEntityHoverTooltip,
-  humanizeModelLabel,
-  humanizeSessionDuty,
-  stripLeadingMachineIdPrefix,
-  summarizePathsByCapability,
+  collectSpecStatusConflicts, compareDeterministicListItems, computeDisambiguatedLabels, formatEntityHoverTooltip,
+  humanizeModelLabel, humanizeSessionDuty, isCompletedStatus, stripLeadingMachineIdPrefix, summarizePathsByCapability,
 } from '../../human-semantic-summary.mjs';
+import { callV1ApiWithFallback, computeTrueWindowStats } from '../tri-shell-state.mjs';
 import {
-  callV1ApiWithFallback,
-  computeTrueWindowStats,
-} from '../tri-shell-state.mjs';
-import {
-  createDom,
-  formatHostDisplayName,
-  formatSignalBadgeLabel,
-  formatTokenShort,
-  getDefaultFetch,
-  getRealOrchSelection,
-  getSessionStatusMeta,
-  getTaskStatusMeta,
-  sanitizeRealInspectorCopy,
+  createDom, formatHostDisplayName, formatSignalBadgeLabel, formatTokenShort, getDefaultFetch, getRealOrchSelection,
+  getSessionStatusMeta, getTaskStatusMeta, sanitizeRealInspectorCopy,
 } from './shared.mjs';
 import { partitionOrchestrationSessions, renderOtherAndArchivedSessionsFold } from './orchestration-session-scope.mjs';
 
@@ -51,14 +37,19 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
     btn.title = readonlyTip;
     return btn;
   };
-  const isCompletedStatus = s => ['done', 'completed', 'passed'].includes(String(s || '').toLowerCase());
   const normalizeHeadingKey = s => String(s || '').replace(/[\s\u3000:：—\-_|()（）[\]【】]+/g, '').toLowerCase();
 
   const root = mk('section', null, 'st-card st-focus-card real-repo-panel-card');
   root.setAttribute('data-testid', 'real-repo-orchestration-view');
 
-  const milestones = Array.isArray(orchData?.milestones) ? orchData.milestones : [];
+  const rawMilestones = Array.isArray(orchData?.milestones) ? orchData.milestones : [];
   const tasks = Array.isArray(orchData?.tasks) ? orchData.tasks : [];
+  const conflictInfo = collectSpecStatusConflicts(rawMilestones, tasks);
+  const milestones = [...rawMilestones].sort((a, b) => compareDeterministicListItems(a, b, {
+    getId: item => item?.milestoneId,
+    getStatus: item => item?.status,
+    isConflict: item => conflictInfo.conflictedMilestoneIds.has(String(item?.milestoneId || '')),
+  }));
   const rawSessions = Array.isArray(orchData?.sessions) ? orchData.sessions : [];
   const bindings = Array.isArray(orchData?.bindings) ? orchData.bindings : [];
   const unboundIdsSet = new Set(Array.isArray(orchData?.unboundSessionIds) ? orchData.unboundSessionIds : []);
@@ -165,6 +156,13 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
     if (!tasksByMs.has(mKey)) tasksByMs.set(mKey, []);
     tasksByMs.get(mKey).push(taskItem);
   }
+  for (const list of tasksByMs.values()) {
+    list.sort((a, b) => compareDeterministicListItems(a, b, {
+      getId: item => item?.taskId,
+      getStatus: item => item?.status,
+      isConflict: item => conflictInfo.conflictedTaskIds.has(String(item?.taskId || '')),
+    }));
+  }
 
   const RAW_PATH_TITLE_RE = /(?:^|[\s`、，,;；])(?:packages|src|test|scripts|artifacts|docs)\/[A-Za-z0-9_./-]+/i;
   const looksLikeRawCodePathTitle = txt => Boolean(txt && RAW_PATH_TITLE_RE.test(txt));
@@ -218,12 +216,15 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
     const isLinked = highlightedTaskIds.has(task.taskId);
     const isDimmed = Boolean(selState.selectedSessionId) && !isLinked;
     const rawStatusStr = String(task.status || '').toLowerCase();
-    const effectiveTaskStatus = (isCompletedStatus(rawStatusStr)
-      || ((!rawStatusStr || rawStatusStr === 'todo') && isCompletedStatus(parentMilestoneStatus)))
-      ? 'done'
-      : task.status;
+    const taskConflict = conflictInfo.conflictedTaskIds.has(String(task.taskId || ''));
+    const effectiveTaskStatus = taskConflict
+      ? 'status_conflict'
+      : ((isCompletedStatus(rawStatusStr)
+        || ((!rawStatusStr || rawStatusStr === 'todo') && isCompletedStatus(parentMilestoneStatus)))
+        ? 'done'
+        : task.status);
     const rawTaskMeta = getTaskStatusMeta(effectiveTaskStatus);
-    const isHistoricalCompletedTask = reviewGateBlocked && isCompletedStatus(effectiveTaskStatus);
+    const isHistoricalCompletedTask = reviewGateBlocked && !taskConflict && isCompletedStatus(effectiveTaskStatus);
     const tMeta = isHistoricalCompletedTask
       ? { label: t('orchestration.historical_completed_non_current'), tone: 'zinc' }
       : rawTaskMeta;
@@ -234,6 +235,7 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
     const card = mk('div', null, cardCls);
     card.dataset.taskId = task.taskId;
     card.setAttribute('data-testid', `real-orch-task-${task.taskId}`);
+    if (taskConflict) card.setAttribute('data-status-conflict', '1');
     card.title = formatEntityHoverTooltip({
       title: cleanTaskTitle,
       id: task.taskId,
@@ -321,11 +323,15 @@ export function renderRealOrchestrationSubTab(doc, state, navState, orchData, op
       const msTasks = tasksByMs.get(ms.milestoneId) || [];
       const allMsTasksDone = msTasks.length > 0 && msTasks.every(ti => isCompletedStatus(ti.status));
       const rawMsStatus = String(ms.status || '').toLowerCase();
-      const effectiveMsStatus = (isCompletedStatus(rawMsStatus)
-        || ((!rawMsStatus || rawMsStatus === 'todo') && allMsTasksDone))
-        ? 'done'
-        : ms.status;
-      const msMeta = (reviewGateBlocked && isCompletedStatus(effectiveMsStatus))
+      const msConflict = conflictInfo.conflictedMilestoneIds.has(String(ms.milestoneId || ''));
+      msBox.dataset.statusConflict = msConflict ? '1' : '0';
+      const effectiveMsStatus = msConflict
+        ? 'status_conflict'
+        : ((isCompletedStatus(rawMsStatus)
+          || ((!rawMsStatus || rawMsStatus === 'todo') && allMsTasksDone))
+          ? 'done'
+          : ms.status);
+      const msMeta = (reviewGateBlocked && !msConflict && isCompletedStatus(effectiveMsStatus))
         ? { label: t('orchestration.historical_completed_non_current'), tone: 'zinc' }
         : getTaskStatusMeta(effectiveMsStatus);
       const singleTask = msTasks.length === 1 ? msTasks[0] : null;

@@ -13,23 +13,25 @@ import {
 import { redactAbsoluteRepoPaths } from '../guided-workbench/shared.mjs';
 import { sanitizePublicText } from '../markdown-render.mjs';
 import { readUiState } from '../runtime-store.mjs';
-import { maskSensitiveLiterals } from '../sheet-guard.mjs';
+import { isProtocolEnumFieldValueExempt, maskSensitiveLiterals } from '../sheet-guard.mjs';
 
-function maskDeepStringsWithSecrets(val, extraSecrets = [], endpointTier = 'public_cloud', seen = new Set()) {
+function maskDeepStringsWithSecrets(val, extraSecrets = [], endpointTier = 'public_cloud', seen = new Set(), fieldKey = null) {
+  const secrets = Array.isArray(extraSecrets) ? extraSecrets : [];
   if (typeof val === 'string') {
-    const firstPass = extraSecrets.length > 0 ? scrubSecretsFromErrorText(val, ...extraSecrets) : val;
-    return maskSensitiveLiterals(firstPass, { extraSecrets, endpointTier });
+    if (fieldKey && isProtocolEnumFieldValueExempt(fieldKey, val, { extraSecrets: secrets })) return val;
+    const firstPass = secrets.length > 0 ? scrubSecretsFromErrorText(val, ...secrets) : val;
+    return maskSensitiveLiterals(firstPass, { extraSecrets: secrets, endpointTier });
   }
   if (!val || typeof val !== 'object') return val;
   if (seen.has(val)) return null;
   seen.add(val);
   try {
     if (Array.isArray(val)) {
-      return val.map(item => maskDeepStringsWithSecrets(item, extraSecrets, endpointTier, seen));
+      return val.map(item => maskDeepStringsWithSecrets(item, secrets, endpointTier, seen));
     }
     const out = {};
     for (const [k, v] of Object.entries(val)) {
-      out[k] = maskDeepStringsWithSecrets(v, extraSecrets, endpointTier, seen);
+      out[k] = maskDeepStringsWithSecrets(v, secrets, endpointTier, seen, k);
     }
     return out;
   } finally {

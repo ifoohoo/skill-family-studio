@@ -33,6 +33,11 @@ import {
   state,
 } from './state-and-dom.mjs';
 import { apiJson } from './api-and-feedback.mjs';
+import {
+  getDialogueEpoch,
+  isSendingPendingWindowActive,
+  normalizeSessionSlotId,
+} from '../clean-shell/dialogue-mod-composer-keys.mjs';
 
 export const shellBridge = {
   switchCleanTab: null,
@@ -317,6 +322,7 @@ export function syncPinnedSamplesFromEvalVault(cases, { digest = undefined, repo
 export async function hydrateCleanExploreSession(repoId = state.repoId, { replaceTurns = false } = {}) {
   const dlg = ensureCleanShellState(state).dialogue;
   const keyRepo = repoId || 'default';
+  const myEpoch = getDialogueEpoch(dlg);
   const mySeq = (dlg.hydrateReqSeq = (Number(dlg.hydrateReqSeq) || 0) + 1);
   dlg._hydrateAbortByRepo = dlg._hydrateAbortByRepo || {};
   try { dlg._hydrateAbortByRepo[keyRepo]?.abort?.(); } catch {}
@@ -329,7 +335,21 @@ export async function hydrateCleanExploreSession(repoId = state.repoId, { replac
   if (ctrl && dlg._hydrateAbortByRepo[keyRepo] === ctrl) delete dlg._hydrateAbortByRepo[keyRepo];
   if (!sess?.ok) return null;
   if ((Number(dlg.hydrateReqSeq) || 0) !== mySeq) return null;
+  if (getDialogueEpoch(dlg) !== myEpoch) return null;
   if (repoId && state.repoId && state.repoId !== repoId) return null;
+  const currentSidForGuard = dlg.activeSessionByRepo?.[keyRepo] ?? dlg.activeSessionId ?? null;
+  const currentSlotForGuard = normalizeSessionSlotId(currentSidForGuard);
+  const pendingGui = dlg.sendingPendingSession;
+  if (
+    pendingGui
+    && pendingGui.active !== false
+    && Number(pendingGui.expiresAt || 0) > Date.now()
+    && String(pendingGui.repoId || 'default') === String(keyRepo || 'default')
+    && normalizeSessionSlotId(pendingGui.sessionId) === currentSlotForGuard
+    && (currentSlotForGuard === '__draft__' || isSendingPendingWindowActive(dlg, { repoId: keyRepo, sessionId: currentSidForGuard }))
+  ) {
+    return null;
+  }
   if (dlg.userClearedDraftByRepo?.[keyRepo]) {
     const hasTurns = Array.isArray(dlg.turnsByRepo?.[keyRepo]) && dlg.turnsByRepo[keyRepo].length > 0;
     const activeSid = dlg.activeSessionByRepo?.[keyRepo] ?? dlg.activeSessionId;

@@ -183,35 +183,58 @@ export function createDialogueSseWatchdog({
     dlg.lastStreamActivityAt = Number(ts) || now();
   };
 
-  const convergeLocalState = target => {
-    if (!dlg) return;
-    const sid = resolveSid();
+  const normalizeSlot = sessionId => String(sessionId ?? '').trim() || '__draft__';
+
+  const convergeLocalState = (target, options = {}) => {
+    if (!dlg) return false;
+    const currentEpoch = Number(dlg.dialogueEpoch) || 0;
+    if (options.epoch !== undefined && options.epoch !== null && Number(options.epoch) !== currentEpoch) {
+      return false;
+    }
+    const sid = options.sessionId !== undefined
+      ? String(options.sessionId || '').trim()
+      : (String(target?.sessionId || '').trim() || resolveSid());
+    const activeSidRaw = String(dlg.activeSessionByRepo?.[rid] ?? dlg.activeSessionId ?? '').trim();
+    const activeSlot = normalizeSlot(activeSidRaw);
+    const targetSlot = normalizeSlot(sid);
     const activeTurnBuckets = [];
     const runId = String(
       dlg.activeRunIdBySessionId?.[sid]
-      || dlg.activeRunId
+      || (targetSlot === activeSlot ? dlg.activeRunId : '')
       || '',
     );
-    dlg.streamingActive = false;
     dlg.streamingBySessionId = dlg.streamingBySessionId || {};
-    if (sid) dlg.streamingBySessionId[sid] = false;
-    for (const key of Object.keys(dlg.streamingBySessionId)) {
-      if (dlg.streamingBySessionId[key]) dlg.streamingBySessionId[key] = false;
+    if (sid) {
+      dlg.streamingBySessionId[sid] = false;
+    } else {
+      for (const key of Object.keys(dlg.streamingBySessionId)) {
+        if (normalizeSlot(key) === '__draft__' || !String(key || '').trim()) dlg.streamingBySessionId[key] = false;
+      }
     }
-    dlg.activeRunId = null;
+    if (targetSlot === activeSlot) {
+      dlg.streamingActive = false;
+      dlg.activeRunId = null;
+    }
     for (const bucket of Object.values(dlg.sessionBucketsByKey || {})) {
       if (!bucket) continue;
-      if (!sid || bucket.sessionId === sid || bucket.sessionId === '__draft__') {
-        bucket.streamingActive = false;
-        bucket.activeRunId = null;
-        activeTurnBuckets.push(bucket);
+      const sameRepoBucket = !bucket.repoId || String(bucket.repoId) === rid;
+      if (!sameRepoBucket) continue;
+      const bucketSlot = normalizeSlot(bucket.sessionId);
+      if (sid) {
+        // 非空 sessionId 严禁跨桶清零空白草稿桶（__draft__）
+        if (bucket.sessionId !== sid) continue;
+      } else {
+        if (bucketSlot !== '__draft__') continue;
       }
+      bucket.streamingActive = false;
+      bucket.activeRunId = null;
+      activeTurnBuckets.push(bucket);
     }
     try { dlg.stopStreamTicker?.(); } catch {}
     try { dlg.eventSource?.close?.(); } catch {}
     dlg.eventSource = null;
     const turnSources = [];
-    if (Array.isArray(dlg.turnsByRepo?.[rid])) turnSources.push(dlg.turnsByRepo[rid]);
+    if (targetSlot === activeSlot && Array.isArray(dlg.turnsByRepo?.[rid])) turnSources.push(dlg.turnsByRepo[rid]);
     for (const bucket of activeTurnBuckets) {
       if (Array.isArray(bucket.turns)) turnSources.push(bucket.turns);
     }
@@ -249,11 +272,13 @@ export function createDialogueSseWatchdog({
       dlg.activeRunIdBySessionId = dlg.activeRunIdBySessionId || {};
       delete dlg.activeRunIdBySessionId[sid];
     }
+    return true;
   };
 
   const reconcile = async () => {
     if (stopped || checking) return null;
     if (!isStillActive()) { clear(); return null; }
+    const epochAtCheck = Number(dlg?.dialogueEpoch) || 0;
     const lastActivity = Number(dlg?.lastStreamActivityAt) || 0;
     if (lastActivity <= 0) {
       markActivity();
@@ -266,6 +291,7 @@ export function createDialogueSseWatchdog({
       const query = `repo=${encodeURIComponent(rid)}${sid ? `&sessionId=${encodeURIComponent(sid)}` : ''}`;
       const sess = await Promise.resolve(apiJson(`/api/studio/explore/session?${query}`)).catch(() => null);
       if (stopped || !isStillActive()) return null;
+      if ((Number(dlg?.dialogueEpoch) || 0) !== epochAtCheck) return null;
       if (!sess || sess.ok === false) return null;
       if (sid && sess.sessionId && String(sess.sessionId) !== sid) return null;
       const runId = String(dlg?.activeRunIdBySessionId?.[sid] || dlg?.activeRunId || '');
@@ -274,8 +300,11 @@ export function createDialogueSseWatchdog({
         markActivity();
         return { terminal: false, turn: target || null };
       }
-      convergeLocalState(target);
+      if (!convergeLocalState(target, { sessionId: sid, epoch: epochAtCheck })) {
+        return { terminal: false, stale: true, turn: target || null };
+      }
       const txnsRes = await Promise.resolve(apiJson(`/api/studio/txns?repo=${encodeURIComponent(rid)}&limit=10`)).catch(() => null);
+      if (stopped || (Number(dlg?.dialogueEpoch) || 0) !== epochAtCheck) return { terminal: false, stale: true, turn: target || null };
       if (txnsRes && txnsRes.ok !== false) {
         dlg.txnsByRepo = dlg.txnsByRepo || {};
         dlg.txnsByRepo[rid] = txnsRes;
@@ -308,6 +337,7 @@ export function createDialogueSseWatchdog({
     start,
     stop,
     markActivity,
+    convergeLocalState,
     checkNow: reconcile,
     stopWatchdog: stop,
   };

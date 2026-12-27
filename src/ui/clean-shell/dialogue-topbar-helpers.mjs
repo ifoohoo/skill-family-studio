@@ -4,6 +4,13 @@
 
 import { t } from '../../i18n.mjs';
 import { computeTrueWindowStats } from '../tri-shell-state.mjs';
+import { clearPendingCleanRemount } from './pending-clean-remount.mjs';
+import {
+  bumpDialogueEpoch,
+  clearPendingStreamOverwriteAuthorizations,
+  clearSendingPendingWindow,
+  ensureSessionBucket,
+} from './dialogue-mod-composer-keys.mjs';
 
 export function resolveTopbarContextDisplay({ turns = [], activeMeta = {}, streamingActive = false } = {}) {
   const lastUsageTurn = [...turns].reverse().find(turn => turn?.usage);
@@ -58,11 +65,24 @@ export function startNewBlankDialogue({
   }
   dlg.streamSeq = (Number(dlg.streamSeq) || 0) + 1;
   dlg.hydrateReqSeq = (Number(dlg.hydrateReqSeq) || 0) + 1;
+  bumpDialogueEpoch(dlg, 'new_blank');
+  clearPendingCleanRemount();
+  clearSendingPendingWindow(dlg);
+  clearPendingStreamOverwriteAuthorizations(dlg);
+  try { dlg.stopStreamTicker?.(); } catch {}
   dlg.userClearedDraftByRepo = dlg.userClearedDraftByRepo || {};
   dlg.userClearedDraftByRepo[curRepoId] = true;
   if (dlg.historyBannerDismissedByRepo) delete dlg.historyBannerDismissedByRepo[curRepoId];
   try { dlg._hydrateAbortByRepo?.[curRepoId]?.abort?.(); } catch {}
   if (dlg._hydrateAbortByRepo) delete dlg._hydrateAbortByRepo[curRepoId];
+  const draftBucket = ensureSessionBucket(dlg, curRepoId, null);
+  try { draftBucket.streamMonitor?.dispose?.(); } catch {}
+  if (draftBucket.eventSource) { try { draftBucket.eventSource.close(); } catch {} draftBucket.eventSource = null; }
+  draftBucket.streamMonitor = null;
+  draftBucket.streamingActive = false;
+  draftBucket.activeRunId = null;
+  draftBucket.turns = [];
+  draftBucket.streamSeq = (Number(draftBucket.streamSeq) || 0) + 1;
   if (dlg.eventSource) {
     try { dlg.eventSource.close(); } catch {}
     dlg.eventSource = null;
@@ -70,7 +90,7 @@ export function startNewBlankDialogue({
   dlg.streamingActive = false;
   dlg.activeRunId = null;
   dlg.turnsByRepo = dlg.turnsByRepo || {};
-  dlg.turnsByRepo[curRepoId] = [];
+  dlg.turnsByRepo[curRepoId] = draftBucket.turns;
   dlg.activeSessionId = null;
   dlg.activeSessionByRepo = dlg.activeSessionByRepo || {};
   dlg.activeSessionByRepo[curRepoId] = null;
@@ -92,6 +112,8 @@ export function startNewBlankDialogue({
   dlg.execProfileByRepo = dlg.execProfileByRepo || {};
   dlg.execProfileByRepo[curRepoId] = 'doc_edit';
   dlg.pendingExecPrefill = null;
+  dlg.pendingBackfillDispatch = null;
+  dlg.pendingAnchorDispatch = null;
   dlg.historyPopoverOpen = false;
   rerenderDialogue?.();
   return true;

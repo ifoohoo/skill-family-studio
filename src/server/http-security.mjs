@@ -20,7 +20,7 @@ import {
 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { assertSafeObjectKeys, computeEffectiveReviewStatus, isReviewDecisionStale, splitQualifiedTargetId } from '../review-state.mjs';
-import { maskSensitiveLiterals } from '../sheet-guard.mjs';
+import { isProtocolEnumFieldValueExempt, maskSensitiveLiterals } from '../sheet-guard.mjs';
 import { computePathDigest } from '../setup-advisor.mjs';
 import { applyResponseLocaleToBody } from './i18n-response.mjs';
 
@@ -279,21 +279,23 @@ function classifyEndpointTier(targetBaseUrl) {
   return 'public_cloud';
 }
 
-export function maskDeepStringsWithSecrets(val, extraSecrets = [], endpointTier = 'public_cloud', seen = new Set()) {
+export function maskDeepStringsWithSecrets(val, extraSecrets = [], endpointTier = 'public_cloud', seen = new Set(), fieldKey = null) {
+  const secrets = Array.isArray(extraSecrets) ? extraSecrets : [];
   if (typeof val === 'string') {
-    const firstPass = extraSecrets.length > 0 ? scrubSecretsFromErrorText(val, ...extraSecrets) : val;
-    return maskSensitiveLiterals(firstPass, { extraSecrets, endpointTier });
+    if (fieldKey && isProtocolEnumFieldValueExempt(fieldKey, val, { extraSecrets: secrets })) return val;
+    const firstPass = secrets.length > 0 ? scrubSecretsFromErrorText(val, ...secrets) : val;
+    return maskSensitiveLiterals(firstPass, { extraSecrets: secrets, endpointTier });
   }
   if (!val || typeof val !== 'object') return val;
   if (seen.has(val)) return null;
   seen.add(val);
   try {
     if (Array.isArray(val)) {
-      return val.map(item => maskDeepStringsWithSecrets(item, extraSecrets, endpointTier, seen));
+      return val.map(item => maskDeepStringsWithSecrets(item, secrets, endpointTier, seen));
     }
     const out = {};
     for (const [k, v] of Object.entries(val)) {
-      out[k] = maskDeepStringsWithSecrets(v, extraSecrets, endpointTier, seen);
+      out[k] = maskDeepStringsWithSecrets(v, secrets, endpointTier, seen, k);
     }
     return out;
   } finally {
@@ -591,15 +593,15 @@ function resolveVendorAssetEntry({ routePath, resolveCandidates, pkgDepthFromFil
   };
 }
 
-function resolveSharedRedactionCoreAsset() {
-  const routePath = '/assets/shared/redaction-core.mjs';
+function resolveSharedRedactionAsset(assetFileName) {
+  const routePath = `/assets/shared/${assetFileName}`;
   const candidates = [];
   try {
-    candidates.push(fileURLToPath(new URL('../../../execution-driver/src/redaction-core.mjs', import.meta.url)));
+    candidates.push(fileURLToPath(new URL(`../../../execution-driver/src/${assetFileName}`, import.meta.url)));
   } catch {}
   try {
     const driverEntry = fileURLToPath(import.meta.resolve('skill-family-execution-driver'));
-    candidates.push(join(dirname(driverEntry), 'redaction-core.mjs'));
+    candidates.push(join(dirname(driverEntry), assetFileName));
   } catch {}
   for (const cand of candidates) {
     try {
@@ -619,7 +621,8 @@ function resolveSharedRedactionCoreAsset() {
 }
 
 export const SHARED_ASSET_MAP = new Map([
-  ['/assets/shared/redaction-core.mjs', resolveSharedRedactionCoreAsset()],
+  ['/assets/shared/redaction-core.mjs', resolveSharedRedactionAsset('redaction-core.mjs')],
+  ['/assets/shared/redaction-png.mjs', resolveSharedRedactionAsset('redaction-png.mjs')],
 ]);
 
 export const VENDOR_ASSET_MAP = new Map([

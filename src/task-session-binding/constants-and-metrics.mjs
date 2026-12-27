@@ -4,6 +4,7 @@
 // 任务-会话绑定共享常量、宿主/档位规范化、真窗口水位计算与路径/状态工具纯函数。
 
 import { posix } from 'node:path';
+import { isCompletedStatus } from '../human-semantic-summary/completion-status.mjs';
 
 export const TASK_SESSION_BINDINGS_SCHEMA = 'task-session-bindings@1';
 export const SOURCE_PRIORITY_ORDER = Object.freeze([
@@ -159,7 +160,7 @@ export function normalizeTaskStatus(rawStatus, checkboxChar = null) {
     return 'todo';
   }
   const s = String(rawStatus ?? '').trim().toLowerCase();
-  if (s === 'done' || s === 'completed' || s === 'passed' || s === 'pass') return 'done';
+  if (isCompletedStatus(s)) return 'done';
   if (s === 'in_progress' || s === 'running' || s === 'active') return 'in_progress';
   if (s === 'waiting_gate' || s === 'waiting' || s === 'paused') return 'waiting_gate';
   if (s === 'blocked' || s === 'failed' || s === 'error') return 'blocked';

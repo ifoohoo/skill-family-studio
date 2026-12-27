@@ -53,6 +53,17 @@ import {
 } from './onboarding-shell-onboarding.mjs';
 import { collectTopbarHealthIssues } from './topbar-repos-topbar.mjs';
 
+export function syncModuleTabBarFades(barEl = null) {
+  if (typeof document === 'undefined' && !barEl) return;
+  const bar = barEl || document.getElementById('studioModuleTabBar');
+  if (!bar) return;
+  const maxScroll = Math.max(0, Number(bar.scrollWidth || 0) - Number(bar.clientWidth || 0));
+  const scrollLeft = Number(bar.scrollLeft || 0);
+  if (!bar.classList || typeof bar.classList.toggle !== 'function') return;
+  bar.classList.toggle('fade-left', maxScroll > 2 && scrollLeft > 2);
+  bar.classList.toggle('fade-right', maxScroll > 2 && scrollLeft < maxScroll - 2);
+}
+
 export function deriveCurrentCleanStageObservation({ lpOverride = null } = {}) {
   const lp = lpOverride || (state.bootLoaded ? appActions.getEffectiveLifecycleProgress?.() : null) || state.lifecycleProgress || null;
   const curRepo = Array.isArray(state.repos) ? (state.repos.find(r => r && r.id === state.repoId) || null) : null;
@@ -147,6 +158,7 @@ export function syncModuleTabStageStates(lpOverride = null) {
       node.removeAttribute('data-overflow-tooltip');
     }
   });
+  syncModuleTabBarFades(tabBar);
 }
 
 export function resolveCleanNavHighlight(state, cleanState, curReqSub) {
@@ -209,6 +221,7 @@ export function syncCleanModuleTabs() {
   syncDevModeReturnBar();
   appActions.renderTopbarHealthLight?.();
   appActions.syncTopbarOverflowMenu?.();
+  syncModuleTabBarFades();
 }
 
 export function syncTopbarBackgroundTestBadge(info = null) {

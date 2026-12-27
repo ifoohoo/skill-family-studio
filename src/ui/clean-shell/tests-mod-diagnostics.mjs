@@ -520,6 +520,7 @@ export function renderTestsDiagnosticsFold({
   const diagFold = mk('details', null, 'st-card st-page-diagnostics-fold');
   diagFold.setAttribute('data-testid', 'tests-diagnostics-fold');
   diagFold.setAttribute('data-preserve-key', 'tests-diagnostics-fold');
+  diagFold.title = t('tests.hub.report_diagnostic_files_title');
   diagFold.append(mk(
     'summary',
     t('tests.low_level_tests_script_testfiles_length_items_execute_receipt_effectiverunitems_length_items_session_trace_anticounterfeit', { length: testFiles.length, length_2: effectiveRunItems.length }),
@@ -555,7 +556,7 @@ export function renderTestsDiagnosticsFold({
     const ttDiag = mk('div', null, 'st-muted-xs');
     ttDiag.setAttribute('data-testid', 'tests-three-track-diagnostics');
     ttDiag.textContent = t('tests.three_track_low_level_locate_receipt_runs_release_testing_visual_signoff_receipt_json_review_conclusion_repo', { ui_hash_short: uiHashShort, shot_hash_short: shotHashShort });
-    ttDiag.title = t('tests.track3_independent_skill_meta');
+    ttDiag.title = t('tests.hub.report_diagnostic_files_title');
     diagBody.append(ttDiag);
   }
   if ((specLinksRow?.children?.length ?? specLinksRow?.childNodes?.length ?? 0) > 0) {

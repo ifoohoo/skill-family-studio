@@ -42,6 +42,7 @@ export function hydrateDialogueRepoData({
   if (!dlg.sessionHydratedByRepo[curRepoId] && !dlg.sessionHydratingByRepo[curRepoId] && typeof apiJson === 'function') {
     dlg.sessionHydratingByRepo[curRepoId] = true;
     const hydrateSeqAtStart = Number(dlg.hydrateReqSeq) || 0;
+    const hydrateEpochAtStart = Number(dlg.dialogueEpoch) || 0;
     const prevSessionId = dlg.activeSessionId;
     const prevTurnsLen = Array.isArray(dlg.turnsByRepo[curRepoId]) ? dlg.turnsByRepo[curRepoId].length : 0;
     const hadClarifyDraft = Boolean(dlg.clarifyDraftByRepo[curRepoId]);
@@ -53,10 +54,15 @@ export function hydrateDialogueRepoData({
     ])
       .then(([sess, clarifyRes, txnStat, txnsRes]) => {
         dlg.sessionHydratedByRepo[curRepoId] = true;
-        const staleHydrate = (Number(dlg.hydrateReqSeq) || 0) !== hydrateSeqAtStart;
+        const staleHydrate = (Number(dlg.hydrateReqSeq) || 0) !== hydrateSeqAtStart || (Number(dlg.dialogueEpoch) || 0) !== hydrateEpochAtStart;
         const userClearedDraft = Boolean(dlg.userClearedDraftByRepo?.[curRepoId]);
         if (sess && sess.ok !== false && !staleHydrate && !userClearedDraft) {
           if (sess.sessionId && !dlg.activeSessionByRepo[curRepoId]) {
+            if (Number(dlg.dialogueEpoch) >= 0 && dlg.activeSessionId !== sess.sessionId) {
+              dlg.dialogueEpoch = (Number(dlg.dialogueEpoch) || 0) + 1;
+              dlg.sendingPendingSession = null;
+              try { dlg._pendingStreamOverwrites = {}; } catch {}
+            }
             dlg.activeSessionId = sess.sessionId;
             dlg.activeSessionByRepo[curRepoId] = sess.sessionId;
             dlg.activeSessionMetaByRepo[curRepoId] = sess;
@@ -268,11 +274,12 @@ export function createStreamTickerController(host, dlg) {
   };
   dlg.stopStreamTicker = clearStreamTicker;
 
-  const startStreamTicker = (turn, mySeq) => {
+  const startStreamTicker = (turn, mySeq, myEpoch = null) => {
     clearStreamTicker();
     if (typeof setInterval !== 'function') return;
     dlg.streamTickerId = setInterval(() => {
-      if (dlg.streamSeq !== mySeq || !dlg.streamingActive || !turn.isStreaming) {
+      const epochMismatch = myEpoch !== null && myEpoch !== undefined && (Number(dlg.dialogueEpoch) || 0) !== Number(myEpoch);
+      if (dlg.streamSeq !== mySeq || epochMismatch || !dlg.streamingActive || !turn.isStreaming) {
         clearStreamTicker();
         return;
       }

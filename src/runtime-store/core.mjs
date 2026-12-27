@@ -113,6 +113,8 @@ export const CANONICAL_HOST_ALIASES = new Map([
   ['qoder', 'qoder'],
   ['kimi', 'kimi-code'],
   ['kimi-code', 'kimi-code'],
+  ['dsh', 'deepseek-harness'],
+  ['deepseek-harness', 'deepseek-harness'],
 ]);
 export const VALID_ACTIVE_SCREENS = new Set(['launcher', 'project']);
 export const VALID_DENSITY_MODES = new Set(['guided', 'workbench']);
