@@ -102,11 +102,34 @@ export function startNewBlankDialogue({
     ...(dlg.persistedLockedUserEditsByRepo?.[curRepoId] || {}),
     ...(prevClarifyDraft?.lockedUserEdits || {}),
     ...(prevClarifyState?.state?.lockedUserEdits || {}),
+    ...(prevClarifyState?.clarify?.lockedUserEdits || {}),
   };
   if (Object.keys(preservedLockedEdits).length > 0) {
     dlg.persistedLockedUserEditsByRepo = dlg.persistedLockedUserEditsByRepo || {};
     dlg.persistedLockedUserEditsByRepo[curRepoId] = preservedLockedEdits;
   }
+  if (dlg.clarifyStateByRepo) {
+    if (prevClarifyState && typeof prevClarifyState === 'object') {
+      const clearTransient = slot => {
+        const next = slot && typeof slot === 'object' ? { ...slot } : {};
+        next.nextQuestion = '';
+        next.quickOptions = [];
+        next.questions = [];
+        return next;
+      };
+      dlg.clarifyStateByRepo[curRepoId] = {
+        ...prevClarifyState,
+        state: clearTransient(prevClarifyState.state),
+        clarify: clearTransient(prevClarifyState.clarify),
+      };
+    } else {
+      delete dlg.clarifyStateByRepo[curRepoId];
+    }
+  }
+  if (dlg.clarifyDraftByRepo) delete dlg.clarifyDraftByRepo[curRepoId];
+  dlg.clarifyTreeDraft = null;
+  if (dlg.clarifyAssumptionsByRepo) delete dlg.clarifyAssumptionsByRepo[curRepoId];
+  if (dlg.clarifyResolvedDecisionsByRepo) delete dlg.clarifyResolvedDecisionsByRepo[curRepoId];
   dlg.blankDialogueIsolatedByRepo = dlg.blankDialogueIsolatedByRepo || {};
   dlg.blankDialogueIsolatedByRepo[curRepoId] = true;
   dlg.execProfileByRepo = dlg.execProfileByRepo || {};

@@ -26,6 +26,23 @@ import {
 } from '../runtime-store.mjs';
 import { discardTransaction, listTransactions, readTransactionRecord } from './transaction.mjs';
 
+function assertNoClientReviewBypassOptions(extra = {}) {
+  const forbiddenKeys = [
+    'skipReview', 'bypassReview', 'forceApprove', 'autoApprove',
+    'skipReviewRevert', 'skipRevert', 'forcePreserveApproved', 'forceApproveReview',
+  ];
+  const hitKeys = Object.keys(extra || {}).filter(key => (
+    forbiddenKeys.includes(key)
+    || /^(?:skip|bypass|force|auto).*(?:review|approve|revert)/i.test(key)
+  ));
+  if (hitKeys.length > 0) {
+    const err = new Error(`服务端拒绝客户端免审/跳过审阅回退开关：${hitKeys.join('、')}。`);
+    err.statusCode = 400;
+    err.code = 'CLIENT_REVIEW_BYPASS_FORBIDDEN';
+    throw err;
+  }
+}
+
 export async function discardTransactionAndCleanup({
   rootReal,
   activeRoot = rootReal,
@@ -39,7 +56,9 @@ export async function discardTransactionAndCleanup({
   legacyFallbackRoot = null,
   defaultPrimaryRepoId = null,
   enqueueWrite = async (fn) => fn(),
+  ...extraOptions
 } = {}) {
+  assertNoClientReviewBypassOptions(extraOptions);
   const discardRes = await discardTransaction({
     rootReal,
     repoId,
@@ -52,6 +71,8 @@ export async function discardTransactionAndCleanup({
 
   let pendingConfirmCount = null;
   let revertedReviewTargets = [];
+  let preservedApprovedTargets = [];
+  let reviewRevertError = null;
 
   if (discardRes.ok) {
     const cleared = await clearPendingConfirmForTxn({
@@ -64,34 +85,61 @@ export async function discardTransactionAndCleanup({
     }).catch(() => null);
     if (cleared) pendingConfirmCount = cleared.pendingConfirmCount;
 
-    await enqueueWrite(async () => {
-      const revStore = await readStudioReviewStore(activeRoot, {
-        reviewsPath,
-        homeDir,
-        runtimeBaseDir,
-        legacyFallbackRoot,
-        defaultPrimaryRepoId,
-      });
-      const reverted = revertReviewRevisionToChangesRequested(revStore, {
-        repoId,
-        targets: Array.isArray(cleared?.item?.reviewTargets) ? cleared.item.reviewTargets : [],
-        txnId,
-      });
-      if (reverted.revertedTargets.length > 0) {
-        revertedReviewTargets = reverted.revertedTargets;
-        await writeStudioReviewStore(activeRoot, revStore, {
+    try {
+      await enqueueWrite(async () => {
+        const revStore = await readStudioReviewStore(activeRoot, {
           reviewsPath,
           homeDir,
           runtimeBaseDir,
+          legacyFallbackRoot,
+          defaultPrimaryRepoId,
         });
-      }
-    }).catch(() => {});
+        const reverted = revertReviewRevisionToChangesRequested(revStore, {
+          repoId,
+          targets: Array.isArray(cleared?.item?.reviewTargets) ? cleared.item.reviewTargets : [],
+          txnId,
+          repoReal: rootReal,
+          revertedPaths: [
+            ...(Array.isArray(discardRes.restoredPaths) ? discardRes.restoredPaths : []),
+            ...(Array.isArray(discardRes.removedPaths) ? discardRes.removedPaths : []),
+          ],
+          allChangedPaths: Array.isArray(discardRes.txn?.changes)
+            ? discardRes.txn.changes.map(ch => ch?.relPath).filter(Boolean)
+            : [],
+        });
+        if (reverted.revertedTargets.length > 0) {
+          await writeStudioReviewStore(activeRoot, revStore, {
+            reviewsPath,
+            homeDir,
+            runtimeBaseDir,
+          });
+          revertedReviewTargets = reverted.revertedTargets;
+          preservedApprovedTargets = Array.isArray(reverted.preservedApprovedTargets)
+            ? reverted.preservedApprovedTargets
+            : [];
+        }
+      });
+    } catch (err) {
+      reviewRevertError = {
+        code: String(err?.code || 'REVIEW_REVERT_FAILED'),
+        message: String(err?.message || err || '审阅状态回退失败'),
+      };
+    }
   }
 
   return {
     ...discardRes,
+    ...(reviewRevertError ? {
+      ok: false,
+      statusCode: 500,
+      code: reviewRevertError.code,
+      message: reviewRevertError.message,
+      error: reviewRevertError.message,
+    } : {}),
     ...(pendingConfirmCount !== null ? { pendingConfirmCount } : {}),
     ...(revertedReviewTargets.length > 0 ? { revertedReviewTargets } : {}),
+    ...(preservedApprovedTargets.length > 0 ? { preservedApprovedTargets } : {}),
+    ...(reviewRevertError ? { reviewRevertError, reviewRevertOk: false } : { reviewRevertOk: true }),
   };
 }
 
@@ -188,6 +236,13 @@ export async function runTxnCliCommand(rawArgs = [], { env = process.env } = {})
     return { ok: true, help: true };
   }
 
+  const bypassArg = rawArgs.slice(1).find(arg => /^--(?:skip|bypass|force|auto)[-_]?(?:review|approve|revert)/i.test(String(arg || '')));
+  if (bypassArg) {
+    const err = new Error(`服务端拒绝客户端免审/跳过审阅回退开关：${bypassArg}`);
+    err.statusCode = 400;
+    err.code = 'CLIENT_REVIEW_BYPASS_FORBIDDEN';
+    throw err;
+  }
   const { values } = parseArgs({
     args: rawArgs.slice(1),
     options: {

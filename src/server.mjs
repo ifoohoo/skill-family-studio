@@ -315,6 +315,8 @@ export async function createStudioServer({
           targets: Array.isArray(turnInfo.reviewTargets) ? turnInfo.reviewTargets : [],
           runId: turnInfo.runId || null,
           txnId: turnInfo.txn?.txnId || null,
+          repoReal: turnInfo.workspaceRoot || activeRootReal || null,
+          allChangedPaths: Array.isArray(turnInfo.txn?.changes) ? turnInfo.txn.changes.map(ch => ch?.relPath).filter(Boolean) : [],
         });
         if (reverted.revertedTargets.length > 0) {
           await writeStudioReviewStore(activeRoot, revStore, {
@@ -323,7 +325,14 @@ export async function createStudioServer({
             runtimeBaseDir,
           });
         }
-      } catch {}
+      } catch (err) {
+        return {
+          reviewRevertError: {
+            code: String(err?.code || 'REVIEW_REVERT_FAILED'),
+            message: String(err?.message || err || '审阅状态回退失败'),
+          },
+        };
+      }
     }
     if (turnInfo.grillMeApplied?.applied) {
       lifecycleCache.clear();

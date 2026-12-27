@@ -467,7 +467,7 @@ export async function startReviewRun({
   const controller = new AbortController();
   const state = { controller, cancelled: false, repoKey, onUpdate, promise: null };
   const candidates = buildCandidates(primaryHost, baseRun.reviewerModelId, reviewFallbacks);
-  const prompt = buildColdReadReviewPrompt({ targetSnapshots, reviewFocus: baseRun.reviewFocus, roundStates });
+  const prompt = buildColdReadReviewPrompt({ targetSnapshots, reviewFocus: baseRun.reviewFocus, roundStates, repoReal, hostId: primaryHost, toolProfile: 'readonly' });
   const useSandboxMock = sandboxMockFault != null && process.env.STUDIO_ALLOW_MOCK_REVIEW_FAULT === '1';
 
   const executeLoop = async () => {

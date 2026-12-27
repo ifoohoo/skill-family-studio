@@ -373,7 +373,7 @@ export function renderDialogueStreamSection(doc, {
 
       if (turn.role === 'assistant' && !turn.isStreaming) {
         if (!turn.artifactDraft && turn.text) {
-          const parsedDraft = extractInlineArtifactDraftFromText(turn.text);
+          const parsedDraft = extractInlineArtifactDraftFromText(turn.text, { snap: opts?.snap || state?.snap });
           if (parsedDraft) turn.artifactDraft = parsedDraft;
         }
         if (turn.artifactDraft) {
@@ -408,6 +408,7 @@ export function renderDialogueStreamSection(doc, {
             turns,
             idx,
             dlg,
+            opts,
             writable,
             triggerRetryExec: async promptText => {
               await dlg._triggerDialogueSend?.(promptText, { dispatchTier: 'exec', toolProfile: 'doc_edit' });

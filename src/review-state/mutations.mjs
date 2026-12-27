@@ -7,7 +7,9 @@
  * 审阅批注、审阅结论变更与 L2/L3 修订流转状态机操作。
  */
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
 import { maskSensitiveLiterals } from '../sheet-guard.mjs';
 import {
   VALID_DECISION_STATUSES,
@@ -95,7 +97,7 @@ export function applyAnnotationMutation(
 export function applyDecisionMutation(
   store,
   body,
-  { repoId, now = new Date().toISOString(), extraSecrets = [] } = {},
+  { repoId, now = new Date().toISOString(), extraSecrets = [], priorDecisionStatus = undefined } = {},
 ) {
   assertSafeObjectKeys(body, '审阅结论请求体');
   const qualifiedTarget = qualifyRepoTargetId(repoId, body.target);
@@ -118,6 +120,7 @@ export function applyDecisionMutation(
     : { target: qualifiedTarget, status: 'pending', dispositionIntent: '', note: '' };
   const rawNote = body.note !== undefined ? cleanString(body.note, 1000) : (prev.note ?? '');
   const nextStatus = status ?? prev.status ?? 'pending';
+  const explicitPriorStatus = priorDecisionStatus !== undefined ? cleanString(priorDecisionStatus, 40) : '';
   const next = {
     target: qualifiedTarget,
     status: nextStatus,
@@ -137,6 +140,13 @@ export function applyDecisionMutation(
       : (nextStatus !== 'pending' && prev.contentSha256 ? { contentSha256: prev.contentSha256 } : {})),
     updatedAt: now,
   };
+  if (next.status === 'changes_requested' || next.status === 'reviewing') {
+    const recordedPrior = explicitPriorStatus
+      || (VALID_DECISION_STATUSES.has(prev.priorDecisionStatus)
+        ? prev.priorDecisionStatus
+        : (next.status === 'changes_requested' && VALID_DECISION_STATUSES.has(prev.status) && prev.status !== 'changes_requested' ? prev.status : ''));
+    if (VALID_DECISION_STATUSES.has(recordedPrior)) next.priorDecisionStatus = recordedPrior;
+  }
   if (
     next.status === 'pending'
     && next.dispositionIntent === ''
@@ -174,6 +184,7 @@ export function markReviewRevisionDispatched(
   if (!cleanRunId) {
     throw Object.assign(new Error('缺少修订执行编号 runId。'), { statusCode: 400 });
   }
+  const priorDecisionStatus = computeEffectiveReviewStatus(qualifiedTarget, store);
   return applyDecisionMutation(
     store,
     {
@@ -183,7 +194,7 @@ export function markReviewRevisionDispatched(
       pendingRevisionRunId: cleanRunId,
       ...(txnId ? { pendingRevisionTxnId: cleanString(txnId, 120) } : {}),
     },
-    { repoId: null, now, extraSecrets },
+    { repoId: null, now, extraSecrets, priorDecisionStatus },
   );
 }
 
@@ -275,6 +286,32 @@ export function markReviewRevisionCommitted(
  * 修订执行失败、中止或用户放弃修订时：清除 pendingRevisionRunId/TxnId，
  * 将审阅项恢复为 changes_requested 且 100% 保留全部未决批注不丢失。
  */
+function normalizeDecisionDiskPath(rawTarget) {
+  const clean = String(rawTarget || '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!clean || clean.includes('\0') || clean.startsWith('/') || /^[A-Za-z]:/.test(clean)) return null;
+  if (clean.split('/').includes('..')) return null;
+  return clean;
+}
+
+function readDecisionContentSha256Sync(repoReal, rawTarget) {
+  if (typeof repoReal !== 'string' || !repoReal.trim()) return { ok: false, sha256: null, path: null };
+  const relPath = normalizeDecisionDiskPath(rawTarget);
+  if (!relPath) return { ok: false, sha256: null, path: null };
+  try {
+    const repoAbs = realpathSync(resolve(repoReal));
+    const abs = join(repoAbs, relPath);
+    const st = lstatSync(abs);
+    if (st.isSymbolicLink() || !st.isFile()) return { ok: false, sha256: null, path: relPath };
+    const real = realpathSync(abs);
+    const rel = relative(repoAbs, real);
+    if (!rel || rel.startsWith('..') || rel.startsWith('/')) return { ok: false, sha256: null, path: relPath };
+    const bytes = readFileSync(real);
+    return { ok: true, sha256: createHash('sha256').update(bytes).digest('hex'), path: relPath };
+  } catch {
+    return { ok: false, sha256: null, path: relPath };
+  }
+}
+
 export function revertReviewRevisionToChangesRequested(
   store,
   {
@@ -283,28 +320,73 @@ export function revertReviewRevisionToChangesRequested(
     targets = null,
     runId = null,
     txnId = null,
+    repoReal = null,
+    revertedPaths = null,
+    allChangedPaths = null,
     now = new Date().toISOString(),
   } = {},
 ) {
   const keys = resolveMatchingReviewDecisionKeys(store, { repoId, target, targets, runId, txnId });
   const revertedTargets = [];
+  const preservedApprovedTargets = [];
   const decisions = {};
+  const revertedPathSet = new Set((Array.isArray(revertedPaths) ? revertedPaths : []).map(p => String(p || '').replace(/\\/g, '/').replace(/^\.\//, '')).filter(Boolean));
+  const changedPathSet = new Set((Array.isArray(allChangedPaths) ? allChangedPaths : []).map(p => String(p || '').replace(/\\/g, '/').replace(/^\.\//, '')).filter(Boolean));
+  const cleanTxnId = txnId ? cleanString(txnId, 120) : '';
   for (const key of keys) {
     const prev = store.decisions[key];
     if (!prev) continue;
+    const unresolved = countUnresolvedAnnotationsForTarget(store, key);
+    const originalStatus = VALID_DECISION_STATUSES.has(prev.priorDecisionStatus)
+      ? prev.priorDecisionStatus
+      : (VALID_DECISION_STATUSES.has(prev.status) ? prev.status : 'pending');
+    const revertingCommittedTxn = Boolean(cleanTxnId && prev.pendingRevisionTxnId === cleanTxnId);
+    let nextStatus = 'changes_requested';
+    let preserveApproved = false;
+    if (revertingCommittedTxn && (unresolved > 0 || originalStatus === 'changes_requested')) {
+      nextStatus = 'changes_requested';
+    } else if (originalStatus === 'approved') {
+      const rawTarget = splitQualifiedTargetId(key).rawTarget;
+      const disk = readDecisionContentSha256Sync(repoReal, rawTarget);
+      const diskPath = disk.path;
+      const partialNotRestored = Boolean(
+        diskPath
+        && changedPathSet.has(diskPath)
+        && Array.isArray(revertedPaths)
+        && !revertedPathSet.has(diskPath),
+      );
+      const expectedSha = typeof prev.contentSha256 === 'string'
+        ? prev.contentSha256.trim().toLowerCase().replace(/^sha256:/, '')
+        : '';
+      const hashMatches = Boolean(
+        disk.ok
+        && /^[0-9a-f]{64}$/.test(expectedSha)
+        && disk.sha256 === expectedSha
+        && !partialNotRestored,
+      );
+      if (unresolved === 0 && hashMatches) {
+        preserveApproved = true;
+        nextStatus = 'approved';
+      }
+    } else if (originalStatus === 'pending' || originalStatus === 'deferred') {
+      nextStatus = originalStatus;
+    }
     const next = {
       ...prev,
-      status: 'changes_requested',
+      status: nextStatus,
       updatedAt: now,
     };
     delete next.pendingRevisionRunId;
     delete next.pendingRevisionTxnId;
+    if (!preserveApproved && nextStatus === 'changes_requested') delete next.priorDecisionStatus;
     store.decisions[key] = next;
+    if (preserveApproved) preservedApprovedTargets.push(key);
     revertedTargets.push(key);
     decisions[key] = next;
   }
   return {
     revertedTargets,
+    preservedApprovedTargets,
     decisions,
   };
 }

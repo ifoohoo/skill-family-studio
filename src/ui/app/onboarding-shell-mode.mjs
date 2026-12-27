@@ -124,6 +124,8 @@ const CONSUMER_ZERO_DOM_SELECTORS = Object.freeze([
   '[data-testid="topbar-runtime-stale-badge"]',
   '[data-testid="stage-action-bar"]',
   '[data-testid="stage-action-bar-popover"]',
+  '#st-runtime-upgrade-banner',
+  '[data-testid="runtime-upgrade-restart-banner"]',
 ]);
 
 const consumerZeroDomStash = new Map();

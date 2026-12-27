@@ -34,6 +34,7 @@ export function continuePermissionRailStream({
   cont,
   continueProfile,
   originTurn,
+  opts = null,
   getRenderers = () => [],
   rerender = () => {},
   onSessionsRefresh = null,
@@ -115,7 +116,7 @@ export function continuePermissionRailStream({
                 if (!cur || (nxt.startsWith(cur) && nxt.length > cur.length)) contTurn.text = nxt;
               }
             } catch {}
-            if (!contTurn.artifactDraft && contTurn.text) contTurn.artifactDraft = extractInlineArtifactDraftFromText(contTurn.text);
+            if (!contTurn.artifactDraft && contTurn.text) contTurn.artifactDraft = extractInlineArtifactDraftFromText(contTurn.text, { snap: opts?.snap });
             if (!String(contTurn.text || '').trim() && !contTurn.aborted) contTurn.text = t('dialogue.round_dialogue_completed_continue');
             if (b.eventSource === es) b.eventSource = null;
             b.streamingActive = false;

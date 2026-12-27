@@ -130,6 +130,7 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
           ...(be.digestByRepo[curRepoId] ? { humanOracleDigest: be.digestByRepo[curRepoId] } : {}),
         });
         be.lastRunByRepo[curRepoId] = res;
+        be.entryMissing = false;
         shouldRefresh = true;
         runToast = {
           msg: res?.passed
@@ -138,8 +139,8 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
           tone: res?.passed ? 'emerald' : 'warn',
         };
       } catch (err) {
-        const { status, code } = extractErrorCodeAndStatus(err);
-        if (status === 422 || code === 'THRESHOLD_METADATA_REQUIRED') {
+        const { code } = extractErrorCodeAndStatus(err);
+        if (code === 'THRESHOLD_METADATA_REQUIRED') {
           const missId = err?.payload?.caseIds?.[0] || null;
           const targetCase = (missId && cases.find(c => c.caseId === missId))
             || cases.find(c => c.ruleKind === 'numeric_threshold')
@@ -156,6 +157,10 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
             delta: targetCase?.delta !== undefined && targetCase?.delta !== null ? String(targetCase.delta) : '1',
           };
           onToast?.(dlg.thresholdModal.errorMessage, { tone: 'warn' });
+        } else if (code === 'BLIND_EVAL_ENTRY_MISSING') {
+          be.entryMissing = true;
+          be.error = null;
+          onToast?.(t('dialogue.blind_eval_entry_missing_toast'), { tone: 'warn' });
         } else {
           if (err?.payload?.evaluatedItems) be.lastRunByRepo[curRepoId] = err.payload;
           be.error = resolveServerMessage(err, 'dialogue.run_blind_eval_failed');
@@ -250,8 +255,8 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
         sampleInp.value = '';
         shouldRefresh = true;
       } catch (err) {
-        const { status, code } = extractErrorCodeAndStatus(err);
-        if (status === 422 || code === 'THRESHOLD_METADATA_REQUIRED') {
+        const { code } = extractErrorCodeAndStatus(err);
+        if (code === 'THRESHOLD_METADATA_REQUIRED') {
           dlg.thresholdModal = {
             caseId: null,
             caseItem: null,
@@ -262,6 +267,10 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
             unit: t('dialogue.default_currency_unit'),
             delta: '1',
           };
+        } else if (code === 'BLIND_EVAL_ENTRY_MISSING') {
+          be.entryMissing = true;
+          be.error = null;
+          onToast?.(t('dialogue.blind_eval_entry_missing_toast'), { tone: 'warn' });
         } else {
           be.error = resolveServerMessage(err, 'dialogue.blind_eval_case_failed');
           onToast?.(be.error, { tone: 'warn' });
@@ -280,6 +289,16 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
   );
   addBar.append(sampleInp, verdictSel, numLbl, addBtn);
   card.append(addBar);
+
+  if (be.entryMissing) {
+    const entryGuide = mk('div', null, 'st-notice-banner is-warn st-blind-entry-guide');
+    entryGuide.setAttribute('data-testid', 'blind-eval-entry-missing-guide');
+    entryGuide.append(
+      mk('strong', t('dialogue.blind_eval_entry_missing_title')),
+      mk('div', t('dialogue.blind_eval_entry_missing_detail')),
+    );
+    card.append(entryGuide);
+  }
 
   if (be.error) {
     card.append(mk('div', be.error, 'st-wb-inline-error'));
@@ -383,7 +402,7 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
     ));
   }
 
-  // In-place 422 THRESHOLD_METADATA_REQUIRED modal
+  // In-place modal strictly reserved for THRESHOLD_METADATA_REQUIRED
   if (dlg.thresholdModal) {
     const tm = dlg.thresholdModal;
     const tModal = mk('div', null, 'st-wb-subcard st-blind-modal-card');

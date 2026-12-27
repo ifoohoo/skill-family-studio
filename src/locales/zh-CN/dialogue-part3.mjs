@@ -481,5 +481,13 @@ export default Object.freeze({
   "dialogue.stage1_inbox_dedup_draft_template": "阶段①收件箱查重草稿（未自动发送）\n\n已勾选条目：\n{items}\n\n{dedup}",
   "dialogue.stage1_inbox_dedup_failed": "收件箱条目查重失败",
   "dialogue.stage1_inbox_readonly_review_failed": "发起收件箱条目只读预评审失败",
-  "dialogue.stage1_inbox_readonly_review_prompt": "请作为独立只读评审，围绕以下阶段①收件箱待处理条目给出前置评审意见（仅阅读分析，不要修改任何文件，也不要执行写命令）：\n\n{items}\n\n请逐条说明问题处境、期望结果、边界缺口与进入后续流程需补充的条件。"
+  "dialogue.stage1_inbox_readonly_review_prompt": "请作为独立只读评审，围绕以下阶段①收件箱待处理条目给出前置评审意见（仅阅读分析，不要修改任何文件，也不要执行写命令）：\n\n{items}\n\n请逐条说明问题处境、期望结果、边界缺口与进入后续流程需补充的条件。",
+  "dialogue.draft_unsupported_type_heading": "当前草案包含仓库未声明的制品类型：{types}",
+  "dialogue.draft_unsupported_type_guide": "仓库支持的制品类型：{supported}。请先在下方切换为受支持类型，或改用文档编辑（doc_edit）直接修改；若确需该类型，请先补齐仓库制品配置。",
+  "dialogue.draft_unsupported_type_row_hint": "该类型未在仓库声明，无法预览或落盘",
+  "dialogue.draft_unsupported_doc_edit_btn": "改用文档编辑（doc_edit）",
+  "dialogue.draft_unsupported_switched_doc_edit": "已切换为文档编辑（doc_edit），请在对话中说明要修改的文档内容。",
+  "dialogue.blind_eval_entry_missing_title": "缺少独立盲测入口，尚未开始运行",
+  "dialogue.blind_eval_entry_missing_detail": "请先在仓库配置中声明 studio.blindEvalEntry，或创建标准入口 scripts/blind-eval.mjs，补齐后再重新运行盲测。",
+  "dialogue.blind_eval_entry_missing_toast": "未找到独立盲测入口，请先补齐配置或创建标准入口"
 });

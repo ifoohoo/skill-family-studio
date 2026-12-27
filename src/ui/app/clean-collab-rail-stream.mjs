@@ -177,7 +177,7 @@ export function buildWaterfallStream(turns, rendererMap, scrollKey, activeClean,
     if (turn.role === 'assistant' && !turn.isStreaming && cardCtx) {
       const rawText = String(turn.text || '');
       if (!turn.artifactDraft && rawText) {
-        const parsed = extractInlineArtifactDraftFromText(rawText);
+        const parsed = extractInlineArtifactDraftFromText(rawText, { snap: cardCtx.opts?.snap || cardCtx.state?.snap });
         if (parsed) turn.artifactDraft = parsed;
       }
       if (turn.artifactDraft) {
@@ -227,10 +227,13 @@ export function buildWaterfallStream(turns, rendererMap, scrollKey, activeClean,
         opts: cardCtx.opts,
         rerenderDialogue: cardCtx.rerender,
         surface: 'collab-rail',
-        onLocatePanelArchive: () => {
+        onLocatePanelArchive: ({ sessionId = '', turnId = '' } = {}) => {
           focusStage2ArchivePanelButton(document, {
             isStage2Active: state.cleanTab === 'requirements',
-            onOpenTab: nextTab => appActions.switchCleanTab?.(nextTab),
+            sessionId,
+            turnId,
+            onOpenTab: cardCtx.opts?.onOpenTab || (nextTab => appActions.switchCleanTab?.(nextTab)),
+            onToast: cardCtx.onToast,
           });
         },
       }, turn);
@@ -240,7 +243,7 @@ export function buildWaterfallStream(turns, rendererMap, scrollKey, activeClean,
         writable: cardCtx.writable, apiPost: cardCtx.apiPost, onToast: cardCtx.onToast,
         activeHostId: cardCtx.activeHostId, rerender: cardCtx.rerender,
         onContinued: async (cont, { continueProfile }) => continuePermissionRailStream({
-          dlg: cardCtx.dlg, curRepoId: cardCtx.curRepoId, cont, continueProfile, originTurn: turn,
+          dlg: cardCtx.dlg, curRepoId: cardCtx.curRepoId, cont, continueProfile, originTurn: turn, opts: cardCtx.opts,
           getRenderers: cardCtx.getRenderers, rerender: cardCtx.rerender,
           onSessionsRefresh: cardCtx.onSessionsRefresh,
         }),

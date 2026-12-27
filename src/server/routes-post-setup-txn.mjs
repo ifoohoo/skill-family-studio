@@ -37,6 +37,29 @@ import {
 import { refreshRepoVersionLockIfPresent } from '../requirements-manager/mutations.mjs';
 import { maskDeepStringsWithSecrets, sendJson } from './http-security.mjs';
 
+const CLIENT_REVIEW_BYPASS_EXACT_KEYS = new Set([
+  'skipReview', 'bypassReview', 'forceApprove', 'autoApprove',
+  'skipReviewRevert', 'skipRevert', 'forcePreserveApproved', 'forceApproveReview',
+]);
+
+function rejectClientReviewBypassFlags(mut, res) {
+  const body = mut?.body && typeof mut.body === 'object' ? mut.body : {};
+  const hitKeys = Object.keys(body).filter(key => (
+    CLIENT_REVIEW_BYPASS_EXACT_KEYS.has(key)
+    || /^(?:skip|bypass|force|auto).*(?:review|approve|revert)/i.test(key)
+  ));
+  if (hitKeys.length === 0) return false;
+  sendJson(res, 400, {
+    ok: false,
+    code: 'CLIENT_REVIEW_BYPASS_FORBIDDEN',
+    i18nKey: 'server.error.dynamic_detail',
+    i18nParams: { detail: `服务端拒绝客户端免审/跳过审阅回退开关：${hitKeys.join('、')}。` },
+    error: `服务端拒绝客户端免审/跳过审阅回退开关：${hitKeys.join('、')}。`,
+    ...mut.issueNextCsrfFields(),
+  });
+  return true;
+}
+
 export async function handlePostSetupTxnRoutes(ctx, mut, req, res, url, pathname, reqMethod) {
   if (pathname === '/api/studio/setup/install-plan') {
     await (async () => {
@@ -138,6 +161,7 @@ export async function handlePostSetupTxnRoutes(ctx, mut, req, res, url, pathname
       if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (!mut.requireV1Csrf()) return;
       if (await mut.rejectIfConsumerLocked('确认采纳智能体修订事务')) return;
+      if (rejectClientReviewBypassFlags(mut, res)) return;
       const target = await ctx.resolveTargetRepoFromRequest({
         queryRepo: url.searchParams.get('repo') ?? url.searchParams.get('repoId'),
         bodyRepo: mut.body.repo ?? mut.body.repoId,
@@ -281,6 +305,7 @@ export async function handlePostSetupTxnRoutes(ctx, mut, req, res, url, pathname
       if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
       if (!mut.requireV1Csrf()) return;
       if (await mut.rejectIfConsumerLocked('放弃工作区修订事务')) return;
+      if (rejectClientReviewBypassFlags(mut, res)) return;
       const target = await ctx.resolveTargetRepoFromRequest({
         queryRepo: url.searchParams.get('repo') ?? url.searchParams.get('repoId'),
         bodyRepo: mut.body.repo ?? mut.body.repoId,

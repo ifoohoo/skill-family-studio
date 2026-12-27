@@ -39,6 +39,9 @@ import { renderTopbarReviewRunPill } from './review-run-banner.mjs';
 import { syncConsumerZeroDomGuard } from './onboarding-shell-mode.mjs';
 import { evaluateGuardHealthAlert, focusTopbarGuardPanel, syncTopbarGuardHealthDom } from '../clean-shell/guard-ui.mjs';
 import { deriveStageObservation } from '../clean-shell/stage-observation.mjs';
+import { STAGE_NUM_TO_CLEAN_TAB, derivePendingConfirmTargetStage, resolveCleanTabStageNum } from '../clean-shell/pending-confirm-stage.mjs';
+import { syncRuntimeUpgradeBanner } from './runtime-freshness-banner.mjs';
+import { createStage4TopbarHealthIssue } from '../clean-shell/stage4-gate-blockers.mjs';
 import { apiJson, apiJsonWithSilentCsrf, showStudioToast } from './api-and-feedback.mjs';
 const REVIEW_SUMMARY_KEYS = Object.freeze({ base: 'shell.review_approved_base', changes: 'shell.review_approved_changes', unresolved: 'shell.review_approved_unresolved', changesUnresolved: 'shell.review_approved_changes_unresolved',
   baseBaseline: 'shell.review_approved_base_with_baseline', changesBaseline: 'shell.review_approved_changes_with_baseline', unresolvedBaseline: 'shell.review_approved_unresolved_with_baseline', fullBaseline: 'shell.review_approved_full_with_baseline' });
@@ -252,7 +255,6 @@ export function renderTopContextBars() {
 export function deriveCleanStandaloneRepoRoleLabel(profileCtx = null) {
   return deriveCanonicalProfileRoleLabel(profileCtx, t('shell.text_topbar_repos_topbar_2'), getLocale());
 }
-
 export function updateTopbarSummary() {
   const curRepo = state.repos.find(r => r.id === state.repoId);
   const isSynchronizing = Boolean(
@@ -469,32 +471,14 @@ export function collectTopbarHealthIssues(curRepo) {
   const authFailed = Boolean(envData?.authError || envData?.authExpired || authStatus === 401);
   const quotaExhausted = Boolean(envData?.quotaExhausted || envData?.rateLimited);
   const noCli = Boolean(envData?.preEntryReadiness?.hasAvailableCli === false);
-  const runtimeFreshness = state.runtimeFreshness || envData?.runtimeFreshness || null;
-  const runtimeStale = Boolean(runtimeFreshness?.stale);
-  const changedCount = Number(runtimeFreshness?.changedCount || 0);
   const engineFailure = Boolean(authFailed || quotaExhausted || noCli || envWarn);
-  if (engineFailure || runtimeStale) {
+  if (engineFailure) {
     const engineTitle = authFailed ? t('shell.engine_401') : (quotaExhausted ? t('shell.current_engine') : (noCli ? t('shell.undetected_engine') : t('shell.engine_error_alert')));
     const engineDetail = String(envData?.authError || envWarn || t('shell.go_engine_check_connect_switch_engine'));
-    const restartAction = Boolean(runtimeStale && !engineFailure);
     issues.push({
       id: 'engine', priority: 1, severity: (authFailed || quotaExhausted || noCli) ? 'blocker' : 'warn',
-      title: restartAction ? t('shell.source_updated_count_please_restart', { changed_cnt: changedCount }) : engineTitle,
-      detail: restartAction ? t('shell.workbench_source_update_changedcnt_count_file_changes_security_graceful_restart_load', { changed_cnt: changedCount }) : engineDetail,
-      ctaLabel: restartAction ? t('shell.restart') : t('shell.switch_engine_topbar_repos_topbar'),
-      restartAction,
-      onJump: () => {
-        closeTopbarHealthPopover();
-        if (restartAction) {
-          if (typeof appActions.requestRuntimeRestart === 'function') { void appActions.requestRuntimeRestart(); return; }
-          const rb = document.getElementById('topbarRuntimeRestartBtn');
-          if (rb && !rb.hidden) { rb.click(); return; }
-          const sb = document.getElementById('topbarRuntimeStaleBadge');
-          if (sb && !sb.hidden) { sb.click(); return; }
-          appActions.toggleEnvPopover?.(); return;
-        }
-        if (!state.envPopoverOpen) appActions.toggleEnvPopover?.();
-      },
+      title: engineTitle, detail: engineDetail, ctaLabel: t('shell.switch_engine_topbar_repos_topbar'),
+      onJump: () => { closeTopbarHealthPopover(); if (!state.envPopoverOpen) appActions.toggleEnvPopover?.(); },
     });
   }
 
@@ -535,27 +519,40 @@ export function collectTopbarHealthIssues(curRepo) {
 
   const lp = state.bootLoaded ? appActions.getEffectiveLifecycleProgress?.() : null;
   const pendingConfirmCount = Number(lp?.threeTruthGate?.pendingConfirmCount || 0);
+  const stage4GateIssue = createStage4TopbarHealthIssue({
+    state, snap: state.snap, lp, repoId: state.repoId, onClose: closeTopbarHealthPopover, onSwitchTab: appActions.switchCleanTab,
+  });
   const reworkStages = Array.isArray(lp?.macroStages)
-    ? lp.macroStages.filter(s => s && s.status === 'rework')
+    ? lp.macroStages.filter(s => s && s.status === 'rework' && !(s.id === 'verify' && stage4GateIssue))
     : [];
   const dualAssets = Array.isArray(state.v8?.dualTrackAssets) ? state.v8.dualTrackAssets : [];
   const publishedRework = dualAssets.filter(a => Number(a?.publishedReturnedCount || 0) > 0 || a?.publishedStatus === 'rework');
   const draftRework = dualAssets.filter(a => Number(a?.draftReturnedCount || 0) > 0 || a?.draftStatus === 'rework');
   if (pendingConfirmCount > 0) {
-    const onStage1 = state.cleanTab === 'dialogue';
+    const pendingTarget = derivePendingConfirmTargetStage({ state, repoId: state.repoId, lifecycleProgress: lp });
+    const targetStageNum = pendingTarget?.targetStageNum || 1;
+    const targetTab = pendingTarget?.targetTab || STAGE_NUM_TO_CLEAN_TAB[targetStageNum] || 'dialogue';
+    const onTargetStage = resolveCleanTabStageNum(state.cleanTab) === targetStageNum;
     issues.push({
-      id: 'pending-confirm', targetStageNum: 1, code: 'GLOBAL_REWORK_ALERT', priority: 4.2, severity: 'warn',
+      id: 'pending-confirm', targetStageNum, targetTab, code: 'GLOBAL_REWORK_ALERT', priority: 4.2, severity: 'warn',
       title: t('shell.pending_confirm_revision_pendingconfirmcount', { pending_confirm_count: pendingConfirmCount }),
       detail: t('shell.current_repo_agent_revision_human_confirm_go_stage_check_change_count'),
-      ctaLabel: onStage1 ? t('shell.action_bar_locate_pending_revision') : t('shell.go_stage'),
-      nextAction: onStage1 ? 'other-sessions-pending-confirm-fold' : 'topbar-health-jump-pending-confirm',
+      ctaLabel: onTargetStage ? t('shell.action_bar_locate_pending_revision') : t('shell.go_stage'),
+      nextAction: onTargetStage ? 'other-sessions-pending-confirm-fold' : 'topbar-health-jump-pending-confirm',
       onJump: () => {
         closeTopbarHealthPopover();
-        if (onStage1 && typeof document !== 'undefined') {
+        const focusPendingCard = () => {
+          if (typeof document === 'undefined') return;
           const elTarget = document.querySelector?.('[data-testid="session-txn-diff-card"], [data-testid="other-sessions-pending-confirm-fold"]');
-          if (elTarget) { if (String(elTarget.tagName || '').toLowerCase() === 'details') elTarget.open = true; elTarget.scrollIntoView?.({ behavior: 'smooth', block: 'center' }); elTarget.focus?.(); return; }
-        }
-        appActions.switchCleanTab?.('dialogue');
+          if (!elTarget) return;
+          if (String(elTarget.tagName || '').toLowerCase() === 'details') elTarget.open = true;
+          elTarget.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+          elTarget.focus?.();
+        };
+        const jumpTab = targetStageNum === 3 ? 'orchestration' : (targetStageNum === 1 ? 'dialogue' : targetTab);
+        if (onTargetStage) { if (targetStageNum === 1) appActions.switchCleanTab?.('dialogue'); focusPendingCard(); return; }
+        appActions.switchCleanTab?.(jumpTab);
+        if (typeof queueMicrotask === 'function') queueMicrotask(focusPendingCard); else focusPendingCard();
       },
     });
   }
@@ -575,6 +572,7 @@ export function collectTopbarHealthIssues(curRepo) {
       onJump: () => { closeTopbarHealthPopover(); appActions.switchCleanTab?.('release'); },
     });
   }
+  if (stage4GateIssue) issues.push(stage4GateIssue);
   if (reworkStages.length > 0 && publishedRework.length === 0 && draftRework.length === 0) {
     const firstStage = reworkStages[0];
     issues.push({
@@ -630,12 +628,22 @@ export function closeTopbarHealthPopover() { state.healthPopoverOpen = false;
 
 export function renderTopbarHealthLight() {
   if (typeof document === 'undefined') return;
+  const isRoConsumer = Boolean(appActions.isCleanReadOnlyConsumer?.());
+  syncRuntimeUpgradeBanner(document, {
+    state,
+    runtimeFreshness: state.runtimeFreshness || state.env?.runtimeFreshness || state.envState?.runtimeFreshness || null,
+    isReadOnlyConsumer: isRoConsumer,
+    onRequestRestart: () => {
+      if (typeof appActions.requestRuntimeRestart === 'function') { void appActions.requestRuntimeRestart(); return; }
+      const rb = document.getElementById('topbarRuntimeRestartBtn');
+      if (rb && !rb.hidden) rb.click?.();
+    },
+  });
   const btn = document.getElementById('st-topbar-health-btn');
   const pop = document.getElementById('st-topbar-health-popover');
   if (!btn || !pop) return;
 
-  const isRoConsumer = Boolean(appActions.isCleanReadOnlyConsumer?.());
-  const wrap = btn.closest('.st-topbar-health-wrap');
+  const wrap = btn.closest?.('.st-topbar-health-wrap') || null;
   if (wrap) wrap.hidden = isRoConsumer;
   if (isRoConsumer) {
     closeTopbarHealthPopover();

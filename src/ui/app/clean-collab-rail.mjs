@@ -308,7 +308,7 @@ export async function sendCollabMessage(dlg, curRepoId, rawPrompt, sendExtra = {
                   if (!cur || (nxt.startsWith(cur) && nxt.length > cur.length)) assistantTurn.text = nxt;
                 }
               } catch {}
-              if (!assistantTurn.artifactDraft && assistantTurn.text) assistantTurn.artifactDraft = extractInlineArtifactDraftFromText(assistantTurn.text);
+              if (!assistantTurn.artifactDraft && assistantTurn.text) assistantTurn.artifactDraft = extractInlineArtifactDraftFromText(assistantTurn.text, { snap: state.snap });
               if (!String(assistantTurn.text || '').trim() && !assistantTurn.aborted) assistantTurn.text = t('dialogue.round_dialogue_completed_continue');
               if (b.eventSource === es) b.eventSource = null;
               b.streamingActive = false;
@@ -605,9 +605,11 @@ export function renderCleanCollabRail() {
     onSessionsRefresh: rid => { void appActions.loadStudioSessionsForRepo?.(rid, { force: true }); },
     opts: {
       snap: state.snap,
+      onOpenTab: nextTab => appActions.switchCleanTab?.(nextTab),
       onOpenExecutionDrawer: spec => appActions.openExecDrawer?.(spec),
       onTxnSettled: detail => {
         appActions.reconcileSidebarSessionPendingState?.(detail?.repoId || curRepoId, detail);
+        appActions.renderTopbarHealthLight?.();
       },
       onSessionsChanged: detail => {
         if (detail && (detail.txnId || detail.outcome || Array.isArray(detail.pendingConfirmItems))) {
@@ -618,6 +620,8 @@ export function renderCleanCollabRail() {
       onRefreshEnvAndRail: async () => {
         appActions.renderCleanCollabRail?.();
         appActions.renderV8Sidebar?.();
+        await appActions.silentRefreshRepoAndState?.({ refresh: true });
+        appActions.renderTopbarHealthLight?.();
       },
     },
   };

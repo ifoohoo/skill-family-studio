@@ -260,7 +260,7 @@ export function attachDialogueAuthoritativeStream({
             }
           } catch {}
           if (!assistantTurn.artifactDraft && assistantTurn.text) {
-            const parsedDraft = extractInlineArtifactDraftFromText(assistantTurn.text);
+            const parsedDraft = extractInlineArtifactDraftFromText(assistantTurn.text, { snap: opts?.snap });
             if (parsedDraft) assistantTurn.artifactDraft = parsedDraft;
           }
           if (!String(assistantTurn.text || '').trim()) {

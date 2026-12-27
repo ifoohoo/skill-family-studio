@@ -13,6 +13,13 @@ import {
   readGuardAuditEvents,
   verifyGuardAuditChain,
 } from './guard-audit-chain.mjs';
+import {
+  auditCommittedRange,
+  collectControlledCommitEntries,
+  readFixedGitHead,
+} from './causal-commit-audit.mjs';
+import { selectPrimaryRunRecord } from './causal-run-records.mjs';
+export { selectPrimaryRunRecord } from './causal-run-records.mjs';
 export const CHECK_GATES_SCHEMA_VERSION = '2.0';
 export const CAUSAL_ACCEPTANCE_SCHEMA_VERSION = '1.0';
 export const CAUSAL_VERDICTS = Object.freeze(['PASS', 'UNMANAGED_EDITS', 'UNKNOWN']);
@@ -21,6 +28,12 @@ export const CAUSAL_ANOMALY_ORDER = Object.freeze([
   'OBSERVED_OUT_OF_SCOPE_WRITE',
   'RESCUE_WINDOW_EDIT',
   'GUARD_CLOSED_OR_UNREADABLE',
+  'COMMITTED_UNATTRIBUTED',
+  'HISTORY_REWRITTEN',
+  'COMMITTED_HASH_MISMATCH',
+  'LIVE_HEAD_DRIFTED',
+  'RECORDED_HEAD_MISMATCH',
+  'END_ENTRIES_UNREADABLE',
 ]);
 export const CAUSAL_ROW_SPECS = Object.freeze([
   Object.freeze({ rowKey: 'session_start_snapshot', label: '受控会话起点快照' }),
@@ -53,90 +66,6 @@ function parseTimeMs(raw) {
 function sortStrings(list) {
   return [...new Set((Array.isArray(list) ? list : []).map(normalizeRelPath).filter(Boolean))]
     .sort((a, b) => a.localeCompare(b));
-}
-function compareRecords(a, b) {
-  const sa = parseTimeMs(a?.startedAt) ?? -Infinity;
-  const sb = parseTimeMs(b?.startedAt) ?? -Infinity;
-  if (sa !== sb) return sb - sa;
-  const ea = parseTimeMs(a?.endedAt ?? a?.finishedAt) ?? -Infinity;
-  const eb = parseTimeMs(b?.endedAt ?? b?.finishedAt) ?? -Infinity;
-  if (ea !== eb) return eb - ea;
-  return String(a?.runId || '').localeCompare(String(b?.runId || ''));
-}
-async function readJsonFileSafe(absPath) {
-  try {
-    const st = await lstat(absPath);
-    if (st.isSymbolicLink() || !st.isFile()) return null;
-    const parsed = JSON.parse(await readFile(absPath, 'utf8'));
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-async function listRepoRunRecordsRaw(runtimeDir) {
-  if (!runtimeDir) return [];
-  const dir = join(resolve(String(runtimeDir)), 'run-records');
-  let ents;
-  try {
-    ents = await readdir(dir, { withFileTypes: true });
-  } catch {
-    return [];
-  }
-  const records = [];
-  for (const ent of ents.sort((a, b) => a.name.localeCompare(b.name))) {
-    if (!ent.isFile() || !ent.name.endsWith('.json')) continue;
-    const rec = await readJsonFileSafe(join(dir, ent.name));
-    if (rec && typeof rec === 'object') records.push(rec);
-  }
-  return records;
-}
-/**
- * 按 §2.1 规则选择唯一主运行：指定 runId 未命中不回落；未指定按 startedAt 降序、
- * 终态 endedAt/finishedAt 降序、runId 字典序升序取唯一记录。
- */
-export async function selectPrimaryRunRecord({
-  runtimeDir = null,
-  repoId = null,
-  repoRealpath = null,
-  runId = null,
-  records = null,
-} = {}) {
-  const all = Array.isArray(records) ? records : await listRepoRunRecordsRaw(runtimeDir);
-  const normRepo = repoRealpath ? normalizeRealPath(repoRealpath) : null;
-  const matchesRepo = (rec) => {
-    if (!rec || typeof rec !== 'object') return false;
-    if (repoId) {
-      if (!rec.repoId || String(rec.repoId) !== String(repoId)) return false;
-    }
-    if (normRepo) {
-      if (!rec.repoRealpath) return false;
-      if (normalizeRealPath(rec.repoRealpath) !== normRepo) return false;
-    }
-    return true;
-  };
-  const repoRecords = all.filter(matchesRepo);
-  if (runId !== null && runId !== undefined && String(runId).trim() !== '') {
-    const requested = String(runId).trim();
-    if (!SAFE_RUN_ID_RE.test(requested) || requested.includes('..')) {
-      return { primaryRecord: null, selectionReason: 'REQUESTED_RUN_ID_INVALID', requestedRunId: requested, recordCount: repoRecords.length };
-    }
-    let rec = all.find(r => r?.runId === requested) || null;
-    if (!rec && runtimeDir) {
-      rec = await readJsonFileSafe(join(resolve(String(runtimeDir)), 'run-records', `${requested}.json`));
-    }
-    if (!rec) {
-      return { primaryRecord: null, selectionReason: 'REQUESTED_RUN_ID_NOT_FOUND', requestedRunId: requested, recordCount: repoRecords.length };
-    }
-    if (!matchesRepo(rec)) {
-      return { primaryRecord: null, selectionReason: 'REQUESTED_RUN_ID_REPO_MISMATCH', requestedRunId: requested, recordCount: repoRecords.length };
-    }
-    return { primaryRecord: rec, selectionReason: 'REQUESTED_RUN_ID', requestedRunId: requested, recordCount: repoRecords.length };
-  }
-  if (repoRecords.length === 0) {
-    return { primaryRecord: null, selectionReason: 'NO_RECORDS', requestedRunId: null, recordCount: 0 };
-  }
-  const sorted = [...repoRecords].sort(compareRecords);
-  return { primaryRecord: sorted[0], selectionReason: 'LATEST_RECORD', requestedRunId: null, recordCount: repoRecords.length };
 }
 function projectSnapshot(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
@@ -534,10 +463,65 @@ export async function buildCausalAcceptance({
       affectedHead: affectedHead ?? null,
     });
   };
+  const anomaliesPre = new Set();
+  const commitMeta = primary?.controlledGitCommit || primary?.controlledCommit || null;
+  const liveHeadRes = repoRealNorm ? await readFixedGitHead(repoRealNorm) : { ok: false, head: null };
+  const liveHeadStart = liveHeadRes.ok ? liveHeadRes.head : null;
+  const hasCommitMeta = Boolean(commitMeta);
+  const commitBaseHead = hasCommitMeta
+    ? (commitMeta.baseHead || commitMeta.parentHead || startSnap?.head || endSnap?.head || null)
+    : (endSnap?.head || null);
+  const recordedHead = commitMeta?.recordedHead || primary?.recordedHead || null;
+  const needsCommitAudit = Boolean(repoRealNorm && primary && (hasCommitMeta || (liveHeadStart && commitBaseHead && liveHeadStart !== commitBaseHead)));
+  const commitErrors = new Set();
+  const commitExplainedPathSet = new Set();
+  const commitUnattributed = [];
+  let commitAuditInfo = null;
+  if (needsCommitAudit) {
+    const metaEntries = Array.isArray(commitMeta?.entries) ? commitMeta.entries : (Array.isArray(commitMeta?.changes) ? commitMeta.changes : null);
+    const startEntriesForCommit = extractDirtyEntries(primary?.startSnapshot);
+    const metaPathSet = new Set((Array.isArray(metaEntries) ? metaEntries : [])
+      .map(e => String(e?.path ?? e?.relPath ?? '').trim().replace(/\\/g, '/').replace(/^\.\//, '')).filter(Boolean));
+    const baselineEntries = hasCommitMeta
+      ? (Array.isArray(metaEntries)
+          ? collectControlledCommitEntries((Array.isArray(startEntriesForCommit) ? startEntriesForCommit : []).filter(e => metaPathSet.has(e.path)), metaEntries)
+          : null)
+      : endEntries;
+    let audit = null;
+    if (!liveHeadStart) commitErrors.add('HISTORY_REWRITTEN');
+    else if (recordedHead && liveHeadStart !== recordedHead) commitErrors.add('RECORDED_HEAD_MISMATCH');
+    else if (baselineEntries === null) commitErrors.add('END_ENTRIES_UNREADABLE');
+    else {
+      audit = await auditCommittedRange({
+        repoReal: repoRealNorm,
+        baseHead: commitBaseHead,
+        liveHead: liveHeadStart,
+        controlledEntries: collectControlledCommitEntries(baselineEntries),
+        recordedHead,
+        requireRecordedHead: Boolean(recordedHead),
+      });
+      commitAuditInfo = audit;
+      if (audit.historyRewritten || audit.notAncestor || audit.mergeCommit) commitErrors.add('HISTORY_REWRITTEN');
+      if (audit.reason === 'RECORDED_HEAD_MISMATCH') commitErrors.add('RECORDED_HEAD_MISMATCH');
+      for (const u of audit.unattributed) {
+        pushUnmanaged(u.path, u.changeKind, 'COMMITTED_UNATTRIBUTED', liveHeadStart);
+        commitUnattributed.push({ path: u.path, changeKind: u.changeKind, status: u.status || null });
+      }
+      for (const hm of audit.hashMismatches) pushUnmanaged(hm.path, 'modified', 'COMMITTED_HASH_MISMATCH', liveHeadStart);
+      for (const a of audit.attributed) if (a.verified) commitExplainedPathSet.add(a.path);
+      for (const w of audit.whitelisted) commitExplainedPathSet.add(w.path);
+    }
+    if (repoRealNorm) {
+      const liveHeadEndRes = await readFixedGitHead(repoRealNorm);
+      if (!liveHeadEndRes.ok || !liveHeadStart || liveHeadEndRes.head !== liveHeadStart) commitErrors.add('LIVE_HEAD_DRIFTED');
+    }
+  }
+  for (const anom of commitErrors) anomaliesPre.add(anom);
   const rangeAffectedHead = deriveAffectedHead(startSnap?.head ?? null, endSnap?.head ?? null);
   for (const change of candidateChanges.values()) {
     const p = normalizeRelPath(change.path);
     if (!p) continue;
+    if (commitExplainedPathSet.has(p) && !(currentEntries || []).some(e => e.path === p)) continue;
     if (p === '.skill-family-studio' || p.startsWith('.skill-family-studio/')) continue;
     if (p.startsWith('.runs/')) continue;
     const changeKind = inferChangeKind(change.entry, change.previous, change.entry);
@@ -638,7 +622,7 @@ export async function buildCausalAcceptance({
     ...controlledAuditTargets,
     ...runsControlled.map(e => e.path),
   ]).filter(p => !p.startsWith('.skill-family-studio/'));
-  const anomaliesSet = new Set();
+  const anomaliesSet = new Set([...anomaliesPre]);
   for (const file of unmanagedFiles) anomaliesSet.add(file.anomaly);
   if (observedTargetSet.size > 0) anomaliesSet.add('OBSERVED_OUT_OF_SCOPE_WRITE');
   if (rescueEditTargetSet.size > 0 || [...candidateChanges.keys()].some(p => rescueTargetSet.has(p))) anomaliesSet.add('RESCUE_WINDOW_EDIT');
@@ -709,7 +693,8 @@ export async function buildCausalAcceptance({
     let summary;
     if (anomalies.length > 0 || unmanagedFiles.length > 0) {
       verdict = 'UNMANAGED_EDITS';
-      if (anomalies.includes('OUTSIDE_CONTROLLED_SESSION')) summary = '发现受控会话区间外且无 runId 归属的仓库改动。';
+      if (anomalies.includes('COMMITTED_UNATTRIBUTED')) summary = `发现已提交但未归属至受控因果记录的变更：${commitUnattributed.map(u => u.path).join('、') || 'COMMITTED_UNATTRIBUTED'}。`;
+      else if (anomalies.includes('OUTSIDE_CONTROLLED_SESSION')) summary = '发现受控会话区间外且无 runId 归属的仓库改动。';
       else summary = `发现非受控改动或异常：${anomalies.join('、') || 'UNMANAGED_EDITS'}。`;
     } else if (!primary || !startSnap || !endSnap || attributionUnreadable) {
       verdict = 'UNKNOWN';
@@ -781,6 +766,21 @@ export async function buildCausalAcceptance({
     unmanagedEdits: {
       unmanagedFiles,
       snapshotRange,
+      ...(needsCommitAudit ? {
+        commitAudit: {
+          baseHead: commitBaseHead,
+          recordedHead,
+          liveHead: liveHeadStart,
+          changedPaths: commitAuditInfo?.changed?.map(c => c.path) || [],
+          unattributed: commitUnattributed,
+          hashMismatches: commitAuditInfo?.hashMismatches || [],
+          historyRewritten: commitAuditInfo?.historyRewritten === true || commitErrors.has('HISTORY_REWRITTEN'),
+          recordedHeadMatched: !commitErrors.has('RECORDED_HEAD_MISMATCH'),
+          liveHeadStable: !commitErrors.has('LIVE_HEAD_DRIFTED'),
+          endEntriesUnreadable: commitErrors.has('END_ENTRIES_UNREADABLE'),
+        },
+        committedUnattributed: commitUnattributed,
+      } : {}),
     },
     runsProvenance: {
       controlled: runsControlled.sort((a, b) => a.path.localeCompare(b.path)),

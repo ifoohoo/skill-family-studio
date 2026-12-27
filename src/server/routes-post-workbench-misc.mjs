@@ -230,6 +230,11 @@ if (pathname === '/api/studio/annotations' || pathname === '/api/studio/decision
   await (async () => {
           if (!mut.requireV1Csrf()) return;
           if (await mut.rejectIfConsumerLocked('提交审阅结论或批注')) return;
+          const bypassKeys = Object.keys(mut.body && typeof mut.body === 'object' ? mut.body : {}).filter(k => /^(?:skip|bypass|force|auto).*(?:review|approve|revert)/i.test(k) || ['skipReview', 'bypassReview', 'forceApprove', 'autoApprove', 'skipReviewRevert'].includes(k));
+          if (bypassKeys.length > 0) {
+            sendJson(res, 400, { ok: false, code: 'CLIENT_REVIEW_BYPASS_FORBIDDEN', error: `服务端拒绝客户端免审/跳过审阅回退开关：${bypassKeys.join('、')}。`, ...mut.issueNextCsrfFields() });
+            return;
+          }
           const catalog = await ctx.getCatalog(false);
           const reqRepo = cleanString(mut.body.repo, 140);
           const { repoId: embeddedRepo } = mut.body.target !== undefined && mut.body.target !== null
@@ -262,6 +267,7 @@ if (pathname === '/api/studio/annotations' || pathname === '/api/studio/decision
             ...(typeof mut.body.body === 'string' ? { body: maskSensitiveLiterals(mut.body.body, { extraSecrets, endpointTier: effectiveTier }) } : {}),
             ...(typeof mut.body.dispositionIntent === 'string' ? { dispositionIntent: maskSensitiveLiterals(mut.body.dispositionIntent, { extraSecrets, endpointTier: effectiveTier }) } : {}),
           };
+          delete sanitizedBody.priorDecisionStatus;
           const effectiveRepoId = checkRepo || catalog.primaryRepoId || 'workspace';
           const decisionStatus = cleanString(sanitizedBody.status, 40);
           if (pathname === '/api/studio/decisions' && decisionStatus && decisionStatus !== 'pending' && !sanitizedBody.contentSha256) {

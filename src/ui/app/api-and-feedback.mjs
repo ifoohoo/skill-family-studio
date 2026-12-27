@@ -154,27 +154,52 @@ async function lockedMutationFetch(url, options = {}) {
 }
 
 export async function apiJson(url, options = {}) {
-  const method = String(options?.method || 'GET').toUpperCase();
-  const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method);
-  const res = isMutation
-    ? await lockedMutationFetch(url, options)
-    : await studioFetch(url, options);
-  const data = await res.json();
-  if (!res.ok || data.ok === false) {
-    const fallbackPayload = {
-      ...(data && typeof data === 'object' ? data : {}),
-      params: {
-        ...((data && typeof data === 'object' && (data.i18nParams || data.params)) || {}),
-        status: res.status,
-      },
+  const { timeoutMs: rawTimeoutMs, ...requestOptionsBase } = options || {};
+  const timeoutMs = Number(rawTimeoutMs);
+  const externalSignal = requestOptionsBase.signal || null;
+  let requestOptions = requestOptionsBase;
+  let cleanupTimeout = () => {};
+  if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+    const controller = new AbortController();
+    const onExternalAbort = () => { try { controller.abort(); } catch {} };
+    if (externalSignal) {
+      if (externalSignal.aborted) onExternalAbort();
+      else externalSignal.addEventListener?.('abort', onExternalAbort, { once: true });
+    }
+    const timer = setTimeout(() => {
+      try { controller.abort(new Error('REQUEST_TIMEOUT')); } catch {}
+    }, timeoutMs);
+    cleanupTimeout = () => {
+      clearTimeout(timer);
+      externalSignal?.removeEventListener?.('abort', onExternalAbort);
     };
-    const err = new Error(resolveServerMessage(fallbackPayload, 'common.request_failed_res_status'));
-    err.status = res.status;
-    if (data?.code) err.code = data.code;
-    err.payload = data;
-    throw err;
+    requestOptions = { ...requestOptionsBase, signal: controller.signal };
   }
-  return data;
+  try {
+    const method = String(requestOptions?.method || 'GET').toUpperCase();
+    const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method);
+    const res = isMutation
+      ? await lockedMutationFetch(url, requestOptions)
+      : await studioFetch(url, requestOptions);
+    const data = await res.json();
+    if (!res.ok || data.ok === false) {
+      const fallbackPayload = {
+        ...(data && typeof data === 'object' ? data : {}),
+        params: {
+          ...((data && typeof data === 'object' && (data.i18nParams || data.params)) || {}),
+          status: res.status,
+        },
+      };
+      const err = new Error(resolveServerMessage(fallbackPayload, 'common.request_failed_res_status'));
+      err.status = res.status;
+      if (data?.code) err.code = data.code;
+      err.payload = data;
+      throw err;
+    }
+    return data;
+  } finally {
+    cleanupTimeout();
+  }
 }
 
 export function closeRepoPopover() {

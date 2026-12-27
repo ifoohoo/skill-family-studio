@@ -426,9 +426,8 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
         homeDir: ctx.effectiveHomeDir,
       });
       const prompt = buildColdReadReviewPrompt({
-        targetSnapshots: snapshots,
-        reviewFocus: mut.body.reviewFocus || '',
-        roundStates,
+        targetSnapshots: snapshots, reviewFocus: mut.body.reviewFocus || '', roundStates,
+        repoReal: targetRepoReal, hostId: mut.body.hostId || mut.body.reviewerHostId || null,
       });
       sendJson(res, 200, {
         ok: true,
@@ -506,7 +505,11 @@ export async function handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, p
         receiptPayload,
         hitlConfirmed: mut.body.hitlConfirmed === true,
         partialPassedOnly: mut.body.partialPassedOnly === true,
+        partialOnly: mut.body.partialOnly !== undefined ? mut.body.partialOnly === true : undefined,
+        expectedPaths: mut.body.expectedPaths !== undefined ? mut.body.expectedPaths : undefined,
         expectedPassedPaths: Array.isArray(mut.body.expectedPassedPaths) ? mut.body.expectedPassedPaths : null,
+        turnId: mut.body.turnId || null,
+        receiptDigest: mut.body.receiptDigest || null,
         repoTier: target.targetRecord?.repoTier || target.targetRecord?.tier || mut.body.repoTier || null,
         externalAuthorAttestation: mut.body.externalAuthorAttestation || null,
         runtimeBaseDir: ctx.runtimeBaseDir,

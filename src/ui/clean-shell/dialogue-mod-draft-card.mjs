@@ -9,6 +9,13 @@ import { formatHumanStatus } from '../../human-semantic-summary.mjs';
 import { createDom } from './shared-dom.mjs';
 import { ensureCleanShellState, extractErrorCodeAndStatus } from './state-and-tree.mjs';
 import { extractArtifactDraftFences } from './artifact-draft-fence.mjs';
+import {
+  buildFallbackDraftArtifacts,
+  collectUnsupportedCreateTypes,
+  formatSupportedTypeLabels,
+  pickDefaultCreateType,
+  resolveCreatableTypesFromContext,
+} from './draft-creatable-support.mjs';
 
 const PLAN_RESTRICTED_RE = /计划阶段.{0,12}(?:命令|工具|写|执行)?受限|由于当前计划阶段|permission_denied|只读模式下工具权限受限|无法在只读计划模式下/i;
 const lastPreviewDetByTurn = new WeakMap();
@@ -120,7 +127,8 @@ function formatDownstreamItemName(item) {
   return String(item.title || item.name || item.label || item.id || item.uid || item.path || '').trim();
 }
 
-export function extractInlineArtifactDraftFromText(text) {
+export function extractInlineArtifactDraftFromText(text, context = {}) {
+  const supportedCreatables = resolveCreatableTypesFromContext(context);
   const raw = String(text ?? '');
   if (!raw.includes('studio-artifact-draft')) return null;
   const matches = extractArtifactDraftFences(raw);
@@ -155,7 +163,7 @@ export function extractInlineArtifactDraftFromText(text) {
             ? (DRAFT_STATUSES.has(rawStatus.toLowerCase()) ? '' : rawStatus)
             : rawStatus);
         const rawType = String(a.type || '').trim().toLowerCase();
-        const type = action === 'create' ? (rawType || 'requirement') : rawType;
+        const type = action === 'create' ? (rawType || pickDefaultCreateType(supportedCreatables, 'requirement')) : rawType;
         return {
           alias: String(a.alias || a.refKey || `$${idx}`).trim(),
           action,
@@ -187,44 +195,16 @@ export function extractInlineArtifactDraftFromText(text) {
   }
 }
 
-export function buildFallbackDraftFromPrompt(userPrompt = '') {
+export function buildFallbackDraftFromPrompt(userPrompt = '', context = {}) {
   const cleanTitle = String(userPrompt || '')
     .replace(/^(请|帮我|请帮我|我们需要|我要|想|尝试|先|试着)/, '')
     .replace(/[\r\n]+/g, ' ')
     .trim()
     .slice(0, 80) || t('dialogue.create_iteration_requirement_proposal');
+  const supportedCreatables = resolveCreatableTypesFromContext(context);
   return {
     summary: t('dialogue.cleantitle_structured_requirement_downstream_story_feature', { clean_title: cleanTitle }),
-    artifacts: [
-      {
-        alias: '$0',
-        type: 'requirement',
-        title: cleanTitle,
-        status: 'active',
-        summary: String(userPrompt || cleanTitle).trim().slice(0, 400),
-        content: String(userPrompt || cleanTitle).trim(),
-        acceptanceCriteria: [t('dialogue.cleantitle_complete_verify_measured_pass', { clean_title: cleanTitle })],
-        links: {},
-      },
-      {
-        alias: '$1',
-        type: 'feature',
-        title: t('dialogue.cleantitle_implementation', { clean_title: cleanTitle }),
-        status: 'active',
-        summary: t('dialogue.implementation'),
-        content: t('dialogue.x_1_requirement_complete_implementation_n2_error_change_count_auto_verify'),
-        links: { requirements: ['$0'] },
-      },
-      {
-        alias: '$2',
-        type: 'scenario',
-        title: t('dialogue.cleantitle_flow_error_acceptance', { clean_title: cleanTitle }),
-        status: 'active',
-        content: t('dialogue.cleantitle_action_verify_intercept', { clean_title: cleanTitle }),
-        acceptanceCriteria: [t('dialogue.flow_complete_pass'), t('dialogue.restricted_item_count_error')],
-        links: { requirements: ['$0'], features: ['$1'] },
-      },
-    ],
+    artifacts: buildFallbackDraftArtifacts(cleanTitle, String(userPrompt || cleanTitle).trim(), supportedCreatables),
   };
 }
 
@@ -260,6 +240,7 @@ export function renderPlanRestrictedRecoveryCard(doc, {
   turns,
   idx,
   dlg,
+  opts,
   writable,
   triggerRetryExec,
   rerenderDialogue,
@@ -296,7 +277,7 @@ export function renderPlanRestrictedRecoveryCard(doc, {
         'dialogue-plan-draft-fallback-btn',
         'st-btn st-btn-xs',
         () => {
-          turn.artifactDraft = buildFallbackDraftFromPrompt(prevPrompt || turn.text);
+          turn.artifactDraft = buildFallbackDraftFromPrompt(prevPrompt || turn.text, opts);
           turn._draftSelected = turn.artifactDraft.artifacts.map(() => true);
           turn._recoveryDismissed = true;
           rerenderDialogue();
@@ -361,8 +342,15 @@ export function renderDialogueArtifactDraftCard(doc, {
     ? opts.snap.nodes
     : (Array.isArray(state?.snap?.nodes) ? state.snap.nodes : []);
   const dynamicCreatables = state?.wbCodeBackfill?.creatableTypes
+    || artifactMeta?.creatableTypes
     || opts?.snap?.artifactMeta?.creatableTypes
     || [];
+  const supportedCreatables = resolveCreatableTypesFromContext({
+    creatableTypes: dynamicCreatables,
+    artifactMeta,
+    snap: opts?.snap || (state?.snap?.repoId === curRepoId ? state.snap : null),
+  });
+  const unsupportedCreateTypes = collectUnsupportedCreateTypes(draft.artifacts, supportedCreatables);
   const mergedTypeMap = new Map(TYPE_OPTIONS);
   for (const ct of Array.isArray(dynamicCreatables) ? dynamicCreatables : []) {
     if (ct?.type) mergedTypeMap.set(ct.type, ct.displayName || ct.type);
@@ -371,6 +359,33 @@ export function renderDialogueArtifactDraftCard(doc, {
     if (art?.type && !mergedTypeMap.has(art.type)) mergedTypeMap.set(art.type, art.type);
   }
   const effectiveTypeOptions = [...mergedTypeMap.entries()];
+  if (unsupportedCreateTypes.length > 0) {
+    const unsupportedWarn = mk('div', null, 'st-notice-banner is-warn st-draft-unsupported-banner');
+    unsupportedWarn.setAttribute('data-testid', 'dialogue-draft-unsupported-type-banner');
+    unsupportedWarn.append(
+      mk('strong', t('dialogue.draft_unsupported_type_heading', { types: unsupportedCreateTypes.join(', ') })),
+      mk('div', t('dialogue.draft_unsupported_type_guide', { supported: formatSupportedTypeLabels(supportedCreatables) })),
+    );
+    if (writable && typeof rerenderDialogue === 'function') {
+      const docEditBtn = testBtn(t('dialogue.draft_unsupported_doc_edit_btn'), 'dialogue-draft-unsupported-doc-edit-btn', 'st-btn st-btn-xs', () => {
+        if (dlg) {
+          dlg.execProfileByRepo = dlg.execProfileByRepo || {};
+          dlg.execProfileByRepo[curRepoId] = 'doc_edit';
+          dlg.activeSessionMetaByRepo = dlg.activeSessionMetaByRepo || {};
+          if (dlg.activeSessionMetaByRepo[curRepoId]) {
+            dlg.activeSessionMetaByRepo[curRepoId] = { ...dlg.activeSessionMetaByRepo[curRepoId], toolProfile: 'doc_edit' };
+          }
+          if (dlg.pendingExecPrefill && dlg.pendingExecPrefill.repoId === curRepoId) {
+            dlg.pendingExecPrefill = { ...dlg.pendingExecPrefill, toolProfile: 'doc_edit' };
+          }
+        }
+        onToast?.(t('dialogue.draft_unsupported_switched_doc_edit'), { tone: 'indigo' });
+        rerenderDialogue();
+      });
+      unsupportedWarn.append(docEditBtn);
+    }
+    card.append(unsupportedWarn);
+  }
 
   const listWrap = mk('div', null, 'st-focus-stack');
   draft.artifacts.forEach((art, aIdx) => {
@@ -381,7 +396,9 @@ export function renderDialogueArtifactDraftCard(doc, {
       mergedTypeMap.set(art.type, art.type);
       effectiveTypeOptions.push([art.type, art.type]);
     }
+    const rowUnsupported = actionKey === 'create' && unsupportedCreateTypes.includes(String(art.type || '').trim());
     const row = mk('div', null, 'st-draft-item-row');
+    if (rowUnsupported) row.setAttribute('data-unsupported-type', '1');
     const cb = mk('input');
     cb.type = 'checkbox';
     cb.checked = Boolean(turn._draftSelected[aIdx]);
@@ -482,6 +499,7 @@ export function renderDialogueArtifactDraftCard(doc, {
     const entryWrap = mk('div', null, 'st-draft-item-entry');
     entryWrap.setAttribute('data-testid', 'dialogue-draft-item-entry');
     entryWrap.append(row);
+    if (rowUnsupported) entryWrap.append(mk('div', t('dialogue.draft_unsupported_type_row_hint'), 'st-muted-xs'));
     if ((actionKey === 'update' || actionKey === 'deprecate') && art.targetRef && art.targetRef !== displayTitle) {
       const targetNote = art.changeSummary && art.changeSummary !== displayTitle
         ? t('dialogue.art_targetref_art_changesummary', { target_ref: art.targetRef, change_summary: art.changeSummary })
@@ -499,6 +517,7 @@ export function renderDialogueArtifactDraftCard(doc, {
   const actRow = mk('div', null, 'st-graph-controls');
   if (!appliedRes) {
     const chosenNow = selectedArtifacts();
+    const chosenHasUnsupported = collectUnsupportedCreateTypes(chosenNow, supportedCreatables).length > 0;
     const hasMutateAction = chosenNow.some(a => a.action === 'update' || a.action === 'deprecate');
     const prevBtn = testBtn(
       turn._draftPreviewBusy ? t('dialogue.text_ui_1769') : t('dialogue.change_diff'),
@@ -534,7 +553,7 @@ export function renderDialogueArtifactDraftCard(doc, {
           }
         }
       },
-      chosenNow.length === 0 || Boolean(turn._draftPreviewBusy),
+      chosenNow.length === 0 || chosenHasUnsupported || Boolean(turn._draftPreviewBusy),
     );
 
     const applyBtn = testBtn(
@@ -593,7 +612,7 @@ export function renderDialogueArtifactDraftCard(doc, {
           rerenderDialogue();
         }
       },
-      !writable || chosenNow.length === 0 || Boolean(turn._draftApplying),
+      !writable || chosenNow.length === 0 || chosenHasUnsupported || Boolean(turn._draftApplying),
     );
     const undoHint = mk('span', t('dialogue.save_undo'), 'st-muted-xs');
     actRow.append(prevBtn, applyBtn, undoHint);

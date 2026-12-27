@@ -632,6 +632,9 @@ export async function runDeterministicCausalWrite(
     onlyIfChanged = false,
     skipCausalBookkeeping = false,
     leaseManager = defaultWriteLeaseManager,
+    recordExtras = null,
+    auditEvent = null,
+    onRecordWritten = null,
   } = {},
   writeFn,
 ) {
@@ -667,7 +670,16 @@ export async function runDeterministicCausalWrite(
         return await writeFn();
       }
       const runId = generateRunId('det');
-      const effectiveRepoId = resolveEffectiveRepoId(repoId, absRepo);
+      let effectiveRepoId = resolveEffectiveRepoId(repoId, absRepo);
+      if (!(typeof repoId === 'string' && repoId.trim())) {
+        const inferredPrior = await findLatestCompletedMainRunRecord({
+          runtimeDir: layout.runtimeDir,
+          repoReal: absRepo,
+        }).catch(() => null);
+        if (inferredPrior && typeof inferredPrior.repoId === 'string' && inferredPrior.repoId.trim()) {
+          effectiveRepoId = inferredPrior.repoId.trim();
+        }
+      }
       const startedAt = await computeMonotonicStartIso(layout.runtimeDir);
       const t0LiveSnap = captureRepoSnapshot(absRepo, { runId });
       const prior = await findLatestCompletedMainRunRecord({
@@ -696,7 +708,13 @@ export async function runDeterministicCausalWrite(
         || t0LiveSnap.runsHash !== t1Snap.runsHash,
       );
 
-      if (changedTargets.length > 0) {
+      const extraAudit = (auditEvent && typeof auditEvent === 'object' && !Array.isArray(auditEvent))
+        ? { ...auditEvent }
+        : null;
+      const auditTargets = Array.isArray(extraAudit?.targets)
+        ? [...new Set([...changedTargets, ...extraAudit.targets.map(normalizeRelPath).filter(Boolean)])].sort((a, b) => a.localeCompare(b))
+        : changedTargets;
+      if (changedTargets.length > 0 || extraAudit) {
         appendGuardAuditEvent(join(layout.runtimeDir, 'guard-audit.jsonl'), {
           repoId: effectiveRepoId,
           event: 'CONTROLLED_WRITE_ALLOWED',
@@ -704,14 +722,28 @@ export async function runDeterministicCausalWrite(
           actor: 'studio-deterministic-write',
           mode: 'enforce',
           decision: 'allow',
-          targets: changedTargets,
+          targets: auditTargets,
           activeRunId: runId,
           runId,
+          ...(extraAudit || {}),
+          targets: auditTargets,
         });
       }
 
       if (hasActualChange || !onlyIfChanged) {
-        await writeRunRecord({
+        const writeCtx = {
+          runId,
+          repoId: effectiveRepoId,
+          startedAt,
+          completedAt,
+          startSnapshot: anchorStartSnap,
+          endSnapshot: t1Snap,
+          result,
+        };
+        const resolvedExtras = typeof recordExtras === 'function'
+          ? (await recordExtras(writeCtx)) || {}
+          : (recordExtras && typeof recordExtras === 'object' && !Array.isArray(recordExtras) ? recordExtras : {});
+        const written = await writeRunRecord({
           runtimeDir: layout.runtimeDir,
           record: {
             runId,
@@ -733,8 +765,10 @@ export async function runDeterministicCausalWrite(
               action: String(action || 'deterministic_write'),
               repoId: effectiveRepoId,
             },
+            ...resolvedExtras,
           },
         });
+        if (typeof onRecordWritten === 'function') await onRecordWritten(written);
       }
 
       return result;

@@ -8,6 +8,13 @@ import { expandAncestorDetails } from './stage-observation.mjs';
 import { renderExternalAuthorAttestationForm, resolveReviewerModelLineage } from './dialogue-review-attestation.mjs';
 import { evaluatePartialArchiveEligibility } from './review-partial-archive-rules.mjs';
 import { extractErrorCodeAndStatus } from './state-and-tree.mjs';
+import { computeSha256HexSync } from '../blueprint-canvas/validation.mjs';
+
+const STAGE2_ARCHIVE_LOCATE_KEYS = Object.freeze({
+  archived: 'shell.review_archive_locate_already_archived',
+  disabled: 'shell.review_archive_locate_meta_missing',
+  missing: 'shell.review_archive_locate_target_missing',
+});
 
 function formatShortFileName(relPath) {
   const s = String(relPath || '');
@@ -320,17 +327,39 @@ export function renderStage2PanelReceiptArchiveCards(doc, {
   return cards;
 }
 
-function queryStage2ArchivePanelButton(doc) {
-  if (!doc) return null;
-  const inlineHost = doc.querySelector?.('[data-testid="stage2-cold-review-inline-host"]') || null;
-  const host = doc.getElementById?.('cleanShellHost') || doc;
-  return inlineHost?.querySelector?.('[data-testid="review-archive-receipt-btn"]')
-    || inlineHost?.querySelector?.('[data-testid="review-run-archive-btn"]')
-    || host.querySelector?.('[data-testid="review-archive-receipt-btn"]')
-    || host.querySelector?.('[data-testid="review-run-archive-btn"]')
-    || doc.querySelector?.('[data-testid="review-archive-receipt-btn"]')
-    || doc.querySelector?.('[data-testid="review-run-archive-btn"]')
-    || null;
+function listStage2ArchiveCards(doc) {
+  if (!doc) return [];
+  const roots = [];
+  const pushRoot = root => { if (root && !roots.includes(root)) roots.push(root); };
+  pushRoot(doc.querySelector?.('[data-testid="stage2-cold-review-inline-host"]'));
+  pushRoot(doc.getElementById?.('cleanShellHost') || doc.querySelector?.('#cleanShellHost'));
+  pushRoot(doc);
+  const cards = [];
+  for (const root of roots) {
+    for (const card of root.querySelectorAll?.('[data-testid="review-receipt-archive-card"]') || []) {
+      if (!cards.includes(card)) cards.push(card);
+    }
+  }
+  return cards;
+}
+
+function queryStage2ArchivePanelTarget(doc, { sessionId = '', turnId = '' } = {}) {
+  if (!doc) return { card: null, button: null, reason: 'missing' };
+  const sid = String(sessionId || '').trim();
+  const tid = String(turnId || '').trim();
+  if (!tid) return { card: null, button: null, reason: 'missing' };
+  const card = listStage2ArchiveCards(doc).find(node => (
+    String(node.getAttribute?.('data-turn-id') || '').trim() === tid
+    && String(node.getAttribute?.('data-session-id') || '').trim() === sid
+  )) || null;
+  if (!card) return { card: null, button: null, reason: 'missing' };
+  const button = card.querySelector?.('[data-testid="review-archive-receipt-btn"]') || null;
+  if (!button) {
+    const archived = Boolean(card.querySelector?.('[data-testid="review-receipt-archived-result"]') || card.getAttribute?.('data-archived') === '1');
+    return { card, button: null, reason: archived ? 'archived' : 'missing-button' };
+  }
+  if (button.disabled === true) return { card, button, reason: 'disabled' };
+  return { card, button, reason: 'ok' };
 }
 
 function focusResolvedArchiveButton(target) {
@@ -341,27 +370,53 @@ function focusResolvedArchiveButton(target) {
   return true;
 }
 
-export function focusStage2ArchivePanelButton(doc, { onOpenTab = null, isStage2Active = null } = {}) {
+export function focusStage2ArchivePanelButton(doc, {
+  onOpenTab = null,
+  isStage2Active = null,
+  sessionId = '',
+  turnId = '',
+  onNotify = null,
+  onToast = null,
+} = {}) {
   if (!doc) return false;
+  const notifyFailure = reason => {
+    const key = reason === 'archived'
+      ? STAGE2_ARCHIVE_LOCATE_KEYS.archived
+      : (reason === 'disabled' ? STAGE2_ARCHIVE_LOCATE_KEYS.disabled : STAGE2_ARCHIVE_LOCATE_KEYS.missing);
+    const message = t(key);
+    if (typeof onNotify === 'function') onNotify(message, reason);
+    else onToast?.(message, { tone: 'warn' });
+    return false;
+  };
+  const tryFocus = () => {
+    const found = queryStage2ArchivePanelTarget(doc, { sessionId, turnId });
+    if (found.reason === 'ok') {
+      focusResolvedArchiveButton(found.button);
+      return 'ok';
+    }
+    return found.reason;
+  };
   if (isStage2Active !== false) {
-    const immediate = queryStage2ArchivePanelButton(doc);
-    if (immediate) return focusResolvedArchiveButton(immediate);
+    const immediate = tryFocus();
+    if (immediate === 'ok') return true;
+    return notifyFailure(immediate);
   }
   if (typeof onOpenTab === 'function') {
     onOpenTab('requirements');
-    const afterSwitch = queryStage2ArchivePanelButton(doc);
-    if (afterSwitch) return focusResolvedArchiveButton(afterSwitch);
+    const afterSwitch = tryFocus();
+    if (afterSwitch === 'ok') return true;
+    if (afterSwitch !== 'missing') return notifyFailure(afterSwitch);
     const retryFocus = () => {
-      const delayed = queryStage2ArchivePanelButton(doc);
-      if (delayed) focusResolvedArchiveButton(delayed);
+      const delayed = tryFocus();
+      if (delayed !== 'ok') notifyFailure(delayed);
     };
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(retryFocus);
     else if (typeof queueMicrotask === 'function') queueMicrotask(retryFocus);
     return true;
   }
-  const fallbackTarget = queryStage2ArchivePanelButton(doc);
-  if (fallbackTarget) return focusResolvedArchiveButton(fallbackTarget);
-  return false;
+  const fallback = tryFocus();
+  if (fallback === 'ok') return true;
+  return notifyFailure(fallback);
 }
 
 export function renderReviewReceiptArchiveCard(doc, {
@@ -384,44 +439,60 @@ export function renderReviewReceiptArchiveCard(doc, {
   const receipt = extractReceiptBlockFromText(turn.text);
   if (!receipt) return null;
   const { mk, badge, testBtn } = createDom(doc);
-  const card = mk('div', null, 'st-wb-subcard st-focus-stack');
-  card.setAttribute('data-testid', 'review-receipt-archive-card');
   const verdict = String(receipt.verdict || 'REVISE').toUpperCase();
   const tone = verdict === 'PASS' ? 'emerald' : (verdict === 'FAIL' ? 'rose' : 'amber');
   const sessionIdForCard = String(
     turn.serverSessionId
+    || turn.sessionId
     || activeMeta?.sessionId
-    || dlg.activeSessionId
-    || dlg.activeSessionByRepo?.[curRepoId]
     || '',
   ).trim();
+  const turnIdForCard = String(turn.id || '').trim();
+  const receiptDigest = `sha256:${computeSha256HexSync(JSON.stringify(receipt))}`;
+  const setCardIsolationAttrs = node => {
+    if (!node) return node;
+    node.setAttribute('data-session-id', sessionIdForCard);
+    node.setAttribute('data-turn-id', turnIdForCard);
+    node.setAttribute('data-receipt-digest', receiptDigest);
+    return node;
+  };
+  const card = setCardIsolationAttrs(mk('div', null, 'st-wb-subcard st-focus-stack'));
+  card.setAttribute('data-testid', 'review-receipt-archive-card');
   if (sessionIdForCard) card.setAttribute('data-cold-review-session-id', sessionIdForCard);
-  const metaForCold = activeMeta?.coldReviewMeta
-    ? activeMeta
-    : (dlg.activeSessionMetaByRepo?.[curRepoId]?.coldReviewMeta ? dlg.activeSessionMetaByRepo[curRepoId] : null);
-  const activeColdMeta = metaForCold?.coldReviewMeta && Array.isArray(metaForCold.coldReviewMeta.targetSnapshots)
-    ? {
-        repoId: curRepoId,
-        targetSnapshots: metaForCold.coldReviewMeta.targetSnapshots,
-        reviewMode: metaForCold.coldReviewMeta.reviewMode || 'full_cold_read',
-        reviewerHostId: metaForCold?.hostId || null,
-        reviewerModelId: metaForCold?.modelId || null,
-        slug: null,
-      }
-    : null;
-  const pendingMeta = dlg.coldReviewMetaBySessionId?.[sessionIdForCard]
-    || activeColdMeta
-    || (dlg.pendingColdReviewMeta?.repoId === curRepoId ? dlg.pendingColdReviewMeta : null);
+
+  const ownColdMetaBySession = sessionIdForCard ? (dlg.coldReviewMetaBySessionId?.[sessionIdForCard] || null) : null;
+  const activeMetaSid = String(activeMeta?.sessionId || activeMeta?.coldReviewMeta?.sessionId || '').trim();
+  const activeMetaOwnsCard = Boolean(
+    !ownColdMetaBySession
+    && activeMeta?.coldReviewMeta
+    && Array.isArray(activeMeta.coldReviewMeta.targetSnapshots)
+    && (!activeMetaSid || !sessionIdForCard || activeMetaSid === sessionIdForCard)
+  );
+  const pendingMeta = ownColdMetaBySession
+    || (activeMetaOwnsCard ? {
+        ...activeMeta.coldReviewMeta,
+        repoId: activeMeta.coldReviewMeta.repoId || curRepoId,
+        sessionId: activeMetaSid || sessionIdForCard || null,
+        reviewerHostId: activeMeta.coldReviewMeta.reviewerHostId || activeMeta.hostId || null,
+        reviewerModelId: activeMeta.coldReviewMeta.reviewerModelId || activeMeta.modelId || null,
+        reviewMode: activeMeta.coldReviewMeta.reviewMode || 'full_cold_read',
+      } : null);
   const targetSnaps = Array.isArray(pendingMeta?.targetSnapshots) ? pendingMeta.targetSnapshots : [];
-  const elig = targetSnaps.length > 0
+  const hasOwnFrozenMeta = targetSnaps.length > 0;
+  const fullExpectedPaths = targetSnaps
+    .map(s => (typeof s === 'string' ? s : (s?.relPath ?? s?.path ?? '')))
+    .map(path => String(path || '').trim())
+    .filter(Boolean);
+  const elig = hasOwnFrozenMeta
     ? evaluatePartialArchiveEligibility({ receiptPayload: receipt, targetSnapshots: targetSnaps })
     : null;
-  const reviewerHostId = turn.hostId || pendingMeta?.reviewerHostId || activeMeta?.hostId || 'antigravity';
-  const reviewerModelId = turn.modelId || pendingMeta?.reviewerModelId || activeMeta?.modelId || null;
+  const ownDisplayMeta = activeMeta && (!sessionIdForCard || !activeMetaSid || activeMetaSid === sessionIdForCard) ? activeMeta : null;
+  const reviewerHostId = turn.hostId || pendingMeta?.reviewerHostId || ownDisplayMeta?.hostId || 'antigravity';
+  const reviewerModelId = turn.modelId || pendingMeta?.reviewerModelId || ownDisplayMeta?.modelId || null;
   const reviewerLineage = resolveReviewerModelLineage(reviewerHostId, reviewerModelId);
 
   const head = mk('div', null, 'st-focus-card-head');
-  const modeSuffix = (pendingMeta?.reviewMode || activeMeta?.coldReviewMeta?.reviewMode) === 'verify_only' ? t('dialogue.x_4_round_review') : '';
+  const modeSuffix = (pendingMeta?.reviewMode || ownDisplayMeta?.coldReviewMeta?.reviewMode) === 'verify_only' ? t('dialogue.x_4_round_review') : '';
   head.append(
     mk('strong', t('dialogue.structured_review_conclusion_receipt_modesuffix', { mode_suffix: modeSuffix })),
     badge(verdict, tone, { withDot: true }),
@@ -476,18 +547,23 @@ export function renderReviewReceiptArchiveCard(doc, {
   if (isNonPanelSurface && (!archivedInfo || archivedInfo.isError)) {
     card.append(mk('div', t('dialogue.review_archive_collab_hint'), 'st-muted-xs'));
     const locateRow = mk('div', null, 'st-graph-controls');
-    const locateBtn = testBtn(
+    const locateBtn = setCardIsolationAttrs(testBtn(
       t('dialogue.review_archive_locate_panel_btn'),
       'review-archive-locate-btn',
       'st-btn st-btn-xs',
       () => {
         if (typeof onLocatePanelArchive === 'function') {
-          onLocatePanelArchive({ sessionId: sessionIdForCard, turnId: turn.id });
+          onLocatePanelArchive({ sessionId: sessionIdForCard, turnId: turnIdForCard });
           return;
         }
-        focusStage2ArchivePanelButton(doc, { onOpenTab: opts?.onOpenTab });
+        focusStage2ArchivePanelButton(doc, {
+          onOpenTab: opts?.onOpenTab,
+          onToast,
+          sessionId: sessionIdForCard,
+          turnId: turnIdForCard,
+        });
       },
-    );
+    ));
     locateBtn.setAttribute('data-action-kind', 'auto');
     locateRow.append(locateBtn);
     card.append(locateRow);
@@ -514,18 +590,24 @@ export function renderReviewReceiptArchiveCard(doc, {
         const slugToUse = partialOnly && explicitSlug
           ? `${explicitSlug}-partial-${Date.now().toString(36).slice(-4)}`.slice(0, 80)
           : explicitSlug;
+        const effectiveExpectedPaths = partialOnly
+          ? (Array.isArray(expectedPaths) ? expectedPaths : [])
+          : fullExpectedPaths;
         const res = await apiPost('/api/studio/reviews/archive-receipt', {
           repo: curRepoId,
           ...(slugToUse ? { slug: slugToUse } : {}),
-          ...(sessionIdForCard ? { sessionId: sessionIdForCard } : {}),
-          ...(targetSnaps.length > 0 ? { targetSnapshots: targetSnaps } : {}),
+          sessionId: sessionIdForCard,
+          turnId: turnIdForCard,
+          receiptDigest,
+          targetSnapshots: targetSnaps,
+          expectedPaths: effectiveExpectedPaths,
           reviewerHostId,
           reviewerModelId,
           sessionReadOnlyVerified: turn.dispatchTier !== 'exec',
           sessionZeroWriteVerified: !turn.txnId && !(Array.isArray(turn.changes) && turn.changes.length > 0),
           receiptPayload: receipt,
           partialPassedOnly: partialOnly,
-          ...(partialOnly && Array.isArray(expectedPaths) ? { expectedPassedPaths: expectedPaths } : {}),
+          ...(partialOnly ? { expectedPassedPaths: effectiveExpectedPaths } : {}),
           ...(externalAuthorAttestation ? { externalAuthorAttestation } : {}),
           hitlConfirmed: true,
         });
@@ -597,9 +679,12 @@ export function renderReviewReceiptArchiveCard(doc, {
             entry: {
               isError: true,
               needsAttestation: false,
-              message: code === 'ARTIFACT_DRIFTED_SINCE_REVIEW'
-                ? t('dialogue.file_review_file_changed_archive_cold_read_review')
-                : (resolveServerMessage(err, 'dialogue.archive_review_receipt_failed')),
+              code,
+              message: code === 'TARGET_SNAPSHOTS_MISMATCH'
+                ? t('shell.review_archive_snapshot_mismatch_keep_card')
+                : (code === 'ARTIFACT_DRIFTED_SINCE_REVIEW'
+                  ? t('dialogue.file_review_file_changed_archive_cold_read_review')
+                  : (resolveServerMessage(err, 'dialogue.archive_review_receipt_failed'))),
             },
           });
         }
@@ -641,15 +726,15 @@ export function renderReviewReceiptArchiveCard(doc, {
     } else {
       const btnRow = mk('div', null, 'st-graph-controls');
       if (elig && elig.canPartialArchive) {
-        const partialBtn = testBtn(
+        const partialBtn = setCardIsolationAttrs(testBtn(
           isArchiveBusy
             ? t('dialogue.review_archive_in_progress')
             : t('dialogue.archive_approved_elig_passedpaths_length_doc_count_receipt_review_json', { length: elig.passedPaths.length }),
           'review-archive-partial-btn',
           'st-btn st-btn-emerald st-btn-xs',
           () => runArchiveCall({ partialOnly: true, expectedPaths: elig.passedPaths }),
-          isArchiveBusy,
-        );
+          isArchiveBusy || !hasOwnFrozenMeta,
+        ));
         partialBtn.setAttribute('data-action-kind', 'human_approval');
         btnRow.append(partialBtn);
       }
@@ -662,16 +747,22 @@ export function renderReviewReceiptArchiveCard(doc, {
       const fullBtnClass = verdict === 'PASS'
         ? 'st-btn st-btn-emerald st-btn-xs'
         : 'st-btn st-btn-xs';
-      const archiveBtn = testBtn(
+      const archiveBtn = setCardIsolationAttrs(testBtn(
         fullBtnLabel,
         'review-archive-receipt-btn',
         fullBtnClass,
         () => runArchiveCall({ partialOnly: false }),
-        isArchiveBusy,
-      );
+        isArchiveBusy || !hasOwnFrozenMeta,
+      ));
       archiveBtn.setAttribute('data-action-kind', 'human_approval');
       btnRow.append(archiveBtn);
       card.append(btnRow);
+      if (!hasOwnFrozenMeta) {
+        const metaHint = mk('div', t('shell.review_archive_meta_missing_hint'), 'st-wb-inline-error');
+        metaHint.setAttribute('data-testid', 'review-receipt-meta-missing-hint');
+        metaHint.setAttribute('role', 'alert');
+        card.append(metaHint);
+      }
     }
   }
   return card;

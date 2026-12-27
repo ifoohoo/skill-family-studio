@@ -21,7 +21,15 @@ import {
   normalizeReviewRelPath,
 } from './review-partial-archive-rules.mjs';
 import {
-  buildVerifyOnlyReviewPrompt,
+  assertNoForeignReceiptOverwrite,
+  extractReceiptDeclaredPaths,
+  normalizeArchivePathList,
+  normalizeSnapshotPathList,
+  pathSetsStrictEqual,
+  validateBoundReceiptMetadata,
+} from './archive-guards.mjs';
+import { buildColdReadReviewPrompt } from './cold-read-prompt.mjs';
+import {
   inspectColdReviewRoundStates,
   recordCompletedColdReviewRound,
   resetColdReviewRoundsForPaths,
@@ -34,6 +42,7 @@ import {
 } from './artifact-inbox-guard.mjs';
 
 export { assertNoArtifactInboxTargets, isArtifactInboxTargetPath };
+export { buildColdReadReviewPrompt } from './cold-read-prompt.mjs';
 
 const SLUG_RE = /^[a-z0-9][a-z0-9._-]{1,80}$/;
 const VALID_VERDICTS = new Set(['PASS', 'CONDITIONAL_PASS', 'REVISE', 'FAIL']);
@@ -218,43 +227,6 @@ export function extractStudioReviewReceiptBlock(assistantText) {
   }
 }
 
-export function buildColdReadReviewPrompt({
-  targetSnapshots = [],
-  reviewFocus = '',
-  roundStates = null,
-} = {}) {
-  if (roundStates?.batchReviewMode === 'verify_only') {
-    return buildVerifyOnlyReviewPrompt({ targetSnapshots, roundStates, reviewFocus });
-  }
-  const filesList = targetSnapshots.map(s => {
-    const st = roundStates?.statesByPath?.[s.relPath] || null;
-    const roundTag = st ? ` | 第 ${st.nextRound}/${st.maxFullColdReadRounds} 轮全量冷读` : '';
-    return `- ${s.relPath} (sha256:${s.sha256.slice(0, 16)}${roundTag})`;
-  }).join('\n');
-  const multiDocRule = targetSnapshots.length > 1
-    ? [
-      '批量逐文件裁决要求（防单篇微瑕拖累整批重审）：',
-      '1. fileVerdicts 必须 1:1 完整列出上述全部受审文件的精确相对路径、逐文件裁决与 blockingCount（P0+P1 数量）；',
-      '2. 凡跨文档不一致或相互冲突的 P0/P1 缺陷，必须在对应 finding 的 affectedPaths 中列出全部涉事文件相对路径，且涉事两侧的 fileVerdicts 均不得标为 PASS。',
-    ].join('\n')
-    : '';
-  return [
-    '你正在执行一次【零聊天历史冷读独立只读审阅】，严禁修改任何仓库文件或执行写命令。',
-    '受审目标文件（已锁定审阅起始快照摘要）：',
-    filesList,
-    '统一裁决标尺（严格遵守，禁止无 P0/P1 却给 CONDITIONAL_PASS）：',
-    '- PASS：P0 = 0 且 P1 = 0（允许附带非阻断的 P2 改进建议）；',
-    '- CONDITIONAL_PASS / REVISE：仅当存在至少 1 条直接造成契约冲突、逻辑错误或无法实施的实质阻断性 P1；',
-    '- FAIL：存在至少 1 条 P0 致命安全、数据或架构缺陷。',
-    ...(multiDocRule ? [multiDocRule] : []),
-    ...(reviewFocus ? [`本次重点关注：${String(reviewFocus).trim().slice(0, 600)}`] : []),
-    '请先输出清晰的中文独立审阅意见，并在回复最后严格附带一个 ```studio-review-receipt JSON 块：',
-    '```studio-review-receipt',
-    '{"verdict":"PASS|CONDITIONAL_PASS|REVISE|FAIL","summary":"一句话总体裁决","fileVerdicts":[{"path":"受审相对路径","verdict":"PASS|CONDITIONAL_PASS|REVISE|FAIL","blockingCount":0}],"findings":[{"severity":"P0|P1|P2","affectedPaths":["受审相对路径"],"location":"相对路径与章节","issue":"具体缺陷","recommendation":"精确修改建议"}]}',
-    '```',
-  ].join('\n\n');
-}
-
 export async function archiveIndependentReviewReceipt({
   repoReal,
   repoId = null,
@@ -269,12 +241,16 @@ export async function archiveIndependentReviewReceipt({
   receiptPayload = null,
   hitlConfirmed = false,
   partialPassedOnly = false,
+  partialOnly = undefined,
+  expectedPaths = undefined,
   expectedPassedPaths = null,
   repoTier = null,
   externalAuthorAttestation = null,
   runtimeBaseDir = null,
   homeDir = null,
   sessionId = null,
+  turnId = null,
+  receiptDigest = null,
   boundSession = null,
 } = {}) {
   if (hitlConfirmed !== true) {
@@ -318,25 +294,46 @@ export async function archiveIndependentReviewReceipt({
     throw makeArchiveErr(400, 'INVALID_REVIEW_VERDICT', `无效的审阅裁决 verdict："${verdict}"。`);
   }
 
-  // 双端 SHA-256 锁核验：先对本批全量目标执行防漂移核验（TOCTOU）
-  const absRepo = await realpath(resolve(repoReal)).catch(() => resolve(repoReal));
-  const verifiedTargets = [];
-  for (const snap of targetSnapshots) {
-    const cur = await computeContainedFileSha256(absRepo, snap.relPath);
-    if (cur.sha256 !== snap.sha256) {
-      throw makeArchiveErr(
-        409,
-        'ARTIFACT_DRIFTED_SINCE_REVIEW',
-        `目标文件 "${cur.relPath}" 自审阅启动后已发生改动（哈希漂移），已拒止归档过期审阅结论，请重新发起冷读审阅。`,
-      );
+  // 归档两层路径集合校验：会话收据层（整份收据目标集 ≡ 会话冻结快照集）与归档动作层（expectedPaths 严格全等）
+  const partial = typeof partialOnly === 'boolean' ? partialOnly : (partialPassedOnly === true);
+  const rawExpectedPaths = expectedPaths !== undefined ? expectedPaths : expectedPassedPaths;
+  const expectedProvided = expectedPaths !== undefined || expectedPassedPaths !== null;
+  const frozenPathSet = normalizeSnapshotPathList(targetSnapshots);
+  const rawSnapshotPathList = targetSnapshots.map(s => normalizeTargetRelPath(s?.relPath ?? s?.path ?? '') || '');
+  if (!frozenPathSet.ok || frozenPathSet.empty || new Set(rawSnapshotPathList).size !== rawSnapshotPathList.length) {
+    throw makeArchiveErr(409, 'TARGET_SNAPSHOTS_MISMATCH', '审阅目标快照路径集合缺失、为空、重复冲突或无法规范化，已拒止归档。');
+  }
+  const receiptDeclared = extractReceiptDeclaredPaths(receiptPayload);
+  validateBoundReceiptMetadata({ boundSession, sessionId, turnId, receiptDigest, receiptPayload });
+  if (boundSession) {
+    if (!receiptDeclared.present || !receiptDeclared.ok || receiptDeclared.empty || !pathSetsStrictEqual(receiptDeclared.paths, frozenPathSet.paths)) {
+      throw makeArchiveErr(409, 'TARGET_SNAPSHOTS_MISMATCH', '会话审阅收据覆盖的受审目标路径集合与会话冻结快照不一致，已拒止归档。');
     }
-    verifiedTargets.push(cur);
+  }
+  if (receiptDeclared.present && (!receiptDeclared.ok || receiptDeclared.empty || !pathSetsStrictEqual(receiptDeclared.paths, frozenPathSet.paths))) {
+    throw makeArchiveErr(409, 'TARGET_SNAPSHOTS_MISMATCH', '审阅收据受审目标路径集合与会话冻结目标快照不一致，已拒止归档。');
+  }
+  const strictActionLayer = Boolean(boundSession || partial || expectedProvided || partialPassedOnly === true);
+  if (!partial && strictActionLayer) {
+    const expNorm = normalizeArchivePathList(rawExpectedPaths);
+    if (!expNorm.ok || expNorm.empty || !pathSetsStrictEqual(expNorm.paths, frozenPathSet.paths)) {
+      throw makeArchiveErr(409, 'TARGET_SNAPSHOTS_MISMATCH', '全量归档要求的 expectedPaths 缺失、为空或与冻结目标快照路径集合不一致，已拒止归档。');
+    }
+  }
+
+  const absRepo = await realpath(resolve(repoReal)).catch(() => resolve(repoReal));
+  const metadataTargets = targetSnapshots.map(snap => ({
+    ...snap,
+    relPath: normalizeTargetRelPath(snap?.relPath ?? snap?.path ?? ''),
+  }));
+  if (metadataTargets.some(t => !t.relPath)) {
+    throw makeArchiveErr(409, 'TARGET_SNAPSHOTS_MISMATCH', '审阅目标快照存在非法或缺失的相对路径，已拒止归档。');
   }
 
   // 服务端零信任派生本批每份目标的冷读轮次与模式（禁止混批 full_cold_read 与 verify_only）
   const roundStates = await inspectColdReviewRoundStates({
     repoReal: absRepo,
-    targetSnapshots: verifiedTargets,
+    targetSnapshots: metadataTargets,
     runtimeBaseDir,
     homeDir,
   });
@@ -352,13 +349,12 @@ export async function archiveIndependentReviewReceipt({
   // 在未截断原始 findings 上执行 IDEA-0072 全量一致性与部分归档安全校验
   const eligibility = evaluatePartialArchiveEligibility({
     receiptPayload,
-    targetSnapshots: verifiedTargets,
+    targetSnapshots: metadataTargets,
   });
-  let targetsForArchive = verifiedTargets;
+  let targetSnapshotsForArchive = metadataTargets;
   let effectiveVerdict = verdict;
   let partialArchiveMeta = null;
-
-  if (partialPassedOnly === true) {
+  if (partial) {
     if (!eligibility.canPartialArchive) {
       throw makeArchiveErr(
         409,
@@ -366,27 +362,19 @@ export async function archiveIndependentReviewReceipt({
         eligibility.partialErrorMessage || '当前审阅结果不满足干净子集部分归档条件。',
       );
     }
-    if (Array.isArray(expectedPassedPaths)) {
-      const expectedSorted = [...new Set(expectedPassedPaths.map(normalizeReviewRelPath).filter(Boolean))].sort();
-      const computedSorted = [...eligibility.passedPaths].sort();
-      if (
-        expectedSorted.length !== computedSorted.length
-        || expectedSorted.some((p, idx) => p !== computedSorted[idx])
-      ) {
-        throw makeArchiveErr(
-          409,
-          'PARTIAL_ARCHIVE_SET_MISMATCH',
-          '前端确认的已通过文档子集与服务端独立重算结果不一致，已拒止归档，请刷新页面后核对再试。',
-        );
-      }
+    const expNorm = normalizeArchivePathList(rawExpectedPaths);
+    const computedSorted = [...new Set(eligibility.passedPaths.map(normalizeReviewRelPath).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    const passedAllInSnapshots = computedSorted.every(p => frozenPathSet.paths.includes(p));
+    if (!expNorm.ok || expNorm.empty || !passedAllInSnapshots || !pathSetsStrictEqual(expNorm.paths, computedSorted)) {
+      throw makeArchiveErr(409, 'TARGET_SNAPSHOTS_MISMATCH', '部分归档的 expectedPaths 必须非空且严格等于本次待归档的收据 PASS 子集，且每项都属于冻结目标快照，已拒止归档。');
     }
-    const passedSet = new Set(eligibility.passedPaths);
-    targetsForArchive = verifiedTargets.filter(t => passedSet.has(t.relPath));
+    const passedSet = new Set(computedSorted);
+    targetSnapshotsForArchive = metadataTargets.filter(t => passedSet.has(t.relPath));
     effectiveVerdict = 'PASS';
     partialArchiveMeta = {
-      batchTargetCount: verifiedTargets.length,
-      archivedTargetCount: targetsForArchive.length,
-      deferredTargetCount: verifiedTargets.length - targetsForArchive.length,
+      batchTargetCount: metadataTargets.length,
+      archivedTargetCount: targetSnapshotsForArchive.length,
+      deferredTargetCount: metadataTargets.length - targetSnapshotsForArchive.length,
       originalBatchVerdict: verdict,
     };
   } else if (verdict === 'PASS' && eligibility.fullPassContradictionCode) {
@@ -397,13 +385,36 @@ export async function archiveIndependentReviewReceipt({
     );
   }
 
+  // 实时内容哈希校验仅作用于本次待归档的通过子集（全量归档时为全部受审路径）
+  const verifiedTargets = [];
+  for (const snap of targetSnapshotsForArchive) {
+    const cur = await computeContainedFileSha256(absRepo, snap.relPath);
+    if (cur.sha256 !== snap.sha256) {
+      throw makeArchiveErr(
+        409,
+        'ARTIFACT_DRIFTED_SINCE_REVIEW',
+        `目标文件 "${cur.relPath}" 自审阅启动后已发生改动（哈希漂移），已拒止归档过期审阅结论，请重新发起冷读审阅。`,
+      );
+    }
+    verifiedTargets.push(cur);
+  }
+  let targetsForArchive = verifiedTargets;
+  if (partial) {
+    partialArchiveMeta = {
+      ...partialArchiveMeta,
+      batchTargetCount: metadataTargets.length,
+      archivedTargetCount: targetsForArchive.length,
+      deferredTargetCount: metadataTargets.length - targetsForArchive.length,
+    };
+  }
+
   let verifyOnlyContext = null;
   if (effectiveReviewMode === 'verify_only') {
     const archiveTargetStates = targetsForArchive
       .map(t => roundStates.statesByPath[t.relPath])
       .filter(Boolean);
     const closure = validateVerifyOnlyClosure({
-      receiptPayload: partialPassedOnly ? { ...receiptPayload, verdict: 'PASS' } : receiptPayload,
+      receiptPayload: partial ? { ...receiptPayload, verdict: 'PASS' } : receiptPayload,
       targetStates: archiveTargetStates,
     });
     const firstState = archiveTargetStates[0] || null;
@@ -614,7 +625,7 @@ export async function archiveIndependentReviewReceipt({
   }
 
   let findingsSource = Array.isArray(receiptPayload.findings) ? receiptPayload.findings : [];
-  if (partialPassedOnly === true) {
+  if (partial) {
     // 部分归档仅保留归属于已通过子集的 P2 建议，严禁残留未通过文档的阻断项或路径
     const p2List = [];
     const seenP2 = new Set();
@@ -692,6 +703,12 @@ export async function archiveIndependentReviewReceipt({
     archivedAt: new Date().toISOString(),
   };
 
+  await assertNoForeignReceiptOverwrite({
+    repoReal: absRepo,
+    relOutPath,
+    targetPaths: targetsForArchive.map(t => t.relPath),
+  });
+
   let relockWarning = null;
   let relockResult = null;
   await runDeterministicCausalWrite(
@@ -725,8 +742,8 @@ export async function archiveIndependentReviewReceipt({
       homeDir,
     }).catch(() => {});
   }
-  const remainingTargets = partialPassedOnly
-    ? verifiedTargets.filter(t => !archivedPathSet.has(t.relPath))
+  const remainingTargets = partial
+    ? metadataTargets.filter(t => !archivedPathSet.has(t.relPath))
     : (effectiveVerdict !== 'PASS' ? verifiedTargets : []);
   if (independent && remainingTargets.length > 0) {
     await recordCompletedColdReviewRound({

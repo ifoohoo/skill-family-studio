@@ -7,11 +7,18 @@ import { createHash } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { runDeterministicCausalWrite } from '../runtime-store/causal-bookkeeping.mjs';
 import { defaultWriteLeaseManager } from '../execution-txn-manager/write-lease.mjs';
 import { buildAugmentedToolEnv } from '../guided-workbench/tool-locator.mjs';
 import { sanitizePublicText } from '../markdown-render.mjs';
 import { readPendingConfirmStore, readUiState } from '../runtime-store.mjs';
 import { inspectPublicChatSensitivity, maskSensitiveLiterals, redactText } from '../sheet-guard/redaction.mjs';
+import {
+  parseNameStatusZ,
+  readGitCommitBlobBuffer,
+  runReadonlyGitBuffer,
+  sha256RawBytes,
+} from '../guard/causal-commit-audit.mjs';
 
 const execFileAsync = promisify(execFile);
 const BRANCH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,100}$/;
@@ -328,6 +335,7 @@ export async function executeControlledGitCommit({
   extraSecrets = [],
   homeDir = null,
   runtimeBaseDir = null,
+  repoId = null,
   assertReviewGateClear = null,
   reviewGateContext = null,
 } = {}) {
@@ -350,7 +358,7 @@ export async function executeControlledGitCommit({
 
   const absRepo = await assertExactGitRepoRoot(repoReal);
   return await defaultWriteLeaseManager.withWriteLease(
-    absRepo,
+    { rootReal: absRepo, owner: 'git:commit' },
     async () => {
       // 0. 统一前置审阅门禁（位于任何暂存区 reset / git add 操作前，门禁失败绝不污染暂存区）
       if (typeof assertReviewGateClear === 'function') {
@@ -462,6 +470,10 @@ export async function executeControlledGitCommit({
       }
 
       // 5. 执行本地提交（严禁 --no-verify，完整尊重仓库 pre-commit 钩子，并强制对 hookOutput 脱敏）
+      const parentHeadRes = await execGit(absRepo, ['rev-parse', 'HEAD'], { readonly: true, timeoutMs: 3000 });
+      const parentHead = parentHeadRes.exitCode === 0 && /^[0-9a-f]{40,64}$/i.test(parentHeadRes.stdout.trim())
+        ? parentHeadRes.stdout.trim()
+        : null;
       const commitRes = await execGit(absRepo, ['commit', '-m', cleanMsg], { timeoutMs: 60000 });
       if (commitRes.exitCode !== 0) {
         await rollbackStaged();
@@ -478,14 +490,122 @@ export async function executeControlledGitCommit({
       }
 
       const newHead = await execGit(absRepo, ['rev-parse', '--short=8', 'HEAD'], { readonly: true, timeoutMs: 3000 });
+      const newHeadFullRes = await execGit(absRepo, ['rev-parse', 'HEAD'], { readonly: true, timeoutMs: 3000 });
+      const newHeadFull = /^[0-9a-f]{40,64}$/i.test(newHeadFullRes.stdout.trim()) ? newHeadFullRes.stdout.trim() : null;
+
+      // 6. 受控提交完成后补写确定性因果 run-record 与审计链事件（失败如实回报，不伪称完成）
+      let causalRecorded = false;
+      let causalRunId = null;
+      let causalRecordError = null;
+      let commitEntries = [];
+      let changedPaths = [];
+      if (!newHeadFull) {
+        causalRecordError = '受控提交后无法读取新 HEAD，未写入因果记录';
+      } else if (!parentHead) {
+        causalRecordError = '受控提交缺少父提交基线（parentHead 不可读），未写入因果记录';
+      } else {
+        const diffRes = await runReadonlyGitBuffer(
+          absRepo,
+          ['diff', '--name-status', '-z', '--no-renames', `${parentHead}..${newHeadFull}`],
+          { timeoutMs: 10000 },
+        );
+        if (!diffRes.ok) {
+          const detail = diffRes.stderr ? `：${diffRes.stderr}` : '';
+          causalRecordError = sanitizePublicText(`受控提交变更差分读取失败，未写入因果记录${detail}`);
+        } else {
+          const changed = parseNameStatusZ(diffRes.stdout.toString('utf8'));
+          changedPaths = changed.map(c => c.path).sort((a, b) => a.localeCompare(b));
+          for (const ch of changed) {
+            if (ch.changeKind === 'deleted') {
+              commitEntries.push({ path: ch.path, status: ch.status, changeKind: 'deleted', deleted: true, sha256: null });
+              continue;
+            }
+            const blob = await readGitCommitBlobBuffer(absRepo, newHeadFull, ch.path);
+            const entry = blob.exists
+              ? { path: ch.path, status: ch.status, changeKind: ch.changeKind, deleted: false, sha256: sha256RawBytes(blob.bytes) }
+              : { path: ch.path, status: ch.status, changeKind: 'deleted', deleted: true, sha256: null };
+            commitEntries.push(entry);
+          }
+          commitEntries.sort((a, b) => a.path.localeCompare(b.path));
+          try {
+            const ancestryRes = await runReadonlyGitBuffer(absRepo, ['rev-list', '-n', '64', parentHead], { timeoutMs: 5000 });
+            const ancestors = [
+              parentHead,
+              ...(ancestryRes.ok ? ancestryRes.stdout.toString('utf8').split(/\r?\n/).map(s => s.trim()).filter(Boolean) : []),
+            ];
+            const uniqueAncestors = [...new Set(ancestors)];
+            await runDeterministicCausalWrite(
+              {
+                repoReal: absRepo,
+                repoId: repoId || (reviewGateContext?.record?.id ?? null),
+                homeDir,
+                runtimeBaseDir,
+                action: 'controlled_git_commit',
+                owner: 'git:commit',
+                auditEvent: {
+                  action: 'controlled_git_commit',
+                  gitAction: 'git_commit',
+                  baseHead: parentHead,
+                  recordedHead: newHeadFull,
+                  commitPaths: changedPaths,
+                  targets: changedPaths,
+                },
+                recordExtras: ({ runId, completedAt }) => ({
+                  recordedHead: newHeadFull,
+                  baseHead: parentHead,
+                  parentHead,
+                  ancestors: uniqueAncestors,
+                  changedPaths,
+                  commitEntries: commitEntries,
+                  controlledSource: 'studio-local-server',
+                  idempotencyKey: `controlled-git-commit:${newHeadFull}`,
+                  controlledCommit: {
+                    source: 'studio-local-server',
+                    kind: 'controlled_git_commit',
+                    recordedAt: completedAt,
+                    baseHead: parentHead,
+                    parentHead,
+                    recordedHead: newHeadFull,
+                    ancestors: uniqueAncestors,
+                    changedPaths,
+                    entries: commitEntries,
+                    commitMessageSha256: createHash('sha256').update(cleanMsg, 'utf8').digest('hex'),
+                  },
+                  controlledGitCommit: {
+                    source: 'studio-local-server',
+                    kind: 'controlled_git_commit',
+                    recordedAt: completedAt,
+                    baseHead: parentHead,
+                    parentHead,
+                    recordedHead: newHeadFull,
+                    ancestors: uniqueAncestors,
+                    changedPaths,
+                    paths: changedPaths,
+                    entries: commitEntries,
+                  },
+                }),
+                onRecordWritten: (rec) => { causalRunId = rec?.runId || null; },
+              },
+              async () => ({ committedFiles: stagedList, recordedHead: newHeadFull }),
+            );
+            causalRecorded = true;
+          } catch (err) {
+            causalRecordError = sanitizePublicText(err?.message || '受控提交因果记录写入失败');
+          }
+        }
+      }
       return {
         ok: true,
         commitSha: newHead.stdout.trim() || null,
         committedFiles: stagedList,
         output: sanitizePublicText(commitRes.stdout.trim().slice(0, 1000)),
+        baseHead: parentHead,
+        recordedHead: newHeadFull,
+        causalRecorded,
+        ...(causalRunId ? { causalRunId } : {}),
+        ...(causalRecordError ? { causalRecordError } : {}),
       };
     },
-    { owner: 'git:commit' },
   );
 }
 

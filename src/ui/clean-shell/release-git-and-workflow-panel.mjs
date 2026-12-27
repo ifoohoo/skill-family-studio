@@ -5,6 +5,14 @@
 import { t, resolveServerMessage } from '../../i18n.mjs';
 import { createDom } from './shared-dom.mjs';
 import { createRepoMap, extractErrorCodeAndStatus, getOrCreateRepoSlot } from './state-and-tree.mjs';
+import {
+  createReleaseGitSummaryLoader,
+  hasReleaseUnitSelection,
+  readSelectedReleaseUnits,
+  renderReleaseGitSummaryError,
+  renderReleaseUnitSelector,
+  syncReleaseUnitsFromStatus,
+} from './release-git-and-workflow-panel-helpers.mjs';
 
 const AUX_RELEASE_STEPS = [
   { id: 'setup', get label() { return t('release.first_mount_setup'); }, hitl: true },
@@ -57,7 +65,13 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
   const gw = getOrCreateRepoSlot(relState.gitWorkflowByRepo, curRepoId, () => ({
     summary: null,
     summaryPromise: null,
+    summaryError: null,
+    summaryLoading: false,
+    summaryAbortController: null,
     branches: null,
+    releaseUnits: [],
+    selectedUnits: {},
+    unitSelectionReady: false,
     selectedFiles: {},
     diffPreviewByPath: {},
     commitMessage: '',
@@ -83,47 +97,15 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
 
   const repoQs = curRepoId && curRepoId !== 'default' ? `?repo=${encodeURIComponent(curRepoId)}` : '';
 
-  const refreshGitState = () => {
-    if (gw.summaryPromise) return gw.summaryPromise;
-    const pending = (async () => {
-      try {
-        const sum = await apiJson(`/api/studio/delivery/summary${repoQs}`);
-        gw.summary = sum;
-        if (sum && !sum.hasGit) {
-          gw.branches = { ok: true, hasGit: false, current: null, branches: [], localBranches: [] };
-          gw.selectedFiles = {};
-        } else {
-          if (!relState.deliverySummaryByRepo || typeof relState.deliverySummaryByRepo !== 'object') {
-            relState.deliverySummaryByRepo = createRepoMap();
-          }
-          relState.deliverySummaryByRepo[curRepoId] = sum;
-          if (sum?.hasGit) {
-            gw.branches = await apiJson(`/api/studio/delivery/git-branches${repoQs}`);
-          } else {
-            gw.branches = { ok: true, hasGit: false, current: null, branches: [], localBranches: [] };
-          }
-          const files = Array.isArray(sum?.changedFiles) ? sum.changedFiles : [];
-          const nextSel = {};
-          for (const f of files) {
-            if (f?.path) nextSel[f.path] = Object.hasOwn(gw.selectedFiles, f.path) ? gw.selectedFiles[f.path] : true;
-          }
-          gw.selectedFiles = nextSel;
-        }
-      } catch {
-        onToast?.(t('release.refresh_git_status_failed'), { tone: 'warn' });
-      } finally {
-        if (gw.summaryPromise === pending) gw.summaryPromise = null;
-      }
-      remountReleaseIfActive?.();
-    })();
-    gw.summaryPromise = pending;
-    return pending;
-  };
-
-  const ensureGitSummaryLoaded = () => {
-    if (gw.summary != null || gw.summaryPromise) return gw.summaryPromise || null;
-    return refreshGitState();
-  };
+  const { refreshGitState, ensureGitSummaryLoaded } = createReleaseGitSummaryLoader({
+    apiJson,
+    gw,
+    curRepoId,
+    relState,
+    repoQs,
+    onToast,
+    remountReleaseIfActive,
+  });
   ensureGitSummaryLoaded();
 
   const fold = mk('details', null, 'st-card st-page-diagnostics-fold');
@@ -147,9 +129,13 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
       badge(gw.summary.dirtyCount > 0 ? t('release.commit_gw_summary_dirtycount_items', { dirty_count: gw.summary.dirtyCount }) : t('release.workspace_clean'), gw.summary.dirtyCount > 0 ? 'amber' : 'emerald'),
     );
   }
-  headPills.append(testBtn(t('release.refresh_git_status'), 'release-git-refresh-btn', 'st-btn st-btn-xs', () => void refreshGitState(), gw.busy));
+  headPills.append(testBtn(t('release.refresh_git_status'), 'release-git-refresh-btn', 'st-btn st-btn-xs', () => void refreshGitState({ forceRefresh: true })));
   gitHead.append(mk('strong', t('release.controlled_local_git_deliver_strict_whitelist_forbid_force_push')), headPills);
   gitCard.append(gitHead);
+  const gitSummaryErrorBanner = renderReleaseGitSummaryError({
+    mk, testBtn, gw, onRetry: () => void refreshGitState({ forceRefresh: true }),
+  });
+  if (gitSummaryErrorBanner) gitCard.append(gitSummaryErrorBanner);
 
   if (gw.summary && !gw.summary.hasGit) {
     gitCard.append(mk('div', t('release.current_repo_not_yet_init_git_version_execute_branch_commit_push_action'), 'st-muted-xs'));
@@ -431,6 +417,7 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
       });
       if (res?.preconditions) gw.preconditions = res.preconditions;
       else gw.preconditions = { status: 'unknown' };
+      if (syncReleaseUnitsFromStatus(gw, res?.releaseUnits)) gw.unitSelectionReady = true;
       if (!gw.preparing) {
         const nextDigest = String(res?.frozenPlanDigest || res?.planDigest || '').trim();
         const nextVersion = String(res?.frozenPlanVersion || '').trim();
@@ -493,6 +480,17 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
     preBox.append(mk('div', t('release.preconditions_fail_closed_hint'), 'st-muted-xs'));
   }
   wfCard.append(preBox);
+  if (!gw.preconditions && !gw.preconditionsChecking && !gw.preconditionsError && !gw.busy) {
+    const kickStatus = () => {
+      if (!gw.preconditions && !gw.preconditionsChecking && !gw.preconditionsError) void recheckPreconditions();
+    };
+    if (typeof queueMicrotask === 'function') queueMicrotask(kickStatus);
+    else setTimeout(kickStatus, 0);
+  }
+  const unitSelector = renderReleaseUnitSelector({
+    mk, gw, onSelectionChange: () => syncWorkflowStepButtons(),
+  });
+  if (unitSelector) wfCard.append(unitSelector);
 
   // 步骤 1：只读冻结计划摘要区（绝不使用 64 位手抄输入框；重跑 prepare 立即置灰清空）
   const step1Box = mk('div', null, `st-wb-subcard st-focus-stack st-release-plan-summary${gw.preparing ? ' is-dimmed' : ''}`);
@@ -693,8 +691,10 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
     const hasConfirmVer = Boolean(String(gw.confirmVersion || '').trim());
     const hitl = Boolean(gw.workflowHitl);
     const busyOrPrep = Boolean(gw.busy || gw.preparing);
+    const unitsOk = hasReleaseUnitSelection(gw);
+    prepareBtn.disabled = busyOrPrep || wfBlocked || !unitsOk;
     approveBtn.disabled = busyOrPrep || wfBlocked || !hasDigest || !hitl;
-    publishBtn.disabled = busyOrPrep || wfBlocked || !hasDigest || !hitl || !hasConfirmVer || preBlockedOrUnknown;
+    publishBtn.disabled = busyOrPrep || wfBlocked || !hasDigest || !hitl || !hasConfirmVer || preBlockedOrUnknown || !unitsOk;
     verifyBtn.disabled = busyOrPrep || !hitl;
     for (const entry of auxStepButtons) {
       entry.btn.disabled = busyOrPrep || entry.locked || (entry.st.hitl && !hitl);
@@ -712,6 +712,10 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
 
   async function runWfStep(stepId) {
     if (gw.busy || gw.preparing) return;
+    if ((stepId === 'prepare' || stepId === 'publish') && !hasReleaseUnitSelection(gw)) {
+      onToast?.(t('shell.release_unit_select_at_least_one'), { tone: 'warn' });
+      return;
+    }
     gw.busy = true;
     if (stepId === 'prepare') {
       // 重跑 prepare 立即置灰并清空旧摘要、旧目标版本与人工输入，防止误复制旧摘要
@@ -724,10 +728,13 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
     }
     remountReleaseIfActive?.();
     try {
+      const multiUnits = Array.isArray(gw.releaseUnits) && gw.releaseUnits.length > 1;
+      const selectedUnits = readSelectedReleaseUnits(gw);
       const res = await apiPost('/api/studio/release/workflow', {
         repo: curRepoId,
         step: stepId,
         workflow: gw.workflowKind || 'default',
+        ...(multiUnits && (stepId === 'prepare' || stepId === 'publish') ? { units: selectedUnits } : {}),
         ...(stepId === 'approve' && String(gw.planDigest || '').trim() ? { planDigest: String(gw.planDigest).trim() } : {}),
         ...(stepId === 'publish' && String(gw.confirmVersion || '').trim() ? { confirmVersion: String(gw.confirmVersion).trim() } : {}),
         ...(stepId === 'publish' && String(gw.otpCode || '').trim() ? { otpCode: String(gw.otpCode).trim() } : {}),

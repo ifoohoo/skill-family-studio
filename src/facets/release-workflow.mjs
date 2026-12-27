@@ -10,6 +10,7 @@ import { existsSync } from 'node:fs';
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { parse as parseYaml } from 'yaml';
 import { defaultWriteLeaseManager } from '../execution-txn-manager/write-lease.mjs';
 import { buildAugmentedToolEnv, locateStudioTool } from '../guided-workbench/tool-locator.mjs';
 import { sanitizePublicText } from '../markdown-render.mjs';
@@ -19,6 +20,93 @@ const VALID_STEPS = new Set(['status', 'setup', 'prepare', 'approve', 'publish',
 const VALID_WORKFLOWS = new Set(['default', 'docs', 'config', 'marketplace']);
 const SUPPORTED_SCHEMA_MAJORS = new Set([1]);
 const VALID_PRECONDITION_STATUSES = new Set(['ready', 'blocked', 'unknown']);
+export const RELEASE_UNIT_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+function normalizeReleaseUnitSource(raw) {
+  return String(raw || '').trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+}
+
+/**
+ * 只读解析 .release-skill/project.yaml 的 releaseUnits 白名单（保留既有字段结构，解析失败 fail-closed）。
+ */
+export async function readReleaseUnitsWhitelist(repoReal) {
+  const absRepo = resolve(String(repoReal || '.'));
+  const projectYamlPath = join(absRepo, '.release-skill', 'project.yaml');
+  let st = null;
+  try {
+    st = await lstat(projectYamlPath);
+  } catch (err) {
+    if (err?.code === 'ENOENT') return { exists: false, units: [], ids: [], sources: new Set() };
+    throw makeReleaseErr(422, 'RELEASE_PROJECT_CONFIG_INVALID', '无法读取 .release-skill/project.yaml 发布项目配置。');
+  }
+  if (st.isSymbolicLink() || !st.isFile()) {
+    throw makeReleaseErr(422, 'RELEASE_PROJECT_CONFIG_INVALID', '.release-skill/project.yaml 禁止为符号链接或非法文件。');
+  }
+  let parsed;
+  try {
+    parsed = parseYaml(await readFile(projectYamlPath, 'utf8'));
+  } catch {
+    throw makeReleaseErr(422, 'RELEASE_PROJECT_CONFIG_INVALID', '.release-skill/project.yaml 解析失败，已 fail-closed 拒绝发布单元选择。');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw makeReleaseErr(422, 'RELEASE_PROJECT_CONFIG_INVALID', '.release-skill/project.yaml 结构非法，已 fail-closed 拒绝发布单元选择。');
+  }
+  if (parsed.releaseUnits === undefined || parsed.releaseUnits === null) {
+    return { exists: true, units: [], ids: [], sources: new Set() };
+  }
+  if (!Array.isArray(parsed.releaseUnits)) {
+    throw makeReleaseErr(422, 'RELEASE_PROJECT_CONFIG_INVALID', 'project.yaml 的 releaseUnits 必须为数组，已 fail-closed 拒绝。');
+  }
+  const units = [];
+  const seenIds = new Set();
+  for (const raw of parsed.releaseUnits) {
+    const id = typeof raw === 'string' ? raw : (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw.id : null);
+    if (typeof id !== 'string' || !RELEASE_UNIT_ID_RE.test(id) || seenIds.has(id)) {
+      throw makeReleaseErr(422, 'RELEASE_PROJECT_CONFIG_INVALID', `project.yaml 的 releaseUnits 存在非法、重复或缺失的单元标识：${String(id)}`);
+    }
+    seenIds.add(id);
+    const source = raw && typeof raw === 'object' ? normalizeReleaseUnitSource(raw.source) : '';
+    units.push({ ...(raw && typeof raw === 'object' ? raw : {}), id, ...(source ? { source } : {}) });
+  }
+  return {
+    exists: true,
+    units,
+    ids: units.map(u => u.id),
+    sources: new Set(units.map(u => u.source).filter(Boolean)),
+  };
+}
+
+export function validateReleaseUnitSelection({ unit = null, units = null, whitelistIds = [] } = {}) {
+  const selected = [];
+  const pushOne = (raw) => {
+    if (typeof raw !== 'string' || !RELEASE_UNIT_ID_RE.test(raw)) {
+      throw makeReleaseErr(400, 'INVALID_RELEASE_UNIT', `非法的发布单元标识（必须满足小写字母数字与 ._- 规则）：${String(raw)}`);
+    }
+    if (selected.includes(raw)) {
+      throw makeReleaseErr(400, 'INVALID_RELEASE_UNIT', `重复选择发布单元：${raw}`);
+    }
+    selected.push(raw);
+  };
+  if (unit !== null && unit !== undefined) {
+    if (typeof unit !== 'string') throw makeReleaseErr(400, 'INVALID_RELEASE_UNIT', '发布单元 unit 必须为字符串。');
+    pushOne(unit);
+  }
+  if (units !== null && units !== undefined) {
+    if (!Array.isArray(units)) throw makeReleaseErr(400, 'INVALID_RELEASE_UNIT', '发布单元 units 必须为数组。');
+    if (units.length === 0) throw makeReleaseErr(400, 'INVALID_RELEASE_UNIT', '发布单元 units 不得为空数组。');
+    for (const raw of units) {
+      if (typeof raw !== 'string') throw makeReleaseErr(400, 'INVALID_RELEASE_UNIT', '发布单元 units 的每一项必须为字符串。');
+      pushOne(raw);
+    }
+  }
+  const allowed = new Set(Array.isArray(whitelistIds) ? whitelistIds : []);
+  for (const id of selected) {
+    if (!allowed.has(id)) {
+      throw makeReleaseErr(400, 'INVALID_RELEASE_UNIT', `发布单元 "${id}" 不在 .release-skill/project.yaml 的 releaseUnits 白名单内。`);
+    }
+  }
+  return selected;
+}
 
 function makeReleaseErr(statusCode, code, message, extra = {}) {
   const err = new Error(message);
@@ -156,10 +244,10 @@ function constantTimeHexEqual(a, b) {
 /**
  * 探测发布前置状态（独立 npm 子包与远端待推送提交），每个分项与总状态均严格返回 ready | blocked | unknown。
  */
-export async function inspectReleasePreconditions(repoReal, { env = process.env, preconditionProbe = null } = {}) {
+export async function inspectReleasePreconditions(repoReal, { env = process.env, preconditionProbe = null, selectedUnits = null, releaseUnitsConfig = null } = {}) {
   const absRepo = resolve(String(repoReal || '.'));
   if (typeof preconditionProbe === 'function') {
-    const probed = await preconditionProbe({ repoReal: absRepo, env });
+    const probed = await preconditionProbe({ repoReal: absRepo, env, selectedUnits: Array.isArray(selectedUnits) ? selectedUnits : [] });
     const normStatus = s => (VALID_PRECONDITION_STATUSES.has(s) ? s : 'unknown');
     const npmStatus = normStatus(probed?.independentNpmPackages?.status);
     const gitStatus = normStatus(probed?.remotePendingCommits?.status);
@@ -203,10 +291,24 @@ export async function inspectReleasePreconditions(repoReal, { env = process.env,
       const frozenPlan = await readFrozenReleasePlanFromDisk(absRepo).catch(() => ({ exists: false }));
       const planUnitSources = new Set(
         (Array.isArray(frozenPlan?.plan?.units) ? frozenPlan.plan.units : [])
-          .map(u => String(u?.source || '').replace(/\\/g, '/').replace(/^\.\//, '')),
+          .map(u => normalizeReleaseUnitSource(u?.source)),
       );
-      const unmanagedPublicPkgs = planUnitSources.size > 0
-        ? independentPkgs.filter(p => !planUnitSources.has(p.dir))
+      const config = releaseUnitsConfig || await readReleaseUnitsWhitelist(absRepo).catch(() => ({ sources: new Set(), ids: [] }));
+      const registeredUnitSources = new Set([
+        ...(config?.sources instanceof Set ? [...config.sources] : []),
+        ...((Array.isArray(config?.units) ? config.units : []).map(u => normalizeReleaseUnitSource(u?.source)).filter(Boolean)),
+      ]);
+      const selectedSourceSet = new Set(
+        (Array.isArray(selectedUnits) ? selectedUnits : []).map(id => {
+          const rec = (Array.isArray(config?.units) ? config.units : []).find(u => u?.id === id);
+          return normalizeReleaseUnitSource(rec?.source);
+        }).filter(Boolean),
+      );
+      const effectivePlanSources = planUnitSources.size > 0
+        ? planUnitSources
+        : (selectedSourceSet.size > 0 ? selectedSourceSet : registeredUnitSources);
+      const unmanagedPublicPkgs = effectivePlanSources.size > 0
+        ? independentPkgs.filter(p => !effectivePlanSources.has(normalizeReleaseUnitSource(p.dir)) && !registeredUnitSources.has(normalizeReleaseUnitSource(p.dir)))
         : [];
       if (unmanagedPublicPkgs.length > 0) {
         npmState = {
@@ -271,6 +373,8 @@ export async function runReleaseSkillWorkflowStep({
   confirmVersion = null,
   otpCode = null,
   hitlConfirmed = false,
+  unit = null,
+  units = null,
   execRunner = null,
   preconditionProbe = null,
   env = process.env,
@@ -282,6 +386,8 @@ export async function runReleaseSkillWorkflowStep({
   const cleanWorkflow = VALID_WORKFLOWS.has(String(workflow || 'default')) ? String(workflow) : 'default';
   const absRepo = resolve(String(repoReal || '.'));
   const hasReleaseConfig = existsSync(join(absRepo, '.release-skill')) || existsSync(join(absRepo, 'release.config.json'));
+  const releaseUnitsConfig = await readReleaseUnitsWhitelist(absRepo);
+  const selectedUnits = validateReleaseUnitSelection({ unit, units, whitelistIds: releaseUnitsConfig.ids });
 
   const located = execRunner
     ? { found: true, command: 'release-skill', argsPrefix: [] }
@@ -290,7 +396,7 @@ export async function runReleaseSkillWorkflowStep({
   if (cleanStep === 'status') {
     const [frozenPlan, preconditions] = await Promise.all([
       readFrozenReleasePlanFromDisk(absRepo).catch(() => ({ exists: false })),
-      inspectReleasePreconditions(absRepo, { env, preconditionProbe }),
+      inspectReleasePreconditions(absRepo, { env, preconditionProbe, selectedUnits, releaseUnitsConfig }),
     ]);
     return {
       ok: true,
@@ -299,6 +405,7 @@ export async function runReleaseSkillWorkflowStep({
       toolAvailable: located.found,
       toolSource: located.source || 'injected',
       nextSuggestedStep: !hasReleaseConfig ? 'setup' : 'prepare',
+      releaseUnits: [...releaseUnitsConfig.ids],
       frozenPlanDigest: frozenPlan?.exists ? frozenPlan.authoritativeDigest : null,
       frozenPlanVersion: frozenPlan?.exists ? frozenPlan.frozenPlanVersion : null,
       preconditions,
@@ -359,7 +466,7 @@ export async function runReleaseSkillWorkflowStep({
         { frozenPlanVersion: frozenPlan.frozenPlanVersion },
       );
     }
-    const preconditions = await inspectReleasePreconditions(absRepo, { env, preconditionProbe });
+    const preconditions = await inspectReleasePreconditions(absRepo, { env, preconditionProbe, selectedUnits, releaseUnitsConfig });
     if (preconditions.status === 'blocked' || preconditions.status === 'unknown') {
       throw makeReleaseErr(
         409,
@@ -381,10 +488,12 @@ export async function runReleaseSkillWorkflowStep({
   } else if (cleanStep === 'prepare') {
     args.push('prepare', '--root', absRepo, '--json');
     if (cleanWorkflow !== 'default') args.push('--workflow', cleanWorkflow);
+    for (const unitId of selectedUnits) args.push('--unit', unitId);
   } else if (cleanStep === 'approve') {
     args.push('approve', '--root', absRepo, '--plan-digest', String(planDigest).trim(), '--json');
   } else if (cleanStep === 'publish') {
     args.push('publish', '--root', absRepo, '--json');
+    for (const unitId of selectedUnits) args.push('--unit', unitId);
     if (otpCode && /^\d{6,8}$/.test(String(otpCode).trim())) {
       args.push('--otp', String(otpCode).trim());
     }
@@ -442,7 +551,7 @@ export async function runReleaseSkillWorkflowStep({
       ? await readFrozenReleasePlanFromDisk(absRepo).catch(() => ({ exists: false }))
       : null;
     const preconditionsAfter = cleanStep === 'prepare'
-      ? await inspectReleasePreconditions(absRepo, { env, preconditionProbe })
+      ? await inspectReleasePreconditions(absRepo, { env, preconditionProbe, selectedUnits, releaseUnitsConfig })
       : null;
 
     // 严格区分 PUBLISHED（已发布待核验）与 VERIFIED（已核验终态）

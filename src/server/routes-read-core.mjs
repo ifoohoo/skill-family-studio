@@ -43,29 +43,12 @@ import {
   sendJson,
 } from './http-security.mjs';
 import { getReadOnlyShortCacheForContext, withReadOnlyShortCache } from './read-only-short-cache.mjs';
-import { resolveGuardHealthForRequest } from './routes-guard.mjs';
+import { handleHealthRoutes } from './health-read.mjs';
 import { resolveEffectiveHostSelection } from '../stage-pipeline/environment.mjs';
 
 export async function handleReadCoreRoutes(ctx, req, res, url, pathname, reqMethod) {
-if (pathname === '/api/health') {
-  if (reqMethod !== 'GET') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {  }, error: '仅支持 GET 请求。' }); return true; }
-  const runtimeFreshness = ctx.runtimeFreshness ? await ctx.runtimeFreshness.inspectFreshness().catch(() => null) : null;
-  const guardHealth = await resolveGuardHealthForRequest(ctx, url);
-  sendJson(res, 200, {
-    ok: true, service: 'skill-family-studio', studioVersion: STUDIO_PACKAGE_VERSION,
-    code: ctx.zombieLockRecovered ? 'ZOMBIE_LOCK_RECOVERED' : 'DAEMON_OK',
-    pid: process.pid,
-    rootDigest: ctx.activeRootDigest,
-    foundationVersion: FOUNDATION_PACKAGE_VERSION,
-    writable: ctx.activeWritable,
-    zombieLockRecovered: ctx.zombieLockRecovered,
-    recoveredJobsCount: ctx.startupRecoveredJobs.recoveredCount,
-    ...(runtimeFreshness ? { runtimeFreshness } : {}),
-    ...(guardHealth ? { guardHealth } : {}),
-    at: getStudioNowIso(),
-  });
-  return true;
-}
+if ((pathname === '/api/health' || pathname === '/api/studio/health')
+  && await handleHealthRoutes(ctx, req, res, url, pathname, reqMethod)) return true;
 
 if (pathname === '/api/studio/events') {
   await (async () => {

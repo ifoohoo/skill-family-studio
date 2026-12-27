@@ -461,21 +461,34 @@ export async function finalizeAndPersistTurn({
     }).catch(() => {});
   }
   if (effectiveOnTurnFinalized) {
-    await Promise.resolve(effectiveOnTurnFinalized({
-      workspaceRoot: layout.rootReal,
-      homeDir,
-      runtimeBaseDir,
-      sessionId: safeSessionId,
-      runId,
-      status: run.status,
-      aborted: Boolean(run.aborted),
-      stopReason,
-      txn: run.txn,
-      parentTxnId: cleanParentTxnId,
-      anchor: effectiveAnchor,
-      reviewTargets: cleanReviewTargets,
-      grillMeApplied,
-    })).catch(() => {});
+    try {
+      const cbRes = await Promise.resolve(effectiveOnTurnFinalized({
+        workspaceRoot: layout.rootReal,
+        homeDir,
+        runtimeBaseDir,
+        sessionId: safeSessionId,
+        runId,
+        status: run.status,
+        aborted: Boolean(run.aborted),
+        stopReason,
+        txn: run.txn,
+        parentTxnId: cleanParentTxnId,
+        anchor: effectiveAnchor,
+        reviewTargets: cleanReviewTargets,
+        grillMeApplied,
+      }));
+      if (cbRes?.reviewRevertError) {
+        run.reviewRevertError = cbRes.reviewRevertError;
+        if (pendingTurnCompletePayload) pendingTurnCompletePayload.reviewRevertError = cbRes.reviewRevertError;
+      }
+    } catch (err) {
+      const reviewRevertError = {
+        code: String(err?.code || 'REVIEW_REVERT_FAILED'),
+        message: String(err?.message || err || '审阅状态回退失败'),
+      };
+      run.reviewRevertError = reviewRevertError;
+      if (pendingTurnCompletePayload) pendingTurnCompletePayload.reviewRevertError = reviewRevertError;
+    }
   }
   if (pendingTurnCompletePayload && !run.turnCompleteEmitted) {
     emitFrame('turn_complete', pendingTurnCompletePayload);

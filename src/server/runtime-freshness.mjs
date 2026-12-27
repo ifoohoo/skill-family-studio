@@ -17,7 +17,11 @@ const STUDIO_PKG_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const SCAN_TARGETS = ['package.json', 'bin', 'src'];
 const SKIP_DIRS = new Set(['node_modules', '.git', '.runs', 'dist', 'coverage']);
 
-async function collectFileSigs(baseDir, relEntry, outMap) {
+function sha256Text(text) {
+  return createHash('sha256').update(text).digest('hex');
+}
+
+async function collectFileSigs(baseDir, relEntry, outMap, contentMap = null) {
   const abs = join(baseDir, relEntry);
   let st;
   try {
@@ -27,7 +31,16 @@ async function collectFileSigs(baseDir, relEntry, outMap) {
   }
   if (st.isSymbolicLink()) return;
   if (st.isFile()) {
-    outMap.set(relEntry.split('\\').join('/'), `${st.size}:${Math.floor(st.mtimeMs)}`);
+    const rel = relEntry.split('\\').join('/');
+    outMap.set(rel, `${st.size}:${st.mtimeMs}:${st.ctimeMs}`);
+    if (contentMap) {
+      try {
+        const bytes = await readFile(abs);
+        contentMap.set(rel, createHash('sha256').update(bytes).digest('hex'));
+      } catch {
+        contentMap.set(rel, null);
+      }
+    }
     return;
   }
   if (!st.isDirectory()) return;
@@ -41,42 +54,91 @@ async function collectFileSigs(baseDir, relEntry, outMap) {
     if (ent.isSymbolicLink()) continue;
     if (ent.isDirectory()) {
       if (SKIP_DIRS.has(ent.name) || ent.name.startsWith('.')) continue;
-      await collectFileSigs(baseDir, join(relEntry, ent.name), outMap);
+      await collectFileSigs(baseDir, join(relEntry, ent.name), outMap, contentMap);
     } else if (ent.isFile() && /\.(?:mjs|js|cjs|css|html|json)$/i.test(ent.name)) {
-      await collectFileSigs(baseDir, join(relEntry, ent.name), outMap);
+      await collectFileSigs(baseDir, join(relEntry, ent.name), outMap, contentMap);
     }
+  }
+}
+
+function digestFromContentMap(contentMap) {
+  const hash = createHash('sha256');
+  for (const k of [...contentMap.keys()].sort()) {
+    hash.update(`${k}|${contentMap.get(k) ?? ''}\n`);
+  }
+  return hash.digest('hex').slice(0, 16);
+}
+
+async function readPackageVersion(pkgRoot) {
+  try {
+    const parsed = JSON.parse(await readFile(join(pkgRoot, 'package.json'), 'utf8'));
+    return typeof parsed?.version === 'string' && parsed.version.trim() ? parsed.version.trim() : null;
+  } catch {
+    return null;
   }
 }
 
 export async function computeStudioPackageSourceSnapshot(pkgRoot = STUDIO_PKG_ROOT) {
   const sigs = new Map();
+  const contentHashes = new Map();
   for (const target of SCAN_TARGETS) {
-    await collectFileSigs(pkgRoot, target, sigs);
+    await collectFileSigs(pkgRoot, target, sigs, contentHashes);
   }
   const sortedKeys = [...sigs.keys()].sort();
-  const hash = createHash('sha256');
-  for (const k of sortedKeys) {
-    hash.update(`${k}|${sigs.get(k)}\n`);
-  }
+  const version = await readPackageVersion(pkgRoot);
   return {
-    digest: hash.digest('hex').slice(0, 16),
+    digest: digestFromContentMap(contentHashes),
     fileCount: sortedKeys.length,
     sigs,
+    contentHashes,
+    version,
   };
+}
+
+async function computeLightSnapshot(pkgRoot) {
+  const sigs = new Map();
+  for (const target of SCAN_TARGETS) {
+    await collectFileSigs(pkgRoot, target, sigs, null);
+  }
+  return { sigs, version: await readPackageVersion(pkgRoot) };
 }
 
 export function createRuntimeFreshnessTracker({
   pkgRoot = STUDIO_PKG_ROOT,
   canRestart = false,
   ttlMs = 5000,
+  onFreshnessChange = null,
+  onChange = null,
+  onStateChange = null,
 } = {}) {
+  const notifyFreshnessChange = typeof onFreshnessChange === 'function'
+    ? onFreshnessChange
+    : (typeof onChange === 'function' ? onChange : (typeof onStateChange === 'function' ? onStateChange : null));
   let bootSnap = null;
-  let bootPromise = computeStudioPackageSourceSnapshot(pkgRoot).then(s => {
+  const bootPromise = computeStudioPackageSourceSnapshot(pkgRoot).then(s => {
     bootSnap = s;
     return s;
-  }).catch(() => ({ digest: 'unknown', fileCount: 0, sigs: new Map() }));
+  }).catch(() => ({ digest: 'unknown', fileCount: 0, sigs: new Map(), contentHashes: new Map(), version: null }));
   let lastCheckedAt = 0;
   let lastResult = null;
+  let lastStateKey = null;
+  const contentHashCache = new Map();
+  const cachedContentHash = async (relPath, sig) => {
+    const key = `${relPath}|${sig}`;
+    if (contentHashCache.has(key)) return contentHashCache.get(key);
+    let hash = null;
+    try {
+      hash = createHash('sha256').update(await readFile(join(pkgRoot, relPath))).digest('hex');
+    } catch {
+      hash = null;
+    }
+    contentHashCache.set(key, hash);
+    if (contentHashCache.size > 2000) {
+      const first = contentHashCache.keys().next().value;
+      if (first) contentHashCache.delete(first);
+    }
+    return hash;
+  };
 
   const inspectFreshness = async (force = false) => {
     const boot = bootSnap || await bootPromise;
@@ -84,38 +146,102 @@ export function createRuntimeFreshnessTracker({
     if (!force && lastResult && (now - lastCheckedAt) < ttlMs) {
       return lastResult;
     }
-    const cur = await computeStudioPackageSourceSnapshot(pkgRoot).catch(() => boot);
-    let changedCount = 0;
-    const changedFiles = [];
-    for (const [k, v] of cur.sigs.entries()) {
-      if (boot.sigs.get(k) !== v) {
-        changedCount += 1;
-        if (changedFiles.length < 8) changedFiles.push(k);
-      }
+    const curLight = await computeLightSnapshot(pkgRoot).catch(() => ({ sigs: boot.sigs, version: boot.version }));
+    const bootVersion = typeof boot.version === 'string' ? boot.version : null;
+    const diskVersion = typeof curLight.version === 'string' ? curLight.version : null;
+    const sigChangedFiles = [];
+    for (const [k, v] of curLight.sigs.entries()) {
+      if (boot.sigs.get(k) !== v) sigChangedFiles.push(k);
     }
     for (const k of boot.sigs.keys()) {
-      if (!cur.sigs.has(k)) {
-        changedCount += 1;
+      if (!curLight.sigs.has(k)) sigChangedFiles.push(k);
+    }
+    sigChangedFiles.sort();
+    const versionChanged = Boolean(boot.digest !== 'unknown' && bootVersion !== diskVersion);
+    const contentHashes = new Map();
+    let contentChangedCount = 0;
+    const changedFiles = [];
+    if (boot.digest === 'unknown') {
+      for (const [k, v] of curLight.sigs.entries()) contentHashes.set(k, await cachedContentHash(k, v));
+    } else if (versionChanged) {
+      for (const [k, v] of curLight.sigs.entries()) {
+        const bootHash = boot.contentHashes.get(k);
+        const hash = boot.sigs.get(k) === v ? bootHash : await cachedContentHash(k, v);
+        contentHashes.set(k, hash ?? null);
+        if (hash !== bootHash) {
+          contentChangedCount += 1;
+          if (changedFiles.length < 8) changedFiles.push(k);
+        }
+      }
+      for (const k of boot.sigs.keys()) {
+        if (!curLight.sigs.has(k)) {
+          contentHashes.set(k, null);
+          contentChangedCount += 1;
+          if (changedFiles.length < 8) changedFiles.push(k);
+        }
+      }
+    } else {
+      for (const [k, v] of boot.sigs.entries()) {
+        const curSig = curLight.sigs.get(k);
+        if (curSig === v) {
+          contentHashes.set(k, boot.contentHashes.get(k) ?? null);
+          continue;
+        }
+        if (curSig === undefined) {
+          contentHashes.set(k, null);
+          contentChangedCount += 1;
+          if (changedFiles.length < 8) changedFiles.push(k);
+          continue;
+        }
+        const hash = await cachedContentHash(k, curSig);
+        const bootHash = boot.contentHashes.get(k) ?? null;
+        contentHashes.set(k, hash);
+        if (hash !== bootHash) {
+          contentChangedCount += 1;
+          if (changedFiles.length < 8) changedFiles.push(k);
+        }
+      }
+      for (const [k, v] of curLight.sigs.entries()) {
+        if (boot.sigs.has(k)) continue;
+        contentHashes.set(k, await cachedContentHash(k, v));
+        contentChangedCount += 1;
         if (changedFiles.length < 8) changedFiles.push(k);
       }
     }
-    const stale = Boolean(boot.digest !== 'unknown' && cur.digest !== boot.digest);
+    const curDigest = boot.digest === 'unknown' ? 'unknown' : digestFromContentMap(contentHashes);
+    const stale = Boolean(boot.digest !== 'unknown' && (versionChanged || contentChangedCount > 0 || curDigest !== boot.digest));
+    const stateKey = `${bootVersion ?? ''}|${diskVersion ?? ''}|${boot.digest}|${curDigest}`;
     lastCheckedAt = now;
+    if (lastResult && lastStateKey === stateKey) {
+      return lastResult;
+    }
+    lastStateKey = stateKey;
     lastResult = {
       stale,
       bootDigest: boot.digest,
-      currentDigest: cur.digest,
-      changedCount,
+      currentDigest: curDigest,
+      diskDigest: curDigest,
+      bootVersion,
+      diskVersion,
+      changedCount: contentChangedCount,
       changedFiles,
       canRestart: Boolean(canRestart),
       pid: process.pid,
+      stateKey,
+      updatedAt: new Date().toISOString(),
     };
+    if (typeof notifyFreshnessChange === 'function') {
+      try { await notifyFreshnessChange(lastResult); } catch {}
+    }
     return lastResult;
   };
 
   return {
     pkgRoot,
     get bootDigest() { return bootSnap?.digest || null; },
+    get bootVersion() { return bootSnap?.version ?? null; },
+    get diskVersion() { return lastResult?.diskVersion ?? null; },
+    get stateKey() { return lastStateKey; },
     inspectFreshness,
   };
 }

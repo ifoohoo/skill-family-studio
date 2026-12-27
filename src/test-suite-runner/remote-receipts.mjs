@@ -21,6 +21,7 @@ export { extractJunitExplicitFileBindings, normalizeExplicitFileBindings };
 const execFileAsync = promisify(execFile);
 
 export const REMOTE_RECOMMENDED_COMMAND = 'pytest -o junit_family=xunit1 --junitxml=remote-junit.xml';
+export const JUNIT_MISSING_FILE_ATTR_HINT = `未在 <testcase> 中识别到显式 file 属性（请在远端使用 ${REMOTE_RECOMMENDED_COMMAND} 重新生成包含 file 属性的 JUnit XML）`;
 const MAX_REMOTE_PAYLOAD_BYTES = 2 * 1024 * 1024;
 const MAX_REMOTE_FAILED_CASES = 30;
 const MAX_FAILURE_MESSAGE_CHARS = 400;
@@ -625,6 +626,7 @@ export async function evaluateRemoteReceiptBinding({
   const staleReasons = [];
   if (!passed) {
     staleReasons.push(`远端测试收据存在失败项（失败 ${Number(storedReceipt.failed || 0)} 项）`);
+    if (coveredSet.size === 0 && Number(storedReceipt.passed || 0) > 0) staleReasons.push(JUNIT_MISSING_FILE_ATTR_HINT);
   } else {
     if (!git.isGitRepo) {
       staleReasons.push('当前目录不是有效的 Git 仓库，无法校验远端提交与本机 HEAD 一致性');
@@ -640,10 +642,11 @@ export async function evaluateRemoteReceiptBinding({
       }
     }
     if (pyList.length === 0) {
-      staleReasons.push('当前仓库未发现 Python 测试脚本，远端收据仅作参考记录');
+      const emptyHint = coveredSet.size === 0 && Number(storedReceipt.total || 0) > 0 ? `；${JUNIT_MISSING_FILE_ATTR_HINT}` : '';
+      staleReasons.push(`当前仓库未发现 Python 测试脚本，远端收据仅作参考记录${emptyHint}`);
     } else if (!coversAllPythonFiles) {
-      if (coveredSet.size === 0 && Number(storedReceipt.total || 0) > 0) {
-        staleReasons.push(`未在 <testcase> 中识别到显式 file 属性（请确认使用 ${REMOTE_RECOMMENDED_COMMAND}）`);
+      if (coveredSet.size === 0 && (Number(storedReceipt.total || 0) > 0 || Number(storedReceipt.passed || 0) > 0)) {
+        staleReasons.push(JUNIT_MISSING_FILE_ATTR_HINT);
       } else {
         staleReasons.push(`仅覆盖 ${matchedPythonFiles.length}/${pyList.length} 个 Python 测试脚本（局部聚焦套件，尚缺 ${missingFiles.length} 个未覆盖脚本）`);
       }

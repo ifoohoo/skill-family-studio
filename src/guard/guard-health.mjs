@@ -3,6 +3,7 @@
 // 护栏实时三项体检：护栏与宿主兼容、AGENTS.md 受管块、Git hooks；异常/链断返回 unknown。
 
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { lstat, readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -18,6 +19,20 @@ import { verifyGuardAuditChain } from './guard-audit-chain.mjs';
 
 const BUNDLED_GUARD_FILE_FOR_HEALTH = new URL('./studio-artifact-guard.mjs', import.meta.url);
 const sha256Buffer = async (buf) => createHash('sha256').update(buf).digest('hex');
+
+// 进程启动期一次性冻结内置护栏摘要：全局原地升级后旧进程不误报业务仓护栏漂移，重启后重新冻结。
+function readBootFrozenBundledSha() {
+  try {
+    return createHash('sha256').update(readFileSync(BUNDLED_GUARD_FILE_FOR_HEALTH)).digest('hex');
+  } catch {
+    return null;
+  }
+}
+export const bootFrozenBundledSha = readBootFrozenBundledSha();
+export const BOOT_FROZEN_BUNDLED_SHA = bootFrozenBundledSha;
+export function getBootFrozenBundledSha() {
+  return bootFrozenBundledSha;
+}
 
 function isManagedHookEntry(entry) {
   if (!entry || typeof entry !== 'object') return false;
@@ -254,7 +269,7 @@ export async function inspectGuardHealth({
           ...(Array.isArray(hooksParsed?.PreToolUse) ? hooksParsed.PreToolUse : []),
         ];
         const hasManaged = lists.some((entry) => isManagedHookEntry(entry));
-        const bundledSha = await sha256Buffer(await readFile(BUNDLED_GUARD_FILE_FOR_HEALTH));
+        const bundledSha = bootFrozenBundledSha;
         const installedSha = await sha256Buffer(await readFile(guardAbs).catch(() => Buffer.alloc(0)));
         if (!hasManaged) {
           guardCheck = {
@@ -264,12 +279,12 @@ export async function inspectGuardHealth({
             detail: '宿主 Hook 未注册受管护栏入口。',
             reason: 'HOOK_NOT_REGISTERED',
           };
-        } else if (installedSha !== bundledSha) {
+        } else if (!bundledSha || installedSha !== bundledSha) {
           guardCheck = {
             status: 'fail',
             label: '失败',
             ok: false,
-            detail: '护栏脚本与内置版本不一致（已漂移）。',
+            detail: !bundledSha ? '启动期内置护栏摘要不可读，已按失败关闭判定漂移。' : '护栏脚本与内置版本不一致（已漂移）。',
             reason: 'GUARD_DRIFTED',
           };
         } else {
@@ -324,6 +339,7 @@ export async function inspectGuardHealth({
     repoId: paths.repoId,
     repoRealpath: paths.rootReal,
     runtimeDir: paths.runtimeDir,
+    bootFrozenBundledSha,
     guardEnabled: state ? state.enabled : null,
     mode: state ? state.mode : null,
     stateReadable: !stateUnreadable,

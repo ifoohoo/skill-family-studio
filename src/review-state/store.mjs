@@ -57,6 +57,9 @@ function sanitizeParsedStore(parsed, defaultPrimaryRepoId = null) {
         ...(typeof v.contentSha256 === 'string' && v.contentSha256.trim()
           ? { contentSha256: cleanString(v.contentSha256, 80) }
           : {}),
+        ...(VALID_DECISION_STATUSES.has(v.priorDecisionStatus)
+          ? { priorDecisionStatus: v.priorDecisionStatus }
+          : {}),
         updatedAt: v.updatedAt ?? null,
       };
     } catch {}

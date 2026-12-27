@@ -15,6 +15,7 @@ import {
   syncDraftWorktreeToOverlay,
 } from '../execution-txn-manager.mjs';
 import { buildStudioChildEnv } from '../runtime-store.mjs';
+import { buildDocEditPromptEnvelopeSection } from '../server/bounded-workspace-tree.mjs';
 import { isDirNoFollow } from './environment.mjs';
 import { DEFAULT_EXPLORE_CONTEXT_WINDOW_MAP } from './session-helpers.mjs';
 import {
@@ -48,7 +49,7 @@ export function buildStage1CliPromptEnvelope(promptText, {
   dispatchTier = 'think',
   anchorArtifactContext = '',
   sampleText = '',
-  skipEnvelope = false,
+  skipEnvelope = false, repoReal = null, hostId = null, toolProfile = null, targetPaths = [], mentions = [],
 } = {}) {
   const raw = String(promptText ?? '');
   if (!raw.trim() || skipEnvelope) {
@@ -68,10 +69,15 @@ export function buildStage1CliPromptEnvelope(promptText, {
   const assembledBody = contextSections.length > 0
     ? `${contextSections.join('\n\n')}\n\n---\n【用户当前诉求】\n${raw}`
     : raw;
+  const docEditMentions = [...(Array.isArray(mentions) ? mentions : []), ...(Array.isArray(targetPaths) ? targetPaths : [])];
+  const docEditSection = !skipEnvelope && toolProfile === 'doc_edit'
+    ? buildDocEditPromptEnvelopeSection({ repoReal, hostId, toolProfile, prompt: raw, mentions: docEditMentions })
+    : '';
+  const promptBody = docEditSection ? `${assembledBody}\n\n---\n${docEditSection}` : assembledBody;
 
   if (dispatchTier === 'think') {
     return [
-      assembledBody,
+      promptBody,
       '',
       '---',
       '【工作台阶段①只读分析与草案协议】',
@@ -88,7 +94,7 @@ export function buildStage1CliPromptEnvelope(promptText, {
     ].join('\n');
   }
   return [
-    assembledBody,
+    promptBody,
     '',
     '---',
     '【工作台阶段①受控执行提示】当前轮次允许受控写入（exec）。面向普通业务负责人请用平实中文答复，尽量不裸露内部脚本路径与图谱黑话；涉及调整、废止或新建方案制品时，可直接写入合规范的 artifacts/**/*.md 文件，如需由人工确认再批量落盘，也可在答复末尾输出 ```studio-artifact-draft JSON 草案块（调整既有规则时使用 "action":"update" + "targetRef" + "changeSummary"；update 必须显式指定 "patchMode"（"append_section" 仅追加正式 Markdown 章节或 "merge_fields" 仅改摘要/关联），未通读原全文严禁 "replace_body" 且严禁写「其余章节保持不变」「（略）」等省略占位语，除非明确要求重命名否则必须省略 "title"，必须省略 "status"（严禁把 active 标为 planned））。',
@@ -175,6 +181,10 @@ async function runAgentCoreForTurn({
       anchorArtifactContext: isIsolated ? '' : anchorArtifactContext,
       sampleText: isIsolated ? '' : safeSample,
       skipEnvelope: Boolean(isIsolated || skipStage1PromptEnvelope),
+      repoReal: isIsolated ? null : (cwdRoot || layout.rootReal),
+      hostId: resolvedHostId,
+      toolProfile: effectiveToolProfile,
+      mentions: isIsolated ? [] : cleanMentions,
     });
     if (typeof mockRunner === 'function') {
       const mockOut = await mockRunner({
@@ -265,9 +275,8 @@ async function runAgentCoreForTurn({
           if (Array.isArray(mockOut.planItems) && mockOut.planItems.length > 0 && run.planItems.length === 0) {
             emitFrame('plan_update', { planItems: mockOut.planItems, source: 'acp_plan' });
           }
-          if (mockOut.usage && !run.usage) {
-            run.usage = mockOut.usage;
-          }
+          if (mockOut.usage && !run.usage) run.usage = mockOut.usage;
+          if (Array.isArray(mockOut.permissionDenials)) mergeDriverPermissionDenials(run, mockOut.permissionDenials);
           if (mockOut.diagnostic && typeof mockOut.diagnostic === 'object') {
             run.diagnostic = { ...mockOut.diagnostic };
           }

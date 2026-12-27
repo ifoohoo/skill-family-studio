@@ -28,15 +28,28 @@ const TERMINAL_RUN_STATES = new Set([
 ]);
 const REVIEW_TERMINAL_STATES = new Set(['archived', 'failed', 'cancelled']);
 
+export function resolveWaitTimeoutInfo(raw, {
+  defaultMs = WAIT_TIMEOUT_DEFAULT_MS,
+  minMs = WAIT_TIMEOUT_MIN_MS,
+  maxMs = WAIT_TIMEOUT_MAX_MS,
+} = {}) {
+  const hasRaw = !(raw === null || raw === undefined || String(raw).trim() === '');
+  const parsed = hasRaw ? Number(raw) : NaN;
+  const requestedTimeoutMs = Number.isFinite(parsed) ? Math.round(parsed) : defaultMs;
+  const effectiveTimeoutMs = Math.min(maxMs, Math.max(minMs, requestedTimeoutMs));
+  return {
+    requestedTimeoutMs,
+    effectiveTimeoutMs,
+    timeoutClamped: effectiveTimeoutMs !== requestedTimeoutMs,
+  };
+}
+
 export function clampWaitTimeoutMs(raw, {
   defaultMs = WAIT_TIMEOUT_DEFAULT_MS,
   minMs = WAIT_TIMEOUT_MIN_MS,
   maxMs = WAIT_TIMEOUT_MAX_MS,
 } = {}) {
-  if (raw === null || raw === undefined || String(raw).trim() === '') return defaultMs;
-  const num = Number(raw);
-  if (!Number.isFinite(num)) return defaultMs;
-  return Math.min(maxMs, Math.max(minMs, Math.round(num)));
+  return resolveWaitTimeoutInfo(raw, { defaultMs, minMs, maxMs }).effectiveTimeoutMs;
 }
 
 export function buildExpectedRepoDigests(ctx, record) {
@@ -417,8 +430,15 @@ async function raceWaitWithQuotaAndRefTimer({
 
 export async function handleExecutionRunWait(ctx, req, res, url, record, bootId) {
   const waitController = getRunsWaitController(ctx);
+  const timeoutInfo = resolveWaitTimeoutInfo(url.searchParams.get('timeoutMs'));
+  const timeoutFields = {
+    requestedTimeoutMs: timeoutInfo.requestedTimeoutMs,
+    effectiveTimeoutMs: timeoutInfo.effectiveTimeoutMs,
+    timeoutClamped: timeoutInfo.timeoutClamped,
+  };
+  const sendWaitJson = (statusCode, payload) => sendMaskedWaitJson(ctx, res, statusCode, { ...payload, ...timeoutFields });
   if (waitController.isShuttingDown()) {
-    await sendMaskedWaitJson(ctx, res, 503, {
+    await sendWaitJson(503, {
       ok: false,
       code: 'SERVER_SHUTTING_DOWN',
       error: '服务正在停机，已拒绝新的终态等待请求。',
@@ -428,7 +448,7 @@ export async function handleExecutionRunWait(ctx, req, res, url, record, bootId)
 
   const runId = cleanString(url.searchParams.get('runId') || '', 240);
   if (!runId) {
-    await sendMaskedWaitJson(ctx, res, 400, {
+    await sendWaitJson(400, {
       ok: false,
       code: 'RUN_ID_REQUIRED',
       error: '必须提供 runId 参数。',
@@ -436,7 +456,7 @@ export async function handleExecutionRunWait(ctx, req, res, url, record, bootId)
     return;
   }
 
-  const timeoutMs = clampWaitTimeoutMs(url.searchParams.get('timeoutMs'));
+  const timeoutMs = timeoutInfo.effectiveTimeoutMs;
   const sessionIdHint = cleanString(url.searchParams.get('sessionId') || '', 240);
   const { storageRoot, expectedDigests } = buildExpectedRepoDigests(ctx, record);
 
@@ -449,7 +469,7 @@ export async function handleExecutionRunWait(ctx, req, res, url, record, bootId)
       homeDir: ctx.effectiveHomeDir,
     }).catch(() => null);
     if (!revRun || (revRun.repoId && revRun.repoId !== record.id)) {
-      await sendMaskedWaitJson(ctx, res, 404, {
+      await sendWaitJson(404, {
         ok: false,
         code: 'RUN_NOT_FOUND',
         error: `未找到属于当前仓库的运行任务：${runId}`,
@@ -459,7 +479,7 @@ export async function handleExecutionRunWait(ctx, req, res, url, record, bootId)
 
     const revStatus = String(revRun.status || 'running');
     if (revStatus === 'awaiting_confirmation' || REVIEW_TERMINAL_STATES.has(revStatus)) {
-      await sendMaskedWaitJson(ctx, res, 200, buildReviewRunWaitPayload(revRun, {
+      await sendWaitJson(200, buildReviewRunWaitPayload(revRun, {
         source: 'disk_settled',
         bootId,
         repoId: record.id,
@@ -469,7 +489,7 @@ export async function handleExecutionRunWait(ctx, req, res, url, record, bootId)
 
     const inFlightPromise = waitForReviewRun(runId);
     if (!inFlightPromise) {
-      await sendMaskedWaitJson(ctx, res, 200, buildReviewRunWaitPayload(revRun, {
+      await sendWaitJson(200, buildReviewRunWaitPayload(revRun, {
         source: 'disk_fallback',
         bootId,
         repoId: record.id,
@@ -487,7 +507,7 @@ export async function handleExecutionRunWait(ctx, req, res, url, record, bootId)
       res,
     });
     if (!waited.acquired) {
-      await sendMaskedWaitJson(ctx, res, waited.rejection.statusCode, {
+      await sendWaitJson(waited.rejection.statusCode, {
         ok: false,
         code: waited.rejection.code,
         ...(waited.rejection.limitScope ? { limitScope: waited.rejection.limitScope, limit: waited.rejection.limit } : {}),
@@ -497,7 +517,7 @@ export async function handleExecutionRunWait(ctx, req, res, url, record, bootId)
     }
     if (waited.outcome === 'disconnect') return;
     if (waited.outcome === 'teardown') {
-      await sendMaskedWaitJson(ctx, res, 503, {
+      await sendWaitJson(503, {
         ok: false,
         code: 'SERVER_SHUTTING_DOWN',
         error: '服务正在停机，已中止终态等待请求。',
@@ -514,7 +534,7 @@ export async function handleExecutionRunWait(ctx, req, res, url, record, bootId)
     const latestStatus = String(latestRev.status || 'running');
     const nowSettled = latestStatus === 'awaiting_confirmation' || REVIEW_TERMINAL_STATES.has(latestStatus);
     const isTimedOut = waited.outcome === 'timeout' && !nowSettled;
-    await sendMaskedWaitJson(ctx, res, 200, buildReviewRunWaitPayload(latestRev, {
+    await sendWaitJson(200, buildReviewRunWaitPayload(latestRev, {
       source: 'memory',
       timedOut: isTimedOut,
       bootId,
@@ -527,7 +547,7 @@ export async function handleExecutionRunWait(ctx, req, res, url, record, bootId)
   const liveSnap = ctx.sessionRegistry?.getRunSnapshot?.(runId) || null;
   if (liveSnap) {
     if (!isRunOwnedByRepo(liveSnap, record, expectedDigests)) {
-      await sendMaskedWaitJson(ctx, res, 404, {
+      await sendWaitJson(404, {
         ok: false,
         code: 'RUN_NOT_FOUND',
         error: `未找到属于当前仓库的运行任务：${runId}`,
@@ -544,7 +564,7 @@ export async function handleExecutionRunWait(ctx, req, res, url, record, bootId)
         runId,
         sessionId: liveSnap.sessionId,
       });
-      await sendMaskedWaitJson(ctx, res, 200, buildExecRunWaitPayload(liveSnap, {
+      await sendWaitJson(200, buildExecRunWaitPayload(liveSnap, {
         source: 'memory',
         bootId,
         repoId: record.id,
@@ -555,7 +575,7 @@ export async function handleExecutionRunWait(ctx, req, res, url, record, bootId)
 
     const waitPromise = ctx.sessionRegistry?.waitForRun?.(runId) || null;
     if (!waitPromise) {
-      await sendMaskedWaitJson(ctx, res, 200, buildExecRunWaitPayload(liveSnap, {
+      await sendWaitJson(200, buildExecRunWaitPayload(liveSnap, {
         source: 'memory',
         bootId,
         repoId: record.id,
@@ -573,7 +593,7 @@ export async function handleExecutionRunWait(ctx, req, res, url, record, bootId)
       res,
     });
     if (!waited.acquired) {
-      await sendMaskedWaitJson(ctx, res, waited.rejection.statusCode, {
+      await sendWaitJson(waited.rejection.statusCode, {
         ok: false,
         code: waited.rejection.code,
         ...(waited.rejection.limitScope ? { limitScope: waited.rejection.limitScope, limit: waited.rejection.limit } : {}),
@@ -583,7 +603,7 @@ export async function handleExecutionRunWait(ctx, req, res, url, record, bootId)
     }
     if (waited.outcome === 'disconnect') return;
     if (waited.outcome === 'teardown') {
-      await sendMaskedWaitJson(ctx, res, 503, {
+      await sendWaitJson(503, {
         ok: false,
         code: 'SERVER_SHUTTING_DOWN',
         error: '服务正在停机，已中止终态等待请求。',
@@ -604,7 +624,7 @@ export async function handleExecutionRunWait(ctx, req, res, url, record, bootId)
           sessionId: afterSnap.sessionId,
         })
       : { pendingTxnId: null, txnStatus: null };
-    await sendMaskedWaitJson(ctx, res, 200, buildExecRunWaitPayload(afterSnap, {
+    await sendWaitJson(200, buildExecRunWaitPayload(afterSnap, {
       source: 'memory',
       timedOut: isTimedOut,
       bootId,
@@ -625,7 +645,7 @@ export async function handleExecutionRunWait(ctx, req, res, url, record, bootId)
   if (queuedRes.statusCode === 200) {
     const runState = String(queuedRes.body?.status || queuedRes.status || 'running');
     const isTerm = TERMINAL_RUN_STATES.has(runState);
-    await sendMaskedWaitJson(ctx, res, 200, {
+    await sendWaitJson(200, {
       ok: true,
       kind: 'queued_run',
       source: 'disk_fallback',
@@ -667,7 +687,7 @@ export async function handleExecutionRunWait(ctx, req, res, url, record, bootId)
       sessionId: diskTurn.sessionId,
     });
     const isTerm = TERMINAL_RUN_STATES.has(diskTurn.runState);
-    await sendMaskedWaitJson(ctx, res, 200, {
+    await sendWaitJson(200, {
       ok: true,
       kind: 'execution_run',
       source: 'disk_fallback',
@@ -689,7 +709,7 @@ export async function handleExecutionRunWait(ctx, req, res, url, record, bootId)
     return;
   }
 
-  await sendMaskedWaitJson(ctx, res, 404, {
+  await sendWaitJson(404, {
     ok: false,
     code: 'RUN_NOT_FOUND',
     error: `未找到属于当前仓库的运行任务：${runId}`,

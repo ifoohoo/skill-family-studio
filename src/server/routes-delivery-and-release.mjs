@@ -9,7 +9,11 @@ import {
   inspectGitBranches,
   readGitDiffPreview,
 } from '../facets/git-ops.mjs';
-import { runReleaseSkillWorkflowStep } from '../facets/release-workflow.mjs';
+import {
+  readReleaseUnitsWhitelist,
+  runReleaseSkillWorkflowStep,
+  validateReleaseUnitSelection,
+} from '../facets/release-workflow.mjs';
 import { readPendingConfirmStore, readUiState } from '../runtime-store.mjs';
 import { maskDeepStringsWithSecrets, sendJson } from './http-security.mjs';
 
@@ -132,6 +136,7 @@ export async function handlePostDeliveryAndReleaseRoutes(ctx, mut, req, res, url
           extraSecrets,
           homeDir: ctx.effectiveHomeDir,
           runtimeBaseDir: ctx.runtimeBaseDir,
+          repoId: target.targetRecord?.id || null,
           assertReviewGateClear: ctx.assertReviewGateClear,
           reviewGateContext,
         });
@@ -209,6 +214,10 @@ export async function handlePostDeliveryAndReleaseRoutes(ctx, mut, req, res, url
       const target = await resolveDeliveryWriteTarget(ctx, mut, res, url);
       if (!target) return;
       const stepId = String(mut.body.step || 'status').trim().toLowerCase();
+      if (['prepare', 'publish'].includes(stepId) && (mut.body.unit !== undefined || mut.body.units !== undefined)) {
+        const whitelist = await readReleaseUnitsWhitelist(target.targetRepoReal || ctx.activeRootReal);
+        validateReleaseUnitSelection({ unit: mut.body.unit ?? null, units: mut.body.units ?? null, whitelistIds: whitelist.ids });
+      }
       if (['prepare', 'approve', 'publish', 'finish', 'reconcile'].includes(stepId)) {
         await ctx.assertReviewGateClear({
           record: target.targetRecord,
@@ -277,6 +286,8 @@ export async function handlePostDeliveryAndReleaseRoutes(ctx, mut, req, res, url
         confirmVersion: mut.body.confirmVersion || null,
         otpCode: mut.body.otpCode || mut.body.otp || null,
         hitlConfirmed: mut.body.hitlConfirmed === true,
+        unit: mut.body.unit ?? null,
+        units: mut.body.units ?? null,
       });
       sendJson(res, 200, { ...maskDeepStringsWithSecrets(out, extraSecrets), ...mut.issueNextCsrfFields() });
     })();

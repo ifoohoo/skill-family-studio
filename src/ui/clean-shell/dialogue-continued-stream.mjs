@@ -88,7 +88,7 @@ export function startContinuedDialogueStream({
             if (fallbackText) contTurn.text = fallbackText;
           }
           if (!contTurn.artifactDraft && contTurn.text) {
-            const parsedDraft = extractInlineArtifactDraftFromText(contTurn.text);
+            const parsedDraft = extractInlineArtifactDraftFromText(contTurn.text, { snap: opts?.snap });
             if (parsedDraft) contTurn.artifactDraft = parsedDraft;
           }
           if (dlg.eventSource === es) dlg.eventSource = null;
