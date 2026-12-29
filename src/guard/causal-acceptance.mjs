@@ -13,11 +13,7 @@ import {
   readGuardAuditEvents,
   verifyGuardAuditChain,
 } from './guard-audit-chain.mjs';
-import {
-  auditCommittedRange,
-  collectControlledCommitEntries,
-  readFixedGitHead,
-} from './causal-commit-audit.mjs';
+import { auditCommittedRange, collectControlledCommitEntries, collectMatchingControlledCommitEntries, readFixedGitHead } from './causal-commit-audit.mjs';
 import { selectPrimaryRunRecord } from './causal-run-records.mjs';
 export { selectPrimaryRunRecord } from './causal-run-records.mjs';
 export const CHECK_GATES_SCHEMA_VERSION = '2.0';
@@ -482,11 +478,12 @@ export async function buildCausalAcceptance({
     const startEntriesForCommit = extractDirtyEntries(primary?.startSnapshot);
     const metaPathSet = new Set((Array.isArray(metaEntries) ? metaEntries : [])
       .map(e => String(e?.path ?? e?.relPath ?? '').trim().replace(/\\/g, '/').replace(/^\.\//, '')).filter(Boolean));
+    const matchingControlledCommitEntries = !hasCommitMeta
+      ? collectMatchingControlledCommitEntries(selection?.repoRecords, commitBaseHead, liveHeadStart)
+      : [];
     const baselineEntries = hasCommitMeta
-      ? (Array.isArray(metaEntries)
-          ? collectControlledCommitEntries((Array.isArray(startEntriesForCommit) ? startEntriesForCommit : []).filter(e => metaPathSet.has(e.path)), metaEntries)
-          : null)
-      : endEntries;
+      ? (Array.isArray(metaEntries) ? collectControlledCommitEntries((Array.isArray(startEntriesForCommit) ? startEntriesForCommit : []).filter(e => metaPathSet.has(e.path)), metaEntries) : null)
+      : (matchingControlledCommitEntries.length > 0 ? collectControlledCommitEntries(endEntries || [], matchingControlledCommitEntries) : endEntries);
     let audit = null;
     if (!liveHeadStart) commitErrors.add('HISTORY_REWRITTEN');
     else if (recordedHead && liveHeadStart !== recordedHead) commitErrors.add('RECORDED_HEAD_MISMATCH');

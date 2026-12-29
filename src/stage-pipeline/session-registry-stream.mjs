@@ -72,6 +72,9 @@ export function createRunEmitter(run, { rootReal, maxEventsPerRun }) {
       payload.deltaText = scrubWithWorktree(payload.deltaText);
       if (payload.delta === undefined) payload.delta = payload.deltaText;
     }
+    if (safeType === 'message_reset' && typeof payload.assistantText === 'string') {
+      payload.assistantText = scrubWithWorktree(payload.assistantText);
+    }
     if (typeof payload.outputPreview === 'string') {
       payload.outputPreview = scrubWithWorktree(payload.outputPreview);
     }
@@ -90,6 +93,8 @@ export function createRunEmitter(run, { rootReal, maxEventsPerRun }) {
 
     if (safeType === 'thought_delta' && typeof payload.deltaText === 'string') {
       run.thoughtText += payload.deltaText;
+    } else if (safeType === 'message_reset' && typeof payload.assistantText === 'string') {
+      run.assistantText = payload.assistantText;
     } else if (safeType === 'message_delta' && typeof payload.deltaText === 'string') {
       run.assistantText += payload.deltaText;
     } else if (safeType === 'file_diff') {

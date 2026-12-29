@@ -194,6 +194,12 @@ export function renderRequirementLedgerToolbarActions(doc, {
       if (typeof requestAnimationFrame === 'function') requestAnimationFrame(focusComposer);
       else focusComposer();
     }, !writable));
+    const lockBtn = testBtn(t('requirements.refresh_version_lock_btn'), 'stage2-refresh-version-lock-btn', 'st-btn st-btn-xs', () => {
+      if (!writable) return;
+      opts?.onOpenExecutionDrawer?.({ actionId: 'version_lock_refresh' });
+    }, !writable || typeof opts?.onOpenExecutionDrawer !== 'function');
+    lockBtn.title = t('requirements.refresh_version_lock_tip');
+    actions.append(lockBtn);
   }
   return actions;
 }
@@ -344,9 +350,7 @@ export function renderRequirementsSummaryStrip(doc, {
     conclusionText: isUnconfRepo
       ? t('requirements.conclusionbase_current_dir_not_yet_traceability_config_add_requirement_write_isolated_ledger', { conclusion_base: conclusionBase })
       : `${conclusionBase}。`,
-    secondaryActions: [
-      { label: t('requirements.refresh'), testId: 'req-refresh-btn', onClick: refreshLedger },
-    ],
+    secondaryActions: [],
     primaryAction: isUnconfRepo
       ? {
           label: t('requirements.initialize_project_trace_config'),
@@ -358,25 +362,6 @@ export function renderRequirementsSummaryStrip(doc, {
             opts.onTriggerInitTrace?.();
           },
         }
-      : (hideNaturalChangePrimary
-          ? null
-          : {
-              label: t('requirements.proposal'),
-              testId: 'req-natural-change-cta-btn',
-              disabled: !writable,
-              ...(!writable ? { title: t('requirements.current_places_readonly_mode_readonly_none_dialogue_proposal') } : {}),
-              onClick: () => {
-                if (!writable || typeof opts.onOpenTab !== 'function') return;
-                const dlgState = ensureCleanShellState(state).dialogue;
-                if (typeof dlgState.composerText !== 'string') dlgState.composerText = '';
-                opts.onOpenTab('dialogue');
-                const focusComposer = () => {
-                  const input = doc.querySelector?.('[data-testid="clean-acp-composer-input"]');
-                  if (input && typeof input.focus === 'function') input.focus();
-                };
-                if (typeof requestAnimationFrame === 'function') requestAnimationFrame(focusComposer);
-                else focusComposer();
-              },
-            }),
+      : null,
   });
 }

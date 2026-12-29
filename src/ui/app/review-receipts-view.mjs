@@ -104,10 +104,12 @@ export function renderDocumentIndependentReviewStrip(doc, indRev, { createBadge 
   lbl.className = 'st-muted-xs';
   const badgeNode = createBadge(doc, meta.fullLabel, meta.tone, { withDot: true });
   const plainVerdict = formatPlainDecision(indRev.decision);
+  const rawFileName = indRev.fileName || indRev.reviewFile || 'review.json';
   const detail = doc.createElement('span');
   detail.className = 'st-muted-xs st-tabular';
+  detail.title = rawFileName;
   detail.textContent = [
-    indRev.fileName || indRev.reviewFile || 'review.json',
+    t('requirements.receipt_record_display_label'),
     plainVerdict ? t('requirements.conclusion_plainverdict', { plain_verdict: plainVerdict }) : '',
   ].filter(Boolean).join(' | ');
   left.append(lbl, badgeNode, detail);
@@ -129,6 +131,7 @@ export function renderDocumentIndependentReviewStrip(doc, indRev, { createBadge 
     body.className = 'st-ind-review-details-body st-muted-xs';
     const plainReviewer = formatPlainReviewer(indRev.reviewer);
     body.textContent = [
+      rawFileName ? t('requirements.receipt_file_in_details', { file_name: rawFileName }) : '',
       indRev.summary ? t('requirements.summary_indrev_summary', { summary: indRev.summary }) : '',
       warningsList.length > 0 ? t('requirements.warning_warningslist_join', { join: warningsList.join('；') }) : '',
       indRev.decision ? t('requirements.original_indrev_decision', { decision: indRev.decision }) : '',

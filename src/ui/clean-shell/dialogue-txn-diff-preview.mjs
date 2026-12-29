@@ -72,6 +72,8 @@ function appendReadonlyDiffPayload(container, payload, { mk, badge, extraControl
 export function openReadonlyTxnDiffWideDialog(doc, {
   normalizedPath,
   payload,
+  siblingPaths = [],
+  onLoadSiblingDiff = null,
 } = {}) {
   if (!doc || typeof doc.createElement !== 'function') return null;
   const { mk, badge, testBtn } = createDom(doc);
@@ -94,20 +96,92 @@ export function openReadonlyTxnDiffWideDialog(doc, {
     dialog.remove?.();
   };
 
+  let activePath = String(normalizedPath || '').trim();
+  const titleEl = mk('strong', activePath, 'st-primary-title');
+  const linesHintEl = mk('span', '', 'st-muted-xs st-tabular');
+  linesHintEl.setAttribute('data-testid', 'txn-file-diff-wide-lines-hint');
+
   const head = mk('div', null, 'st-focus-card-head st-txn-diff-wide-head');
   const titleWrap = mk('div', null, 'st-graph-controls');
   titleWrap.append(
-    mk('strong', normalizedPath || '', 'st-primary-title'),
+    titleEl,
     badge(t('dialogue.txn_diff_wide_readonly_badge'), 'zinc'),
+    linesHintEl,
   );
   const closeBtn = testBtn(t('shell.close'), 'txn-file-diff-wide-close-btn', 'st-btn st-btn-xs', closeDialog);
   head.append(titleWrap, closeBtn);
 
+  const uniqueSiblings = Array.isArray(siblingPaths)
+    ? [...new Set(siblingPaths.map(p => String(p || '').trim()).filter(Boolean))]
+    : [];
+  const switcherBar = uniqueSiblings.length > 1 && typeof onLoadSiblingDiff === 'function'
+    ? mk('div', null, 'st-graph-controls st-txn-diff-wide-switcher')
+    : null;
+  const contentWrap = mk('div', null, 'st-txn-diff-wide-body-wrap');
   const content = mk('div', null, 'st-txn-diff-wide-body');
   content.setAttribute('data-testid', 'txn-file-diff-wide-body');
-  appendReadonlyDiffPayload(content, payload, { mk, badge });
+  const fadeHint = mk('div', null, 'st-txn-diff-wide-fade');
+  fadeHint.setAttribute('aria-hidden', 'true');
+  contentWrap.append(content, fadeHint);
 
-  dialog.append(head, content);
+  const syncScrollHint = nextPayload => {
+    const lineCount = Array.isArray(nextPayload?.lines) ? nextPayload.lines.length : 0;
+    if (lineCount > 0) {
+      linesHintEl.textContent = lineCount > 24
+        ? t('dialogue.txn_diff_wide_lines_scroll_hint', { count: lineCount })
+        : t('dialogue.txn_diff_wide_lines_count', { count: lineCount });
+    } else {
+      linesHintEl.textContent = '';
+    }
+    const isScrollable = lineCount > 24 || (Number(content.scrollHeight) > Number(content.clientHeight) + 8);
+    fadeHint.classList?.toggle?.('is-visible', Boolean(isScrollable));
+  };
+
+  const renderActivePayload = (pathStr, nextPayload) => {
+    activePath = pathStr;
+    dialog.setAttribute('data-diff-file', pathStr);
+    dialog.setAttribute('aria-label', t('dialogue.txn_diff_wide_dialog_aria', { path: pathStr }));
+    titleEl.textContent = pathStr;
+    appendReadonlyDiffPayload(content, nextPayload, { mk, badge });
+    syncScrollHint(nextPayload);
+    if (switcherBar) {
+      for (const pill of (switcherBar.querySelectorAll?.('[data-diff-switch-path]') || [])) {
+        pill.classList?.toggle?.('is-active', pill.getAttribute('data-diff-switch-path') === pathStr);
+      }
+    }
+  };
+
+  if (switcherBar) {
+    let switchSeq = 0;
+    switcherBar.setAttribute('data-testid', 'txn-file-diff-wide-switcher');
+    for (const sPath of uniqueSiblings) {
+      const shortName = sPath.split('/').pop() || sPath;
+      const sBtn = testBtn(shortName, null, `st-btn st-btn-xs${sPath === activePath ? ' is-active' : ''}`, async () => {
+        if (sPath === activePath) return;
+        const mySeq = ++switchSeq;
+        content.replaceChildren(mk('div', t('dialogue.in_progress_load_row_diff'), 'st-muted-xs'));
+        try {
+          const loaded = await onLoadSiblingDiff(sPath);
+          if (mySeq !== switchSeq) return;
+          renderActivePayload(sPath, loaded);
+        } catch (err) {
+          if (mySeq !== switchSeq) return;
+          content.replaceChildren(mk('div', resolveServerMessage(err, 'dialogue.read_txn_diff_failed'), 'st-wb-inline-error'));
+        }
+      });
+      sBtn.title = sPath;
+      sBtn.setAttribute('data-diff-switch-path', sPath);
+      switcherBar.append(sBtn);
+    }
+  }
+
+  content.addEventListener('scroll', () => {
+    const remaining = (Number(content.scrollHeight) || 0) - (Number(content.scrollTop) || 0) - (Number(content.clientHeight) || 0);
+    fadeHint.classList?.toggle?.('is-visible', remaining > 12);
+  });
+
+  renderActivePayload(activePath, payload);
+  dialog.append(head, ...(switcherBar ? [switcherBar] : []), contentWrap);
   dialog.addEventListener('cancel', ev => {
     ev?.preventDefault?.();
     closeDialog();
@@ -144,6 +218,7 @@ export function renderTxnFileDiffDetails(doc, {
   apiJson,
   dlg,
   defaultOpen = false,
+  siblingPaths = [],
 } = {}) {
   const { mk, badge, testBtn } = createDom(doc);
   if (!txnId || typeof apiJson !== 'function') return null;
@@ -177,7 +252,15 @@ export function renderTxnFileDiffDetails(doc, {
           'st-btn st-btn-xs',
           () => {
             const cached = dlg.txnDiffCache?.[cacheKey] || payload;
-            openReadonlyTxnDiffWideDialog(doc, { normalizedPath, payload: cached });
+            const loadSiblingDiff = async siblingPath => {
+              const sibKey = `${effectiveRepo}::${txnId}::${siblingPath}`;
+              if (dlg.txnDiffCache?.[sibKey]) return dlg.txnDiffCache[sibKey];
+              const repoParam = effectiveRepo ? `repo=${encodeURIComponent(effectiveRepo)}&` : '';
+              const sibRes = await apiJson(`/api/studio/txn/diff?${repoParam}txnId=${encodeURIComponent(txnId)}&path=${encodeURIComponent(siblingPath)}`);
+              dlg.txnDiffCache[sibKey] = sibRes;
+              return sibRes;
+            };
+            openReadonlyTxnDiffWideDialog(doc, { normalizedPath, payload: cached, siblingPaths, onLoadSiblingDiff: loadSiblingDiff });
           },
         )
       : null;

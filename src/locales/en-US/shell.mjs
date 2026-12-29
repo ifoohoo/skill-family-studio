@@ -147,7 +147,6 @@ export default Object.freeze({
   "shell.design_onboarding_shell_tabs": "English message for shell.design_onboarding_shell_tabs",
   "shell.develop_task_onboarding_shell_tabs": "English message for shell.develop_task_onboarding_shell_tabs",
   "shell.manual": "English message for shell.manual",
-  "shell.doc_count_doc_review": "English message for shell.doc_count_doc_review",
   "shell.published_tool": "English message for shell.published_tool",
   "shell.completed_six_step_onboarding_manual": "English message for shell.completed_six_step_onboarding_manual",
   "shell.onboarding_step_stepnum_step_totalsteps": "English message for shell.onboarding_step_stepnum_step_totalsteps {step_num} {total_steps}",
@@ -166,7 +165,6 @@ export default Object.freeze({
   "shell.pending": "English message for shell.pending",
   "shell.rework_st_reason": "English message for shell.rework_st_reason {reason}",
   "shell.review_lock_round_tabrevprog_blockingcount_tabrevprog_unresolvedannotations_item_unreviewed_only_after_complete": "English message for shell.review_lock_round_tabrevprog_blockingcount_tabrevprog_unresolvedannotations_item_unreviewed_only_after_complete {blocking_count}",
-  "shell.doc_count_doc_review_prog_decided_prog_total": "English message for shell.doc_count_doc_review_prog_decided_prog_total {decided} {total}",
   "shell.in_progress_read_user_manual_esc_back_workbench": "English message for shell.in_progress_read_user_manual_esc_back_workbench",
   "shell.user_manual_description": "English message for shell.user_manual_description",
   "shell.test": "English message for shell.test",
@@ -305,7 +303,6 @@ export default Object.freeze({
   "shell.not_yet_complete_human_review_doc_requirement_row_verify_progress_separate": "English message for shell.not_yet_complete_human_review_doc_requirement_row_verify_progress_separate",
   "shell.go_stage_review": "English message for shell.go_stage_review",
   "shell.pending_confirm_revision_pendingconfirmcount": "English message for shell.pending_confirm_revision_pendingconfirmcount {pending_confirm_count}",
-  "shell.current_repo_agent_revision_human_confirm_go_stage_check_change_count": "English message for shell.current_repo_agent_revision_human_confirm_go_stage_check_change_count",
   "shell.go_stage": "English message for shell.go_stage",
   "shell.stable_track_rework_alert_publishedrework_length": "English message for shell.stable_track_rework_alert_publishedrework_length {length}",
   "shell.online_stable_pending_separate_check_colleague": "English message for shell.online_stable_pending_separate_check_colleague",
@@ -478,5 +475,12 @@ export default Object.freeze({
   "shell.release_git_summary_timeout": "Reading Git status timed out after 10 seconds. Click retry to refresh Git status.",
   "shell.release_unit_selector_label": "Release units (all selected by default; choose the units to release)",
   "shell.release_unit_select_at_least_one": "Select at least one release unit before continuing",
-  "shell.delivery_ready": "English message for shell.delivery_ready"
+  "shell.delivery_ready": "English message for shell.delivery_ready",
+  "shell.go_stage_1": "Go to Stage 1",
+  "shell.go_stage_2": "Go to Stage 2",
+  "shell.go_stage_3": "Go to Stage 3",
+  "shell.go_stage_4": "Go to Stage 4",
+  "shell.go_stage_5": "Go to Stage 5",
+  "shell.current_repo_agent_revision_human_confirm_go_stage_num": "This repository has agent revisions awaiting confirmation or rollback. Go to Stage {stage_num} to review them.",
+  "shell.topbar_running_version_title": "Running version: {version}"
 });

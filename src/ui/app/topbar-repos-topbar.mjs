@@ -42,7 +42,7 @@ import { deriveStageObservation } from '../clean-shell/stage-observation.mjs';
 import { STAGE_NUM_TO_CLEAN_TAB, derivePendingConfirmTargetStage, resolveCleanTabStageNum } from '../clean-shell/pending-confirm-stage.mjs';
 import { syncRuntimeUpgradeBanner } from './runtime-freshness-banner.mjs';
 import { createStage4TopbarHealthIssue } from '../clean-shell/stage4-gate-blockers.mjs';
-import { apiJson, apiJsonWithSilentCsrf, showStudioToast } from './api-and-feedback.mjs';
+import { apiJson, apiJsonWithSilentCsrf, showStudioToast } from './api-and-feedback.mjs'; import { getGoStageCtaLabel, getPendingConfirmDetailText } from './topbar-pending-confirm-helper.mjs'; import { syncTopbarVersionBadge } from './topbar-version-badge.mjs';
 const REVIEW_SUMMARY_KEYS = Object.freeze({ base: 'shell.review_approved_base', changes: 'shell.review_approved_changes', unresolved: 'shell.review_approved_unresolved', changesUnresolved: 'shell.review_approved_changes_unresolved',
   baseBaseline: 'shell.review_approved_base_with_baseline', changesBaseline: 'shell.review_approved_changes_with_baseline', unresolvedBaseline: 'shell.review_approved_unresolved_with_baseline', fullBaseline: 'shell.review_approved_full_with_baseline' });
 function syncTopbarRepoCreateImportButtons() {
@@ -536,8 +536,8 @@ export function collectTopbarHealthIssues(curRepo) {
     issues.push({
       id: 'pending-confirm', targetStageNum, targetTab, code: 'GLOBAL_REWORK_ALERT', priority: 4.2, severity: 'warn',
       title: t('shell.pending_confirm_revision_pendingconfirmcount', { pending_confirm_count: pendingConfirmCount }),
-      detail: t('shell.current_repo_agent_revision_human_confirm_go_stage_check_change_count'),
-      ctaLabel: onTargetStage ? t('shell.action_bar_locate_pending_revision') : t('shell.go_stage'),
+      detail: getPendingConfirmDetailText(targetStageNum),
+      ctaLabel: onTargetStage ? t('shell.action_bar_locate_pending_revision') : getGoStageCtaLabel(targetStageNum),
       nextAction: onTargetStage ? 'other-sessions-pending-confirm-fold' : 'topbar-health-jump-pending-confirm',
       onJump: () => {
         closeTopbarHealthPopover();
@@ -629,16 +629,8 @@ export function closeTopbarHealthPopover() { state.healthPopoverOpen = false;
 export function renderTopbarHealthLight() {
   if (typeof document === 'undefined') return;
   const isRoConsumer = Boolean(appActions.isCleanReadOnlyConsumer?.());
-  syncRuntimeUpgradeBanner(document, {
-    state,
-    runtimeFreshness: state.runtimeFreshness || state.env?.runtimeFreshness || state.envState?.runtimeFreshness || null,
-    isReadOnlyConsumer: isRoConsumer,
-    onRequestRestart: () => {
-      if (typeof appActions.requestRuntimeRestart === 'function') { void appActions.requestRuntimeRestart(); return; }
-      const rb = document.getElementById('topbarRuntimeRestartBtn');
-      if (rb && !rb.hidden) rb.click?.();
-    },
-  });
+  syncTopbarVersionBadge(document, { studioVersion: state.studioVersion, isReadOnlyConsumer: isRoConsumer });
+  syncRuntimeUpgradeBanner(document, { state, runtimeFreshness: state.runtimeFreshness || state.env?.runtimeFreshness || state.envState?.runtimeFreshness || null, isReadOnlyConsumer: isRoConsumer, onRequestRestart: () => { if (typeof appActions.requestRuntimeRestart === 'function') { void appActions.requestRuntimeRestart(); return; } const rb = document.getElementById('topbarRuntimeRestartBtn'); if (rb && !rb.hidden) rb.click?.(); } });
   const btn = document.getElementById('st-topbar-health-btn');
   const pop = document.getElementById('st-topbar-health-popover');
   if (!btn || !pop) return;

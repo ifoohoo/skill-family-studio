@@ -773,7 +773,7 @@ export function renderRequirementsLedgerSection(doc, {
       remountRequirementsIfActive();
     },
   });
-  const inboxPanelEl = renderRequirementsInboxPanel(doc, { state, rq, curRepoId, writable, apiJson, onToast, remountRequirementsIfActive }); if (inboxPanelEl) primaryCanvas.append(inboxPanelEl);
+  const inboxPanelEl = renderRequirementsInboxPanel(doc, { state, rq, curRepoId, writable, apiJson, apiPost, onToast, remountRequirementsIfActive }); if (inboxPanelEl) primaryCanvas.append(inboxPanelEl);
   wrap.append(primaryCanvas);
 
   // Tier 3: 默认折叠台账统计与源目录详情

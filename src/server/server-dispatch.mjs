@@ -77,6 +77,7 @@ import {
   handlePostDeliveryAndReleaseRoutes,
   handleReadDeliveryGitRoutes,
 } from './routes-delivery-and-release.mjs';
+import { handlePostInboxMutationRoutes } from './routes-inbox-mutations.mjs';
 import { handlePostReadonlyAllowedRoutes } from './routes-post-readonly-allowed.mjs';
 import { handlePostSetupTxnPipelineRoutes } from './routes-post-setup-txn-pipeline.mjs';
 import { handlePostSessionsUiStateRoutes } from './routes-post-sessions-ui-state.mjs';
@@ -309,6 +310,7 @@ export function createStudioRequestHandler(ctx, { scrubTextWithSecrets }) {
         if (await handlePostWebappSkillpackRoutes(ctx, mut, req, res, url, pathname, reqMethod)) return;
         if (await handlePostReleasesRoutes(ctx, mut, req, res, url, pathname, reqMethod)) return;
         if (await handlePostReviewsAndInboxRoutes(ctx, mut, req, res, url, pathname, reqMethod)) return;
+        if (await handlePostInboxMutationRoutes(ctx, mut, req, res, url, pathname, reqMethod)) return;
         if (await handlePostDeliveryAndReleaseRoutes(ctx, mut, req, res, url, pathname, reqMethod)) return;
         if (await handlePostRepoPickerRoutes(ctx, mut, req, res, url, pathname, reqMethod)) return;
         if (await handlePostWorkbenchMiscRoutes(ctx, mut, req, res, url, pathname, reqMethod)) return;

@@ -27,29 +27,49 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
     ? (opts.lifecycleProgress?.activeSliceId || state?.lifecycleProgress?.activeSliceId || 'primary-slice')
     : null;
 
-  if (!Object.hasOwn(be.casesByRepo, curRepoId)) {
-    if (Array.isArray(state?.evalVaultCases) && state.evalVaultCases.length > 0) {
+  be.entryMissingByRepo = be.entryMissingByRepo || {};
+  be.entryPathByRepo = be.entryPathByRepo || {};
+  const needEvalLoad = !Object.hasOwn(be.casesByRepo, curRepoId) || !Object.hasOwn(be.entryMissingByRepo, curRepoId);
+  if (needEvalLoad) {
+    if (!Object.hasOwn(be.casesByRepo, curRepoId) && Array.isArray(state?.evalVaultCases) && state.evalVaultCases.length > 0) {
       be.casesByRepo[curRepoId] = state.evalVaultCases;
       be.digestByRepo[curRepoId] = state.evalVaultHumanOracleDigest || null;
-    } else if (!be.loadingByRepo[curRepoId] && typeof apiJson === 'function') {
+    }
+    if (!be.loadingByRepo[curRepoId] && typeof apiJson === 'function') {
+      const hadCases = Object.hasOwn(be.casesByRepo, curRepoId);
+      const prevEntryMissing = Boolean(be.entryMissingByRepo[curRepoId]);
+      const prevCasesLen = Array.isArray(be.casesByRepo[curRepoId]) ? be.casesByRepo[curRepoId].length : 0;
+      let shouldRerender = false;
       be.loadingByRepo[curRepoId] = true;
       void apiJson(`/api/studio/state?repo=${encodeURIComponent(curRepoId)}&module=tests`)
         .then(stRes => {
-          be.casesByRepo[curRepoId] = Array.isArray(stRes?.evalVaultCases) ? stRes.evalVaultCases : [];
+          const nextCases = Array.isArray(stRes?.evalVaultCases) ? stRes.evalVaultCases : [];
+          const nextMissing = Boolean(stRes?.blindEvalEntryMissing);
+          be.casesByRepo[curRepoId] = nextCases;
           be.digestByRepo[curRepoId] = stRes?.evalVaultHumanOracleDigest || null;
+          be.entryMissingByRepo[curRepoId] = nextMissing;
+          be.entryPathByRepo[curRepoId] = stRes?.blindEvalEntryPath || null;
           if (state && Array.isArray(stRes?.evalVaultCases)) {
             state.evalVaultCases = stRes.evalVaultCases;
           }
+          shouldRerender = !hadCases || nextCases.length !== prevCasesLen || nextMissing !== prevEntryMissing;
         })
         .catch(() => {
-          be.casesByRepo[curRepoId] = Array.isArray(state?.evalVaultCases) ? state.evalVaultCases : [];
+          if (!Object.hasOwn(be.casesByRepo, curRepoId)) {
+            be.casesByRepo[curRepoId] = Array.isArray(state?.evalVaultCases) ? state.evalVaultCases : [];
+            shouldRerender = true;
+          }
+          if (!Object.hasOwn(be.entryMissingByRepo, curRepoId)) {
+            be.entryMissingByRepo[curRepoId] = false;
+          }
         })
         .finally(() => {
           be.loadingByRepo[curRepoId] = false;
-          if ((state?.cleanTab === 'tests' || state?.cleanTab === 'dialogue') && state?.repoId === curRepoId) onRerender();
+          if (shouldRerender && (state?.cleanTab === 'tests' || state?.cleanTab === 'dialogue') && state?.repoId === curRepoId) onRerender();
         });
     }
   }
+  const isEntryMissing = Boolean(be.entryMissingByRepo[curRepoId]);
 
   const cases = Array.isArray(be.casesByRepo[curRepoId])
     ? be.casesByRepo[curRepoId]
@@ -130,7 +150,7 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
           ...(be.digestByRepo[curRepoId] ? { humanOracleDigest: be.digestByRepo[curRepoId] } : {}),
         });
         be.lastRunByRepo[curRepoId] = res;
-        be.entryMissing = false;
+        be.entryMissingByRepo[curRepoId] = false;
         shouldRefresh = true;
         runToast = {
           msg: res?.passed
@@ -158,7 +178,7 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
           };
           onToast?.(dlg.thresholdModal.errorMessage, { tone: 'warn' });
         } else if (code === 'BLIND_EVAL_ENTRY_MISSING') {
-          be.entryMissing = true;
+          be.entryMissingByRepo[curRepoId] = true;
           be.error = null;
           onToast?.(t('dialogue.blind_eval_entry_missing_toast'), { tone: 'warn' });
         } else {
@@ -227,6 +247,20 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
         onRerender();
         return;
       }
+      if (be.isNumericRule) {
+        dlg.thresholdModal = {
+          caseId: null,
+          caseItem: null,
+          sampleInput: sampleText,
+          errorMessage: t('dialogue.threshold_config_save'),
+          ruleThreshold: '500',
+          comparator: '<=',
+          unit: t('dialogue.default_currency_unit'),
+          delta: '1',
+        };
+        onRerender();
+        return;
+      }
       be.busy = true;
       be.error = null;
       onRerender();
@@ -268,7 +302,7 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
             delta: '1',
           };
         } else if (code === 'BLIND_EVAL_ENTRY_MISSING') {
-          be.entryMissing = true;
+          be.entryMissingByRepo[curRepoId] = true;
           be.error = null;
           onToast?.(t('dialogue.blind_eval_entry_missing_toast'), { tone: 'warn' });
         } else {
@@ -290,7 +324,7 @@ export function renderBlindEvalCard(doc, { state, dlg, opts, curRepoId, writable
   addBar.append(sampleInp, verdictSel, numLbl, addBtn);
   card.append(addBar);
 
-  if (be.entryMissing) {
+  if (isEntryMissing) {
     const entryGuide = mk('div', null, 'st-notice-banner is-warn st-blind-entry-guide');
     entryGuide.setAttribute('data-testid', 'blind-eval-entry-missing-guide');
     entryGuide.append(

@@ -21,7 +21,7 @@ import {
   formatStudioHostLabel,
 } from './state-and-tree.mjs';
 import { renderTxnDiffCard, startNewBlankDialogue } from './dialogue-mod-session-topbar.mjs';
-import { renderRestoredDerivedFilesBanner } from './restored-derived-banner.mjs';
+import { renderRestoredDerivedFilesBanner, renderRestoredOutOfScopeFilesBanner } from './restored-derived-banner.mjs';
 import { renderReviewReceiptArchiveCard } from './dialogue-review-and-compact.mjs';
 import {
   extractInlineArtifactDraftFromText,
@@ -213,7 +213,7 @@ export function renderDialogueStreamSection(doc, {
       if (typeof openTab === 'function') {
         const ctaRow = mk('div', null, 'st-graph-controls');
         ctaRow.append(
-          testBtn(t('dialogue.start_doc_count_review'), 'landing-open-review-btn', 'st-btn st-btn-xs', () => {
+          testBtn(t('dialogue.start_doc_count_review'), 'landing-open-review-btn', 'st-btn st-btn-xs is-recommended', () => {
             ensureCleanShellState(state).requirements.subView = 'review';
             openTab('requirements');
           }),
@@ -357,8 +357,12 @@ export function renderDialogueStreamSection(doc, {
           txnStatus: turn.txnStatus,
           stopReason: turn.stopReason || null,
           aborted: Boolean(turn.aborted),
+          toolProfile: turn.toolProfile || '',
           ...(Array.isArray(turn.restoredDerivedFiles) && turn.restoredDerivedFiles.length > 0
             ? { restoredDerivedFiles: turn.restoredDerivedFiles }
+            : {}),
+          ...(Array.isArray(turn.restoredOutOfScopeFiles) && turn.restoredOutOfScopeFiles.length > 0
+            ? { restoredOutOfScopeFiles: turn.restoredOutOfScopeFiles, outOfScopeWriteAlert: true }
             : {}),
         });
         if (diffEl) msgCard.append(diffEl);
@@ -368,6 +372,10 @@ export function renderDialogueStreamSection(doc, {
           const isAbandoned = ['discarded', 'aborted', 'rolled_back'].includes(String(turn.txnStatus || '').toLowerCase()) || Boolean(turn.aborted);
           const derivedCard = renderRestoredDerivedFilesBanner(doc, { restoredDerivedFiles: turn.restoredDerivedFiles, opts: txnOpts, isAbandoned, asStandaloneCard: true });
           if (derivedCard) msgCard.append(derivedCard);
+        }
+        if (turn.role === 'assistant' && !turn.isStreaming && Array.isArray(turn.restoredOutOfScopeFiles) && turn.restoredOutOfScopeFiles.length > 0) {
+          const oosCard = renderRestoredOutOfScopeFilesBanner(doc, { restoredOutOfScopeFiles: turn.restoredOutOfScopeFiles, toolProfile: turn.toolProfile || '', opts: txnOpts, asStandaloneCard: true });
+          if (oosCard) msgCard.append(oosCard);
         }
       }
 
@@ -624,7 +632,18 @@ export function renderDialogueStreamSection(doc, {
         const itemBox = mk('div', null, 'st-focus-stack');
         itemBox.setAttribute('data-testid', `other-session-pending-item-${pItem.txnId}`);
         const titleRow = mk('div', null, 'st-focus-card-head');
-        titleRow.append(mk('strong', formatOtherSessionTitle(pItem), 'st-muted-xs'));
+        const titleLeft = mk('div', null, 'st-graph-controls');
+        titleLeft.append(mk('strong', formatOtherSessionTitle(pItem), 'st-muted-xs'));
+        const tsRaw = pItem.completedAt || pItem.updatedAt || pItem.createdAt;
+        const tsDate = tsRaw ? new Date(tsRaw) : null;
+        if (tsDate && !Number.isNaN(tsDate.getTime())) {
+          const pad2 = n => String(n).padStart(2, '0');
+          const tsLabel = `${pad2(tsDate.getMonth() + 1)}-${pad2(tsDate.getDate())} ${pad2(tsDate.getHours())}:${pad2(tsDate.getMinutes())}`;
+          const tsEl = mk('span', tsLabel, 'st-muted-xs st-tabular');
+          tsEl.setAttribute('data-testid', `other-session-pending-time-${pItem.txnId}`);
+          titleLeft.append(tsEl);
+        }
+        titleRow.append(titleLeft);
         if (pItem.sessionId && typeof apiJson === 'function') {
           titleRow.append(testBtn(t('dialogue.source_session'), `other-session-jump-btn-${pItem.txnId}`, 'st-btn st-btn-xs', async () => {
             try {

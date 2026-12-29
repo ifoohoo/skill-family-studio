@@ -61,7 +61,9 @@ function resolveDraftStatusMeta(artifactMeta, type) {
   const globalStatuses = Array.isArray(artifactMeta?.allowedStatuses) ? artifactMeta.allowedStatuses.map(s => String(s ?? '').trim()).filter(Boolean) : [];
   const allowedStatuses = typeStatuses.length > 0 ? typeStatuses : (globalStatuses.length > 0 ? globalStatuses : [...STATUS_OPTIONS]);
   const rawDefault = String(cfg?.defaultStatus ?? '').trim();
-  const defaultStatus = rawDefault && allowedStatuses.includes(rawDefault) ? rawDefault : (allowedStatuses.includes('active') ? 'active' : allowedStatuses[0]);
+  const defaultStatus = allowedStatuses.includes('draft')
+    ? 'draft'
+    : (rawDefault && allowedStatuses.includes(rawDefault) ? rawDefault : (allowedStatuses.includes('active') ? 'active' : allowedStatuses[0]));
   return { allowedStatuses, defaultStatus };
 }
 
@@ -740,6 +742,11 @@ export function renderDialogueArtifactDraftCard(doc, {
           diffBox.append(lineEl);
         }
         prevBody.append(diffBox);
+      } else if (f?.summary || f?.contentPreview || f?.bodyPreview) {
+        const sumText = String(f.summary || f.contentPreview || f.bodyPreview).trim().slice(0, 260);
+        const sumEl = mk('div', sumText, 'st-muted-xs st-draft-summary-preview');
+        sumEl.setAttribute('data-testid', 'dialogue-draft-summary-preview');
+        prevBody.append(sumEl);
       }
 
       if (Array.isArray(f?.danglingDownstream) && f.danglingDownstream.length > 0) {

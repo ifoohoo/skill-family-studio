@@ -430,9 +430,11 @@ function computeAutoSidebarCollapsed() {
   const pref = getSidebarPref();
   if (pref === 'expanded') return false;
   if (pref === 'collapsed') return true;
-  if (state.persistedSidebarExplicit === true) return true;
   const vw = typeof window !== 'undefined' && Number(window.innerWidth) > 0 ? Number(window.innerWidth) : 1440;
-  if (vw <= 1023) return true;
+  if (vw <= 1023) {
+    return state._narrowSidebarManualOpen !== true;
+  }
+  if (state.persistedSidebarExplicit === true) return true;
   if (!isCleanShellActive()) return Boolean(state.navState?.sidebarCollapsed);
   if (vw >= 1680) return false;
   if (!Array.isArray(state.repos) || state.repos.length === 0 || !state.repoId) return false;

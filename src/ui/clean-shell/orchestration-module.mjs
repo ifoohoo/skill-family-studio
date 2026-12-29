@@ -29,6 +29,7 @@ import {
   renderReviewGateBlockerBanner,
 } from './shared-dom.mjs';
 import { ensureCleanShellState } from './state-and-tree.mjs';
+import { appendStage3RefreshVersionLockButton } from './orchestration-lock-btn.mjs'; import { buildStage3PendingDiffWorkbench } from './stage3-diff-workbench.mjs';
 
 function buildDeriveTasksPrompt(curRepoName, selectedReqs = []) {
   if (!Array.isArray(selectedReqs) || selectedReqs.length === 0) {
@@ -687,7 +688,11 @@ export function mountCleanOrchestrationModule(host, opts = {}) {
       }),
     );
     subNav.append(pills);
+    appendStage3RefreshVersionLockButton(subNav, { testBtn, state, snap, writable, isReadOnlyConsumer: Boolean(opts.isReadOnlyConsumer), onOpenExecutionDrawer: opts.onOpenExecutionDrawer });
     primaryCanvas.append(subNav);
+    const stage3Badge = (text, tone = 'zinc', bOpts) => mk('span', text, `st-badge st-badge-${tone}${bOpts?.withDot ? ' has-dot' : ''}`);
+    const stage3DiffWb = buildStage3PendingDiffWorkbench(doc, { mk, badge: stage3Badge, state, cleanState, curRepoId, pendingConfirmItems, writable, isReadOnlyConsumer: Boolean(opts.isReadOnlyConsumer), apiJson, apiPost: opts.apiPost, onToast, opts, rerender: remountOrchestrationIfActive });
+    if (stage3DiffWb) { primaryCanvas.querySelectorAll?.('.st-btn-primary')?.forEach?.(b => b.classList?.remove?.('st-btn-primary')); primaryCanvas.append(stage3DiffWb); }
 
     if (!reviewGate.blocked && orchState.subView !== 'runtime') {
       const specTargets = resolveSpecSwitcherTargets({ snap, orchData, state, curRepoId });
@@ -702,7 +707,7 @@ export function mountCleanOrchestrationModule(host, opts = {}) {
         mk, testBtn, badge, target: devTarget, specTargets, selectedSpecUid, curRepoId, snap, writable, onOpenAnchorSession, onToast,
         state, cleanState, remount: remountOrchestrationIfActive, orchState,
       });
-      if (devEntryCard) primaryCanvas.append(devEntryCard);
+      if (devEntryCard) { if (stage3DiffWb) devEntryCard.querySelectorAll?.('.st-btn-primary')?.forEach?.(b => b.classList?.remove?.('st-btn-primary')); primaryCanvas.append(devEntryCard); }
       const waveChoicePanel = renderAnchorWaveChoicePanel(doc, {
         mk, testBtn, choice: cleanState.dialogue?.anchorWaveChoice, curRepoId, cleanState,
         onOpenAnchorSession, remount: remountOrchestrationIfActive,
@@ -780,15 +785,11 @@ export function mountCleanOrchestrationModule(host, opts = {}) {
 
     // Tier 3: 默认折叠运行摘要详情
     const orchFold = mk('details', null, 'st-card st-page-diagnostics-fold');
-    orchFold.setAttribute('data-testid', 'orch-diagnostics-fold');
-    orchFold.setAttribute('data-preserve-key', 'orch-diagnostics-fold');
+    orchFold.setAttribute('data-testid', 'orch-diagnostics-fold'); orchFold.setAttribute('data-preserve-key', 'orch-diagnostics-fold');
     orchFold.append(mk('summary', t('orchestration.collab_session_binding_details_taskscount_task_sessionscount_session', { tasks_count: tasksCount, sessions_count: sessionsCount })));
     const orchFoldBody = mk('div', null, 'st-page-diagnostics-body');
     orchFoldBody.append(mk('div', t('orchestration.scan_task_taskscount_bound_session_sessionscount_unboundcount', { tasks_count: tasksCount, sessions_count: sessionsCount, unbound_count: unboundCount }), 'st-muted-xs st-tabular'));
-    orchFold.append(orchFoldBody);
-    wrap.append(orchFold);
-
-    host.append(wrap);
+    orchFold.append(orchFoldBody); wrap.append(orchFold); host.append(wrap);
   }, { doc });
   opts.onAfterModuleRender?.();
 }

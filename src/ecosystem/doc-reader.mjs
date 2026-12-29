@@ -30,15 +30,57 @@ const FM_RELATION_FIELD_LABELS = Object.freeze({
   depends_on: '前置依赖',
 });
 
-function resolveFrontmatterRelations(frontmatter, snapshotNodes = []) {
+function isPlaceholderTitle(val) {
+  const s = String(val ?? '').trim();
+  return !s || s === '未命名文档';
+}
+
+function readTitleFromMarkdownMap(contentsMap, pathHint, codeLower) {
+  if (!contentsMap || typeof contentsMap.get !== 'function') return '';
+  const extractTitle = raw => {
+    const { frontmatter, body } = parseMarkdownFrontmatterSafe(String(raw || ''));
+    const fmTitle = String(frontmatter?.title ?? '').trim();
+    if (!isPlaceholderTitle(fmTitle)) return fmTitle;
+    const h1 = /^#\s+(.+)$/m.exec(String(body || ''));
+    const h1Title = h1 ? h1[1].trim() : '';
+    return isPlaceholderTitle(h1Title) ? '' : h1Title;
+  };
+  if (pathHint && contentsMap.has(pathHint)) {
+    const found = extractTitle(contentsMap.get(pathHint));
+    if (found) return found;
+  }
+  if (typeof contentsMap.entries === 'function') {
+    for (const [p, text] of contentsMap.entries()) {
+      const normP = String(p || '').replace(/\\/g, '/').toLowerCase();
+      if (!normP.startsWith('artifacts/scenarios/') && !normP.includes('/scenarios/')) continue;
+      const base = basename(normP, extname(normP)).toLowerCase();
+      const { frontmatter } = parseMarkdownFrontmatterSafe(String(text || ''));
+      const fmId = String(frontmatter?.id ?? '').trim().toLowerCase();
+      if (base === codeLower || fmId === codeLower || base.startsWith(`${codeLower}-`)) {
+        const found = extractTitle(text);
+        if (found) return found;
+      }
+    }
+  }
+  return '';
+}
+
+function resolveFrontmatterRelations(frontmatter, snapshotNodes = [], contentsMap = null) {
   if (!frontmatter || typeof frontmatter !== 'object') return [];
   const nodeMap = new Map();
+  const putKey = (k, n) => {
+    const s = String(k ?? '').trim();
+    if (!s) return;
+    if (!nodeMap.has(s)) nodeMap.set(s, n);
+    const low = s.toLowerCase();
+    if (!nodeMap.has(low)) nodeMap.set(low, n);
+  };
   for (const n of Array.isArray(snapshotNodes) ? snapshotNodes : []) {
     if (!n) continue;
-    if (n.uid) nodeMap.set(n.uid, n);
-    if (n.code) nodeMap.set(n.code, n);
-    if (n.id) nodeMap.set(n.id, n);
-    if (n.path) nodeMap.set(n.path, n);
+    putKey(n.uid, n);
+    putKey(n.code, n);
+    putKey(n.id, n);
+    putKey(n.path, n);
   }
   const out = [];
   const seen = new Set();
@@ -50,10 +92,19 @@ function resolveFrontmatterRelations(frontmatter, snapshotNodes = []) {
       const code = String(rv ?? '').trim();
       if (!code) continue;
       const tailCode = code.includes(':') ? code.split(':').slice(1).join(':') : code;
-      const hit = nodeMap.get(code) || nodeMap.get(tailCode) || null;
-      const resolvedTitle = hit
-        ? (humanizeDocumentBaseTitle(hit.path || '', hit.title || '') || hit.title || tailCode)
-        : humanizeDocumentBaseTitle('', tailCode);
+      const codeLow = code.toLowerCase();
+      const tailLow = tailCode.toLowerCase();
+      const hit = nodeMap.get(code) || nodeMap.get(tailCode) || nodeMap.get(codeLow) || nodeMap.get(tailLow) || null;
+      const hitCandidate = hit ? (humanizeDocumentBaseTitle(hit.path || '', hit.title || '') || hit.title || '') : '';
+      let resolvedTitle = !isPlaceholderTitle(hitCandidate) ? hitCandidate : '';
+      if (!resolvedTitle) {
+        const mdTitle = readTitleFromMarkdownMap(contentsMap, hit?.path || '', tailLow);
+        if (mdTitle) resolvedTitle = humanizeDocumentBaseTitle(hit?.path || '', mdTitle) || mdTitle;
+      }
+      if (isPlaceholderTitle(resolvedTitle)) {
+        const fallbackHuman = humanizeDocumentBaseTitle('', tailCode);
+        resolvedTitle = !isPlaceholderTitle(fallbackHuman) ? fallbackHuman : tailCode;
+      }
       const dedupeKey = `${label}:${hit?.code || tailCode}`;
       if (seen.has(dedupeKey)) continue;
       seen.add(dedupeKey);
@@ -172,7 +223,7 @@ export async function readRepoDocument(record, cachedEntry, { path: rawPath, uid
       path: cleanPath,
     });
     const finalTitle = humanizeDocumentBaseTitle(cleanPath, brief.title || String(frontmatter.title ?? '')) || brief.title || basename(cleanPath);
-    const resolvedRelations = resolveFrontmatterRelations(frontmatter, cachedEntry.publicSnapshot.nodes || []);
+    const resolvedRelations = resolveFrontmatterRelations(frontmatter, cachedEntry.publicSnapshot.nodes || [], cachedEntry.contents);
     const rendered = renderMarkdownToHtml(body, {
       idPrefix: 'doc-sec',
       heroMeta: {

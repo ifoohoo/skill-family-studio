@@ -70,6 +70,32 @@ export function resolveGraphCollabRailAutoCollapse({
   return isCollabRailAutoCollapseViewport(viewportWidth);
 }
 
+export function resolveCollabRailAutoCollapse({
+  cleanTab = '',
+  persistedCollapsed = false,
+  manualExpanded = false,
+  viewportWidth = null,
+  sidebarExpanded = true,
+  hasActiveStream = false,
+  hasPendingConfirm = false,
+} = {}) {
+  if (persistedCollapsed || manualExpanded) return false;
+  if (cleanTab === 'graph') {
+    return resolveGraphCollabRailAutoCollapse({
+      cleanTab,
+      persistedCollapsed,
+      manualExpanded,
+      viewportWidth,
+      sidebarExpanded,
+    });
+  }
+  if (cleanTab === 'tests') {
+    if (hasActiveStream || hasPendingConfirm) return false;
+    return true;
+  }
+  return false;
+}
+
 export function isLeftSidebarExpandedForRail() {
   if (typeof document === 'undefined') return true;
   if (document.body?.classList?.contains?.('is-sidebar-collapsed')) return false;

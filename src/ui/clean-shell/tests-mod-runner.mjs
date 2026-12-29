@@ -34,7 +34,10 @@ function buildStructuredConclusionText({ parsed, tsState, elapsedSecNow }) {
   const durStr = durMs !== null && durMs !== undefined ? formatHumanDurationMs(durMs) : '';
   if (tsState.runStatus === 'running') {
     const { total, passed, failed, skipped } = sum;
-    const prog = total <= 0 ? t('tests.runner.waiting_first') : failed > 0 && skipped > 0 ? t('tests.runner.progress_failed_skipped', { total: total, passed: passed, failed: failed, skipped: skipped }) : failed > 0 ? t('tests.runner.progress_failed', { total: total, passed: passed, failed: failed }) : skipped > 0 ? t('tests.runner.progress_skipped', { total: total, passed: passed, skipped: skipped }) : t('tests.runner.progress_plain', { total: total, passed: passed });
+    const rawLogCount = Array.isArray(tsState.consoleLogs) ? tsState.consoleLogs.length : 0;
+    const prog = total <= 0
+      ? (rawLogCount > 0 ? t('tests.runner.waiting_first_with_logs', { count: rawLogCount }) : t('tests.runner.waiting_first'))
+      : failed > 0 && skipped > 0 ? t('tests.runner.progress_failed_skipped', { total: total, passed: passed, failed: failed, skipped: skipped }) : failed > 0 ? t('tests.runner.progress_failed', { total: total, passed: passed, failed: failed }) : skipped > 0 ? t('tests.runner.progress_skipped', { total: total, passed: passed, skipped: skipped }) : t('tests.runner.progress_plain', { total: total, passed: passed });
     const curHint = parsed.currentSubtest ? ` | ${t('tests.runner.current_subtest', { subtest: parsed.currentSubtest })}` : '';
     return t('tests.runner.running_line', { seconds: elapsedSecNow, progress: prog, hint: curHint });
   }
@@ -103,7 +106,11 @@ export function renderParsedTestResultsContent({
     ? Number(tsState.durationMs)
     : sum.durationMs;
   if (durMs !== null && durMs !== undefined) {
-    pills.append(badge(t('tests.duration_formathumandurationms_durms', { format_human_duration_ms: formatHumanDurationMs(durMs) }), 'indigo'));
+    const durBadge = badge(t('tests.duration_wall_vs_tap_badge', { format_human_duration_ms: formatHumanDurationMs(durMs) }), 'indigo');
+    durBadge.title = sum.durationMs !== null && sum.durationMs !== undefined && Number.isFinite(Number(tsState.durationMs)) && Number(tsState.durationMs) > 0
+      ? t('tests.duration_dual_tooltip', { wall: formatHumanDurationMs(Number(tsState.durationMs)), tap: formatHumanDurationMs(sum.durationMs) })
+      : t('tests.duration_wall_tooltip');
+    pills.append(durBadge);
   }
   summaryBox.append(pills);
   frag.push(summaryBox);

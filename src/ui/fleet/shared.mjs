@@ -3,6 +3,7 @@
 // 多智能体编队共享工具、安全 Markdown DOM 渲染与树形节点布局
 
 import { t } from '../../i18n.mjs';
+import { splitMarkdownTableCells } from '../../markdown-table-utils.mjs';
 export const SVG_NS = 'http://www.w3.org/2000/svg';
 export const HUE_PALETTE = [
   '#4f46e5', // 0: 主控 indigo
@@ -109,7 +110,7 @@ export function renderSafeMarkdownToDom(markdown, doc = document) {
   const wrap = mk(doc, 'div', null, 'st-fleet-md-body');
   const lines = String(markdown ?? '').replace(/\r\n/g, '\n').split('\n');
   let i = 0;
-  const parseTableCells = row => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+  const parseTableCells = row => splitMarkdownTableCells(row);
   const isTableSep = row => /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?$/.test(row.trim());
 
   while (i < lines.length) {

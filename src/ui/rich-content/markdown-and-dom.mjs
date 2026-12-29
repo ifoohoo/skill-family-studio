@@ -27,6 +27,7 @@ import {
   sanitizeHtml,
 } from './sanitize.mjs';
 import { segmentStreamingMarkdown } from './streaming-segmenter.mjs';
+import { splitMarkdownTableCells } from '../../markdown-table-utils.mjs';
 
 /**
  * 仅剥离围栏代码块之外的独立整行闭合 HTML 注释，保留行内代码、围栏代码块与未闭合注释原文。
@@ -125,7 +126,7 @@ function renderMarkdownSyncFallback(markdownText) {
     } else if (blk.kind === 'table') {
       const rows = blk.raw.split('\n').filter(l => l.trim());
       if (rows.length >= 2) {
-        const parseCells = row => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+        const parseCells = row => splitMarkdownTableCells(row);
         const hdr = parseCells(rows[0]).map(c => `<th>${renderInlineSafeFallback(c)}</th>`).join('');
         const bodyRows = rows.slice(2).map(r => `<tr>${parseCells(r).map(c => `<td>${renderInlineSafeFallback(c)}</td>`).join('')}</tr>`).join('');
         out.push(`<table><thead><tr>${hdr}</tr></thead><tbody>${bodyRows}</tbody></table>`);

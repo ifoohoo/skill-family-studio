@@ -24,7 +24,7 @@ import {
   isSendingPendingWindowActive,
 } from './dialogue-mod-composer-keys.mjs';
 export { startNewBlankDialogue };
-import { renderRestoredDerivedFilesBanner } from './restored-derived-banner.mjs';
+import { renderRestoredDerivedFilesBanner, renderRestoredOutOfScopeFilesBanner } from './restored-derived-banner.mjs';
 import { renderCompactAndCarryBackButtons, resolveBoundModelForTier } from './dialogue-review-and-compact.mjs';
 import { normalizeReviewHostId } from './dialogue-review-host-models.mjs';
 import { createDom } from './shared-dom.mjs';
@@ -566,6 +566,12 @@ export function renderTxnDiffCard(doc, {
     isAbandoned: txnAbandoned || isDiscarded,
   });
   if (derivedNotice) diffCard.append(derivedNotice);
+  const restoredOosList = [...new Set([
+    ...(Array.isArray(extraMeta.restoredOutOfScopeFiles) ? extraMeta.restoredOutOfScopeFiles : []),
+    ...(Array.isArray(txnRec?.restoredOutOfScopeFiles) ? txnRec.restoredOutOfScopeFiles : []),
+  ].map(String).filter(Boolean))];
+  const oosNotice = renderRestoredOutOfScopeFilesBanner(doc, { restoredOutOfScopeFiles: restoredOosList, toolProfile: extraMeta.toolProfile || '', opts });
+  if (oosNotice) diffCard.append(oosNotice);
 
   const dHead = mk('div', null, 'st-focus-card-head');
   dHead.append(
@@ -617,7 +623,7 @@ export function renderTxnDiffCard(doc, {
         );
         if (shouldDefaultOpen) autoOpenedDiffCount += 1;
         const diffFold = txnId
-          ? renderTxnFileDiffDetails(doc, { txnId, relPath: rawPath, curRepoId, apiJson, dlg, defaultOpen: shouldDefaultOpen })
+          ? renderTxnFileDiffDetails(doc, { txnId, relPath: rawPath, curRepoId, apiJson, dlg, defaultOpen: shouldDefaultOpen, siblingPaths: safeChanges.map(ch => resolveChangePath(ch)).filter(p => p && p !== t('dialogue.file')) })
           : null;
         gBox.append(row);
         if (diffFold) gBox.append(diffFold);

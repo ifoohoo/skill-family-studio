@@ -906,6 +906,9 @@ html[data-shell-mode="clean"] .st-graph-split.has-resizer:not(.is-fullscreen) {
   .st-three-track-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+  .st-three-track-col {
+    min-width: 0;
+  }
 }
 
 @media (min-width: 1101px) and (max-width: 1360px) {
@@ -8989,7 +8992,7 @@ tr.is-highlighted-row td {
 }
 
 .clean-tests-console-body {
-  max-height: 300px;
+  max-height: min(52dvh, 520px);
   overflow-y: auto;
   font-variant-numeric: tabular-nums;
 }
@@ -10624,6 +10627,37 @@ html[data-shell-mode="clean"] .sidebar-real-list.st-sidebar-projects-compact {
   flex-direction: column;
   gap: 8px;
   margin-top: 6px;
+  scroll-margin-top: 72px;
+}
+.st-topbar-version-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-11);
+  line-height: 1.4;
+  color: var(--st-fg-muted);
+  background: var(--st-subtle);
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+[data-testid="req-inbox-list"],
+[data-testid="release-git-workflow-panel"] .st-focus-stack {
+  padding-bottom: 84px;
+}
+[data-testid="req-inbox-list"] > *,
+[data-testid="release-git-commit-hitl"],
+[data-testid="release-git-push-hitl"],
+.st-wb-check-label {
+  scroll-margin-bottom: 84px;
+}
+.st-btn.is-recommended {
+  border-color: var(--st-accent);
+  color: var(--st-accent);
+}
+.st-stage3-diff-workbench .st-stage3-diff-list {
+  gap: 10px;
 }
 .st-txn-diff-group {
   display: flex;
@@ -10690,6 +10724,9 @@ html[data-shell-mode="clean"] .sidebar-real-list.st-sidebar-projects-compact {
     flex-wrap: wrap;
     justify-content: flex-end;
     white-space: normal;
+  }
+  .st-topbar-version-badge {
+    display: none;
   }
 }
 .st-guide-visual-card > .st-badge {
@@ -11184,7 +11221,7 @@ html[data-consumer-view="1"] .st-three-track-hub {
 }
 .st-three-track-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   gap: 10px;
   align-items: stretch;
   min-width: 0;
@@ -12318,9 +12355,31 @@ dialog.st-txn-diff-wide-dialog .st-txn-diff-wide-head {
   margin-bottom: 8px;
   border-bottom: 1px solid var(--st-border);
 }
+dialog.st-txn-diff-wide-dialog .st-txn-diff-wide-switcher {
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+dialog.st-txn-diff-wide-dialog .st-txn-diff-wide-body-wrap {
+  position: relative;
+}
 dialog.st-txn-diff-wide-dialog .st-txn-diff-wide-body {
-  max-height: calc(88dvh - 88px);
+  max-height: calc(88dvh - 124px);
   overflow-y: auto;
+  padding-bottom: 24px;
+}
+dialog.st-txn-diff-wide-dialog .st-txn-diff-wide-fade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 28px;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(to bottom, transparent, var(--st-surface));
+  transition: opacity 150ms ease;
+}
+dialog.st-txn-diff-wide-dialog .st-txn-diff-wide-fade.is-visible {
+  opacity: 1;
 }
 dialog.st-txn-diff-wide-dialog .st-txn-diff-code {
   max-height: none;
@@ -13422,6 +13481,13 @@ html[data-shell-mode="clean"][data-clean-tab="dialogue"] #cleanShellHost > .stag
   flex-wrap: wrap;
   gap: 6px;
 }
+.st-collab-quick-chips > button {
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+  height: auto;
+  overflow-wrap: anywhere;
+}
 
 .st-collab-rail-footer {
   flex: 0 0 auto;
@@ -14331,22 +14397,27 @@ html[data-shell-mode="clean"] #st-panel-review .st-review-sidebar {
 }
 @media (min-width: 1101px) {
   html[data-shell-mode="clean"] .clean-dialogue-stream {
-    max-height: clamp(220px, calc(100dvh - 410px), 460px);
+    max-height: none;
   }
   html[data-shell-mode="clean"] .st-graph-split:not(.is-fullscreen) > .st-card:first-child {
-    max-height: calc(100dvh - 340px);
+    max-height: calc(100dvh - 210px);
+    min-height: 420px;
   }
   html[data-shell-mode="clean"] .st-graph-split:not(.is-fullscreen) > .st-graph-inspector {
-    max-height: calc(100dvh - 340px);
+    max-height: calc(100dvh - 210px);
+    min-height: 420px;
   }
   html[data-shell-mode="clean"] .st-graph-inspector {
-    max-height: calc(100dvh - 340px);
+    max-height: calc(100dvh - 210px);
+    min-height: 420px;
   }
   .st-graph-split > .st-card:first-child {
-    max-height: calc(100dvh - 340px);
+    max-height: calc(100dvh - 210px);
+    min-height: 420px;
   }
   .st-graph-inspector {
-    max-height: calc(100dvh - 340px);
+    max-height: calc(100dvh - 210px);
+    min-height: 420px;
   }
 }
 details > summary {
@@ -14459,34 +14530,34 @@ label.st-wizard-check-row {
   max-height: calc(100dvh - 116px - 22dvh);
 }
 @media (min-width: 700px) {
-  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has(#firstRunOnboardingBar:not([hidden]))):not(:has([data-testid="clean-clarify-grill-card"])):not(:has([data-testid="stage1-live-draft-fold"][open])):not(:has([data-testid="clean-clarify-decision-card"])):not(:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact))) #st-main-canvas {
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:where(:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has([data-testid="clean-clarify-grill-card"])):not(:has([data-testid="stage1-live-draft-fold"][open])):not(:has([data-testid="clean-clarify-decision-card"])):not(:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact)))) #st-main-canvas {
     display: flex;
     flex-direction: column;
     overflow-y: hidden;
   }
-  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has(#firstRunOnboardingBar:not([hidden]))):not(:has([data-testid="clean-clarify-grill-card"])):not(:has([data-testid="stage1-live-draft-fold"][open])):not(:has([data-testid="clean-clarify-decision-card"])):not(:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact))) #cleanWorkspaceSplit {
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:where(:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has([data-testid="clean-clarify-grill-card"])):not(:has([data-testid="stage1-live-draft-fold"][open])):not(:has([data-testid="clean-clarify-decision-card"])):not(:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact)))) #cleanWorkspaceSplit {
     flex: 1 1 0;
     min-height: 0;
     display: flex;
     flex-direction: column;
     align-items: stretch;
   }
-  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has(#firstRunOnboardingBar:not([hidden]))):not(:has([data-testid="clean-clarify-grill-card"])):not(:has([data-testid="stage1-live-draft-fold"][open])):not(:has([data-testid="clean-clarify-decision-card"])):not(:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact))) #cleanShellHost {
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:where(:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has([data-testid="clean-clarify-grill-card"])):not(:has([data-testid="stage1-live-draft-fold"][open])):not(:has([data-testid="clean-clarify-decision-card"])):not(:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact)))) #cleanShellHost {
     flex: 1 1 0;
     min-height: 0;
     display: flex;
     flex-direction: column;
   }
-  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has(#firstRunOnboardingBar:not([hidden]))):not(:has([data-testid="clean-clarify-grill-card"])):not(:has([data-testid="stage1-live-draft-fold"][open])):not(:has([data-testid="clean-clarify-decision-card"])):not(:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact))) .st-clean-page-stack {
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:where(:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has([data-testid="clean-clarify-grill-card"])):not(:has([data-testid="stage1-live-draft-fold"][open])):not(:has([data-testid="clean-clarify-decision-card"])):not(:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact)))) .st-clean-page-stack {
     flex: 1 1 0;
     min-height: 0;
     display: flex;
     flex-direction: column;
   }
-  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has(#firstRunOnboardingBar:not([hidden]))):not(:has([data-testid="clean-clarify-grill-card"])):not(:has([data-testid="stage1-live-draft-fold"][open])):not(:has([data-testid="clean-clarify-decision-card"])):not(:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact))) .st-clean-page-stack > :not(.st-clean-dialogue-grid) {
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:where(:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has([data-testid="clean-clarify-grill-card"])):not(:has([data-testid="stage1-live-draft-fold"][open])):not(:has([data-testid="clean-clarify-decision-card"])):not(:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact)))) .st-clean-page-stack > :not(.st-clean-dialogue-grid) {
     flex: 0 0 auto;
   }
-  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has(#firstRunOnboardingBar:not([hidden]))):not(:has([data-testid="clean-clarify-grill-card"])):not(:has([data-testid="stage1-live-draft-fold"][open])):not(:has([data-testid="clean-clarify-decision-card"])):not(:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact))) .st-clean-dialogue-grid {
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:where(:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has([data-testid="clean-clarify-grill-card"])):not(:has([data-testid="stage1-live-draft-fold"][open])):not(:has([data-testid="clean-clarify-decision-card"])):not(:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact)))) .st-clean-dialogue-grid {
     flex: 1 1 0;
     min-height: 0;
     display: grid;
@@ -14494,23 +14565,23 @@ label.st-wizard-check-row {
     align-items: stretch;
     height: auto;
   }
-  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has(#firstRunOnboardingBar:not([hidden]))):not(:has([data-testid="clean-clarify-grill-card"])):not(:has([data-testid="stage1-live-draft-fold"][open])):not(:has([data-testid="clean-clarify-decision-card"])):not(:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact))) .st-clean-center-pane {
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:where(:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has([data-testid="clean-clarify-grill-card"])):not(:has([data-testid="stage1-live-draft-fold"][open])):not(:has([data-testid="clean-clarify-decision-card"])):not(:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact)))) .st-clean-center-pane {
     flex: 1 1 0;
     min-height: 0;
     display: flex;
     flex-direction: column;
     overflow: hidden;
   }
-  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has(#firstRunOnboardingBar:not([hidden]))):not(:has([data-testid="clean-clarify-grill-card"])):not(:has([data-testid="stage1-live-draft-fold"][open])):not(:has([data-testid="clean-clarify-decision-card"])):not(:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact))) .st-clean-center-pane > :not(.clean-dialogue-stream) {
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:where(:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has([data-testid="clean-clarify-grill-card"])):not(:has([data-testid="stage1-live-draft-fold"][open])):not(:has([data-testid="clean-clarify-decision-card"])):not(:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact)))) .st-clean-center-pane > :not(.clean-dialogue-stream) {
     flex: 0 0 auto;
   }
-  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has(#firstRunOnboardingBar:not([hidden]))):not(:has([data-testid="clean-clarify-grill-card"])):not(:has([data-testid="stage1-live-draft-fold"][open])):not(:has([data-testid="clean-clarify-decision-card"])):not(:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact))) .clean-dialogue-stream {
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:where(:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has([data-testid="clean-clarify-grill-card"])):not(:has([data-testid="stage1-live-draft-fold"][open])):not(:has([data-testid="clean-clarify-decision-card"])):not(:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact)))) .clean-dialogue-stream {
     flex: 1 1 auto;
     min-height: 0;
     max-height: none;
     overflow-y: auto;
   }
-  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has(#firstRunOnboardingBar:not([hidden]))):not(:has([data-testid="clean-clarify-grill-card"])):not(:has([data-testid="stage1-live-draft-fold"][open])):not(:has([data-testid="clean-clarify-decision-card"])):not(:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact))) #cleanShellHost > .stage-primary-cta-bar {
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:where(:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has([data-testid="clean-clarify-grill-card"])):not(:has([data-testid="stage1-live-draft-fold"][open])):not(:has([data-testid="clean-clarify-decision-card"])):not(:has(.clean-inline-preview-drawer:not([hidden]):not(.is-compact)))) #cleanShellHost > .stage-primary-cta-bar {
     flex: 0 0 auto;
   }
 }
@@ -14731,7 +14802,7 @@ label.st-wizard-check-row {
     min-height: 44px;
     max-height: 54px;
   }
-  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has(#firstRunOnboardingBar:not([hidden]))):not(:has([data-testid="clean-clarify-grill-card"])) .clean-dialogue-stream {
+  html[data-shell-mode="clean"][data-clean-tab="dialogue"]:not(:has(.clean-dialogue-empty)):not(:has(.clean-tool-drawer)):not(:has(.st-page-diagnostics-fold[open])):not(:has([data-testid="clean-clarify-grill-card"])) .clean-dialogue-stream {
     min-height: 0;
   }
   html[data-shell-mode="clean"][data-clean-tab="dialogue"] .st-clean-center-pane [data-testid="clean-clarify-health-bar"] {
@@ -14909,6 +14980,7 @@ html[data-shell-mode="clean"][data-clean-tab="dialogue"] .st-clean-center-pane {
 }
 html[data-shell-mode="clean"]:has(#cleanCollabRail:not([hidden]):not(.is-collapsed)) #st-toast-host,
 html[data-shell-mode="clean"]:has(#cleanCollabRail:not([hidden]):not(.is-collapsed)) .st-toast-host {
+  top: calc(var(--st-topbar-h, 52px) + 46px);
+  bottom: auto;
   right: calc(var(--st-collab-rail-w, 380px) + 20px);
-  bottom: 24px;
 }

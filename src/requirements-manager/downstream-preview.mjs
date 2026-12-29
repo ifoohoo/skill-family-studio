@@ -41,11 +41,13 @@ import {
   findConfiguredRelationField,
   inferDirFromPaths,
   isEdgePermitted,
+  isStandaloneContextMetaType,
   pickStatusesForType,
   renderDownstreamArtifactMarkdown,
   splitRelationFieldsStorage,
   validateSafeCustomArtifactId,
 } from './downstream-render.mjs';
+import { supplementGraphFrontmatterEdges } from './symmetric-links.mjs';
 
 const SKIP_SCAN_DIRS = new Set(['.git', 'node_modules', 'dist', '.next', 'coverage', '.venv', 'build']);
 
@@ -556,16 +558,32 @@ export async function buildMultiArtifactDraftPreview({
   const simTmp = await mkdtemp(join(tmpdir(), 'sfs-ds-sim-'));
   try {
     const simGraph = await scanArtifacts(simTmp, schema, { contents: simulatedContents });
+    const simSuppEdges = supplementGraphFrontmatterEdges(simGraph, schema, simulatedContents);
+    const simConnectedUids = new Set();
+    for (const e of [...(simGraph?.edges || []), ...simSuppEdges]) {
+      if (e?.from) simConnectedUids.add(String(e.from));
+      if (e?.to) simConnectedUids.add(String(e.to));
+    }
+    const simNodeTypeByUid = new Map((simGraph?.nodes || []).map(nd => [String(nd.uid), nd.type]));
     previewIssues = [
       ...(validateGraph(simGraph, schema) || []),
       ...(validateScenarioPrdLinks(simGraph, schema) || []),
-    ].map(it => ({
-      code: it.code,
-      severity: it.severity || 'error',
-      message: it.message,
-      path: it.path || '',
-      node: it.node || null,
-    }));
+    ]
+      .filter(it => {
+        if (it?.code !== 'CUSTOM_ARTIFACT_ISOLATED' || !it.node) return true;
+        const nodeUid = String(it.node);
+        if (simConnectedUids.has(nodeUid)) return false;
+        const nodeType = simNodeTypeByUid.get(nodeUid) || (nodeUid.includes(':') ? nodeUid.split(':')[0] : '');
+        if (isStandaloneContextMetaType(schema, nodeType)) return false;
+        return true;
+      })
+      .map(it => ({
+        code: it.code,
+        severity: it.severity || 'error',
+        message: it.message,
+        path: it.path || '',
+        node: it.node || null,
+      }));
   } finally {
     await rm(simTmp, { recursive: true, force: true }).catch(() => {});
   }

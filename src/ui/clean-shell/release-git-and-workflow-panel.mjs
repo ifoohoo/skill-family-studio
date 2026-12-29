@@ -269,30 +269,20 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
         onToast?.(t('release.items_commit_file'), { tone: 'warn' });
         return;
       }
-      gw.busy = true;
-      gw.lastCommitError = null;
+      gw.busy = true; gw.lastCommitError = null; gw.lastCommitReceipt = null;
+      const submittedMsg = String(gw.commitMessage || '').trim();
       remountReleaseIfActive?.();
       try {
-        const res = await apiPost('/api/studio/delivery/commit', {
-          repo: curRepoId,
-          files: filesToCommit,
-          message: String(gw.commitMessage || '').trim(),
-          expectedStatusDigest: gw.summary?.statusDigest || '',
-          hitlConfirmed: true,
-        });
-        gw.commitMessage = '';
-        gw.commitHitl = false;
-        onToast?.(t('release.local_commit_success_res_commitsha_head', { commit_sha: res.commitSha || 'HEAD' }), { tone: 'emerald' });
+        const res = await apiPost('/api/studio/delivery/commit', { repo: curRepoId, files: filesToCommit, message: submittedMsg, expectedStatusDigest: gw.summary?.statusDigest || '', hitlConfirmed: true });
+        gw.commitMessage = ''; gw.commitHitl = false;
+        const shortSha = res.commitSha || (typeof res.commitShaFull === 'string' ? res.commitShaFull.slice(0, 8) : '') || 'HEAD';
+        const fullSha = res.commitShaFull || res.commitSha || shortSha;
+        gw.lastCommitReceipt = { commitSha: shortSha, commitShaFull: fullSha, message: submittedMsg, filesCount: filesToCommit.length };
+        onToast?.(t('release.local_commit_success_res_commitsha_head', { commit_sha: shortSha }), { tone: 'emerald' });
         await refreshGitState();
       } catch (err) {
         const { code } = extractErrorCodeAndStatus(err);
-        gw.lastCommitError = {
-          code,
-          message: resolveServerMessage(err, 'release.commit_failed'),
-          hookOutput: err?.payload?.hookOutput || err?.message || '',
-          hits: Array.isArray(err?.payload?.hits) ? err.payload.hits : [],
-          totalHits: Number(err?.payload?.totalHits) || 0,
-        };
+        gw.lastCommitError = { code, message: resolveServerMessage(err, 'release.commit_failed'), hookOutput: err?.payload?.hookOutput || err?.message || '', hits: Array.isArray(err?.payload?.hits) ? err.payload.hits : [], totalHits: Number(err?.payload?.totalHits) || 0 };
         onToast?.(gw.lastCommitError.message, { tone: 'warn' });
       } finally {
         gw.busy = false;
@@ -304,10 +294,18 @@ export function renderReleaseGitAndWorkflowPanel(doc, {
       commitBtn.disabled = gw.busy || reviewBlocked || !gw.commitHitl || !String(gw.commitMessage || '').trim();
     });
     if (reviewBlocked) commitBtn.title = reviewLockTip;
-
     const commitRow = mk('div', null, 'st-graph-controls');
     commitRow.append(cHitlLbl, commitBtn);
     gitCard.append(msgInp, commitRow);
+    if (gw.lastCommitReceipt) {
+      const rcptBox = mk('div', null, 'st-notice-banner is-emerald st-focus-stack');
+      rcptBox.setAttribute('data-testid', 'release-git-commit-receipt');
+      rcptBox.setAttribute('data-commit-sha', gw.lastCommitReceipt.commitShaFull);
+      rcptBox.append(mk('div', t('release.local_commit_success_res_commitsha_head', { commit_sha: gw.lastCommitReceipt.commitSha })));
+      const detailLine = [gw.lastCommitReceipt.commitShaFull !== gw.lastCommitReceipt.commitSha ? gw.lastCommitReceipt.commitShaFull : '', gw.lastCommitReceipt.message || ''].filter(Boolean).join(' | ');
+      if (detailLine) rcptBox.append(mk('div', detailLine, 'st-muted-xs st-tabular'));
+      gitCard.append(rcptBox);
+    }
 
     if (gw.lastCommitError) {
       const errBox = mk('div', null, 'st-notice-banner is-warn st-focus-stack');

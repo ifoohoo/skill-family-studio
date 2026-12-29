@@ -8,6 +8,7 @@ import { evaluateGuardHealthAlert } from './guard-ui.mjs';
 import { computeActiveReviewGateState, createDom, syncInPageReviewGateBannerDedup } from './shared-dom.mjs';
 import { buildStage4GateBlockers, STAGE4_BLOCKED_KEY_MAP } from './stage4-gate-blockers.mjs';
 import { STAGE_NUM_TO_CLEAN_TAB, derivePendingConfirmTargetStage } from './pending-confirm-stage.mjs';
+import { getGoStageCtaLabel } from '../app/topbar-pending-confirm-helper.mjs';
 export const VALID_STAGE_STATES = Object.freeze(['idle', 'running', 'awaiting_confirm', 'blocked', 'done']);
 export const VALID_FRESHNESS_VALUES = Object.freeze(['live', 'loading', 'stale']);
 export const VALID_ACTION_KINDS = Object.freeze(['auto', 'human_approval']);
@@ -213,7 +214,7 @@ function normalizeGlobalHealthIssues(rawIssues, { state, snap, repo, lifecyclePr
       priority: 4.2, source: 'global', code: GLOBAL_ISSUE_SPECS[4.2].code,
       title: sanitizeBlockerText(pendingConfirmCount > 0 ? t('shell.pending_confirm_revision_pendingconfirmcount', { pending_confirm_count: pendingConfirmCount }) : t('shell.reworkstages_length_count_stage_pending_rework_review', { length: reworkStages.length })),
       detail: sanitizeBlockerText(t('shell.upstream_content_updated_check_stage_confirm')),
-      ctaLabel: pendingConfirmCount > 0 ? t('shell.go_stage') : t('shell.rework'),
+      ctaLabel: pendingConfirmCount > 0 ? getGoStageCtaLabel(pendingTarget?.targetStageNum || 1) : t('shell.rework'),
       nextAction: pendingConfirmCount > 0 ? 'topbar-health-jump-pending-confirm' : GLOBAL_ISSUE_SPECS[4.2].action,
       nextActionKind: 'auto', onJump: null,
     });
@@ -321,7 +322,8 @@ function deriveSingleStageRaw(stageNum, { state, snap, repoId, lp, nonSf, releas
     if (revGate.changesCount > 0) blockers.push({ code: 'STAGE2_CHANGES_REQUESTED', title: t(ACTION_BAR_I18N_KEYS.s2Blocked) });
     if (revGate.unresolvedAnnotations > 0) blockers.push({ code: 'STAGE2_UNRESOLVED_ANNOTATIONS', title: t(ACTION_BAR_I18N_KEYS.s2Blocked) });
     if (runStatus === 'failed' || failedCold) blockers.push({ code: 'STAGE2_COLD_READ_FAILED', title: t(ACTION_BAR_I18N_KEYS.s2Blocked) });
-    if (m?.status === 'rework') blockers.push({ code: 'STAGE2_REWORK_REQUIRED', title: sanitizeBlockerText(m.reason) || t(ACTION_BAR_I18N_KEYS.s2Blocked) });
+    const stage2FullyCleared = hasReqs && !revGate.blocked && revGate.activeTotal > 0 && !unarchivedPass && runStatus !== 'awaiting_confirmation' && !failedCold && runStatus !== 'failed';
+    if (m?.status === 'rework' && !stage2FullyCleared) blockers.push({ code: 'STAGE2_REWORK_REQUIRED', title: sanitizeBlockerText(m.reason) || t(ACTION_BAR_I18N_KEYS.s2Blocked) });
     if (blockers.length > 0) return { stageState: 'blocked', blockers };
     if (runStatus === 'awaiting_confirmation' || unarchivedPass) return { stageState: 'awaiting_confirm', blockers, hasRunArchive: runStatus === 'awaiting_confirmation' };
     if (['queued', 'running', 'fallback_retrying'].includes(runStatus)) return { stageState: 'running', blockers };
@@ -351,9 +353,9 @@ function deriveSingleStageRaw(stageNum, { state, snap, repoId, lp, nonSf, releas
     const running = ts.runStatus === 'running' || Boolean(state?._bgTestRunInfo?.running);
     const awaitingSignoff = Boolean(ts.awaitingSignoff || statusPayload?.awaitingSignoff || lp?.threeTruthGate?.awaitingManualSignoff);
     for (const b of buildStage4GateBlockers({ state, snap, lp, repoId, nonSf })) blockers.push({ code: b.code, title: b.title });
+    if (running) return { stageState: 'running', blockers };
     if (blockers.length > 0) return { stageState: 'blocked', blockers };
     if (awaitingSignoff) return { stageState: 'awaiting_confirm', blockers };
-    if (running) return { stageState: 'running', blockers };
     if (m?.status === 'completed') return { stageState: 'done', blockers };
     return { stageState: 'idle', blockers };
   }
@@ -376,7 +378,7 @@ function deriveSingleStageRaw(stageNum, { state, snap, repoId, lp, nonSf, releas
   if (isRunning) return { stageState: 'running', blockers };
   if (gw?.planDigest && !isVerified) return { stageState: 'awaiting_confirm', blockers, publishedAwaitingVerify: false };
   if (isVerified || m?.status === 'completed') return { stageState: 'done', blockers };
-  if (nonSf && !(deliverySummary?.allPassed || deliverySummary?.ready === true)) {
+  if (snap?.configStatus !== 'unconfigured' && nonSf && !(deliverySummary?.allPassed || deliverySummary?.ready === true)) {
     blockers.push({ code: 'STAGE5_DELIVERY_UNREADY', title: t(ACTION_BAR_I18N_KEYS.s5BlockedProfile) });
     return { stageState: 'blocked', blockers };
   }
@@ -387,7 +389,10 @@ function resolveActiveRunId(input, state, repoId) {
   if (typeof input?.activeRunId === 'string') return input.activeRunId.trim();
   const cs = state?._cleanShell || {};
   const revRun = state?.activeReviewRunByRepo?.[repoId] || null;
+  const buckets = cs.dialogue?.sessionBucketsByKey && typeof cs.dialogue.sessionBucketsByKey === 'object' ? Object.values(cs.dialogue.sessionBucketsByKey) : [];
+  const activeBucketRunId = buckets.find(b => b && b.streamingActive && b.activeRunId)?.activeRunId || '';
   const cand = cs.dialogue?.activeRunId
+    || activeBucketRunId
     || (revRun && ['queued', 'running', 'fallback_retrying'].includes(revRun.status) ? (revRun.runId || revRun.id) : '')
     || (cs.tests?.runStatus === 'running' ? cs.tests.activeJobId : '')
     || '';
@@ -509,7 +514,7 @@ export function deriveStageObservation(input = {}) {
     const samePagePendingConfirm = Boolean(isPendingConfirmIssue && activeStageNum !== null && activeStageNum === globalTargetStageNum);
     const samePageS1 = activeStageNum === 1 && topGlobal.code === 'GLOBAL_REWORK_ALERT' && (
       globalTargetStageNum === 1
-      || (!globalTargetStageNum && (topGlobal.id === 'pending-confirm' || topGlobal.ctaLabel === t('shell.go_stage') || topGlobal.nextAction === 'topbar-health-jump-pending-confirm' || topGlobal.nextAction === 'topbar-health-jump-rework'))
+      || (!globalTargetStageNum && (topGlobal.id === 'pending-confirm' || topGlobal.ctaLabel === t('shell.go_stage') || topGlobal.ctaLabel === getGoStageCtaLabel(1) || topGlobal.nextAction === 'topbar-health-jump-pending-confirm' || topGlobal.nextAction === 'topbar-health-jump-rework'))
     );
     const samePageS2 = activeStageNum === 2 && topGlobal.code === 'GLOBAL_STAGE2_REVIEW_PENDING';
     displayMessage = topGlobal.title; nextBlocker = topGlobal.title; nextBlockerCode = topGlobal.code;

@@ -25,6 +25,7 @@
 import { t, resolveServerMessage } from '../../i18n.mjs';
 import { ensureCleanShellState } from '../clean-shell-modules-ui.mjs';
 import { computeActiveReviewGateState } from '../clean-shell/shared-dom.mjs';
+import { syncStage2ReviewTallyStripInDom } from '../clean-shell/stage2-tally-sync.mjs';
 import { normalizeLegacyDevTab } from '../tri-shell-state.mjs';
 import {
   STATUS_META,
@@ -279,9 +280,15 @@ export async function submitDecision(rawTarget, status, note, andAdvance = false
     }
     appActions.updateTopbarSummary();
     appActions.syncCleanModuleTabs?.();
+    syncStage2ReviewTallyStripInDom(typeof document !== 'undefined' ? document : null, computeActiveReviewGateState(state, state.snap, state.repoId));
     appActions.refreshCleanRequirementsSummaryStrip?.();
     appActions.renderActiveTab();
     restoreReviewScroll(scrollSnap);
+    if (state.repoId) {
+      void apiJson(`/api/studio/repo?repo=${encodeURIComponent(state.repoId)}&module=requirements&refresh=1`)
+        .then(r => { if (r?.lifecycleProgress) { state.lifecycleProgress = r.lifecycleProgress; appActions.syncCleanModuleTabs?.(); } })
+        .catch(() => null);
+    }
 
     const unresolvedCount = getTargetAnnotations(rawTarget).filter(a => !a.resolved).length;
     if (status === 'pending' && unresolvedCount > 0) {

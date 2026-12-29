@@ -206,6 +206,22 @@ export function computeReleaseGateContext({
     }
   }
   const aiReceiptDrift = Number((state?.snap || snap)?.independentReviewSummary?.driftedTargets || 0);
+  if (aiReceiptDrift > 0) {
+    const driftMsg = t('release.receipt_drift_author_hint', { ai_receipt_drift: aiReceiptDrift });
+    if (!gateMissingReasons.includes(driftMsg)) gateMissingReasons.push(driftMsg);
+  }
+  if (ttGate && ttGate.passed === false) {
+    const ttReasons = [
+      ...(Array.isArray(ttGate.blockingReasons) ? ttGate.blockingReasons : []),
+      ...(Array.isArray(ttGate.reasons) ? ttGate.reasons : []),
+    ].map(r => String(r || '').trim()).filter(Boolean);
+    for (const r of ttReasons) {
+      if (!gateMissingReasons.includes(r)) gateMissingReasons.push(r);
+    }
+    if (gateMissingReasons.length === 0) {
+      gateMissingReasons.push(t('release.three_truth_gate_unpassed_fallback'));
+    }
+  }
 
   const promoteBlockedByThreeTruth = Boolean(
     !gateTruth1Ok

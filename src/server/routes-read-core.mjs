@@ -266,6 +266,7 @@ if (pathname === '/api/studio/state') {
         ownsLifecycleMatrix: Boolean(targetRepoPublic?.ownsLifecycleMatrix ?? lcSummary?.ownedByCurrentRepo),
         lifecycle: lcSummary, lifecycleProgress: targetBundle.lifecycleProgress,
         evalVaultCases: targetBundle.evalVaultCases, evalVaultHumanOracleDigest: targetBundle.evalVaultHumanOracleDigest,
+        ...(activeModule === 'tests' ? { blindEvalEntryMissing: Boolean(targetBundle.blindEvalEntryMissing), blindEvalEntryPath: targetBundle.blindEvalEntryPath || null } : {}),
         ecosystem: { available: catalog.available, count: catalog.count, primaryRepoId: catalog.primaryRepoId, repos: catalog.repos },
       };
     });

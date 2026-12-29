@@ -709,6 +709,12 @@ export class StudioTestSuiteRunner {
     };
   }
 
+  waitForJob(jobId) {
+    const job = this.#jobs.get(String(jobId || '').trim());
+    if (!job || job.status !== 'running' || !job.completionPromise) return null;
+    return job.completionPromise;
+  }
+
   getActiveHeartbeatCount() {
     return this.#activeHeartbeats.size;
   }

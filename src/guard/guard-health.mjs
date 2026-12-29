@@ -121,7 +121,7 @@ async function inspectGitHooksHealth(rootReal) {
     return { status: 'unknown', label: '未知', ok: false, detail: 'Git 元数据不可读或含符号链接。', reason: 'GIT_META_UNREADABLE' };
   }
   if (!isGitRepo) {
-    return { status: 'unknown', label: '未知', ok: false, detail: '未检测到 Git 仓库，无法确认 hooks。', reason: 'NOT_GIT_REPO' };
+    return { status: 'warn', label: '告警', ok: false, detail: '未检测到 Git 仓库，无法确认 hooks。', reason: 'NOT_GIT_REPO' };
   }
   let ents;
   try {

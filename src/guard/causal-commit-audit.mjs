@@ -247,4 +247,23 @@ export function collectControlledCommitEntries(...sources) {
   return out.sort((a, b) => a.path.localeCompare(b.path));
 }
 
+export function collectMatchingControlledCommitEntries(repoRecordsList, commitBaseHead, liveHeadStart) {
+  if (!Array.isArray(repoRecordsList) || !commitBaseHead || !liveHeadStart) return [];
+  const entries = [];
+  for (const rec of repoRecordsList) {
+    if (!rec || typeof rec !== 'object') continue;
+    if (rec.action !== 'controlled_git_commit' && !rec.controlledGitCommit) continue;
+    const recRecordedHead = rec.recordedHead || rec.controlledGitCommit?.recordedHead || null;
+    const recBaseHead = rec.baseHead || rec.parentHead || rec.controlledGitCommit?.baseHead || null;
+    const recAncestors = Array.isArray(rec.ancestors) ? rec.ancestors : [];
+    if (recRecordedHead === liveHeadStart && (recBaseHead === commitBaseHead || recAncestors.includes(commitBaseHead))) {
+      const recEntries = Array.isArray(rec.commitEntries)
+        ? rec.commitEntries
+        : (Array.isArray(rec.controlledGitCommit?.entries) ? rec.controlledGitCommit.entries : []);
+      if (recEntries.length > 0) entries.push(...recEntries);
+    }
+  }
+  return entries;
+}
+
 export { gitFilePathMode };

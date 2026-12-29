@@ -419,6 +419,20 @@ export function focusStage2ArchivePanelButton(doc, {
   return notifyFailure(fallback);
 }
 
+export function findPersistedReceiptMatch(state, { receiptDigest = '', sessionId = '', turnId = '' } = {}) {
+  const receipts = Array.isArray(state?.snap?.independentReviewSummary?.receipts)
+    ? state.snap.independentReviewSummary.receipts
+    : [];
+  const d = String(receiptDigest || '').trim();
+  const s = String(sessionId || '').trim();
+  const tid = String(turnId || '').trim();
+  return receipts.find(r => {
+    if (!r || typeof r !== 'object') return false;
+    if (d && String(r.receiptDigest || '').trim() === d) return true;
+    return Boolean(s && tid && String(r.sessionId || '').trim() === s && String(r.turnId || '').trim() === tid);
+  }) || null;
+}
+
 export function renderReviewReceiptArchiveCard(doc, {
   state,
   dlg,
@@ -512,7 +526,16 @@ export function renderReviewReceiptArchiveCard(doc, {
     card.append(splitBox);
   }
 
-  const archivedInfo = resolveArchivedReviewReceipt(dlg, { sessionId: sessionIdForCard, turnId: turn.id });
+  const persistedMatch = findPersistedReceiptMatch(state, { receiptDigest, sessionId: sessionIdForCard, turnId: turn.id });
+  const localArchived = resolveArchivedReviewReceipt(dlg, { sessionId: sessionIdForCard, turnId: turn.id });
+  const archivedInfo = localArchived || (persistedMatch ? {
+    isError: false,
+    relPath: String(persistedMatch.reviewFile || persistedMatch.fileName || ''),
+    independent: persistedMatch.independent !== false,
+    independenceStatus: String(persistedMatch.independenceStatus || 'heterogeneous_verified'),
+  } : null);
+  const isArchivedSuccess = Boolean(archivedInfo && !archivedInfo.isError);
+  if (isArchivedSuccess) card.setAttribute('data-archived', '1');
   if (archivedInfo) {
     const resBox = mk('div', null, 'st-focus-stack');
     resBox.setAttribute('data-testid', 'review-receipt-archived-result');
@@ -741,8 +764,8 @@ export function renderReviewReceiptArchiveCard(doc, {
 
       const fullBtnLabel = isArchiveBusy
         ? t('dialogue.review_archive_in_progress')
-        : (verdict === 'PASS'
-          ? t('dialogue.confirm_archive_review_receipt_review_json')
+        : ((verdict === 'PASS' || verdict === 'CONDITIONAL_PASS')
+          ? t('dialogue.review_archive_unified_btn')
           : t('dialogue.record_batch_review_json'));
       const fullBtnClass = verdict === 'PASS'
         ? 'st-btn st-btn-emerald st-btn-xs'
@@ -764,6 +787,10 @@ export function renderReviewReceiptArchiveCard(doc, {
         card.append(metaHint);
       }
     }
+  } else if (isArchivedSuccess && !isNonPanelSurface) {
+    const doneRow = mk('div', null, 'st-graph-controls');
+    doneRow.append(testBtn(t('dialogue.review_archive_already_archived_btn'), 'review-archive-receipt-archived-btn', 'st-btn st-btn-xs', () => {}, true));
+    card.append(doneRow);
   }
   return card;
 }

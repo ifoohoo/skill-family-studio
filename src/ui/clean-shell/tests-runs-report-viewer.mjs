@@ -3,6 +3,7 @@
 // 阶段④安全报告内联阅读器：仅消费显式 reportPath 与服务端安全 Markdown，限制 30 张懒加载图片。
 
 import { t } from '../../i18n.mjs';
+import { splitMarkdownTableCells } from '../../markdown-table-utils.mjs';
 import {
   mountV019ReportActions,
   normalizeActionReportPath,
@@ -209,7 +210,7 @@ export function renderReportMarkdown({ doc, mk, markdown, maxImages = MAX_REPORT
       continue;
     }
     if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1])) {
-      const parseRow = row => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(cell => cell.trim());
+      const parseRow = row => splitMarkdownTableCells(row);
       const table = makeBlock('table');
       const thead = makeBlock('thead');
       const htr = makeBlock('tr');

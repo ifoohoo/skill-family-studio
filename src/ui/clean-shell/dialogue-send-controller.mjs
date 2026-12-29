@@ -354,6 +354,14 @@ export function createDialogueSendController({
                   } catch {}
                 });
               },
+              message_reset(ev) {
+                route(() => {
+                  try {
+                    const d = JSON.parse(ev.data || '{}');
+                    if (typeof d.assistantText === 'string') assistantTurn.text = d.assistantText;
+                  } catch {}
+                });
+              },
               turn_complete(ev) {
                 route(b => {
                   try {
@@ -365,6 +373,10 @@ export function createDialogueSendController({
                     if (d.txnId) assistantTurn.txnId = d.txnId;
                     if (Array.isArray(d.changes)) assistantTurn.changes = d.changes;
                     if (Array.isArray(d.restoredDerivedFiles) && d.restoredDerivedFiles.length > 0) assistantTurn.restoredDerivedFiles = d.restoredDerivedFiles;
+                    if (Array.isArray(d.restoredOutOfScopeFiles) && d.restoredOutOfScopeFiles.length > 0) {
+                      assistantTurn.restoredOutOfScopeFiles = d.restoredOutOfScopeFiles;
+                      assistantTurn.outOfScopeWriteAlert = true;
+                    }
                   } catch {}
                   b.streamingActive = false;
                   b.activeRunId = null;
@@ -581,6 +593,14 @@ export function createDialogueSendController({
                   } catch {}
                 });
               },
+              message_reset(ev) {
+                route(() => {
+                  try {
+                    const d = JSON.parse(ev.data || '{}');
+                    if (typeof d.assistantText === 'string') assistantTurn.text = d.assistantText;
+                  } catch {}
+                });
+              },
               turn_complete(ev) {
                 route(b => {
                   try {
@@ -592,6 +612,10 @@ export function createDialogueSendController({
                     if (d.txnId) assistantTurn.txnId = d.txnId;
                     if (Array.isArray(d.changes)) assistantTurn.changes = d.changes;
                     if (Array.isArray(d.restoredDerivedFiles) && d.restoredDerivedFiles.length > 0) assistantTurn.restoredDerivedFiles = d.restoredDerivedFiles;
+                    if (Array.isArray(d.restoredOutOfScopeFiles) && d.restoredOutOfScopeFiles.length > 0) {
+                      assistantTurn.restoredOutOfScopeFiles = d.restoredOutOfScopeFiles;
+                      assistantTurn.outOfScopeWriteAlert = true;
+                    }
                   } catch {}
                   b.streamingActive = false;
                   b.activeRunId = null;

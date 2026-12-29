@@ -37,6 +37,7 @@ import { buildRepoTestSuite } from './test-suite.mjs';
 import { annotateReviewItemsScope } from './review-scope.mjs';
 import { loadRepoSchemaSafe } from './workspace-config.mjs';
 import { inspectRepoProfileContext } from '../facets/profile-facets.mjs';
+import { isStandaloneContextMetaType } from '../requirements-manager/downstream-render.mjs';
 import { isThreeTrackEligible } from '../test-suite-runner/three-track-probe.mjs';
 import {
   findDanglingFrontmatterReferences,
@@ -256,9 +257,15 @@ export async function inspectProjectRepo(record, emptyScanDir, { runtimeDir = nu
     ...(validateScenarioPrdLinks(graph, schema) || []),
     ...findDanglingFrontmatterReferences(graph, schema, contents),
   ];
-  const validationIssues = rawValidationIssues.filter(
-    i => !(i?.code === 'CUSTOM_ARTIFACT_ISOLATED' && i.node && connectedUids.has(String(i.node))),
-  );
+  const nodeTypeByUid = new Map((graph?.nodes || []).map(nd => [String(nd.uid), nd.type]));
+  const validationIssues = rawValidationIssues.filter(i => {
+    if (i?.code !== 'CUSTOM_ARTIFACT_ISOLATED' || !i.node) return true;
+    const nodeUid = String(i.node);
+    if (connectedUids.has(nodeUid)) return false;
+    const nodeType = nodeTypeByUid.get(nodeUid) || (nodeUid.includes(':') ? nodeUid.split(':')[0] : '');
+    if (isStandaloneContextMetaType(schema, nodeType)) return false;
+    return true;
+  });
   const isolatedUidSet = new Set(
     validationIssues
       .filter(i => i?.code === 'CUSTOM_ARTIFACT_ISOLATED' && i.node)

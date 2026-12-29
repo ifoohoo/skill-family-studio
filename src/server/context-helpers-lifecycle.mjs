@@ -22,6 +22,7 @@ import {
 } from '../runtime-store.mjs';
 import { evaluateWebUsabilityStageGate } from '../web-usability-bridge.mjs';
 import { isPureDocsExemptRepo, listEvalVaultCases, readBlindEvalReceipt } from '../blind-eval-runner.mjs';
+import { resolveBlindEvalEntryAndCodePresence } from '../blind-eval-runner/sandbox.mjs';
 import { buildSlicesBoardPayload } from '../guided-workbench.mjs';
 import {
   buildRepoSlicedReviewSummary,
@@ -464,10 +465,17 @@ export function createLifecycleGateHelpers(
       threeTrackSummary,
     });
 
+    const blindEvalEntryInfo = activeModule === 'tests' && !pureDocsExempt
+      ? await resolveBlindEvalEntryAndCodePresence({ repoReal: resolvedRepoReal, draftFilesOverlayDir: draftCtx.filesDir }).catch(() => null)
+      : null;
+    const blindEvalEntryMissing = Boolean(activeModule === 'tests' && !pureDocsExempt && (!blindEvalEntryInfo?.resolvedEntryRel && !(blindEvalEntryInfo?.skillMdEntries?.length > 0)));
+    const blindEvalEntryPath = blindEvalEntryInfo?.resolvedEntryRel || null;
     return {
       lifecycleProgress,
       evalVaultCases: vaultRes?.cases || [],
       evalVaultHumanOracleDigest: vaultRes?.humanOracleDigest || null,
+      blindEvalEntryMissing,
+      blindEvalEntryPath,
       draftCtx,
       compositeFingerprint,
       testStatus,

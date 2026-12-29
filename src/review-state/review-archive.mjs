@@ -14,6 +14,7 @@ import { syncFoundationRelockForExplicitFiles } from '../foundation-relock.mjs';
 import {
   defaultWriteLeaseManager,
   readFileModelProvenance,
+  resetFileModelProvenanceBaseline,
 } from '../execution-txn-manager.mjs';
 import { runDeterministicCausalWrite } from '../runtime-store/causal-bookkeeping.mjs';
 import {
@@ -733,13 +734,21 @@ export async function archiveIndependentReviewReceipt({
     },
   );
 
-  // 正式独立 PASS 归档收口后重置对应文件轮次周期；未通过归档或部分归档的剩余文件记录本轮冷读计数
+  // 正式独立 PASS 归档收口后重置对应文件轮次周期并记录作者模型族基线水位；未通过归档或部分归档的剩余文件记录本轮冷读计数
   if (independent && effectiveVerdict === 'PASS') {
+    const archivedPaths = targetsForArchive.map(t => t.relPath);
     await resetColdReviewRoundsForPaths({
       repoReal: absRepo,
-      relPaths: targetsForArchive.map(t => t.relPath),
+      relPaths: archivedPaths,
       runtimeBaseDir,
       homeDir,
+    }).catch(() => {});
+    await resetFileModelProvenanceBaseline({
+      rootReal: absRepo,
+      relPaths: archivedPaths,
+      runtimeBaseDir,
+      homeDir,
+      archivedAt: receiptDoc.archivedAt,
     }).catch(() => {});
   }
   const remainingTargets = partial

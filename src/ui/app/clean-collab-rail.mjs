@@ -30,7 +30,7 @@ import {
 } from '../clean-shell/dialogue-send-guards.mjs';
 import {
   isLeftSidebarExpandedForRail,
-  resolveGraphCollabRailAutoCollapse,
+  resolveCollabRailAutoCollapse,
   observeCollabRailViewportHeight,
   readCollabRailWidth,
   readCollapsedPref,
@@ -289,6 +289,7 @@ export async function sendCollabMessage(dlg, curRepoId, rawPrompt, sendExtra = {
               } catch {}
             });
           },
+          message_reset(ev) { route((_b, { isActiveSession }) => { try { const d = JSON.parse(ev.data || '{}'); if (typeof d.assistantText === 'string') { assistantTurn.text = d.assistantText; if (isActiveSession) { railRenderers.get(assistantTurn.id)?.update(assistantTurn.text, { isFinal: false }); drawerRenderers.get(assistantTurn.id)?.update(assistantTurn.text, { isFinal: false }); } } } catch {} }); },
           permission_denied(ev) {
             route(() => consumePermissionDeniedEvent(assistantTurn, ev));
           },
@@ -299,6 +300,8 @@ export async function sendCollabMessage(dlg, curRepoId, rawPrompt, sendExtra = {
                 if (d.txnId) assistantTurn.txnId = d.txnId;
                 if (Array.isArray(d.changes)) assistantTurn.changes = d.changes;
                 if (Array.isArray(d.restoredDerivedFiles) && d.restoredDerivedFiles.length > 0) assistantTurn.restoredDerivedFiles = d.restoredDerivedFiles;
+                if (Array.isArray(d.restoredOutOfScopeFiles) && d.restoredOutOfScopeFiles.length > 0) assistantTurn.restoredOutOfScopeFiles = d.restoredOutOfScopeFiles;
+                if (d.outOfScopeWriteAlert) assistantTurn.outOfScopeWriteAlert = d.outOfScopeWriteAlert;
                 if (d.stopReason) assistantTurn.stopReason = d.stopReason;
                 if (d.artifactDraft) assistantTurn.artifactDraft = d.artifactDraft;
                 if (Array.isArray(d.permissionDenials)) assistantTurn.permissionDenials = d.permissionDenials;
@@ -586,13 +589,10 @@ export function renderCleanCollabRail() {
   const sessionTitle = String(activeMeta.title || t('dialogue.current_project_collaboration_dialogue')).trim();
   const anchorTitle = resolveCollabAnchorTitle(activeMeta.anchor, activeClean);
   const persistedCollapsed = readCollapsedPref();
-  if (state.cleanTab !== 'graph') state.collabRailGraphManualExpanded = false;
-  const autoCollapsedGraph = resolveGraphCollabRailAutoCollapse({
-    cleanTab: state.cleanTab,
-    persistedCollapsed,
-    manualExpanded: state.collabRailGraphManualExpanded,
-    sidebarExpanded: isLeftSidebarExpandedForRail(),
-  });
+  const isAutoCollapseTab = state.cleanTab === 'graph' || state.cleanTab === 'tests';
+  if (!isAutoCollapseTab) state.collabRailGraphManualExpanded = false;
+  const repoPendingItems = Array.isArray(dlg.txnsByRepo?.[curRepoId]?.pendingConfirmItems) ? dlg.txnsByRepo[curRepoId].pendingConfirmItems : [];
+  const autoCollapsedGraph = resolveCollabRailAutoCollapse({ cleanTab: state.cleanTab, persistedCollapsed, manualExpanded: state.collabRailGraphManualExpanded, sidebarExpanded: isLeftSidebarExpandedForRail(), hasActiveStream: Boolean(activeBucket.streamingActive || dlg.streamingActive), hasPendingConfirm: repoPendingItems.length > 0 });
   const isCollapsed = persistedCollapsed || autoCollapsedGraph;
   const customW = readCollabWidthPref();
   bindCollabRailResizeRerender();

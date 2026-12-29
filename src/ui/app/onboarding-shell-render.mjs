@@ -237,6 +237,9 @@ export function renderCleanShell() {
     onOpenAnchorSession: appActions.openAnchorCollaborationSession,
     onTxnSettled: detail => {
       appActions.reconcileSidebarSessionPendingState?.(detail?.repoId || state.repoId, detail);
+      appActions.updateTopbarSummary?.();
+      syncCleanModuleTabs();
+      appActions.renderTopbarHealthLight?.();
     },
     onSessionsChanged: detail => {
       if (detail && (detail.txnId || detail.outcome || Array.isArray(detail.pendingConfirmItems))) {

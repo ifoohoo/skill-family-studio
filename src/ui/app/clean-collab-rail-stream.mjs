@@ -11,7 +11,7 @@ import { renderSharedRedactionModalWithBinding } from '../clean-shell/dialogue-c
 import { normalizeSessionSlotId } from '../clean-shell/dialogue-mod-composer-keys.mjs';
 import { extractInlineArtifactDraftFromText, renderDialogueArtifactDraftCard } from '../clean-shell/dialogue-mod-draft-card.mjs';
 import { renderTxnDiffCard } from '../clean-shell/dialogue-mod-session-topbar.mjs';
-import { renderRestoredDerivedFilesBanner } from '../clean-shell/restored-derived-banner.mjs';
+import { renderRestoredDerivedFilesBanner, renderRestoredOutOfScopeFilesBanner } from '../clean-shell/restored-derived-banner.mjs';
 import { continuePermissionRailStream, renderPermissionInterruptedCard } from '../clean-shell/dialogue-mod-permission.mjs';
 import { mergeThoughtDisplay, splitThinkContent } from '../clean-shell/dialogue-think-splitter.mjs';
 import { stripArtifactDraftFences } from '../clean-shell/artifact-draft-fence.mjs';
@@ -216,6 +216,10 @@ export function buildWaterfallStream(turns, rendererMap, scrollKey, activeClean,
         });
         if (derivedCard) card.append(derivedCard);
       }
+      if (Array.isArray(turn.restoredOutOfScopeFiles) && turn.restoredOutOfScopeFiles.length > 0 && !(changes.length > 0 && turn.txnStatus !== 'no_changes')) {
+        const oosCard = renderRestoredOutOfScopeFilesBanner(document, { restoredOutOfScopeFiles: turn.restoredOutOfScopeFiles, toolProfile: turn.toolProfile || '', opts: { ...cardCtx.opts, onOpenTab: nextTab => appActions.switchCleanTab?.(nextTab) }, asStandaloneCard: true });
+        if (oosCard) card.append(oosCard);
+      }
       const receiptLocateCard = renderReviewReceiptArchiveCard(document, {
         state: cardCtx.state,
         dlg: cardCtx.dlg,
@@ -228,6 +232,7 @@ export function buildWaterfallStream(turns, rendererMap, scrollKey, activeClean,
         rerenderDialogue: cardCtx.rerender,
         surface: 'collab-rail',
         onLocatePanelArchive: ({ sessionId = '', turnId = '' } = {}) => {
+          appActions.toggleCollabRailCollapsed?.(true);
           focusStage2ArchivePanelButton(document, {
             isStage2Active: state.cleanTab === 'requirements',
             sessionId,

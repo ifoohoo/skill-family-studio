@@ -67,6 +67,8 @@ export async function handleStaticAssetRequest(ctx, req, res, pathname, url = nu
     '/assets/human-semantic-summary.mjs': { file: join(PKG_SRC_DIR, 'human-semantic-summary.mjs'), type: MIME_TYPES['.mjs'] },
     '/i18n.mjs': { file: join(PKG_SRC_DIR, 'i18n.mjs'), type: MIME_TYPES['.mjs'] },
     '/assets/i18n.mjs': { file: join(PKG_SRC_DIR, 'i18n.mjs'), type: MIME_TYPES['.mjs'] },
+    '/markdown-table-utils.mjs': { file: join(PKG_SRC_DIR, 'markdown-table-utils.mjs'), type: MIME_TYPES['.mjs'] },
+    '/assets/markdown-table-utils.mjs': { file: join(PKG_SRC_DIR, 'markdown-table-utils.mjs'), type: MIME_TYPES['.mjs'] },
   };
   if (pathname === '/favicon.ico') {
     res.writeHead(204, { 'Cache-Control': 'public, max-age=86400' });

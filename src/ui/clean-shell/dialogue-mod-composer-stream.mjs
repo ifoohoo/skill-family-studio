@@ -198,6 +198,17 @@ export function attachDialogueAuthoritativeStream({
           } catch {}
         });
       },
+      message_reset(ev) {
+        routeEvent((_b, { isActiveSession }) => {
+          try {
+            const d = JSON.parse(ev.data || '{}');
+            if (typeof d.assistantText === 'string') {
+              assistantTurn.text = d.assistantText;
+              if (isActiveSession) updateStreamTurn(false);
+            }
+          } catch {}
+        });
+      },
       permission_denied(ev) {
         routeEvent(() => {
           assistantTurn.stopReason = 'permission_denied';
@@ -247,6 +258,8 @@ export function attachDialogueAuthoritativeStream({
             if (d.txnId) assistantTurn.txnId = d.txnId;
             if (Array.isArray(d.changes)) assistantTurn.changes = d.changes;
             if (Array.isArray(d.restoredDerivedFiles) && d.restoredDerivedFiles.length > 0) assistantTurn.restoredDerivedFiles = d.restoredDerivedFiles;
+            if (Array.isArray(d.restoredOutOfScopeFiles) && d.restoredOutOfScopeFiles.length > 0) assistantTurn.restoredOutOfScopeFiles = d.restoredOutOfScopeFiles;
+            if (d.outOfScopeWriteAlert) assistantTurn.outOfScopeWriteAlert = d.outOfScopeWriteAlert;
             if (d.usage) assistantTurn.usage = d.usage;
             if (d.stopReason) assistantTurn.stopReason = d.stopReason;
             if (d.hostId) assistantTurn.hostId = d.hostId;

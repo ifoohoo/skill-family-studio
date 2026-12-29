@@ -135,7 +135,8 @@ export function diffTreeSnapshots(preSnapshot, postSnapshot, agentTouchedPaths =
       op = 'modified';
     }
     if (!op) continue;
-    const attribution = (touchedSet.has(relPath) || touchedDirPrefixes.some(prefix => relPath.startsWith(prefix)))
+    const isControlledInboxPath = relPath === '.artifact-inbox' || relPath.startsWith('.artifact-inbox/');
+    const attribution = (touchedSet.has(relPath) || touchedDirPrefixes.some(prefix => relPath.startsWith(prefix)) || isControlledInboxPath)
       ? 'agent'
       : 'unattributed';
     changes.push({

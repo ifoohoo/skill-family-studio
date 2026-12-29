@@ -63,7 +63,7 @@
         </div>
       </div>
       <div class="sidebar-collapsed-tools" hidden>
-        <button type="button" class="sidebar-icon-btn" id="sidebarCollapsedEnvBtn" data-testid="sidebar-collapsed-env-btn" aria-label="运行环境与智能体引擎配置" aria-expanded="false" aria-controls="st-env-popover" title="切换运行环境与智能体引擎 (⌘,)" hidden data-i18n-title="shell.run_environment_agent_engine_hot_switch" data-i18n-aria-label="shell.run_environment_agent_engine_config">
+        <button type="button" class="sidebar-icon-btn" id="sidebarCollapsedEnvBtn" data-testid="sidebar-collapsed-env-btn" aria-label="运行环境与智能体引擎设置" aria-expanded="false" aria-controls="st-env-popover" title="切换运行环境与智能体引擎 (⌘,)" hidden data-i18n-title="shell.run_environment_agent_engine_hot_switch" data-i18n-aria-label="shell.run_environment_agent_engine_config">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         </button>
       </div>
@@ -119,7 +119,7 @@
             </button>
             <span id="st-progress-info-slot"></span>
           </span>
-          <button type="button" id="st-exec-drawer-toggle" class="st-btn st-btn-xs" title="打开工序执行与首轮双检抽屉" data-i18n-title="shell.open_process_row_first_round_double_check_drawer" data-i18n="shell.exec_drawer">执行抽屉</button>
+          <button type="button" id="st-exec-drawer-toggle" class="st-btn st-btn-xs" title="打开工序执行与首轮双检抽屉" data-i18n-title="shell.open_process_row_first_round_double_check_drawer" data-i18n="shell.exec_drawer">执行侧栏</button>
           <button type="button" id="studioModeToggleBtn" class="st-btn st-mode-toggle-btn" data-testid="mode-toggle-btn" title="展开或收起开发者详情 (⌘E)" data-i18n-title="shell.expand_collapse_dev_details_e" data-i18n="shell.details_e">详情 ⌘E</button>
           <div class="st-topbar-overflow-wrap">
             <button type="button" id="st-topbar-overflow-btn" class="st-btn st-btn-xs st-topbar-overflow-btn" data-testid="topbar-overflow-btn" aria-expanded="false" aria-controls="st-topbar-overflow-menu" data-i18n="shell.more">更多 ▾</button>
@@ -216,7 +216,7 @@
           <button type="button" id="devModeReturnBtn" class="st-btn st-btn-xs st-btn-primary" data-testid="dev-mode-return-btn" data-i18n="shell.back_standard_workbench_e">返回工作台 (⌘E)</button>
         </div>
         <div id="sandboxDegradedBanner" class="st-notice-banner is-warn" hidden>
-          <span data-i18n="shell.current_disabled_kernel_level_container_isolation_degraded_zero_credential_loopback_before_after_action_file_check_controlled_protect">这台机器没有开容器隔离，所以改用「不传凭据、只在本地转发，并在操作前后检查文件」的方式来保护。</span>
+          <span data-i18n="shell.current_disabled_kernel_level_container_isolation_degraded_zero_credential_loopback_before_after_action_file_check_controlled_protect">无容器：不传凭据、本地转发并校验文件</span>
         </div>
         <div id="modelOnboardingCard" class="st-notice-banner is-warn" data-testid="model-onboarding-card" hidden>
           <div>
@@ -314,12 +314,12 @@
 
         <div id="mobileChatDock" class="st-mobile-chat-dock" data-testid="mobile-chat-dock" hidden></div>
         <div id="mobileChatDrawerBackdrop" class="st-mobile-chat-drawer-backdrop" data-testid="mobile-chat-drawer-backdrop" hidden>
-          <section id="mobileChatDrawer" class="st-mobile-chat-drawer" data-testid="mobile-chat-drawer" role="dialog" aria-label="协作对话抽屉" data-i18n-aria-label="shell.collab_dialogue_drawer"></section>
+          <section id="mobileChatDrawer" class="st-mobile-chat-drawer" data-testid="mobile-chat-drawer" role="dialog" aria-label="协作对话侧栏" data-i18n-aria-label="shell.collab_dialogue_drawer"></section>
         </div>
       </main>
     </div>
 
-    <div id="st-env-popover" class="st-env-popover" role="dialog" aria-label="运行环境与智能体引擎配置" hidden data-i18n-aria-label="shell.run_environment_agent_engine_config"></div>
+    <div id="st-env-popover" class="st-env-popover" role="dialog" aria-label="运行环境与智能体引擎设置" hidden data-i18n-aria-label="shell.run_environment_agent_engine_config"></div>
 
     <div id="st-exec-drawer" class="st-exec-drawer" hidden></div>
 
@@ -331,7 +331,7 @@
           <h2 id="st-export-title" style="margin:0;font-size:var(--fs-16);" data-i18n="shell.review_summary_export">审阅汇总与验收单导出</h2>
           <button type="button" id="st-export-close" class="st-btn" data-i18n="shell.close">关闭</button>
         </div>
-        <p class="st-muted-xs" style="margin:0;" data-i18n="shell.topbar_progress_pill_show_current_project_progress_export_summary_conclusions_and_annotations_do_not_modify_git_tracked_files">顶栏进度胶囊显示当前项目进度；下方导出内容汇总当前工作区全部受管项目的结论与待解决批注，不修改受审仓库受 Git 跟踪的文件。</p>
+        <p class="st-muted-xs" style="margin:0;" data-i18n="shell.topbar_progress_pill_show_current_project_progress_export_summary_conclusions_and_annotations_do_not_modify_git_tracked_files">顶栏为当前进度；导出汇总各项目，不改动原文件</p>
         <div style="display:flex;flex-wrap:wrap;gap:8px;">
           <button type="button" id="st-copy-md-btn" class="st-btn st-btn-primary" data-i18n="shell.copy_markdown_acceptance">复制 Markdown 验收单</button>
           <a id="st-dl-md-link" href="/api/studio/summary?format=markdown" download="studio-review-summary.md" class="st-btn" data-i18n="shell.download_markdown_acceptance_sheet">下载 Markdown 验收单</a>
@@ -347,7 +347,7 @@
         <button type="button" class="pill-btn" data-testid="proto-scenario-launcher-btn" id="protoScenarioLauncherBtn" data-i18n="shell.start_page_create_project_tool">起点页：新建项目或工具</button>
         <button type="button" class="pill-btn" data-testid="proto-scenario-code-btn" id="protoScenarioCodeBtn" data-i18n="shell.code_spec_glaf4_dev_audit">代码规范：glaf4-dev 审查</button>
         <button type="button" class="pill-btn" data-testid="proto-scenario-itsm-btn" id="protoScenarioItsmBtn" data-i18n="shell.continue_iteration_itsm_cluster_21_328_69">继续迭代：ITSM 聚类 (21,328×69)</button>
-        <button type="button" class="pill-btn" data-testid="proto-scenario-studio-btn" id="protoScenarioStudioBtn" data-i18n="shell.task_and_subsession_studio_bootstrap_orchestration">任务与子会话：Studio 自举编排</button>
+        <button type="button" class="pill-btn" data-testid="proto-scenario-studio-btn" id="protoScenarioStudioBtn" data-i18n="shell.task_and_subsession_studio_bootstrap_orchestration">任务与子会话：Studio 自身任务调度</button>
         <button type="button" class="pill-btn" data-testid="proto-scenario-guided-btn" id="protoScenarioGuidedBtn" data-i18n="shell.zero_quote_check_colleague_view">从零报价核对 / 同事视图</button>
         <button type="button" class="pill-btn" data-testid="proto-embed-toggle-btn" id="protoEmbedToggleBtn" data-i18n="shell.ide_sidebar_390px_embed_1">IDE 侧边栏 390px (?embed=1)</button>
         <button type="button" class="pill-btn" data-testid="acp-stream-demo-btn" id="acpStreamDemoBtn" data-i18n="shell.mock_stream_demo">模拟流式输出演示</button>

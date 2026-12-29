@@ -26,6 +26,7 @@ import {
   resolveRepoStage2SubView,
 } from './stage2-tab-memory.mjs';
 import { ensureCleanShellState, syncRepoRequirementCountFromPayload } from './state-and-tree.mjs';
+import { syncStage2ReviewTallyStripInDom } from './stage2-tally-sync.mjs';
 import {
   normalizeRequirementsPayload,
   renderRequirementsSummaryStrip,
@@ -270,6 +271,7 @@ export function renderRequirementsModuleHost(host, opts = {}, { remountRequireme
   };
   const refreshStrip = () => {
     const nextStripEl = refreshRequirementsSummaryStripIfActive(stripCtx);
+    syncStage2ReviewTallyStripInDom(doc, computeActiveReviewGateState(state, state.snap || snap, state.repoId || curRepoId || 'default'));
     if (nextStripEl && activeStripEl?.parentNode) {
       activeStripEl.replaceWith(nextStripEl);
       activeStripEl = nextStripEl;

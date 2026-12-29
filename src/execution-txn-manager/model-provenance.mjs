@@ -146,6 +146,19 @@ export async function recordTxnModelProvenance({
       ? [...new Set([...prevLineages, normLineage])].slice(-MAX_LINEAGES_PER_FILE)
       : prevLineages;
 
+    const prevHistory = Array.isArray(prev.history) ? prev.history.filter(e => e && typeof e === 'object') : [];
+    const nextHistory = [
+      ...prevHistory,
+      {
+        txnId: String(txnId || ''),
+        hostId: cleanHostId,
+        modelId: cleanModelId,
+        family: normFamily,
+        lineage: normLineage,
+        at: now,
+      },
+    ].slice(-20);
+
     files[ch.relPath] = {
       lastTxnId: String(txnId || ''),
       lastHostId: cleanHostId || prev.lastHostId || null,
@@ -154,9 +167,45 @@ export async function recordTxnModelProvenance({
       lastModelLineage: normLineage || prev.lastModelLineage || null,
       families: nextFamilies,
       lineages: nextLineages,
+      history: nextHistory,
+      ...(prev.baselineArchivedAt ? { baselineArchivedAt: prev.baselineArchivedAt } : {}),
       updatedAt: now,
     };
   }
+  const doc = {
+    schemaVersion: PROVENANCE_SCHEMA_VERSION,
+    rootDigest: layout.rootDigest,
+    updatedAt: now,
+    files,
+  };
+  await writeAtomicWithFsync(filePath, `${JSON.stringify(doc, null, 2)}\n`);
+  return doc;
+}
+
+export async function resetFileModelProvenanceBaseline({
+  rootReal,
+  relPaths = [],
+  runtimeBaseDir = null,
+  homeDir = null,
+  archivedAt = null,
+} = {}) {
+  if (!rootReal || !Array.isArray(relPaths) || relPaths.length === 0) return null;
+  const layout = await resolveStudioRuntimeLayout({ workspaceRoot: rootReal, homeDir, runtimeBaseDir });
+  const { filePath, files } = await readProvenanceStoreRaw(layout);
+  const now = typeof archivedAt === 'string' && archivedAt.trim() ? archivedAt.trim() : new Date().toISOString();
+  let changed = false;
+  for (const rawP of relPaths) {
+    const p = String(rawP || '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
+    if (!p) continue;
+    const prev = files[p] && typeof files[p] === 'object' ? files[p] : null;
+    if (!prev) continue;
+    files[p] = {
+      ...prev,
+      baselineArchivedAt: now,
+    };
+    changed = true;
+  }
+  if (!changed) return null;
   const doc = {
     schemaVersion: PROVENANCE_SCHEMA_VERSION,
     rootDigest: layout.rootDigest,
@@ -185,6 +234,68 @@ export async function readFileModelProvenance({
     if (!p) continue;
     const rec = files[p] || null;
     if (rec && typeof rec === 'object') {
+      const baselineMs = typeof rec.baselineArchivedAt === 'string' ? Date.parse(rec.baselineArchivedAt) : NaN;
+      const hasBaseline = Number.isFinite(baselineMs);
+      const historyList = Array.isArray(rec.history) ? rec.history.filter(e => e && typeof e === 'object') : [];
+      const postBaselineHistory = hasBaseline
+        ? historyList.filter(e => {
+            const t = typeof e.at === 'string' ? Date.parse(e.at) : NaN;
+            return Number.isFinite(t) && t > baselineMs;
+          })
+        : [];
+      const updatedMs = typeof rec.updatedAt === 'string' ? Date.parse(rec.updatedAt) : NaN;
+      const updatedAfterBaseline = hasBaseline && Number.isFinite(updatedMs) && updatedMs > baselineMs;
+
+      // 若目标文件曾完成独立 PASS 归档（baselineArchivedAt 存在），则仅按归档之后的本轮写入统计作者模型族，
+      // 防止早期历史已发布版本中的旧作者族污染本轮异构独立复核判定（IDEA-0184）。
+      if (hasBaseline && postBaselineHistory.length > 0) {
+        const roundLineages = new Set();
+        const roundFamilies = new Set();
+        let lastEntry = postBaselineHistory[postBaselineHistory.length - 1];
+        for (const h of postBaselineHistory) {
+          const hLin = normalizeProvenanceToken(h.lineage)
+            || ((h.hostId || h.modelId) ? normalizeProvenanceToken(inferModelLineage(h.hostId, h.modelId)) : null)
+            || normalizeProvenanceToken(h.family);
+          const hFam = normalizeProvenanceToken(h.family)?.split(':')[0] || (hLin ? hLin.split(':')[0] : null);
+          if (hLin) roundLineages.add(hLin);
+          if (hFam) roundFamilies.add(hFam);
+        }
+        const scopedRec = {
+          ...rec,
+          lastTxnId: lastEntry?.txnId || rec.lastTxnId,
+          lastHostId: lastEntry?.hostId || rec.lastHostId || null,
+          lastModelId: lastEntry?.modelId || rec.lastModelId || null,
+          lastModelFamily: normalizeProvenanceToken(lastEntry?.family)?.split(':')[0] || rec.lastModelFamily || null,
+          lastModelLineage: normalizeProvenanceToken(lastEntry?.lineage) || rec.lastModelLineage || null,
+          families: [...roundFamilies],
+          lineages: [...roundLineages],
+        };
+        byFile[p] = scopedRec;
+        for (const lin of roundLineages) {
+          allLineages.add(lin);
+          const base = lin.split(':')[0];
+          if (base) allFamilies.add(base);
+        }
+        for (const fam of roundFamilies) allFamilies.add(fam);
+        continue;
+      }
+      if (hasBaseline && updatedAfterBaseline) {
+        const recHost = typeof rec.lastHostId === 'string' && rec.lastHostId.trim() ? rec.lastHostId.trim() : null;
+        const recModel = normalizeValidAuthorModelId(rec.lastModelId);
+        const derivedLastLin = normalizeProvenanceToken(rec.lastModelLineage)
+          || ((recHost || recModel) ? normalizeProvenanceToken(inferModelLineage(recHost, recModel)) : null)
+          || normalizeProvenanceToken(rec.lastModelFamily);
+        const lastFam = normalizeProvenanceToken(rec.lastModelFamily)?.split(':')[0] || (derivedLastLin ? derivedLastLin.split(':')[0] : null);
+        byFile[p] = {
+          ...rec,
+          families: lastFam ? [lastFam] : [],
+          lineages: derivedLastLin ? [derivedLastLin] : [],
+        };
+        if (derivedLastLin) allLineages.add(derivedLastLin);
+        if (lastFam) allFamilies.add(lastFam);
+        continue;
+      }
+
       byFile[p] = rec;
       const fileLineages = new Set();
       for (const lin of (Array.isArray(rec.lineages) ? rec.lineages : [])) {

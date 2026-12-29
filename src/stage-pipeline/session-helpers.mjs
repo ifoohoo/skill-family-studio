@@ -134,6 +134,7 @@ export const EXPLORE_CANONICAL_HOST_IDS = Object.freeze([
 export const EXPLORE_STREAM_EVENT_TYPES = Object.freeze([
   'thought_delta',
   'message_delta',
+  'message_reset',
   'tool_call',
   'tool_call_update',
   'file_diff',

@@ -170,12 +170,12 @@ export async function handleReadReviewsAndModelsRoutes(ctx, req, res, url, pathn
           ok: true,
           repoId: repoRecord.id || repoParam,
           securityTier,
-          readonly: true,
+          readonly: !ctx.activeWritable || lockedReadonly || repoRecord.configStatus === 'unconfigured',
           items: result.items,
           count: result.items.length,
           skippedMalformedCount: result.skippedMalformedCount || 0,
           missing: result.missing === true,
-          upstreamGap: 'artifact-graph inbox resolve/reject',
+          supportsResolveReject: true,
         });
       } catch (err) {
         const status = Number.isInteger(err?.statusCode) ? err.statusCode : 422;

@@ -14,6 +14,7 @@
 // 仅保留前端表格列与商密底价窗口薄封装；服务端始终为唯一最终裁决方。
 
 import { t } from '../../i18n.mjs';
+import { splitMarkdownTableCells } from '../../markdown-table-utils.mjs';
 
 async function loadSharedRedactionCore() {
   const isNodeRuntime = typeof process !== 'undefined' && Boolean(process?.versions?.node);
@@ -141,12 +142,24 @@ function parseClientTableRowCells(line, delim) {
   const trimmed = String(line ?? '').trim();
   if (delim === '|') {
     if (!trimmed.includes('|')) return null;
-    const rawCells = trimmed.split('|');
-    if (trimmed.startsWith('|')) rawCells.shift();
-    if (trimmed.endsWith('|')) rawCells.pop();
-    return rawCells.length >= 2 ? rawCells.map(c => c.trim()) : null;
+    const cells = splitMarkdownTableCells(trimmed);
+    return cells.length >= 2 ? cells : null;
   }
   return line.includes(delim) ? line.split(delim).map(c => c.trim()) : null;
+}
+
+function isLikelyClientHeaderRow(cells, delim, hasSepRow, lines, headerIdx) {
+  if (!Array.isArray(cells) || cells.length < 2) return false;
+  if (delim === '|') {
+    if (hasSepRow) return true;
+    const hdrTrim = String(lines[headerIdx] || '').trim();
+    return hdrTrim.startsWith('|') && hdrTrim.endsWith('|');
+  }
+  if (delim === ',') {
+    const looksLikeShortHeader = cells.every(c => c.length > 0 && c.length <= 24 && !/[\/\\。；;！？!?]/.test(c));
+    return looksLikeShortHeader || cells.some(c => CLIENT_SENSITIVE_HEADER_RE.test(c));
+  }
+  return true;
 }
 
 function inspectClientStructuredTables(text, extraMaskedColKeys = null) {
@@ -163,6 +176,11 @@ function inspectClientStructuredTables(text, extraMaskedColKeys = null) {
     while (i < lines.length) {
       const cells = parseClientTableRowCells(lines[i], delim);
       if (!cells || cells.length < 2) {
+        i += 1;
+        continue;
+      }
+      const nextIsPipeSep = delim === '|' && i + 1 < lines.length && isPipeSepRow(lines[i + 1]);
+      if (!isLikelyClientHeaderRow(cells, delim, nextIsPipeSep, lines, i)) {
         i += 1;
         continue;
       }
@@ -185,7 +203,11 @@ function inspectClientStructuredTables(text, extraMaskedColKeys = null) {
           continue;
         }
         const rowCells = parseClientTableRowCells(rowLine, delim);
-        if (!rowCells || rowCells.length < 2) break;
+        if (!rowCells || rowCells.length !== cells.length) break;
+        if (delim === '|' && !nextIsPipeSep) {
+          const rt = rowLine.trim();
+          if (!rt.startsWith('|') || !rt.endsWith('|')) break;
+        }
         dataRowCount += 1;
         pendingRows.push({ lineIdx: j, rowCells });
         j += 1;

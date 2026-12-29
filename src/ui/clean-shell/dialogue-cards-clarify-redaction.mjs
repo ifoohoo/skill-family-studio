@@ -554,7 +554,11 @@ export function renderChatRedactionModal(doc, { dlg, onConfirmSend, onCancel }) 
     scrollBody.append(listWrap);
   }
 
-  if (Array.isArray(modalState.tableColumns) && modalState.tableColumns.length > 0) {
+  const hasSensitiveTableSignal = Boolean(
+    (Array.isArray(modalState.reasons) && modalState.reasons.includes('public_sensitive_table'))
+    || (Array.isArray(modalState.sensitiveColumns) && modalState.sensitiveColumns.length > 0),
+  );
+  if (hasSensitiveTableSignal && Array.isArray(modalState.tableColumns) && modalState.tableColumns.length > 0) {
     const colBox = mk('div', null, 'st-focus-title-row');
     colBox.append(mk('span', t('dialogue.sheet_column_redact'), 'st-muted-xs'));
     const selectedSet = new Set(modalState.selectedColKeys || []);

@@ -574,10 +574,17 @@ export function mountTemplateWizardPanel(host, {
       techDetails.append(bpBar);
     }
 
+    const filesArr = Array.isArray(pv.files) ? pv.files : [];
+    const hiddenCount = filesArr.filter(f => String(f?.path || '').split('/').some(seg => seg.startsWith('.'))).length;
     const filesFold = mkEl(doc, 'details', null, 'st-page-diagnostics-fold');
+    filesFold.open = true;
     filesFold.dataset.testid = 'wizard-files-preview-details';
-    filesFold.append(mkEl(doc, 'summary', t('wizard_env.generate_file_list_total_pv_files_length_item', { pv: (pv.files || []).length }), 'st-muted-xs'));
+    const filesSummaryText = hiddenCount > 0
+      ? t('wizard_env.generate_file_list_total_with_hidden', { total: filesArr.length, hidden: hiddenCount })
+      : t('wizard_env.generate_file_list_total_pv_files_length_item', { pv: filesArr.length });
+    filesFold.append(mkEl(doc, 'summary', filesSummaryText, 'st-muted-xs'));
     const tblWrap = mkEl(doc, 'div', null, 'st-wizard-file-scroll');
+    tblWrap.setAttribute('tabindex', '0');
     const tbl = mkEl(doc, 'table', null, 'st-stb-table');
     const thead = mkEl(doc, 'thead');
     const hr = mkEl(doc, 'tr');
@@ -586,7 +593,7 @@ export function mountTemplateWizardPanel(host, {
     }
     thead.append(hr);
     const tbody = mkEl(doc, 'tbody');
-    for (const f of pv.files || []) {
+    for (const f of filesArr) {
       const tr = mkEl(doc, 'tr');
       const srcLabel = f.source === 'foundation-scaffold'
         ? t('wizard_env.engineering_skeleton')
@@ -602,8 +609,7 @@ export function mountTemplateWizardPanel(host, {
     tbl.append(thead, tbody);
     tblWrap.append(tbl);
     filesFold.append(tblWrap);
-    techDetails.append(filesFold);
-    rightCol.append(techDetails);
+    rightCol.append(filesFold, techDetails);
 
     const targetDisplayPath = String(pv.target?.absolutePath || pv.target?.displayPath || '');
     const templateTitleText = [pv.template?.title, pv.template?.id].filter(Boolean).join(' / ') || wizState.templateId;
@@ -694,14 +700,21 @@ export function mountTemplateWizardPanel(host, {
             csrfToken: csrf.token,
           }),
         });
+        let guardRes = null;
         if (wizState.guardEnabled && created?.addedRepoId) {
-          await maybeEnableGuardAfterRepoCreate({
+          const gCsrf = await apiJson('/api/studio/driver/csrf', { headers: { 'X-Studio-Request': '1' } }).catch(() => csrf);
+          const gTok = String(gCsrf?.token || gCsrf?.csrfToken || csrf?.token || '');
+          guardRes = await maybeEnableGuardAfterRepoCreate({
             repoId: created.addedRepoId,
             enabled: true,
-            apiPost: (url, body) => apiJson(url, { method: 'POST', body: JSON.stringify(body || {}) }),
+            apiPost: (url, body) => apiJson(url, {
+              method: 'POST',
+              headers: { 'X-Studio-Request': '1', ...(gTok ? { 'X-Studio-Csrf-Token': gTok } : {}) },
+              body: JSON.stringify({ ...(body || {}), ...(gTok ? { csrfToken: gTok } : {}) }),
+            }),
           });
         }
-        await onCreated?.(created);
+        await onCreated?.(guardRes?.health ? { ...created, guardHealth: guardRes.health } : created);
       } catch (err) {
         wizState.errorMsg = resolveServerMessage(err, 'wizard_env.project_skeleton_fail');
         wizState.submitting = false;

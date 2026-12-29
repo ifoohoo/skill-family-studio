@@ -24,6 +24,7 @@ export function renderReleaseGateCard({
   verifyStageButtonLabel,
   writable,
   onOpenTab,
+  onOpenExecutionDrawer = null,
   handlePromoteLive,
 }) {
   const {
@@ -104,6 +105,23 @@ export function renderReleaseGateCard({
           'st-btn st-btn-xs',
           () => onOpenTab('dialogue'),
         ));
+      }
+      if (typeof onOpenExecutionDrawer === 'function') {
+        const lockStale = (state?.snap)?.versionLock?.status === 'stale' || Number((state?.snap)?.versionLock?.issueCount || 0) > 0;
+        if (lockStale || Number(gate?.aiReceiptDrift || 0) > 0) {
+          const vlBtn = testBtn(
+            t('requirements.refresh_version_lock_btn'),
+            'stage5-refresh-version-lock-btn',
+            'st-btn st-btn-xs',
+            () => {
+              if (!writable) return;
+              onOpenExecutionDrawer({ actionId: 'version_lock_refresh' });
+            },
+            !writable,
+          );
+          vlBtn.title = t('requirements.refresh_version_lock_tip');
+          blockerCtaRow.append(vlBtn);
+        }
       }
       gateWarn.append(blockerCtaRow);
     }

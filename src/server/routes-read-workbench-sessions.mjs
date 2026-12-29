@@ -110,7 +110,16 @@ async function enrichSessionPayloadWithLiveTxnStatus(payload, { storageRoot, hom
             txnByTxnId,
             fallbackStatus: entry.txnStatus || null,
           });
-          return liveStatus ? { ...entry, txnStatus: liveStatus } : entry;
+          const txnRec = txnByTxnId.get(tid) || null;
+          const outOfScope = Array.isArray(entry.restoredOutOfScopeFiles) && entry.restoredOutOfScopeFiles.length > 0
+            ? entry.restoredOutOfScopeFiles
+            : (Array.isArray(txnRec?.restoredOutOfScopeFiles) ? txnRec.restoredOutOfScopeFiles : null);
+          const outOfScopeAlert = Boolean(entry.outOfScopeWriteAlert || txnRec?.outOfScopeWriteAlert || (outOfScope && outOfScope.length > 0));
+          return {
+            ...entry,
+            ...(liveStatus ? { txnStatus: liveStatus } : {}),
+            ...(outOfScope && outOfScope.length > 0 ? { restoredOutOfScopeFiles: outOfScope, outOfScopeWriteAlert: outOfScopeAlert } : {}),
+          };
         })
       : list
   );

@@ -183,15 +183,15 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
         }
       }
     }
-    const confirmedDims = lpDimMap.size > 0
-      ? CLARIFY_DIM_META.filter(m => {
-          const ln = lpDimMap.get(m.id) || lpDimMap.get(m.legacyId);
-          return ln?.status === 'completed' || Boolean(ln?.confirmed);
-        }).length
-      : CLARIFY_DIM_META.filter(m => {
-          const d = readClarifyDimensionEntry(clarifyDims, m);
-          return d?.status === 'completed' || Boolean(d?.confirmed);
-        }).length;
+    const confirmedDims = CLARIFY_DIM_META.filter(m => {
+      const d = readClarifyDimensionEntry(clarifyDims, m);
+      if (d) return d.status === 'completed' || Boolean(d.confirmed);
+      if (lpDimMap.size > 0) {
+        const ln = lpDimMap.get(m.id) || lpDimMap.get(m.legacyId);
+        return ln?.status === 'completed' || Boolean(ln?.confirmed);
+      }
+      return false;
+    }).length;
 
     const pageRoot = mk('div', null, 'st-wb-section-stack st-clean-page-stack');
     pageRoot.setAttribute('data-testid', 'clean-panel-dialogue');

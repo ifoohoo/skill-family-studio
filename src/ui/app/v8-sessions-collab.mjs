@@ -35,10 +35,8 @@ import {
   appActions,
   state,
 } from './state-and-dom.mjs';
-import {
-  apiJson,
-  showStudioToast,
-} from './api-and-feedback.mjs';
+import { apiJson, showStudioToast } from './api-and-feedback.mjs';
+import { syncLifecyclePendingConfirmCaches } from './topbar-pending-confirm-helper.mjs';
 
 const IN_PLACE_COLLAB_TABS = new Set(['requirements', 'graph', 'orchestration', 'tests', 'release']);
 
@@ -141,8 +139,9 @@ export function reconcileSidebarSessionPendingState(repoId, detail = {}, stateOb
   };
   const a = updateList(stateObj.studioSessionsByRepo?.[key]);
   const b = updateList(stateObj.studioSessions);
+  const c = syncLifecyclePendingConfirmCaches(stateObj, key, detail);
   notifySidebarRefresh();
-  return a || b;
+  return a || b || c;
 }
 
 export function isSidebarSessionPinned(sess) {

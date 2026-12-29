@@ -92,11 +92,11 @@ export async function selectPrimaryRunRecord({
     if (!matchesRepo(rec)) {
       return { primaryRecord: null, selectionReason: 'REQUESTED_RUN_ID_REPO_MISMATCH', requestedRunId: requested, recordCount: repoRecords.length };
     }
-    return { primaryRecord: rec, selectionReason: 'REQUESTED_RUN_ID', requestedRunId: requested, recordCount: repoRecords.length };
+    return { primaryRecord: rec, repoRecords, selectionReason: 'REQUESTED_RUN_ID', requestedRunId: requested, recordCount: repoRecords.length };
   }
   if (repoRecords.length === 0) {
-    return { primaryRecord: null, selectionReason: 'NO_RECORDS', requestedRunId: null, recordCount: 0 };
+    return { primaryRecord: null, repoRecords: [], selectionReason: 'NO_RECORDS', requestedRunId: null, recordCount: 0 };
   }
   const sorted = [...repoRecords].sort(compareRecords);
-  return { primaryRecord: sorted[0], selectionReason: 'LATEST_RECORD', requestedRunId: null, recordCount: repoRecords.length };
+  return { primaryRecord: sorted[0], repoRecords: sorted, selectionReason: 'LATEST_RECORD', requestedRunId: null, recordCount: repoRecords.length };
 }

@@ -36,6 +36,7 @@ export function renderRequirementsInboxPanel(doc, {
   curRepoId,
   writable,
   apiJson,
+  apiPost = null,
   onToast,
   remountRequirementsIfActive,
 }) {
@@ -202,6 +203,41 @@ export function renderRequirementsInboxPanel(doc, {
         },
         !writable,
       ));
+      if (writable && typeof apiPost === 'function' && isPendingInboxStatus(item?.status) && itemId) {
+        rq.inboxBusyById = rq.inboxBusyById || {};
+        const busyKey = `${curRepoId}:${itemId}`;
+        const itemBusy = Boolean(rq.inboxBusyById[busyKey]);
+        const runInboxItemAction = async (kind) => {
+          if (rq.inboxBusyById[busyKey]) return;
+          rq.inboxBusyById[busyKey] = true;
+          if (fold.open) buildBodyContent();
+          try {
+            const url = kind === 'resolve' ? '/api/studio/inbox/resolve' : '/api/studio/inbox/reject';
+            const body = kind === 'resolve'
+              ? { repoId: curRepoId, ideaIds: [itemId], status: 'resolved', note: t('requirements.inbox_resolve_default_note') }
+              : { repoId: curRepoId, ideaId: itemId, note: t('requirements.inbox_reject_default_note') };
+            const res = await apiPost(url, body);
+            if (!res || res.ok === false) throw new Error(res?.error || (kind === 'resolve' ? 'inbox_resolve_failed' : 'inbox_reject_failed'));
+            onToast?.(
+              kind === 'resolve'
+                ? t('requirements.inbox_resolve_done', { id: displayId || itemId })
+                : t('requirements.inbox_reject_done', { id: displayId || itemId }),
+              { tone: 'emerald' },
+            );
+            loadInbox({ force: true });
+          } catch (err) {
+            const msg = resolveServerMessage(err, 'requirements.inbox_action_failed');
+            onToast?.(t('requirements.inbox_action_failed', { message: msg }), { tone: 'warn' });
+          } finally {
+            rq.inboxBusyById[busyKey] = false;
+            if (fold.open) buildBodyContent();
+          }
+        };
+        metaRow.append(
+          testBtn(t('requirements.inbox_resolve_btn'), `req-inbox-resolve-btn-${itemId}`, 'st-btn st-btn-xs', () => { void runInboxItemAction('resolve'); }, itemBusy),
+          testBtn(t('requirements.inbox_reject_btn'), `req-inbox-reject-btn-${itemId}`, 'st-btn st-btn-xs', () => { void runInboxItemAction('reject'); }, itemBusy),
+        );
+      }
       itemBox.append(metaRow);
       listBox.append(itemBox);
     }

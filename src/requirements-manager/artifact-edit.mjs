@@ -13,7 +13,7 @@ import { cleanString } from '../review-state.mjs';
 import { assertSafePathWithinBase, computePathDigest } from '../runtime-store.mjs';
 import { maskSensitiveLiterals } from '../sheet-guard.mjs';
 import { loadSchemaSafe, scanRepoGraphSafe } from './downstream-preview.mjs';
-import { pickStatusesForType } from './downstream-render.mjs';
+import { isStandaloneContextMetaType, pickStatusesForType } from './downstream-render.mjs';
 import {
   buildSymmetricReversePatches,
   findDanglingFrontmatterReferences,
@@ -685,9 +685,15 @@ export async function updateRepoArtifactRecord({
       ...(Array.isArray(rawVal) ? rawVal : (Array.isArray(rawVal?.issues) ? rawVal.issues : [])),
       ...findDanglingFrontmatterReferences(nextGraph, schema, contents, { onlyPaths: [current.path] }),
     ];
-    const valIssues = rawValIssues.filter(
-      i => !(i?.code === 'CUSTOM_ARTIFACT_ISOLATED' && i.node && connectedUids.has(String(i.node))),
-    );
+    const nextNodeTypeByUid = new Map((nextGraph?.nodes || []).map(nd => [String(nd.uid), nd.type]));
+    const valIssues = rawValIssues.filter(i => {
+      if (i?.code !== 'CUSTOM_ARTIFACT_ISOLATED' || !i.node) return true;
+      const nodeUid = String(i.node);
+      if (connectedUids.has(nodeUid)) return false;
+      const nodeType = nextNodeTypeByUid.get(nodeUid) || (nodeUid.includes(':') ? nodeUid.split(':')[0] : '');
+      if (isStandaloneContextMetaType(schema, nodeType)) return false;
+      return true;
+    });
     const errors = valIssues.filter(i => i?.severity === 'error');
     const warnings = valIssues.filter(i => i?.severity === 'warning');
     validationSummary = {

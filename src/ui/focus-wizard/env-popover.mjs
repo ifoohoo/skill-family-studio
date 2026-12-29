@@ -446,11 +446,19 @@ export function mountEnvironmentPopover(host, opts = {}) {
       void populateModels(preferred === 'auto' ? 'antigravity' : preferred, false);
     }
     const quotaWarn = mk('div', '', 'st-muted-xs');
-    const syncQuotaHint = () => {
-      quotaWarn.textContent = /opus|xhigh|carbon-high/i.test(draft.exec.modelId || '')
-        ? t('wizard_env.row_select_review_model_elapsed')
-        : '';
+    const effectiveHostForTier = tierKey => {
+      const explicit = String(curBindings[tierKey]?.hostId || '').trim();
+      if (explicit && explicit !== 'auto') return explicit;
+      if (tierKey === 'review' && preferredReviewer && preferredReviewer !== 'auto') return preferredReviewer;
+      return preferred && preferred !== 'auto' ? preferred : (readyHosts[0]?.id || 'auto');
     };
+    const effectiveModelForTier = tierKey => {
+      const explicit = String(draft[tierKey]?.modelId || '').trim();
+      if (explicit) return explicit;
+      const effHost = effectiveHostForTier(tierKey);
+      return effHost && effHost !== 'auto' ? t('wizard_env.effective_default_host_hint', { host: formatHostShortName(effHost) }) : t('wizard_env.default_leave_blank_select_input_model');
+    };
+    const syncQuotaHint = () => { quotaWarn.textContent = /opus|xhigh|carbon-high/i.test(draft.exec.modelId || '') ? t('wizard_env.row_select_review_model_elapsed') : ''; };
     for (const [tierKey, tierLabel] of [
       ['explore', t('wizard_env.readonly_explore')],
       ['exec', t('wizard_env.doc_and_code_row')],
@@ -481,7 +489,7 @@ export function mountEnvironmentPopover(host, opts = {}) {
       mInp.type = 'text';
       mInp.setAttribute('list', modelDatalistId);
       mInp.setAttribute('data-testid', `env-model-id-${tierKey}`);
-      mInp.placeholder = t('wizard_env.default_leave_blank_select_input_model');
+      mInp.placeholder = effectiveModelForTier(tierKey);
       mInp.value = draft[tierKey].modelId;
       if (mInp.dataset) mInp.dataset.initialValue = String(mInp.value ?? '');
       mInp.disabled = !canMutateEnv;

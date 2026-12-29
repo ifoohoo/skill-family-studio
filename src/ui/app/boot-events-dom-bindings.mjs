@@ -210,6 +210,7 @@ export function bindStudioBootDomEvents() {
       doc: document,
       apiJson,
       onCreated: async created => {
+        if (created?.guardHealth) state.guardHealth = created.guardHealth;
         const cleanActive = appActions.isCleanShellActive();
         if (cleanActive) state.cleanTab = 'dialogue';
         if (created?.ecosystem) {
@@ -401,6 +402,9 @@ export function bindStudioBootDomEvents() {
       if (state.navState) {
         const nextCollapsed = !state.navState.sidebarCollapsed;
         state.navState.sidebarCollapsed = nextCollapsed;
+        const vwNow = typeof window !== 'undefined' && Number(window.innerWidth) > 0 ? Number(window.innerWidth) : 1440;
+        if (vwNow <= 1023) state._narrowSidebarManualOpen = !nextCollapsed;
+        else state._narrowSidebarManualOpen = false;
         appActions.setSidebarPref(nextCollapsed ? 'collapsed' : 'expanded');
         appActions.renderV8Sidebar();
         appActions.scheduleUiStateSave();

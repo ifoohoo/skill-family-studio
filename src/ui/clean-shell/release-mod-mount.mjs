@@ -38,6 +38,7 @@ import { renderProfileDeliveryChecklistCard } from './profile-deliver-facets.mjs
 import { renderReleaseGitAndWorkflowPanel } from './release-git-and-workflow-panel.mjs';
 import { renderCausalAcceptanceCard, renderCausalUnknownActionStrip } from './causal-acceptance-card.mjs';
 import { renderStage5PendingCleanupCard } from './stage5-pending-cleanup-card.mjs';
+import { renderStage5InboxResolveCard } from './stage5-inbox-resolve-card.mjs';
 
 export function mountCleanReleaseModule(host, opts = {}) {
   const {
@@ -553,6 +554,10 @@ export function mountCleanReleaseModule(host, opts = {}) {
       });
       if (cleanupCard) primaryCanvas.append(cleanupCard);
     }
+    if (!isReadOnlyConsumer) {
+      const inboxResolveCard = renderStage5InboxResolveCard(doc, { state, relState, curRepoId, writable, isReadOnlyConsumer, apiJson, apiPost, onToast });
+      if (inboxResolveCard) primaryCanvas.append(inboxResolveCard);
+    }
     wrap.append(primaryCanvas);
     host.append(wrap);
 
@@ -686,6 +691,7 @@ export function mountCleanReleaseModule(host, opts = {}) {
       verifyStageButtonLabel,
       writable,
       onOpenTab,
+      onOpenExecutionDrawer: isReadOnlyConsumer ? null : opts.onOpenExecutionDrawer,
       handlePromoteLive,
     }));
 

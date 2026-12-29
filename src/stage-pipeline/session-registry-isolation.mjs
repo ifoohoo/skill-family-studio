@@ -299,17 +299,21 @@ export function normalizeTouchedRelPath(rawPath, cwdRoot, layoutRootReal) {
   return s.replace(/\\/g, '/').replace(/^\.\//, '');
 }
 
-export function resolveEffectiveTurnBudgets(driver, { dispatchTier, toolProfile }) {
+export function resolveEffectiveTurnBudgets(driver, { dispatchTier, toolProfile, role = null, modelId = null }) {
   if (typeof driver?.resolveTurnTimeoutBudgets === 'function') {
-    return driver.resolveTurnTimeoutBudgets({ dispatchTier, toolProfile });
+    return driver.resolveTurnTimeoutBudgets({ dispatchTier, toolProfile, role, modelId });
   }
+  const cleanRole = String(role || '').trim().toLowerCase();
+  const isReview = cleanRole === 'review' || dispatchTier === 'review';
   return {
-    turnIdleTimeoutMs: 240_000,
+    turnIdleTimeoutMs: isReview ? 480_000 : 240_000,
     maxWallMs: toolProfile === 'code_and_test'
       ? 1_200_000
-      : (toolProfile === 'doc_edit' || dispatchTier === 'review'
-        ? 600_000
-        : (dispatchTier === 'exec' ? 1_200_000 : 300_000)),
+      : (isReview
+        ? 900_000
+        : (toolProfile === 'doc_edit'
+          ? 600_000
+          : (dispatchTier === 'exec' ? 1_200_000 : 300_000))),
   };
 }
 

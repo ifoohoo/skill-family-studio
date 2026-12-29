@@ -7,8 +7,8 @@ export const STAGE_NUM_TO_CLEAN_TAB = Object.freeze({
 });
 
 const STAGE_TOKEN_TO_NUM = Object.freeze({
-  dialogue: 1, clarify: 1, requirements: 2, graph: 2, design: 2,
-  orchestration: 3, build: 3, tests: 4, verify: 4, release: 5,
+  dialogue: 1, clarify: 1, requirements: 2, graph: 2, design: 2, review: 2,
+  orchestration: 3, build: 3, code_and_test: 3, tests: 4, verify: 4, release: 5,
 });
 
 const CLEAN_TAB_TO_STAGE_NUM = Object.freeze({
@@ -19,6 +19,7 @@ export function resolveStageNumFromToken(raw) {
   const token = String(raw ?? '').trim().toLowerCase();
   if (!token) return null;
   if (/^[1-5]$/.test(token)) return Number(token);
+  if (/^(?:spec|task|milestone)\s*:/i.test(token)) return 3;
   const m = /^stage\s*[:/_-]\s*([a-z0-9_-]+)$/i.exec(token);
   const key = (m ? m[1] : token).toLowerCase();
   return STAGE_TOKEN_TO_NUM[key] || null;
@@ -54,7 +55,7 @@ function resolveStageFromItem(item, state, repoId) {
     const n = Number(item[key]);
     if (Number.isInteger(n) && n >= 1 && n <= 5) return n;
   }
-  for (const key of ['targetStageId', 'sourceStageId', 'stageId', 'originStageId', 'cleanTab', 'targetTab', 'tab']) {
+  for (const key of ['targetStageId', 'sourceStageId', 'stageId', 'originStageId', 'cleanTab', 'targetTab', 'tab', 'role', 'toolProfile']) {
     const n = resolveStageNumFromToken(item[key]);
     if (n) return n;
   }

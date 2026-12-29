@@ -30,6 +30,8 @@ import {
   applyStageObservationAttributes,
   deriveStageObservation,
 } from '../clean-shell/stage-observation.mjs';
+import { computeActiveReviewGateState } from '../clean-shell/shared-dom.mjs';
+import { syncStage2ReviewTallyStripInDom } from '../clean-shell/stage2-tally-sync.mjs';
 import {
   appActions,
   countRepoProgress,
@@ -183,13 +185,9 @@ export function syncCleanModuleTabs() {
   const { highlightTab, highlightReqSub } = resolveCleanNavHighlight(state, cleanStateTabs, curReqSub);
   appActions.syncLifecycleTabVisibility();
 
-  // 同步阶段② S1 主画布内聚四视图切换条上的实时进度计数与选中态
-  const reviewTabBtn = document.getElementById('stage2TabReviewBtn');
-  if (reviewTabBtn) {
-    const curRepo = state.repos.find(r => r.id === state.repoId) || null;
-    const prog = curRepo ? countRepoProgress(curRepo) : { decided: 0, total: 0 };
-    reviewTabBtn.textContent = prog.total > 0 ? t('shell.doc_count_doc_review_prog_decided_prog_total', { decided: prog.decided, total: prog.total }) : t('shell.doc_count_doc_review');
-  }
+  // 同步阶段② S1 主画布内聚四视图切换条与计数条（单一事实源：computeActiveReviewGateState）
+  const revGateNow = computeActiveReviewGateState(state, state.snap, state.repoId);
+  syncStage2ReviewTallyStripInDom(document, revGateNow);
 
   document.querySelectorAll('#studioModuleTabBar [data-clean-tab]').forEach(btn => {
     const isStage2Btn = btn.dataset.cleanTab === 'requirements';

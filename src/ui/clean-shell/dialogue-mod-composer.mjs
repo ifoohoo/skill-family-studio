@@ -217,6 +217,10 @@ export function renderDialogueComposerAndClarify(doc, {
     startStreamTicker(assistantTurn, myStreamSeq, sendEpoch);
     rerenderDialogue();
     scrollDialogueStreamToBottom(host, streamEl, dlg, true);
+    if (curTurns.length <= 2) {
+      const targetEl = streamEl?.lastElementChild || host?.querySelector?.('.clean-dialogue-stream')?.lastElementChild || null;
+      if (targetEl && typeof targetEl.scrollIntoView === 'function') targetEl.scrollIntoView({ block: 'nearest' });
+    }
 
     const stackSignals = state?.repoData?.profileContext?.stackSignals || null;
     const isRemotePythonOnly = Boolean(stackSignals?.hasPython && !stackSignals?.hasNodeTestScript);

@@ -15,7 +15,10 @@ import {
   syncDraftWorktreeToOverlay,
 } from '../execution-txn-manager.mjs';
 import { buildStudioChildEnv } from '../runtime-store.mjs';
-import { buildDocEditPromptEnvelopeSection } from '../server/bounded-workspace-tree.mjs';
+import {
+  buildDocEditPromptEnvelopeSection,
+  buildStage12GlossaryContextSections,
+} from '../server/bounded-workspace-tree.mjs';
 import { isDirNoFollow } from './environment.mjs';
 import { DEFAULT_EXPLORE_CONTEXT_WINDOW_MAP } from './session-helpers.mjs';
 import {
@@ -42,30 +45,20 @@ import {
 export { resolveTurnStopReason };
 
 /**
- * 阶段①默认提示词信封；物理隔离评测（skipEnvelope 或 isolatedWorkspaceRoot 存在）必须彻底跳过本信封，绝不将模型引向主仓设计文档。
+ * 阶段①默认提示词信封；物理隔离评测与独立审阅会话（role === 'review'）必须彻底跳过本信封。
  */
 export function buildStage1CliPromptEnvelope(promptText, {
-  anchor = null,
-  dispatchTier = 'think',
-  anchorArtifactContext = '',
-  sampleText = '',
-  skipEnvelope = false, repoReal = null, hostId = null, toolProfile = null, targetPaths = [], mentions = [],
+  anchor = null, dispatchTier = 'think', anchorArtifactContext = '', sampleText = '',
+  skipEnvelope = false, repoReal = null, hostId = null, toolProfile = null, targetPaths = [], mentions = [], role = null,
 } = {}) {
   const raw = String(promptText ?? '');
-  if (!raw.trim() || skipEnvelope) {
-    return raw;
-  }
+  if (!raw.trim() || skipEnvelope || String(role || '').trim().toLowerCase() === 'review') return raw;
   const anchorKind = anchor?.kind || 'stage';
-  if (anchorKind !== 'stage' && anchorKind !== 'artifact') {
-    return raw;
-  }
+  if (anchorKind !== 'stage' && anchorKind !== 'artifact') return raw;
   const contextSections = [];
-  if (anchorArtifactContext && String(anchorArtifactContext).trim()) {
-    contextSections.push(String(anchorArtifactContext).trim());
-  }
-  if (sampleText && String(sampleText).trim()) {
-    contextSections.push(`【附带样例/补充材料】\n${String(sampleText).trim()}`);
-  }
+  if (anchorArtifactContext && String(anchorArtifactContext).trim()) contextSections.push(String(anchorArtifactContext).trim());
+  if (sampleText && String(sampleText).trim()) contextSections.push(`【附带样例/补充材料】\n${String(sampleText).trim()}`);
+  contextSections.push(...buildStage12GlossaryContextSections({ skipEnvelope, repoReal, role, toolProfile, dispatchTier, anchor }));
   const assembledBody = contextSections.length > 0
     ? `${contextSections.join('\n\n')}\n\n---\n【用户当前诉求】\n${raw}`
     : raw;
@@ -151,6 +144,8 @@ async function runAgentCoreForTurn({
   const turnBudgets = resolveEffectiveTurnBudgets(driver, {
     dispatchTier: effectiveDispatchTier,
     toolProfile: effectiveToolProfile,
+    role: latestSessionDoc?.role || null,
+    modelId: resolvedModelId || null,
   });
 
   const recordTouched = (rawPath) => {
@@ -185,6 +180,7 @@ async function runAgentCoreForTurn({
       hostId: resolvedHostId,
       toolProfile: effectiveToolProfile,
       mentions: isIsolated ? [] : cleanMentions,
+      role: latestSessionDoc?.role || null,
     });
     if (typeof mockRunner === 'function') {
       const mockOut = await mockRunner({
@@ -472,6 +468,11 @@ async function runAgentCoreForTurn({
           dispatchTier: effectiveDispatchTier,
           anchorArtifactContext: isIsolated ? '' : anchorArtifactContext,
           skipEnvelope: Boolean(isIsolated || skipStage1PromptEnvelope),
+          repoReal: isIsolated ? null : (cwdRoot || layout.rootReal),
+          hostId: resolvedHostId,
+          toolProfile: effectiveToolProfile,
+          mentions: isIsolated ? [] : cleanMentions,
+          role: latestSessionDoc?.role || null,
         },
       );
       await runNonStreamingManagedFallbackTurn({

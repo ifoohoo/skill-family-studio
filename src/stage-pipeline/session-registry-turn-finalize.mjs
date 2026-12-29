@@ -25,9 +25,10 @@ import { updateTurnDedupStatus } from './turn-dedup-ledger.mjs';
 const NON_PERMISSION_TERMINAL_REASONS = new Set([
   'aborted', 'aborted_by_user', 'aborted_by_system', 'auth_error', 'auth_or_quota_error',
   'quota_exceeded', 'wall_timeout', 'idle_timeout', 'timed_out', 'timeout', 'error', 'process_failed',
+  'max_turn_requests', 'max_tokens',
 ]);
 const FALLBACK_PERMISSION_NOTICE_RE = /^当前(?:只读模式|文档编辑模式（doc_edit）|执行模式（[^）]+）)/;
-const DIAGNOSTIC_STOP_REASONS = new Set(['idle_timeout', 'wall_timeout', 'error', 'process_failed']);
+const DIAGNOSTIC_STOP_REASONS = new Set(['idle_timeout', 'wall_timeout', 'timed_out', 'timeout', 'max_turn_requests', 'max_tokens', 'error', 'process_failed']);
 const MAX_DIAGNOSTIC_STDERR_TAIL_CHARS = 600;
 
 function isNonPermissionTerminalFailure(reason) {
@@ -83,9 +84,11 @@ export function buildFallbackTurnDiagnostic({
   const normKind = String(timeoutKind || '').trim().toUpperCase();
   const errorCode = normStop === 'idle_timeout' || normKind === 'IDLE_TIMEOUT'
     ? 'IDLE_TIMEOUT'
-    : (normStop === 'wall_timeout' || normKind === 'WALL_TIMEOUT' || timedOut
+    : (normStop === 'wall_timeout' || normStop === 'timed_out' || normStop === 'timeout' || normKind === 'WALL_TIMEOUT' || timedOut
       ? 'WALL_TIMEOUT'
-      : (normStop === 'error' ? 'HOST_TURN_ERROR' : 'PROCESS_FAILED'));
+      : (normStop === 'max_turn_requests' || normStop === 'max_tokens'
+        ? 'RESPONSE_TRUNCATED'
+        : (normStop === 'error' ? 'HOST_TURN_ERROR' : 'PROCESS_FAILED')));
   return {
     errorCode,
     stopReason: normStop || 'process_failed',
@@ -128,9 +131,11 @@ function formatDiagnosticSummaryZh(diag) {
   const code = String(diag?.errorCode || 'PROCESS_FAILED');
   let head;
   if (diag?.stopReason === 'idle_timeout' || code === 'IDLE_TIMEOUT') {
-    head = `执行因长时间无输出已超时中断（错误码 ${code}，已耗时 ${secs} 秒）。`;
+    head = `执行因长时间无输出已超时中断（错误码 ${code}，已耗时 ${secs} 秒；若是深度思考阶段，可重试或切换更宽裕的审阅超时档位）。`;
   } else if (diag?.stopReason === 'wall_timeout' || code === 'WALL_TIMEOUT') {
-    head = `执行超过单轮最长时限已中断（错误码 ${code}，已耗时 ${secs} 秒）。`;
+    head = `执行超过单轮最长时限已中断（错误码 ${code}，已耗时 ${secs} 秒；内容可能不完整，请不要直接采纳，可重试或拆分受审文档）。`;
+  } else if (code === 'RESPONSE_TRUNCATED' || diag?.stopReason === 'max_tokens' || diag?.stopReason === 'max_turn_requests') {
+    head = `执行触发宿主输出上限提前截断（错误码 ${code}，已耗时 ${secs} 秒；回复不完整，请勿按已完成采纳，建议缩小范围后重试）。`;
   } else if (diag?.stopReason === 'process_failed' || code === 'PROCESS_FAILED') {
     const exitPart = typeof diag?.exitCode === 'number' ? `，退出码 ${diag.exitCode}` : '';
     head = `执行进程异常退出（错误码 ${code}${exitPart}，已耗时 ${secs} 秒）。`;
@@ -257,6 +262,10 @@ export async function finalizeAndPersistTurn({
   const restoredDerivedFilesOut = Array.isArray(run.txn?.restoredDerivedFiles)
     ? run.txn.restoredDerivedFiles
     : [];
+  const restoredOutOfScopeFilesOut = Array.isArray(run.txn?.restoredOutOfScopeFiles)
+    ? run.txn.restoredOutOfScopeFiles
+    : [];
+  const outOfScopeWriteAlertOut = Boolean(run.txn?.outOfScopeWriteAlert || restoredOutOfScopeFilesOut.length > 0);
   const sourceMutationAlertOut = Boolean(run.txn?.sourceMutationAlert);
 
   const normStopReason = String(stopReason || '').trim().toLowerCase();
@@ -329,6 +338,8 @@ export async function finalizeAndPersistTurn({
           ...(cleanParentTxnId ? { parentTxnId: cleanParentTxnId } : {}),
           changes: txnChanges,
           restoredDerivedFiles: restoredDerivedFilesOut,
+          restoredOutOfScopeFiles: restoredOutOfScopeFilesOut,
+          outOfScopeWriteAlert: outOfScopeWriteAlertOut,
           sourceMutationAlert: sourceMutationAlertOut,
           ...(grillMeApplied ? { grillMeApplied } : {}),
           ...(artifactDraft ? { artifactDraft } : {}),
@@ -368,6 +379,8 @@ export async function finalizeAndPersistTurn({
       ...(cleanParentTxnId ? { parentTxnId: cleanParentTxnId } : {}),
       changes: txnChanges,
       restoredDerivedFiles: restoredDerivedFilesOut,
+      restoredOutOfScopeFiles: restoredOutOfScopeFilesOut,
+      outOfScopeWriteAlert: outOfScopeWriteAlertOut,
       sourceMutationAlert: sourceMutationAlertOut,
       thoughtText: cleanThought,
       assistantText: cleanAssistant,
@@ -387,7 +400,7 @@ export async function finalizeAndPersistTurn({
     if (targetIdx >= 0) doc.turns[targetIdx] = finalizedTurn;
     else doc.turns.push(finalizedTurn);
     if (!Array.isArray(doc.messages)) doc.messages = [];
-    if (cleanAssistant || stopReason === 'permission_denied' || txnChanges.length > 0 || diagnosticOut) {
+    if (cleanAssistant || stopReason === 'permission_denied' || txnChanges.length > 0 || restoredOutOfScopeFilesOut.length > 0 || diagnosticOut) {
       const hasAssistantForRun = doc.messages.some(m => m.role === 'assistant' && m.runId === runId);
       if (!hasAssistantForRun) {
         doc.messages.push({
@@ -401,6 +414,7 @@ export async function finalizeAndPersistTurn({
           ...(txnIdOut ? { txnId: txnIdOut } : {}),
           ...(txnStatusOut ? { txnStatus: txnStatusOut } : {}),
           ...(txnChanges.length > 0 ? { changes: txnChanges } : {}),
+          ...(restoredOutOfScopeFilesOut.length > 0 ? { restoredOutOfScopeFiles: restoredOutOfScopeFilesOut, outOfScopeWriteAlert: true } : {}),
           ...(artifactDraft ? { artifactDraft } : {}),
           ...(permissionDenialsOut.length > 0 ? { permissionDenials: permissionDenialsOut } : {}),
           ...(diagnosticOut ? { diagnostic: diagnosticOut } : {}),

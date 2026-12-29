@@ -623,6 +623,8 @@ function resolveSharedRedactionAsset(assetFileName) {
 export const SHARED_ASSET_MAP = new Map([
   ['/assets/shared/redaction-core.mjs', resolveSharedRedactionAsset('redaction-core.mjs')],
   ['/assets/shared/redaction-png.mjs', resolveSharedRedactionAsset('redaction-png.mjs')],
+  ['/markdown-table-utils.mjs', { ok: true, file: join(PKG_SRC_DIR, 'markdown-table-utils.mjs'), type: MIME_TYPES['.mjs'] }],
+  ['/assets/markdown-table-utils.mjs', { ok: true, file: join(PKG_SRC_DIR, 'markdown-table-utils.mjs'), type: MIME_TYPES['.mjs'] }],
 ]);
 
 export const VENDOR_ASSET_MAP = new Map([

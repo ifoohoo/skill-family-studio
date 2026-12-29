@@ -10,6 +10,8 @@ import {
   summarizeStructuredJsonForHumans,
 } from './human-semantic-summary.mjs';
 import { renderMermaidOffline } from './mermaid-offline.mjs';
+import { splitMarkdownTableCells } from './markdown-table-utils.mjs';
+export { splitMarkdownTableCells };
 import {
   blockedExternalImageText,
   isNonLocalResourceUrl,
@@ -496,7 +498,7 @@ export function renderMarkdownToHtml(markdown, { idPrefix = 'sec', stripNavLine 
       continue;
     }
     if (trimmed.startsWith('|') && i + 1 < lines.length && /^\|\s*[-:]+/.test(lines[i + 1].trim())) {
-      const cellsOf = row => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+      const cellsOf = row => splitMarkdownTableCells(row);
       const headers = cellsOf(lines[i]);
       i += 2;
       const rows = [];

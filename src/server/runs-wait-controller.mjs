@@ -15,6 +15,7 @@ import {
 import { computePathDigest } from '../setup-advisor.mjs';
 import { sanitizeSegment } from '../stage-pipeline/environment.mjs';
 import { maskDeepStringsWithSecrets, sendJson } from './http-security.mjs';
+import { handleTestRunWaitBranch } from './runs-wait-test-branch.mjs';
 
 export const WAIT_TIMEOUT_DEFAULT_MS = 60_000;
 export const WAIT_TIMEOUT_MIN_MS = 1_000;
@@ -540,6 +541,23 @@ export async function handleExecutionRunWait(ctx, req, res, url, record, bootId)
       bootId,
       repoId: record.id,
     }));
+    return;
+  }
+
+  // 路径 A2：受管测试任务 test-*
+  if (runId.startsWith('test-')) {
+    await handleTestRunWaitBranch({
+      ctx,
+      record,
+      runId,
+      bootId,
+      timeoutMs,
+      waitController,
+      raceWaitWithQuotaAndRefTimer,
+      req,
+      res,
+      sendWaitJson,
+    });
     return;
   }
 

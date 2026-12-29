@@ -33,4 +33,5 @@ export { readTransactionFileDiff } from './execution-txn-manager/txn-diff.mjs';
 export {
   readFileModelProvenance,
   recordTxnModelProvenance,
+  resetFileModelProvenanceBaseline,
 } from './execution-txn-manager/model-provenance.mjs';

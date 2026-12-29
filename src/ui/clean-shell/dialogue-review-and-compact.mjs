@@ -449,6 +449,7 @@ export function renderColdReviewLauncherPanel(doc, {
           onToast?.(resolveServerMessage(prep, 'dialogue.cold_read_review_failed'), { tone: 'warn' });
           return;
         }
+        onToast?.(t('dialogue.cold_review_started_toast', { count: targetPaths.length }), { tone: 'indigo' });
         const singleSlug = targetPaths[0].replace(/^.*\//, '').replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').slice(0, 60) || 'review-receipt';
         const batchSlug = targetPaths.length === 1
           ? singleSlug

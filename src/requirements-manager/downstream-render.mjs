@@ -745,3 +745,54 @@ export function renderDownstreamArtifactMarkdown({
 
   return maskText(`---\n${fmYaml}\n---\n\n${bodyLines.join('\n')}\n`);
 }
+
+const CORE_ARTIFACT_NODE_TYPES = Object.freeze(new Set([
+  'requirement',
+  'user_story',
+  'feature',
+  'scenario',
+  'decision',
+]));
+
+/**
+ * 判定某个自定义类型是否为“零连线独立上下文元制品”（如 glossary）。
+ * 四项条件必须全部同时满足，才允许豁免 CUSTOM_ARTIFACT_ISOLATED 告警：
+ * 1. 非空且不属于 5 类核心节点（requirement / user_story / feature / scenario / decision）；
+ * 2. schema.types[typeName].role === 'context'；
+ * 3. 类型级 allowedEdges 未定义或长度为 0，且类型级与顶层 relationFields[typeName] 均为空；
+ * 4. 若顶层 allowedEdges 非空，则不存在 from/to 等于 typeName 或 '*' 的规则；
+ *    若顶层 allowedEdges 未配置或为空数组，则必须要求类型级显式声明 allowedEdges: []。
+ */
+export function isStandaloneContextMetaType(schema, typeName) {
+  const cleanType = typeof typeName === 'string' ? typeName.trim() : '';
+  if (!cleanType || CORE_ARTIFACT_NODE_TYPES.has(cleanType)) return false;
+  const typeDef = schema?.types?.[cleanType];
+  if (!typeDef || typeof typeDef !== 'object' || typeDef.role !== 'context') return false;
+
+  const typeAllowedEdges = typeDef.allowedEdges;
+  if (typeAllowedEdges !== undefined && (!Array.isArray(typeAllowedEdges) || typeAllowedEdges.length > 0)) {
+    return false;
+  }
+  const typeRelFields = typeDef.relationFields;
+  if (Array.isArray(typeRelFields) && typeRelFields.length > 0) return false;
+  if (typeRelFields && typeof typeRelFields === 'object' && !Array.isArray(typeRelFields) && Object.keys(typeRelFields).length > 0) {
+    return false;
+  }
+  const topRelFields = schema?.relationFields?.[cleanType];
+  if (Array.isArray(topRelFields) && topRelFields.length > 0) return false;
+  if (topRelFields && typeof topRelFields === 'object' && !Array.isArray(topRelFields) && Object.keys(topRelFields).length > 0) {
+    return false;
+  }
+
+  const topAllowedEdges = Array.isArray(schema?.allowedEdges) ? schema.allowedEdges : [];
+  if (topAllowedEdges.length > 0) {
+    const referencesType = topAllowedEdges.some(rule => {
+      if (!rule || typeof rule !== 'object') return false;
+      const from = typeof rule.from === 'string' ? rule.from.trim() : '';
+      const to = typeof rule.to === 'string' ? rule.to.trim() : '';
+      return from === cleanType || to === cleanType || from === '*' || to === '*';
+    });
+    return !referencesType;
+  }
+  return Array.isArray(typeAllowedEdges) && typeAllowedEdges.length === 0;
+}

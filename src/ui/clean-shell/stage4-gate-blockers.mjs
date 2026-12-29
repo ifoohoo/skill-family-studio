@@ -89,6 +89,9 @@ export function buildStage4GateBlockers({ state, snap, lp, repoId = '', nonSf = 
     push('STAGE4_TESTS_FAILED');
     return out;
   }
+  if ((snap || state?.snap)?.configStatus === 'unconfigured') {
+    return out;
+  }
   const profileExitGates = lp?.profileExitGates || null;
   if (nonSf && profileExitGates?.allPassed !== true) {
     push('STAGE4_PROFILE_GATES_UNSATISFIED');

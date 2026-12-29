@@ -192,8 +192,9 @@ export async function handlePostErgonomicsRoutes(ctx, mut, req, res, url, pathna
       return true;
     }
     const csrfFields = mut.issueNextCsrfFields();
-    const writebackToken = csrfFields.nextCsrfToken || csrfFields.csrfToken || null;
-    const prompt = `${result.prompt}${writebackToken ? `\n本次回写 csrfToken=${writebackToken}；仅在上述本地写接口使用，不要写入仓库文件。` : ''}`;
+    // IDEA-0185：绝不向发送给公网多模态模型的 prompt 中拼接明文 csrfToken，避免触发防泄密拦截弹窗；
+    // csrfFields 继续仅通过本地受控 HTTP JSON 响应体返回给前端状态层。
+    const prompt = result.prompt;
     ctx.broadcast?.('repo_changed', { repoId: record.id, reason: 'three_track_review_dispatched', track: result.assignment.track });
     ctx.broadcast?.('runtime-change', { repoId: record.id, action: 'three-track-dispatch', track: result.assignment.track, at: new Date().toISOString() });
     sendJson(res, 200, { ...result, prompt, repoId: record.id, ...csrfFields });
