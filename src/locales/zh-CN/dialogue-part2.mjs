@@ -474,5 +474,19 @@ export default Object.freeze({
   "dialogue.stage1_inbox_bring_draft_btn": "带入对话草稿",
   "dialogue.stage1_inbox_brought_toast": "已带入下方对话草稿（未自动发送，可补充后再发）",
   "dialogue.composer_empty_input_guard_hint": "请先在输入框填写内容后再发送，当前预填配置已保留。",
-  "dialogue.composer_empty_exec_guard_hint": "输入框为空，未发起受控改动；当前预填任务配置已保留，请先补充具体指令。"
+  "dialogue.composer_empty_exec_guard_hint": "输入框为空，未发起受控改动；当前预填任务配置已保留，请先补充具体指令。",
+  "dialogue.txn_lock_warn_banner_count": "版本锁刷新失败，发现 {count} 项图谱校验问题，已阻止写入锁文件。",
+  "dialogue.txn_lock_warn_banner_plain": "版本锁刷新暂未完成，请展开查看详情。",
+  "dialogue.txn_lock_warn_details_summary": "展开查看版本锁诊断详情",
+  "dialogue.txn_lock_warn_details_empty": "暂无可展示的详情。",
+  "dialogue.txn_rollback_open_btn": "撤销本次修订",
+  "dialogue.txn_rollback_collapse_btn": "收起撤销面板",
+  "dialogue.txn_rollback_readonly_tip": "当前为只读视角，不可撤销已确认修订。",
+  "dialogue.txn_rollback_include_unattributed_label": "同时还原未归属本次事务的改动",
+  "dialogue.txn_rollback_hitl_label": "我已人工核对，确认撤销已确认修订事务",
+  "dialogue.txn_rollback_submit_btn": "确认撤销事务",
+  "dialogue.txn_rollback_success_toast": "已撤销事务并还原文件",
+  "dialogue.txn_rollback_superseded_msg": "目标文件已被后续修订覆盖，已阻止撤销以避免覆盖人工改动。",
+  "dialogue.txn_rollback_failed": "撤销已确认修订事务失败，请稍后重试。",
+  "dialogue.partially_discarded_badge": "部分已撤销"
 });

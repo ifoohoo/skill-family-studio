@@ -24,14 +24,17 @@ import {
   setRepoSlot,
 } from './state-and-tree.mjs';
 export {
+  backfillColdReviewMetaFromSession,
   clearArchivedReviewReceipt,
   extractReceiptBlockFromText,
   findPendingColdReviewReceiptTurns,
   focusStage2ArchivePanelButton,
+  hydrateCompletedColdReviewSessionsForStage2,
   recordArchivedReviewReceipt,
   renderReviewReceiptArchiveCard,
   renderStage2PanelReceiptArchiveCards,
   resolveArchivedReviewReceipt,
+  resolveTurnKeysForArchive,
 } from './stage2-receipt-archive.mjs';
 
 export {
@@ -145,7 +148,40 @@ export function renderCompactAndCarryBackButtons(doc, {
 }
 
 const MAX_COLD_REVIEW_BATCH = 20;
+const MAX_ROUND_STATES_QUERY_CHUNK = 60;
 const RECOMMENDED_COLD_REVIEW_BATCH = 3;
+
+export async function fetchColdReviewRoundStatesChunked(paths = [], {
+  repoId = '',
+  fetchImpl = globalThis.fetch,
+  locale = getLocale(),
+  chunkSize = MAX_ROUND_STATES_QUERY_CHUNK,
+} = {}) {
+  const cleanPaths = [...new Set((Array.isArray(paths) ? paths : []).map(p => String(p || '').trim()).filter(Boolean))];
+  if (cleanPaths.length === 0 || typeof fetchImpl !== 'function') return null;
+  const safeChunk = Math.max(1, Math.min(100, Number(chunkSize) || MAX_ROUND_STATES_QUERY_CHUNK));
+  const chunks = [];
+  for (let i = 0; i < cleanPaths.length; i += safeChunk) {
+    chunks.push(cleanPaths.slice(i, i + safeChunk));
+  }
+  const responses = await Promise.all(chunks.map(chunk => {
+    const qs = new URLSearchParams();
+    if (repoId) qs.set('repo', repoId);
+    for (const p of chunk) qs.append('path', p);
+    return Promise.resolve(fetchImpl(`/api/studio/reviews/round-states?${qs.toString()}`, {
+      headers: { 'X-Studio-Locale': locale },
+    })).then(r => (r && r.ok ? r.json() : null)).catch(() => null);
+  }));
+  const merged = {};
+  let anyOk = false;
+  for (const data of responses) {
+    if (data?.ok && data.statesByPath && typeof data.statesByPath === 'object') {
+      anyOk = true;
+      Object.assign(merged, data.statesByPath);
+    }
+  }
+  return anyOk ? merged : null;
+}
 
 function formatShortFileName(relPath) {
   const s = String(relPath || '');
@@ -193,6 +229,7 @@ export function renderColdReviewLauncherPanel(doc, {
   curRepoId,
   writable,
   treeEntries,
+  apiJson = null,
   apiPost,
   onToast,
   rerenderDialogue,
@@ -244,21 +281,15 @@ export function renderColdReviewLauncherPanel(doc, {
     && typeof globalThis.fetch === 'function'
   ) {
     dlg.coldReviewRoundStatesKeyByRepo[curRepoId] = roundQueryKey;
-    const qs = new URLSearchParams();
-    if (curRepoId) qs.set('repo', curRepoId);
-    for (const p of missingPaths.slice(0, MAX_COLD_REVIEW_BATCH)) qs.append('path', p);
-    Promise.resolve(globalThis.fetch(`/api/studio/reviews/round-states?${qs.toString()}`, {
-      headers: { 'X-Studio-Locale': getLocale() },
-    }))
-      .then(r => (r && r.ok ? r.json() : null))
-      .then(data => {
-        if (data?.ok && data.statesByPath && typeof data.statesByPath === 'object') {
-          dlg.coldReviewRoundStatesByRepo[curRepoId] = data.statesByPath;
+    fetchColdReviewRoundStatesChunked(missingPaths, { repoId: curRepoId })
+      .then(statesByPath => {
+        if (statesByPath && typeof statesByPath === 'object') {
+          dlg.coldReviewRoundStatesByRepo[curRepoId] = statesByPath;
           const curSel = Array.isArray(dlg.coldReviewBatchByRepo[curRepoId]) ? dlg.coldReviewBatchByRepo[curRepoId] : [];
-          const modesInCur = new Set(curSel.map(p => resolveDocReviewMode(data.statesByPath, p)));
+          const modesInCur = new Set(curSel.map(p => resolveDocReviewMode(statesByPath, p)));
           if (modesInCur.size > 1) {
-            const fullGroup = missingPaths.filter(p => resolveDocReviewMode(data.statesByPath, p) === 'full_cold_read');
-            const verifyGroup = missingPaths.filter(p => resolveDocReviewMode(data.statesByPath, p) === 'verify_only');
+            const fullGroup = missingPaths.filter(p => resolveDocReviewMode(statesByPath, p) === 'full_cold_read');
+            const verifyGroup = missingPaths.filter(p => resolveDocReviewMode(statesByPath, p) === 'verify_only');
             dlg.coldReviewBatchByRepo[curRepoId] = (fullGroup.length > 0 ? fullGroup : verifyGroup).slice(0, MAX_COLD_REVIEW_BATCH);
           }
           rerenderDialogue?.();
@@ -397,6 +428,17 @@ export function renderColdReviewLauncherPanel(doc, {
     reviewSlot,
   });
   const { hostSelect, modelInput, datalist, modelsHint } = hostControls;
+  dlg.coldReviewFocusByRepo = dlg.coldReviewFocusByRepo || {};
+  const focusInput = mk('input', null, 'st-input');
+  focusInput.type = 'text';
+  focusInput.maxLength = 600;
+  focusInput.setAttribute('data-testid', 'cold-review-focus-input');
+  focusInput.placeholder = t('requirements.optional_supplement_batch_scope_status_error_places_api_boundary');
+  focusInput.title = focusInput.placeholder;
+  focusInput.value = String(dlg.coldReviewFocusByRepo[curRepoId] || '');
+  focusInput.addEventListener('input', () => {
+    dlg.coldReviewFocusByRepo[curRepoId] = String(focusInput.value || '').slice(0, 600);
+  });
 
   const computeSelectedTargetPaths = () => {
     const extraSingle = String(sel.value || '').trim();
@@ -439,11 +481,16 @@ export function renderColdReviewLauncherPanel(doc, {
           || normalizeReviewHostId(dlg.coldReviewHostOverride)
           || normalizeReviewHostId(reviewSlot.hostId)
           || 'antigravity';
+        const cleanFocus = String(focusInput.value || dlg.coldReviewFocusByRepo[curRepoId] || '')
+          .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+          .trim()
+          .slice(0, 600);
         const prep = await apiPost('/api/studio/reviews/start-cold-review', {
           repo: curRepoId,
           targetPaths,
           reviewerHostId: revHost,
           reviewerModelId: revModel,
+          ...(cleanFocus ? { reviewFocus: cleanFocus } : {}),
         });
         if (!prep?.ok) {
           onToast?.(resolveServerMessage(prep, 'dialogue.cold_read_review_failed'), { tone: 'warn' });
@@ -487,7 +534,7 @@ export function renderColdReviewLauncherPanel(doc, {
             coldReviewMeta,
           },
           apiPost,
-          apiJson: opts?.apiJson || null,
+          apiJson: apiJson || opts?.apiJson || null,
           EventSourceCtor: opts?.EventSourceCtor || (typeof EventSource !== 'undefined' ? EventSource : null),
           doc,
           onToast,
@@ -545,7 +592,7 @@ export function renderColdReviewLauncherPanel(doc, {
     startBtn,
     startHintEl,
   );
-  body.append(sel, hostSelect, datalist, modelInput, modelsHint, row);
+  body.append(sel, hostSelect, datalist, modelInput, modelsHint, focusInput, row);
   fold.append(body);
   return fold;
 }

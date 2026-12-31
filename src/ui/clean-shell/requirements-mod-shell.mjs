@@ -206,19 +206,27 @@ export function renderRequirementsModuleHost(host, opts = {}, { remountRequireme
   };
 
   const triggerLoadRequirements = (force = false) => {
-    if (!force && (Object.hasOwn(rq.dataByRepo, curRepoId) || rq.loadingByRepo[curRepoId])) return;
+    const isStale = Boolean(rq.staleByRepo?.[curRepoId]);
+    const effectiveForce = Boolean(force || isStale);
+    if (!effectiveForce && (Object.hasOwn(rq.dataByRepo, curRepoId) || rq.loadingByRepo[curRepoId])) return;
+    if (rq.loadingByRepo[curRepoId] && !effectiveForce) return;
+    if (rq.loadingByRepo[curRepoId] && rq._loadingForcedByRepo?.[curRepoId]) return;
     if (typeof apiJson !== 'function') return;
-    if (force) {
-      delete rq.dataByRepo[curRepoId];
-      if (state.docCache && typeof state.docCache.clear === 'function') state.docCache.clear();
-    }
+    if (effectiveForce && state.docCache && typeof state.docCache.clear === 'function') state.docCache.clear();
+    rq._loadingForcedByRepo = rq._loadingForcedByRepo || {};
+    rq._loadingForcedByRepo[curRepoId] = effectiveForce;
+    if (effectiveForce) delete rq.staleByRepo[curRepoId];
     rq.loadingByRepo[curRepoId] = true;
-    const reqUrl = `/api/studio/requirements?repo=${encodeURIComponent(curRepoId)}${force ? '&refresh=1' : ''}`;
+    const reqUrl = `/api/studio/requirements?repo=${encodeURIComponent(curRepoId)}${effectiveForce ? '&refresh=1' : ''}`;
     void Promise.all([
       apiJson(reqUrl, { cache: 'no-store' }),
-      force && typeof onRefreshRepo === 'function' ? Promise.resolve(onRefreshRepo()).catch(() => null) : Promise.resolve(null),
+      effectiveForce && typeof onRefreshRepo === 'function' ? Promise.resolve(onRefreshRepo()).catch(() => null) : Promise.resolve(null),
     ])
       .then(([res]) => {
+        if (res && res.ok === false) {
+          if (!Object.hasOwn(rq.dataByRepo, curRepoId)) rq.dataByRepo[curRepoId] = normalizeRequirementsPayload(null, state.snap || snap);
+          return;
+        }
         const latestSnap = state.snap || snap;
         const normalized = normalizeRequirementsPayload(res, latestSnap);
         rq.dataByRepo[curRepoId] = normalized;
@@ -227,10 +235,13 @@ export function renderRequirementsModuleHost(host, opts = {}, { remountRequireme
         }
       })
       .catch(() => {
-        rq.dataByRepo[curRepoId] = normalizeRequirementsPayload(null, state.snap || snap);
+        if (!Object.hasOwn(rq.dataByRepo, curRepoId)) {
+          rq.dataByRepo[curRepoId] = normalizeRequirementsPayload(null, state.snap || snap);
+        }
       })
       .finally(() => {
         rq.loadingByRepo[curRepoId] = false;
+        if (rq._loadingForcedByRepo) delete rq._loadingForcedByRepo[curRepoId];
         if (state.cleanTab === 'requirements' && state.repoId === curRepoId && resolveRepoStage2SubView(rq, curRepoId) === 'ledger') {
           remountRequirementsIfActive();
         }

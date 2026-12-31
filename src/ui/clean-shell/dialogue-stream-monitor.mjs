@@ -320,6 +320,7 @@ export function createAuthoritativeStreamMonitor({
   onTranscriptGapFill = null,
   onTerminalRefresh = null,
   onTransientError = null,
+  onDispose = null,
 } = {}) {
   const dedup = createSeqDedupWindow();
   const terminalRefreshedKeys = new Set();
@@ -409,6 +410,18 @@ export function createAuthoritativeStreamMonitor({
     return check;
   };
 
+  const acceptEqualOrAdvancedMeta = payload => {
+    if (!payload || typeof payload !== 'object') return { accepted: true, generationChanged: false };
+    const hasMeta = Boolean(payload.bootId) || Number.isFinite(Number(payload.stateRev));
+    if (!hasMeta) return { accepted: true, generationChanged: false };
+    const pBoot = String(payload.bootId || '').trim();
+    const pRev = Number.isFinite(Number(payload.stateRev)) ? Number(payload.stateRev) : 0;
+    if ((!pBoot || !bootId || pBoot === bootId) && pRev === stateRev) {
+      return { accepted: true, generationChanged: false, nextBootId: bootId || pBoot, nextStateRev: stateRev, reason: 'state_rev_equal_gapfill' };
+    }
+    return acceptAuthoritativeMeta(payload);
+  };
+
   const handleTerminalOnce = async payload => {
     const scopeId = String(payload?.runId || runId || payload?.sessionId || sessionId || 'unknown');
     const genBoot = String(payload?.bootId || bootId || '');
@@ -423,9 +436,38 @@ export function createAuthoritativeStreamMonitor({
     closeCurrentEs();
     lastUpdatedAt = now();
     emitStatus();
+    let finalPayload = payload;
+    const lacksBody = !String(payload?.snapshot?.assistantText || payload?.assistantText || '').trim()
+      && !(Array.isArray(payload?.snapshot?.turns) && payload.snapshot.turns.length > 0);
+    if (lacksBody && typeof apiJson === 'function') {
+      try {
+        const full = await queryAuthoritativeRunStatus({
+          apiJson,
+          repoId,
+          runId: String(payload?.runId || runId || ''),
+          sessionId: String(payload?.sessionId || sessionId || ''),
+          isColdRead,
+          includeTranscript: true,
+        });
+        if (full?.ok && full.payload) {
+          const fullBoot = String(full.payload.bootId || '').trim();
+          const fullRev = Number(full.payload.stateRev || 0);
+          const bootOk = !fullBoot || !bootId || fullBoot === bootId;
+          if (bootOk && fullRev >= stateRev) {
+            if (fullRev > stateRev || (fullBoot && fullBoot !== bootId)) {
+              acceptAuthoritativeMeta(full.payload);
+            }
+            finalPayload = { ...payload, ...full.payload };
+            if (typeof onTranscriptGapFill === 'function') {
+              try { onTranscriptGapFill(finalPayload); } catch {}
+            }
+          }
+        }
+      } catch {}
+    }
     if (typeof onTerminalRefresh === 'function') {
       try {
-        await Promise.resolve(onTerminalRefresh(payload, getStatus()));
+        await Promise.resolve(onTerminalRefresh(finalPayload, getStatus()));
         terminalRefreshError = null;
       } catch (err) {
         terminalRefreshError = String(err?.message || 'refresh_failed');
@@ -446,7 +488,7 @@ export function createAuthoritativeStreamMonitor({
       includeTranscript: true,
     });
     if (disposed || !full.ok || !full.payload) return;
-    const metaCheck = acceptAuthoritativeMeta(full.payload);
+    const metaCheck = acceptEqualOrAdvancedMeta(full.payload);
     if (!metaCheck.accepted) return;
     lastUpdatedAt = now();
     if (typeof onTranscriptGapFill === 'function') {
@@ -489,6 +531,17 @@ export function createAuthoritativeStreamMonitor({
       });
       if (disposed || mode === 'terminal') return res;
       if (!res.ok || !res.payload) {
+        if (res.notFound) {
+          await handleTerminalOnce({
+            runId,
+            sessionId,
+            runState: 'interrupted',
+            status: 'not_found',
+            terminal: true,
+            notFound: true,
+          });
+          return res;
+        }
         consecutivePollSuccesses = 0;
         emitStatus();
         return res;
@@ -678,6 +731,7 @@ export function createAuthoritativeStreamMonitor({
     if (doc && typeof doc.removeEventListener === 'function') {
       try { doc.removeEventListener('visibilitychange', handleVisibilityChange); } catch {}
     }
+    try { onDispose?.(getStatus()); } catch {}
   };
 
   return {

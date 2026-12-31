@@ -24,6 +24,7 @@ import {
   ensureCleanShellState,
   resolveActiveTestStatusQuery,
 } from '../clean-shell-modules-ui.mjs';
+import { invalidateRepoRequirementsCache } from '../clean-shell/state-and-tree.mjs';
 import { preserveScrollAndFocus } from '../dom-preserve.mjs';
 import {
   appActions,
@@ -212,6 +213,7 @@ export async function silentRefreshRepoAndState({
   if (effectiveRefresh) {
     state.wbRemediation = null;
     state.docCache?.clear?.();
+    invalidateRepoRequirementsCache(state, reqRepoId);
   }
   const activeModule = state.cleanTab || 'dialogue';
   const repoQuery = reqRepoId ? `&repo=${encodeURIComponent(reqRepoId)}` : '';

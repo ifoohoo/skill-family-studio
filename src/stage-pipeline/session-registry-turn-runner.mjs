@@ -58,7 +58,7 @@ export function buildStage1CliPromptEnvelope(promptText, {
   const contextSections = [];
   if (anchorArtifactContext && String(anchorArtifactContext).trim()) contextSections.push(String(anchorArtifactContext).trim());
   if (sampleText && String(sampleText).trim()) contextSections.push(`【附带样例/补充材料】\n${String(sampleText).trim()}`);
-  contextSections.push(...buildStage12GlossaryContextSections({ skipEnvelope, repoReal, role, toolProfile, dispatchTier, anchor }));
+  contextSections.push(...buildStage12GlossaryContextSections({ skipEnvelope, repoReal, role, toolProfile, dispatchTier, anchor, targetPaths, mentions, promptText: raw }));
   const assembledBody = contextSections.length > 0
     ? `${contextSections.join('\n\n')}\n\n---\n【用户当前诉求】\n${raw}`
     : raw;

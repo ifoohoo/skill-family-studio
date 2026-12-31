@@ -354,19 +354,20 @@ export async function runCheckGates({
   const { slicedDecisions, scopedStore } = buildScopedReviewStore({ store, repoId: record.id, repoReal });
   const isSupportTier = summary.repoTier === 'support';
   const unreviewedPaths = [];
-  const missingIndependentReceiptPaths = [];
+  const missingIndependentReceiptPathSet = new Set();
   for (const item of activeItems) {
     const { eff } = evaluateReviewItemEffectiveStatus(item, record.id, scopedStore, slicedDecisions);
     const labelPath = normalizeRelPath(item.path || item.target || item.uid);
     if (isSupportTier) {
       const hasStrict = hasValidIndependentReviewReceipt(item, { strictIndependent: true });
-      if (eff !== 'approved') { if (labelPath) unreviewedPaths.push(labelPath); }
-      else if (!hasStrict && labelPath) missingIndependentReceiptPaths.push(labelPath);
+      if (eff !== 'approved' && labelPath) unreviewedPaths.push(labelPath);
+      if (!hasStrict && labelPath) missingIndependentReceiptPathSet.add(labelPath);
     } else {
       const hasPass = hasValidIndependentReviewReceipt(item, { strictIndependent: false });
       if (eff !== 'approved' && !(eff === 'pending' && hasPass) && labelPath) unreviewedPaths.push(labelPath);
     }
   }
+  const missingIndependentReceiptPaths = [...missingIndependentReceiptPathSet];
 
   const humanPendingCount = unreviewedPaths.length;
   const blockingCount = summary.unreviewedBlockingCount + summary.unresolvedAnnotationsCount;

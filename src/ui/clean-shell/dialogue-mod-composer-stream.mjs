@@ -10,7 +10,7 @@ import { t } from '../../i18n.mjs';
 import { setRepoSlot } from './state-and-tree.mjs';
 import { scrollDialogueStreamToBottom } from './dialogue-mod-runtime.mjs';
 import { extractInlineArtifactDraftFromText } from './dialogue-mod-draft-card.mjs';
-import { resolveEmptyTurnFallback } from './state-tree-session-packs.mjs';
+import { applyAuthoritativeTurnSnapshot, isAssistantTurnMissingRealText, resolveEmptyTurnFallback } from './state-tree-session-packs.mjs';
 import {
   createAuthoritativeStreamMonitor,
   decideExecRecoveryAction,
@@ -269,7 +269,10 @@ export function attachDialogueAuthoritativeStream({
             if (typeof d.assistantText === 'string' && d.assistantText.trim()) {
               const curTxt = String(assistantTurn.text || '').trim();
               const nextTxt = d.assistantText.trim();
-              if (!curTxt || (nextTxt.startsWith(curTxt) && nextTxt.length > curTxt.length)) assistantTurn.text = nextTxt;
+              if (!curTxt || (nextTxt.startsWith(curTxt) && nextTxt.length > curTxt.length)) {
+                assistantTurn.text = nextTxt;
+                delete assistantTurn._isEmptyFallback;
+              }
             }
           } catch {}
           if (!assistantTurn.artifactDraft && assistantTurn.text) {
@@ -278,7 +281,10 @@ export function attachDialogueAuthoritativeStream({
           }
           if (!String(assistantTurn.text || '').trim()) {
             const fallbackText = resolveEmptyTurnFallback(assistantTurn);
-            if (fallbackText) assistantTurn.text = fallbackText;
+            if (fallbackText) {
+              assistantTurn.text = fallbackText;
+              assistantTurn._isEmptyFallback = true;
+            }
           }
           if (b.eventSource === es) b.eventSource = null;
           if (dlg.eventSource === es) dlg.eventSource = null;
@@ -298,9 +304,10 @@ export function attachDialogueAuthoritativeStream({
     },
     onTranscriptGapFill(payload) {
       if (!isStreamEpochCurrent()) return;
-      const snapTxt = String(payload?.snapshot?.assistantText || '').trim();
-      if (snapTxt && snapTxt.length > String(assistantTurn.text || '').length) {
+      const snapTxt = String(payload?.snapshot?.assistantText || payload?.assistantText || '').trim();
+      if (snapTxt && (isAssistantTurnMissingRealText(assistantTurn) || snapTxt.length > String(assistantTurn.text || '').length)) {
         assistantTurn.text = snapTxt;
+        delete assistantTurn._isEmptyFallback;
         if (isViewingBucket(liveBucket)) updateStreamTurn(false);
       }
     },
@@ -332,9 +339,7 @@ export function attachDialogueAuthoritativeStream({
     async onTerminalRefresh(termPayload) {
       if (!isStreamEpochCurrent()) return;
       const res = routeEvent((b, { isActiveSession }) => {
-        if (termPayload?.snapshot?.assistantText && !String(assistantTurn.text || '').trim()) {
-          assistantTurn.text = String(termPayload.snapshot.assistantText);
-        }
+        applyAuthoritativeTurnSnapshot(assistantTurn, termPayload?.snapshot || termPayload);
         if (b.eventSource === es) b.eventSource = null;
         if (dlg.eventSource === es) dlg.eventSource = null;
         if (targetSid && dlg.streamingBySessionId) dlg.streamingBySessionId[targetSid] = false;

@@ -45,6 +45,7 @@ import {
   copyTextToClipboard,
   showStudioToast,
 } from './api-and-feedback.mjs';
+import { invalidateRepoRequirementsCache } from '../clean-shell/state-and-tree.mjs';
 import { openCrossRoleReworkDialog } from './clean-rail-rework.mjs';
 import {
   hydrateCleanExploreSession,
@@ -211,6 +212,8 @@ export function renderCleanShell() {
   };
 
   const sharedCleanCtx = {
+    apiPost,
+    onOpenExecutionDrawer: spec => appActions.openExecDrawer(spec),
     isReadOnlyConsumer,
     lifecycleProgress: appActions.getEffectiveLifecycleProgress(),
     envState: state.env || state.envState || null,
@@ -236,6 +239,10 @@ export function renderCleanShell() {
     },
     onOpenAnchorSession: appActions.openAnchorCollaborationSession,
     onTxnSettled: detail => {
+      invalidateRepoRequirementsCache(state, detail?.repoId || state.repoId);
+      if (detail?.txnId && Array.isArray(state.realOrchestration?.pendingConfirmItems)) {
+        state.realOrchestration.pendingConfirmItems = state.realOrchestration.pendingConfirmItems.filter(p => p && p.txnId !== detail.txnId);
+      }
       appActions.reconcileSidebarSessionPendingState?.(detail?.repoId || state.repoId, detail);
       appActions.updateTopbarSummary?.();
       syncCleanModuleTabs();
@@ -451,6 +458,7 @@ export function renderCleanShell() {
         snap: state.snap,
         writable: state.writable,
         apiJson,
+        apiPost,
         onToast: showStudioToast,
         ...sharedCleanCtx,
         getEffectiveStatus,

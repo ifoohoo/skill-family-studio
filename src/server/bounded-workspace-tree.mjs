@@ -5,6 +5,7 @@ import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { dirname, relative, resolve, sep } from 'node:path';
 import { getHostCapability } from '../stage-pipeline/environment.mjs';
 import { maskSensitiveLiterals } from '../sheet-guard/redaction.mjs';
+import { buildStage1RegisterCardSections } from '../prose-guard/register-card-reader.mjs';
 
 export const MAX_TREE_ENTRIES = 120;
 export const MAX_TREE_BYTES = 4096;
@@ -522,7 +523,7 @@ export function isStage12OrDocAnchor(anchor) {
   return false;
 }
 
-export function buildStage12GlossaryContextSections({ skipEnvelope, repoReal, role, toolProfile, dispatchTier, anchor }) {
+export function buildStage12GlossaryContextSections({ skipEnvelope, repoReal, role, toolProfile, dispatchTier, anchor, targetPaths = [], mentions = [], promptText = '' }) {
   const normRole = String(role || '').trim().toLowerCase();
   if (skipEnvelope || !repoReal || normRole === 'review') return [];
   if (!(toolProfile === 'doc_edit' || (dispatchTier === 'think' && isStage12OrDocAnchor(anchor)))) return [];
@@ -530,5 +531,7 @@ export function buildStage12GlossaryContextSections({ skipEnvelope, repoReal, ro
   const glossary = readBoundedRepoGlossary(repoReal);
   if (glossary.ok && glossary.text) out.push(glossary.text);
   out.push(POSITIVE_CHINESE_WRITING_BASELINE);
+  const registerSections = buildStage1RegisterCardSections({ repoReal, anchor, targetPaths, mentions, promptText });
+  if (registerSections.length > 0) out.push(...registerSections);
   return out;
 }

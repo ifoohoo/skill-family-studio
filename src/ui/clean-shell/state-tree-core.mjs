@@ -234,6 +234,12 @@ export function ensureCleanShellState(state) {
         decomposeBusyByReqId: createRepoMap(),
         statusSavingByReqId: createRepoMap(),
         statusValueByReqId: createRepoMap(),
+        staleByRepo: createRepoMap(),
+        alignmentPanelByReqId: createRepoMap(),
+        alignmentCandidatesByRepo: createRepoMap(),
+        alignmentLoadingByRepo: createRepoMap(),
+        alignmentBusyByKey: createRepoMap(),
+        syncDigestsBusyByRepo: createRepoMap(),
       },
       tests: {
         statusByRepo: createRepoMap(),
@@ -343,7 +349,10 @@ export function ensureCleanShellState(state) {
   if (!(cs.requirements.expandedQuotes instanceof Set)) {
     cs.requirements.expandedQuotes = new Set(Array.isArray(cs.requirements.expandedQuotes) ? cs.requirements.expandedQuotes : []);
   }
-  for (const key of ['dataByRepo', 'loadingByRepo', 'subViewByRepo']) {
+  for (const key of [
+    'dataByRepo', 'loadingByRepo', 'subViewByRepo', 'staleByRepo', 'alignmentPanelByReqId',
+    'alignmentCandidatesByRepo', 'alignmentLoadingByRepo', 'alignmentBusyByKey', 'syncDigestsBusyByRepo',
+  ]) {
     ensureNullProtoRepoMap(cs.requirements, key);
   }
   cs.dialogue.blindEval ??= {
@@ -381,6 +390,21 @@ export function ensureCleanShellState(state) {
     ensureNullProtoRepoMap(cs.webUsability, key);
   }
   return cs;
+}
+
+export function invalidateRepoRequirementsCache(state, repoId = null) {
+  if (!state || typeof state !== 'object') return;
+  const cs = ensureCleanShellState(state);
+  const rq = cs.requirements;
+  const targetId = String(repoId || state.repoId || '').trim();
+  if (targetId) {
+    setRepoSlot(rq.staleByRepo, targetId, true);
+    deleteRepoSlot(rq.alignmentCandidatesByRepo, targetId);
+  } else {
+    for (const k of Object.keys(rq.dataByRepo || {})) rq.staleByRepo[k] = true;
+    rq.alignmentCandidatesByRepo = createRepoMap();
+  }
+  state.wbSlicesBoard = null;
 }
 
 export function getReleaseSkillpackState(relState, repoId, { defaultPackId = '', defaultVersion = '1.0.0' } = {}) {

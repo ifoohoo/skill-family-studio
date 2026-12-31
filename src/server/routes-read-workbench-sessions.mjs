@@ -44,6 +44,7 @@ function synthesizeLiveTxnStatus(txnId, { pendingByTxnId, txnByTxnId, fallbackSt
   if (txnStatusRaw === 'no_changes') return 'no_changes';
   if (txnStatusRaw === 'rolled_back') return 'rolled_back';
   if (txnStatusRaw === 'discarded') return 'discarded';
+  if (txnStatusRaw === 'partially_discarded') return 'partially_discarded';
   if (pendingStatusRaw === 'confirmed') return 'confirmed';
   if (pendingStatusRaw === 'cleared') {
     if (clearReasonRaw === 'no_changes' || clearReasonRaw === 'zero_path_empty_txn') return 'no_changes';
@@ -56,7 +57,6 @@ function synthesizeLiveTxnStatus(txnId, { pendingByTxnId, txnByTxnId, fallbackSt
   if (pendingStatusRaw === 'superseded') return 'superseded';
   if (txnStatusRaw === 'confirmed') return 'confirmed';
   if (txnStatusRaw === 'aborted') return 'aborted';
-  if (txnStatusRaw === 'partially_discarded') return 'partially_discarded';
   if (txnStatusRaw) return txnStatusRaw;
   return fallbackStatus || null;
 }
@@ -119,6 +119,11 @@ async function enrichSessionPayloadWithLiveTxnStatus(payload, { storageRoot, hom
             ...entry,
             ...(liveStatus ? { txnStatus: liveStatus } : {}),
             ...(outOfScope && outOfScope.length > 0 ? { restoredOutOfScopeFiles: outOfScope, outOfScopeWriteAlert: outOfScopeAlert } : {}),
+            versionLockRefreshWarning: txnRec?.versionLockRefreshWarning || entry.versionLockRefreshWarning || null,
+            versionLockValidationErrors: Array.isArray(txnRec?.versionLockValidationErrors)
+              ? txnRec.versionLockValidationErrors
+              : (Array.isArray(entry.versionLockValidationErrors) ? entry.versionLockValidationErrors : []),
+            versionLockErrorCount: Number(txnRec?.versionLockErrorCount ?? entry.versionLockErrorCount ?? 0) || 0,
           };
         })
       : list

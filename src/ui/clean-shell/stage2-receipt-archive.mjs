@@ -9,6 +9,28 @@ import { renderExternalAuthorAttestationForm, resolveReviewerModelLineage } from
 import { evaluatePartialArchiveEligibility } from './review-partial-archive-rules.mjs';
 import { extractErrorCodeAndStatus } from './state-and-tree.mjs';
 import { computeSha256HexSync } from '../blueprint-canvas/validation.mjs';
+import {
+  clearArchivedReviewReceipt,
+  extractReceiptBlockFromText,
+  findPendingColdReviewReceiptTurns,
+  findPersistedReceiptMatch,
+  recordArchivedReviewReceipt,
+  resolveArchivedReviewReceipt,
+  resolveColdMetaForSession,
+  resolveTurnKeysForArchive,
+} from './stage2-receipt-match.mjs';
+
+export {
+  backfillColdReviewMetaFromSession,
+  clearArchivedReviewReceipt,
+  extractReceiptBlockFromText,
+  findPendingColdReviewReceiptTurns,
+  findPersistedReceiptMatch,
+  hydrateCompletedColdReviewSessionsForStage2,
+  recordArchivedReviewReceipt,
+  resolveArchivedReviewReceipt,
+  resolveTurnKeysForArchive,
+} from './stage2-receipt-match.mjs';
 
 const STAGE2_ARCHIVE_LOCATE_KEYS = Object.freeze({
   archived: 'shell.review_archive_locate_already_archived',
@@ -20,19 +42,6 @@ function formatShortFileName(relPath) {
   const s = String(relPath || '');
   const idx = s.lastIndexOf('/');
   return idx >= 0 ? s.slice(idx + 1) : s;
-}
-
-export function extractReceiptBlockFromText(text) {
-  const raw = String(text || '');
-  const m = /```studio-review-receipt\s*\r?\n([\s\S]*?)\r?\n```/i.exec(raw);
-  if (!m) return null;
-  try {
-    const parsed = JSON.parse(m[1].trim());
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
 }
 
 function createNode(doc, tag, text, cls) {
@@ -182,118 +191,6 @@ export function renderStage2ReceiptArchiveCard(doc, {
   return container;
 }
 
-export function resolveArchivedReviewReceipt(dlg, { sessionId = '', turnId = '' } = {}) {
-  if (!dlg || typeof dlg !== 'object') return null;
-  const sid = String(sessionId || '').trim();
-  const tid = String(turnId || '').trim();
-  if (sid) {
-    const bySess = dlg.archivedReviewReceiptBySessionId?.[sid];
-    if (bySess && tid && Object.hasOwn(bySess, tid)) return bySess[tid] || null;
-    const directSess = dlg.archivedReviewReceipt?.[sid];
-    if (directSess && typeof directSess === 'object') {
-      if (!tid || !directSess.turnId || directSess.turnId === tid) return directSess;
-    }
-    const legacy = tid ? dlg.archivedReceiptByTurnId?.[tid] : null;
-    if (legacy && legacy.sessionId === sid) return legacy;
-    return null;
-  }
-  const localByTurn = tid ? dlg.archivedReceiptByTurnId?.[tid] : null;
-  if (localByTurn && !localByTurn.sessionId) return localByTurn;
-  return null;
-}
-
-export function recordArchivedReviewReceipt(dlg, { sessionId = '', turnId = '', entry = null } = {}) {
-  if (!dlg || typeof dlg !== 'object' || !entry) return;
-  const sid = String(sessionId || '').trim();
-  const tid = String(turnId || '').trim();
-  const tagged = { ...entry, ...(sid ? { sessionId: sid } : {}), ...(tid ? { turnId: tid } : {}) };
-  if (sid) {
-    dlg.archivedReviewReceiptBySessionId = dlg.archivedReviewReceiptBySessionId || {};
-    dlg.archivedReviewReceiptBySessionId[sid] = dlg.archivedReviewReceiptBySessionId[sid] || {};
-    if (tid) dlg.archivedReviewReceiptBySessionId[sid][tid] = tagged;
-    dlg.archivedReviewReceipt = dlg.archivedReviewReceipt || {};
-    dlg.archivedReviewReceipt[sid] = tagged;
-    return;
-  }
-  if (tid) {
-    dlg.archivedReceiptByTurnId = dlg.archivedReceiptByTurnId || {};
-    dlg.archivedReceiptByTurnId[tid] = tagged;
-  }
-}
-
-export function clearArchivedReviewReceipt(dlg, { sessionId = '', turnId = '' } = {}) {
-  if (!dlg || typeof dlg !== 'object') return;
-  const sid = String(sessionId || '').trim();
-  const tid = String(turnId || '').trim();
-  if (sid) {
-    if (tid && dlg.archivedReviewReceiptBySessionId?.[sid]) {
-      delete dlg.archivedReviewReceiptBySessionId[sid][tid];
-    }
-    if (dlg.archivedReviewReceipt && Object.hasOwn(dlg.archivedReviewReceipt, sid)) {
-      delete dlg.archivedReviewReceipt[sid];
-    }
-    if (tid && dlg.archivedReceiptByTurnId?.[tid]?.sessionId === sid) {
-      delete dlg.archivedReceiptByTurnId[tid];
-    }
-    return;
-  }
-  if (tid && dlg.archivedReceiptByTurnId && !dlg.archivedReceiptByTurnId[tid]?.sessionId) {
-    delete dlg.archivedReceiptByTurnId[tid];
-  }
-}
-
-export function findPendingColdReviewReceiptTurns(dlg, curRepoId) {
-  if (!dlg || typeof dlg !== 'object') return [];
-  const repoKey = String(curRepoId || '').trim();
-  const activeSid = String(dlg.activeSessionByRepo?.[repoKey] ?? dlg.activeSessionId ?? '').trim();
-  const activeMeta = (repoKey && dlg.activeSessionMetaByRepo?.[repoKey]) || {};
-  const candidates = [];
-  const seenKeys = new Set();
-
-  const pushTurns = (turns, fallbackSid, meta) => {
-    if (!Array.isArray(turns) || turns.length === 0) return;
-    for (let i = turns.length - 1; i >= 0; i -= 1) {
-      const turn = turns[i];
-      if (!turn || turn.role !== 'assistant' || turn.isStreaming) continue;
-      if (!extractReceiptBlockFromText(turn.text)) continue;
-      const sid = String(turn.serverSessionId || fallbackSid || '').trim();
-      const tid = String(turn.id || `turn-${i}`).trim();
-      const dedupeKey = `${sid || '__local__'}::${tid}`;
-      if (seenKeys.has(dedupeKey)) continue;
-      seenKeys.add(dedupeKey);
-      const archived = resolveArchivedReviewReceipt(dlg, { sessionId: sid, turnId: tid });
-      const justArchivedInPanel = Boolean(dlg._stage2JustArchivedKeys?.[dedupeKey]);
-      if (archived && !archived.isError && !justArchivedInPanel) continue;
-      candidates.push({
-        turn,
-        sessionId: sid,
-        meta: meta && typeof meta === 'object' ? meta : (sid && sid === activeSid ? activeMeta : {}),
-        isActiveSession: Boolean(sid ? sid === activeSid : !activeSid),
-      });
-      break;
-    }
-  };
-
-  if (repoKey && Array.isArray(dlg.turnsByRepo?.[repoKey])) {
-    pushTurns(dlg.turnsByRepo[repoKey], activeSid, activeMeta);
-  }
-  const buckets = dlg.sessionBucketsByKey && typeof dlg.sessionBucketsByKey === 'object'
-    ? Object.values(dlg.sessionBucketsByKey)
-    : [];
-  const repoBuckets = buckets
-    .filter(b => b && (!repoKey || !b.repoId || String(b.repoId) === repoKey))
-    .sort((a, b) => {
-      const aActive = String(a.sessionId || '') === activeSid ? 1 : 0;
-      const bActive = String(b.sessionId || '') === activeSid ? 1 : 0;
-      return bActive - aActive;
-    });
-  for (const bucket of repoBuckets) {
-    const bSid = bucket.sessionId && bucket.sessionId !== '__draft__' ? String(bucket.sessionId) : '';
-    pushTurns(bucket.turns, bSid, bucket.meta || (bSid === activeSid ? activeMeta : {}));
-  }
-  return candidates;
-}
-
 export function renderStage2PanelReceiptArchiveCards(doc, {
   state,
   dlg,
@@ -307,7 +204,7 @@ export function renderStage2PanelReceiptArchiveCards(doc, {
   if (!doc || !writable || state?.isReadOnlyConsumer || state?.repoAccessRole === 'colleague' || state?.navState?.consumerLockMode === 'locked_consumer') {
     return [];
   }
-  const candidates = findPendingColdReviewReceiptTurns(dlg, curRepoId);
+  const candidates = findPendingColdReviewReceiptTurns(dlg, curRepoId, state);
   const cards = [];
   for (const cand of candidates) {
     const card = renderReviewReceiptArchiveCard(doc, {
@@ -419,20 +316,6 @@ export function focusStage2ArchivePanelButton(doc, {
   return notifyFailure(fallback);
 }
 
-export function findPersistedReceiptMatch(state, { receiptDigest = '', sessionId = '', turnId = '' } = {}) {
-  const receipts = Array.isArray(state?.snap?.independentReviewSummary?.receipts)
-    ? state.snap.independentReviewSummary.receipts
-    : [];
-  const d = String(receiptDigest || '').trim();
-  const s = String(sessionId || '').trim();
-  const tid = String(turnId || '').trim();
-  return receipts.find(r => {
-    if (!r || typeof r !== 'object') return false;
-    if (d && String(r.receiptDigest || '').trim() === d) return true;
-    return Boolean(s && tid && String(r.sessionId || '').trim() === s && String(r.turnId || '').trim() === tid);
-  }) || null;
-}
-
 export function renderReviewReceiptArchiveCard(doc, {
   state,
   dlg,
@@ -461,7 +344,7 @@ export function renderReviewReceiptArchiveCard(doc, {
     || activeMeta?.sessionId
     || '',
   ).trim();
-  const turnIdForCard = String(turn.id || '').trim();
+  const { domTurnId: turnIdForCard, boundTurnId } = resolveTurnKeysForArchive(turn);
   const receiptDigest = `sha256:${computeSha256HexSync(JSON.stringify(receipt))}`;
   const setCardIsolationAttrs = node => {
     if (!node) return node;
@@ -474,23 +357,8 @@ export function renderReviewReceiptArchiveCard(doc, {
   card.setAttribute('data-testid', 'review-receipt-archive-card');
   if (sessionIdForCard) card.setAttribute('data-cold-review-session-id', sessionIdForCard);
 
-  const ownColdMetaBySession = sessionIdForCard ? (dlg.coldReviewMetaBySessionId?.[sessionIdForCard] || null) : null;
   const activeMetaSid = String(activeMeta?.sessionId || activeMeta?.coldReviewMeta?.sessionId || '').trim();
-  const activeMetaOwnsCard = Boolean(
-    !ownColdMetaBySession
-    && activeMeta?.coldReviewMeta
-    && Array.isArray(activeMeta.coldReviewMeta.targetSnapshots)
-    && (!activeMetaSid || !sessionIdForCard || activeMetaSid === sessionIdForCard)
-  );
-  const pendingMeta = ownColdMetaBySession
-    || (activeMetaOwnsCard ? {
-        ...activeMeta.coldReviewMeta,
-        repoId: activeMeta.coldReviewMeta.repoId || curRepoId,
-        sessionId: activeMetaSid || sessionIdForCard || null,
-        reviewerHostId: activeMeta.coldReviewMeta.reviewerHostId || activeMeta.hostId || null,
-        reviewerModelId: activeMeta.coldReviewMeta.reviewerModelId || activeMeta.modelId || null,
-        reviewMode: activeMeta.coldReviewMeta.reviewMode || 'full_cold_read',
-      } : null);
+  const pendingMeta = resolveColdMetaForSession(dlg, curRepoId, sessionIdForCard, activeMeta, activeMeta);
   const targetSnaps = Array.isArray(pendingMeta?.targetSnapshots) ? pendingMeta.targetSnapshots : [];
   const hasOwnFrozenMeta = targetSnaps.length > 0;
   const fullExpectedPaths = targetSnaps
@@ -526,8 +394,15 @@ export function renderReviewReceiptArchiveCard(doc, {
     card.append(splitBox);
   }
 
-  const persistedMatch = findPersistedReceiptMatch(state, { receiptDigest, sessionId: sessionIdForCard, turnId: turn.id });
-  const localArchived = resolveArchivedReviewReceipt(dlg, { sessionId: sessionIdForCard, turnId: turn.id });
+  const persistedMatch = findPersistedReceiptMatch(state, {
+    receiptDigest,
+    sessionId: sessionIdForCard,
+    turnId: turnIdForCard,
+    turn,
+    targetSnapshots: targetSnaps,
+    receiptPayload: receipt,
+  });
+  const localArchived = resolveArchivedReviewReceipt(dlg, { sessionId: sessionIdForCard, turnId: turnIdForCard, turn });
   const archivedInfo = localArchived || (persistedMatch ? {
     isError: false,
     relPath: String(persistedMatch.reviewFile || persistedMatch.fileName || ''),
@@ -593,7 +468,7 @@ export function renderReviewReceiptArchiveCard(doc, {
     return card;
   }
 
-  const flightKey = `${sessionIdForCard || '__local__'}::${turn.id || ''}`;
+  const flightKey = `${sessionIdForCard || '__local__'}::${boundTurnId || turnIdForCard || ''}`;
   const isArchiveBusy = Boolean(dlg.archiveReceiptInFlightByKey?.[flightKey]);
 
   if (typeof apiPost === 'function' && (!archivedInfo || archivedInfo.isError)) {
@@ -620,7 +495,7 @@ export function renderReviewReceiptArchiveCard(doc, {
           repo: curRepoId,
           ...(slugToUse ? { slug: slugToUse } : {}),
           sessionId: sessionIdForCard,
-          turnId: turnIdForCard,
+          turnId: boundTurnId || turnIdForCard,
           receiptDigest,
           targetSnapshots: targetSnaps,
           expectedPaths: effectiveExpectedPaths,
@@ -639,7 +514,8 @@ export function renderReviewReceiptArchiveCard(doc, {
         }
         recordArchivedReviewReceipt(dlg, {
           sessionId: sessionIdForCard,
-          turnId: turn.id,
+          turnId: turnIdForCard,
+          turn,
           entry: {
             isError: false,
             needsAttestation: false,
@@ -672,7 +548,7 @@ export function renderReviewReceiptArchiveCard(doc, {
         return;
       } catch (err) {
         const { code } = extractErrorCodeAndStatus(err);
-        const prevEntry = resolveArchivedReviewReceipt(dlg, { sessionId: sessionIdForCard, turnId: turn.id });
+        const prevEntry = resolveArchivedReviewReceipt(dlg, { sessionId: sessionIdForCard, turnId: turnIdForCard, turn });
         if (code === 'EXTERNAL_AUTHOR_ATTESTATION_REQUIRED') {
           const wasNeedsAtt = Boolean(prevEntry?.needsAttestation);
           if (!wasNeedsAtt && dlg.attestationDraftByTurnId) {
@@ -685,7 +561,8 @@ export function renderReviewReceiptArchiveCard(doc, {
           };
           recordArchivedReviewReceipt(dlg, {
             sessionId: sessionIdForCard,
-            turnId: turn.id,
+            turnId: turnIdForCard,
+            turn,
             entry: {
               isError: true,
               needsAttestation: true,
@@ -698,7 +575,8 @@ export function renderReviewReceiptArchiveCard(doc, {
         } else {
           recordArchivedReviewReceipt(dlg, {
             sessionId: sessionIdForCard,
-            turnId: turn.id,
+            turnId: turnIdForCard,
+            turn,
             entry: {
               isError: true,
               needsAttestation: false,
@@ -711,7 +589,7 @@ export function renderReviewReceiptArchiveCard(doc, {
             },
           });
         }
-        const latestErr = resolveArchivedReviewReceipt(dlg, { sessionId: sessionIdForCard, turnId: turn.id });
+        const latestErr = resolveArchivedReviewReceipt(dlg, { sessionId: sessionIdForCard, turnId: turnIdForCard, turn });
         onToast?.(latestErr?.message || t('dialogue.archive_review_receipt_failed'), { tone: 'warn' });
       } finally {
         if (dlg.archiveReceiptInFlightByKey) delete dlg.archiveReceiptInFlightByKey[flightKey];
@@ -740,7 +618,7 @@ export function renderReviewReceiptArchiveCard(doc, {
           });
         },
         onCancel: () => {
-          clearArchivedReviewReceipt(dlg, { sessionId: sessionIdForCard, turnId: turn.id });
+          clearArchivedReviewReceipt(dlg, { sessionId: sessionIdForCard, turnId: turnIdForCard, turn });
           if (dlg.attestationDraftByTurnId) delete dlg.attestationDraftByTurnId[turn.id];
           rerenderDialogue?.();
         },

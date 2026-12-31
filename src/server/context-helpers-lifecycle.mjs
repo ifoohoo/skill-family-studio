@@ -138,18 +138,20 @@ export function createLifecycleGateHelpers(
     readUnifiedClarifyStateForRoot,
   },
 ) {
-  let lifecycleCacheEpoch = 0;
+  let slicesBoardEpoch = 0;
   const wrappedCacheMap = ctx.lifecycleCache instanceof Map ? ctx.lifecycleCache : null;
   if (wrappedCacheMap && !wrappedCacheMap.__epochWrapped) {
     const origClear = wrappedCacheMap.clear.bind(wrappedCacheMap);
     wrappedCacheMap.clear = (...args) => {
-      lifecycleCacheEpoch += 1;
+      slicesBoardEpoch += 1;
       return origClear(...args);
     };
     const origDelete = wrappedCacheMap.delete.bind(wrappedCacheMap);
-    wrappedCacheMap.delete = (...args) => {
-      lifecycleCacheEpoch += 1;
-      return origDelete(...args);
+    wrappedCacheMap.delete = (key, ...args) => {
+      if (String(key || '').startsWith('slices-board::')) {
+        slicesBoardEpoch += 1;
+      }
+      return origDelete(key, ...args);
     };
     Object.defineProperty(wrappedCacheMap, '__epochWrapped', { value: true, enumerable: false });
   }
@@ -157,21 +159,27 @@ export function createLifecycleGateHelpers(
   const getSlicesBoardPayload = async ({ repoReal, repoRecord = null, force = false } = {}) => {
     const cacheKey = `slices-board::${repoReal || ''}`;
     const cacheMap = ctx.lifecycleCache instanceof Map ? ctx.lifecycleCache : null;
+    const diskStamp = !force && repoReal && typeof ctx.getRepoDiskStamp === 'function'
+      ? await ctx.getRepoDiskStamp(repoReal).catch(() => null)
+      : null;
     if (!force && cacheMap) {
       const hit = cacheMap.get(cacheKey);
-      if (hit && Date.now() - hit.at < 12000) return hit.payload;
+      if (hit && Date.now() - hit.at < 12000 && (diskStamp === null || hit.diskStamp === diskStamp)) return hit.payload;
     }
     if (!force && slicesBoardInflight.has(cacheKey)) {
       return slicesBoardInflight.get(cacheKey);
     }
-    const epochAtStart = lifecycleCacheEpoch;
-    const task = buildSlicesBoardPayload({ repoReal, repoRecord })
-      .then(payload => {
-        if (cacheMap && epochAtStart === lifecycleCacheEpoch) {
-          cacheMap.set(cacheKey, { at: Date.now(), payload });
-        }
-        return payload;
-      })
+    const epochAtStart = slicesBoardEpoch;
+    const task = (async () => {
+      const stampAtLoad = diskStamp ?? (repoReal && typeof ctx.getRepoDiskStamp === 'function'
+        ? await ctx.getRepoDiskStamp(repoReal).catch(() => null)
+        : null);
+      const payload = await buildSlicesBoardPayload({ repoReal, repoRecord });
+      if (cacheMap && epochAtStart === slicesBoardEpoch) {
+        cacheMap.set(cacheKey, { at: Date.now(), diskStamp: stampAtLoad, payload });
+      }
+      return payload;
+    })()
       .finally(() => {
         if (slicesBoardInflight.get(cacheKey) === task) {
           slicesBoardInflight.delete(cacheKey);
@@ -637,6 +645,8 @@ export function createLifecycleGateHelpers(
       reviewingCount: summary.reviewingCount || 0,
       changesRequestedCount: summary.changesRequestedCount || 0,
       deferredCount: summary.deferredCount || 0,
+      humanApprovedCount: summary.humanApprovedCount ?? summary.approvedCount ?? 0,
+      humanUnapprovedCount: summary.humanUnapprovedCount ?? 0,
       missingIndependentReceiptCount: summary.missingIndependentReceiptCount || 0,
       missingIndependentReceiptPaths: Array.isArray(summary.missingIndependentReceiptPaths)
         ? summary.missingIndependentReceiptPaths
@@ -647,9 +657,11 @@ export function createLifecycleGateHelpers(
     if (reviewGate.blocked) {
       const reasons = [];
       if (reviewGate.missingIndependentReceiptCount > 0) {
-        reasons.push(`support 仓有 ${reviewGate.missingIndependentReceiptCount} 篇已人工签收文档缺少有效异构独立审阅收据（须 matched + PASS + independent: true）`);
+        reasons.push(`support 仓本轮尚有 ${reviewGate.missingIndependentReceiptCount} 篇活跃文档缺少有效异构独立审阅收据（须 matched + PASS + independent: true）`);
       }
-      const otherBlocking = Math.max(0, reviewGate.blockingCount - reviewGate.missingIndependentReceiptCount);
+      const otherBlocking = effectiveTier === 'support'
+        ? Math.max(0, Number(reviewGate.humanUnapprovedCount || 0))
+        : Math.max(0, reviewGate.blockingCount - reviewGate.missingIndependentReceiptCount);
       if (otherBlocking > 0) {
         reasons.push(`本轮尚有 ${otherBlocking} 篇方案文档未完成审阅签收`);
       }

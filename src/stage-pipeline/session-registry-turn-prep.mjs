@@ -398,6 +398,9 @@ export async function prepareAndPersistTurnStart({
     ? 'acp_native'
     : 'jsonl_stream';
   const runId = `run-${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
+  const cleanClientTurnId = typeof options?.turnId === 'string' && options.turnId.trim()
+    ? options.turnId.trim().slice(0, 120)
+    : null;
   const cleanMentions = isIsolatedSession
     ? []
     : (Array.isArray(mentions)
@@ -506,6 +509,7 @@ export async function prepareAndPersistTurnStart({
       const nextTurnRecord = {
         turnIndex: nextTurnIdx,
         runId,
+        ...(cleanClientTurnId ? { turnId: cleanClientTurnId } : {}),
         hostId: resolvedHostId,
         ...(cleanModelId ? { modelId: cleanModelId } : {}),
         ...(resolvedModelFamily ? { modelFamily: resolvedModelFamily } : {}),
@@ -540,6 +544,7 @@ export async function prepareAndPersistTurnStart({
         ...(safeSample ? { sampleText: safeSample } : {}),
         turnIndex: nextTurnIdx,
         runId,
+        ...(cleanClientTurnId ? { turnId: cleanClientTurnId } : {}),
         at: turnAtIso,
       });
       const saved = await saveSessionToDisk(layout, session);
@@ -607,7 +612,7 @@ export async function prepareAndPersistTurnStart({
     runId,
     sessionId: safeSessionId,
     repoId: repoId ? String(repoId).slice(0, 160) : (persistedSession?.repoId || null),
-    clientTurnId: typeof options?.turnId === 'string' && options.turnId.trim() ? options.turnId.trim() : null,
+    clientTurnId: cleanClientTurnId,
     clientStreamSeq: Number.isInteger(Number(options?.clientStreamSeq)) ? Number(options.clientStreamSeq) : null,
     clientDialogueEpoch: Number.isInteger(Number(options?.clientDialogueEpoch)) ? Number(options.clientDialogueEpoch) : null,
     bootId: bootId || null,

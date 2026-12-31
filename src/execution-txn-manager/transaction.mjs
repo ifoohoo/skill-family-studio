@@ -612,6 +612,11 @@ export async function discardTransaction({
       const allRelPaths = (txn.changes || []).map((c) => c.relPath);
       const remaining = allRelPaths.filter((p) => !alreadyDiscarded.has(p));
       txn.status = remaining.length === 0 ? 'discarded' : 'partially_discarded';
+      if (remaining.length === 0) {
+        txn.versionLockRefreshWarning = null;
+        txn.versionLockValidationErrors = [];
+        txn.versionLockErrorCount = 0;
+      }
       txn.discardedAt = new Date().toISOString();
 
       await writeAtomicWithFsync(txnFile, `${JSON.stringify(txn, null, 2)}\n`);
@@ -635,6 +640,70 @@ export async function discardTransaction({
         causalDiscard,
         txn,
       };
+    },
+  );
+}
+
+const uniqueStringList = (value) => [...new Set((Array.isArray(value) ? value : []).map((item) => String(item)).filter(Boolean))];
+
+/** 确认事务时原子补写人工确认元数据与版本锁刷新诊断，非 committed 状态保持原样。 */
+export async function updateTransactionConfirmMetadata({
+  rootReal, runtimeBaseDir = null, homeDir = null, txnId,
+  confirmedAt = new Date().toISOString(), reviewTargets = [], confirmApprovedTargets = [],
+  versionLockRefreshed = false, versionLockRefreshWarning = null,
+  versionLockValidationErrors = [], versionLockErrorCount = 0,
+  leaseManager = defaultWriteLeaseManager,
+} = {}) {
+  const absRoot = await realpath(resolve(String(rootReal)));
+  const { layout, txnRootDir } = await resolveTxnDirs(absRoot, { runtimeBaseDir, homeDir });
+  const safeTxnId = sanitizeIdSegment(txnId, '');
+  if (!safeTxnId) return null;
+  return await leaseManager.withWriteLease(
+    { rootReal: absRoot, rootKey: layout.rootDigest, owner: `confirm-meta:${safeTxnId}`, kind: 'deterministic' },
+    async () => {
+      const txnDir = await assertSafePathWithinBase(txnRootDir, join(txnRootDir, safeTxnId));
+      const txnFile = join(txnDir, 'txn.json');
+      let txn; try { txn = JSON.parse(await readFile(txnFile, 'utf8')); } catch { return null; }
+      if (txn.status === 'committed') txn.status = 'confirmed';
+      txn.confirmedAt = String(confirmedAt || new Date().toISOString());
+      txn.reviewTargets = uniqueStringList(reviewTargets);
+      txn.confirmApprovedTargets = uniqueStringList(confirmApprovedTargets);
+      txn.versionLockRefreshed = Boolean(versionLockRefreshed);
+      txn.versionLockRefreshWarning = versionLockRefreshWarning ? String(versionLockRefreshWarning) : null;
+      txn.versionLockValidationErrors = Array.isArray(versionLockValidationErrors) ? versionLockValidationErrors : [];
+      txn.versionLockErrorCount = Number(versionLockErrorCount) || 0;
+      await writeAtomicWithFsync(txnFile, `${JSON.stringify(txn, null, 2)}\n`);
+      return txn;
+    },
+  );
+}
+
+/** 版本锁恢复干净后清理此前事务遗留的锁刷新告警诊断。 */
+export async function clearResolvedVersionLockWarningsForRoot({
+  rootReal, runtimeBaseDir = null, homeDir = null, leaseManager = defaultWriteLeaseManager,
+} = {}) {
+  const absRoot = await realpath(resolve(String(rootReal)));
+  const { layout, txnRootDir } = await resolveTxnDirs(absRoot, { runtimeBaseDir, homeDir });
+  return await leaseManager.withWriteLease(
+    { rootReal: absRoot, rootKey: layout.rootDigest, owner: `clear-lock-warn:${layout.rootDigest.slice(0, 12)}`, kind: 'deterministic' },
+    async () => {
+      let entries = [];
+      try { entries = await readdir(txnRootDir, { withFileTypes: true }); } catch { return 0; }
+      let cleared = 0;
+      for (const dirent of entries) {
+        if (!dirent.isDirectory()) continue;
+        const txnFile = join(txnRootDir, dirent.name, 'txn.json');
+        try {
+          const txn = JSON.parse(await readFile(txnFile, 'utf8'));
+          if (!txn?.versionLockRefreshWarning) continue;
+          txn.versionLockRefreshWarning = null;
+          txn.versionLockValidationErrors = [];
+          txn.versionLockErrorCount = 0;
+          await writeAtomicWithFsync(txnFile, `${JSON.stringify(txn, null, 2)}\n`);
+          cleared += 1;
+        } catch { /* 忽略损坏事务记录 */ }
+      }
+      return cleared;
     },
   );
 }

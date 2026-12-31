@@ -151,15 +151,12 @@ function parseClientTableRowCells(line, delim) {
 function isLikelyClientHeaderRow(cells, delim, hasSepRow, lines, headerIdx) {
   if (!Array.isArray(cells) || cells.length < 2) return false;
   if (delim === '|') {
-    if (hasSepRow) return true;
+    if (hasSepRow) return cells.every(c => c.length <= 48 && !/[。！？]/.test(c));
     const hdrTrim = String(lines[headerIdx] || '').trim();
-    return hdrTrim.startsWith('|') && hdrTrim.endsWith('|');
+    return hdrTrim.startsWith('|') && hdrTrim.endsWith('|')
+      && cells.every(c => c.length > 0 && c.length <= 32 && !/[。；！？]/.test(c));
   }
-  if (delim === ',') {
-    const looksLikeShortHeader = cells.every(c => c.length > 0 && c.length <= 24 && !/[\/\\。；;！？!?]/.test(c));
-    return looksLikeShortHeader || cells.some(c => CLIENT_SENSITIVE_HEADER_RE.test(c));
-  }
-  return true;
+  return cells.every(c => c.length > 0 && c.length <= 24 && !/[\/\\。；;！？!?]/.test(c));
 }
 
 function inspectClientStructuredTables(text, extraMaskedColKeys = null) {

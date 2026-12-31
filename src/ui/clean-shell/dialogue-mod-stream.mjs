@@ -339,6 +339,7 @@ export function renderDialogueStreamSection(doc, {
           const fallbackText = resolveEmptyTurnFallback(turn);
           if (fallbackText) {
             turn.text = fallbackText;
+            turn._isEmptyFallback = true;
             turnDisplayText = fallbackText;
           }
         }
@@ -358,6 +359,9 @@ export function renderDialogueStreamSection(doc, {
           stopReason: turn.stopReason || null,
           aborted: Boolean(turn.aborted),
           toolProfile: turn.toolProfile || '',
+          versionLockRefreshWarning: turn.versionLockRefreshWarning || null,
+          versionLockValidationErrors: Array.isArray(turn.versionLockValidationErrors) ? turn.versionLockValidationErrors : [],
+          versionLockErrorCount: Number(turn.versionLockErrorCount) || 0,
           ...(Array.isArray(turn.restoredDerivedFiles) && turn.restoredDerivedFiles.length > 0
             ? { restoredDerivedFiles: turn.restoredDerivedFiles }
             : {}),

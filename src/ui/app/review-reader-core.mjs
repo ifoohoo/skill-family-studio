@@ -238,7 +238,38 @@ function restoreReviewScroll(snapScroll) {
   });
 }
 
-export async function submitDecision(rawTarget, status, note, andAdvance = false, undoContext = null) {
+export const DECISION_PROGRESS_SYNC_DEBOUNCE_MS = 450;
+let decisionProgressSyncTimer = null;
+let decisionProgressSyncRepoId = null;
+
+function scheduleDecisionLifecycleSync(repoId, delayMs = DECISION_PROGRESS_SYNC_DEBOUNCE_MS) {
+  if (!repoId) return;
+  decisionProgressSyncRepoId = repoId;
+  if (decisionProgressSyncTimer) {
+    clearTimeout(decisionProgressSyncTimer);
+    decisionProgressSyncTimer = null;
+  }
+  const waitMs = Number.isFinite(Number(delayMs)) && Number(delayMs) >= 0 ? Number(delayMs) : DECISION_PROGRESS_SYNC_DEBOUNCE_MS;
+  decisionProgressSyncTimer = setTimeout(() => {
+    const targetRepo = decisionProgressSyncRepoId;
+    decisionProgressSyncTimer = null;
+    decisionProgressSyncRepoId = null;
+    if (!targetRepo || (state.repoId && state.repoId !== targetRepo)) return;
+    state._lastLocalReviewMutationAt = Date.now();
+    void apiJson(`/api/studio/repo?repo=${encodeURIComponent(targetRepo)}&module=requirements`)
+      .then(r => {
+        state._lastLocalReviewMutationAt = Date.now();
+        if (r?.lifecycleProgress && (!state.repoId || state.repoId === targetRepo)) {
+          state.lifecycleProgress = r.lifecycleProgress;
+          appActions.syncCleanModuleTabs?.();
+        }
+      })
+      .catch(() => null);
+  }, waitMs);
+  decisionProgressSyncTimer?.unref?.();
+}
+
+export async function submitDecision(rawTarget, status, note, andAdvance = false, undoContext = null, { syncDebounceMs = DECISION_PROGRESS_SYNC_DEBOUNCE_MS } = {}) {
   if (!state.writable) {
     showStudioToast(t('requirements.current_places_readonly_mode_readonly_none_write_review_conclusion'), { tone: 'warn' });
     return;
@@ -276,8 +307,11 @@ export async function submitDecision(rawTarget, status, note, andAdvance = false
       if (nextItem) {
         state._reviewUserSelected = true;
         state.selectedUid = nextItem.uid;
+        state.activeDocumentId = nextItem.uid;
+        state.selectedAnchor = null;
       } else finishedAll = allCompleted;
     }
+    if (appActions.isCleanShellActive?.() && state.cleanTab === 'requirements') state.tab = 'review';
     appActions.updateTopbarSummary();
     appActions.syncCleanModuleTabs?.();
     syncStage2ReviewTallyStripInDom(typeof document !== 'undefined' ? document : null, computeActiveReviewGateState(state, state.snap, state.repoId));
@@ -285,9 +319,7 @@ export async function submitDecision(rawTarget, status, note, andAdvance = false
     appActions.renderActiveTab();
     restoreReviewScroll(scrollSnap);
     if (state.repoId) {
-      void apiJson(`/api/studio/repo?repo=${encodeURIComponent(state.repoId)}&module=requirements&refresh=1`)
-        .then(r => { if (r?.lifecycleProgress) { state.lifecycleProgress = r.lifecycleProgress; appActions.syncCleanModuleTabs?.(); } })
-        .catch(() => null);
+      scheduleDecisionLifecycleSync(state.repoId, syncDebounceMs);
     }
 
     const unresolvedCount = getTargetAnnotations(rawTarget).filter(a => !a.resolved).length;
@@ -325,6 +357,7 @@ export async function submitDecision(rawTarget, status, note, andAdvance = false
           durationMs: 5500,
           actionLabel: andAdvance ? t('requirements.undo_docs') : t('requirements.undo_action'),
           onAction: async () => {
+            state._lastLocalReviewMutationAt = Date.now();
             await apiJson('/api/studio/decisions', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -335,9 +368,12 @@ export async function submitDecision(rawTarget, status, note, andAdvance = false
                 note: undoContext.prevNote,
               }),
             });
-            await jumpToRepoAndItem(undoContext.repoId, undoContext.prevUid, state.tab === 'graph' ? 'graph' : 'review', 'reader');
+            state._lastLocalReviewMutationAt = Date.now();
+            const undoTab = (appActions.isCleanShellActive?.() ? state.cleanTab === 'graph' : state.tab === 'graph') ? 'graph' : 'review';
+            await jumpToRepoAndItem(undoContext.repoId, undoContext.prevUid, undoTab, 'reader');
             const fresh = await apiJson('/api/studio/state');
             state.decisions = fresh.decisions || {};
+            if (appActions.isCleanShellActive?.() && state.cleanTab === 'requirements') state.tab = 'review';
             appActions.updateTopbarSummary();
             appActions.syncCleanModuleTabs?.();
             appActions.refreshCleanRequirementsSummaryStrip?.();
@@ -364,6 +400,7 @@ export async function mutateAnnotation(payload, { silentRender = false } = {}) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ repo: state.repoId, ...payload }),
     });
+    state._lastLocalReviewMutationAt = Date.now();
     state.annotations = res.annotations || [];
     if (res.decisions) {
       state.decisions = res.decisions;
@@ -378,6 +415,7 @@ export async function mutateAnnotation(payload, { silentRender = false } = {}) {
     appActions.syncCleanModuleTabs?.();
     appActions.refreshCleanRequirementsSummaryStrip?.();
     if (!silentRender) {
+      if (appActions.isCleanShellActive?.() && state.cleanTab === 'requirements') state.tab = 'review';
       appActions.renderActiveTab();
       restoreReviewScroll(scrollSnap);
     }

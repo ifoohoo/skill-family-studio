@@ -42,6 +42,7 @@ export const {
   isExemptArtifactIdAssignment,
   isExemptSourceIdentifierAssignment,
   isProtocolEnumFieldValueExempt,
+  isValidChineseIdCard,
   isValidPngFixtureBase64,
   isValidSourceOrTestPath,
   redactText,
@@ -121,6 +122,16 @@ function detectSensitiveStructuredTables(text) {
     return rawCells.length >= 2 ? rawCells.map(c => c.trim()) : null;
   };
   const isPipeSepRow = ln => /^\|?[\s:-]+(?:\|[\s:-]+)+\|?$/.test(ln.trim());
+  const isLikelyHeaderRow = (cells, delim, hasSepRow, rawHdrLine) => {
+    if (!Array.isArray(cells) || cells.length < 2) return false;
+    if (delim === '|') {
+      if (hasSepRow) return cells.every(c => c.length <= 48 && !/[。！？]/.test(c));
+      const hdrTrim = String(rawHdrLine || '').trim();
+      return hdrTrim.startsWith('|') && hdrTrim.endsWith('|')
+        && cells.every(c => c.length > 0 && c.length <= 32 && !/[。；！？]/.test(c));
+    }
+    return cells.every(c => c.length > 0 && c.length <= 24 && !/[\/\\。；;！？!?]/.test(c));
+  };
 
   const findDelimitedTable = (delim) => {
     let i = 0;
@@ -128,6 +139,11 @@ function detectSensitiveStructuredTables(text) {
       const hdr = lines[i];
       const cells = delim === '|' ? parsePipeRow(hdr) : (hdr.includes(delim) ? hdr.split(delim).map(c => c.trim()) : null);
       if (!cells || cells.length < 2) {
+        i += 1;
+        continue;
+      }
+      const nextIsPipeSep = delim === '|' && i + 1 < lines.length && isPipeSepRow(lines[i + 1]);
+      if (!isLikelyHeaderRow(cells, delim, nextIsPipeSep, hdr)) {
         i += 1;
         continue;
       }
@@ -151,7 +167,11 @@ function detectSensitiveStructuredTables(text) {
           continue;
         }
         const rowCells = delim === '|' ? parsePipeRow(rowLine) : (rowLine.includes(delim) ? rowLine.split(delim).map(c => c.trim()) : null);
-        if (!rowCells || rowCells.length < 2) break;
+        if (!rowCells || rowCells.length !== cells.length) break;
+        if (delim === '|' && !nextIsPipeSep) {
+          const rt = rowLine.trim();
+          if (!rt.startsWith('|') || !rt.endsWith('|')) break;
+        }
         dataRowCount += 1;
         for (const sc of sensIdx) {
           if (sc.colIndex < rowCells.length && rowCells[sc.colIndex]) {

@@ -437,5 +437,13 @@ export default Object.freeze({
   "server.a2.clarify_dim_c4_legacy_title": "做法与错例验收", "server.a2.clarify_dim_c4_description": "关键处理步骤、例外处置与错例拦截验收", "server.a2.clarify_rework_upstream_c1": "前序第 1 维（工具定位与范围）口径已变动，请重新核对本维依据与结论。",
   "server.a2.clarify_rework_upstream_c4": "前序范围、依据或完成标准发生改动，操作步骤与红线须同步复核。", "server.a2.clarify_rework_incomplete": "未满足完成条件（{reasons}）", "server.a2.clarify_sub_rework_parent": "父维 {parent} 已调整或待复核，子问题需重新确认。",
   "server.a2.clarify_sub_rework_incomplete": "子问题待补充有效结论与依据。", "server.a2.default_return_sample_summary": "同事标记为错判退回待重审",
-  "server.error.artifact_inbox_path_forbidden": "审阅入口禁止访问项目收件箱路径。"
+  "server.error.artifact_inbox_path_forbidden": "审阅入口禁止访问项目收件箱路径。",
+  "server.error.txn_rollback_readonly_locked": "当前处于只读锁定模式，禁止撤销已确认修订事务。",
+  "server.error.txn_rollback_consumer_locked": "当前为只读消费或同事视角，禁止撤销已确认修订事务。",
+  "server.error.txn_rollback_hitl_required": "缺少人工显式确认（hitlConfirmed: true），已拒绝撤销已确认修订事务。",
+  "server.error.txn_rollback_invalid_txn_id": "缺少合法的事务编号 txnId。",
+  "server.error.txn_rollback_txn_not_found": "未找到事务记录：{txnId}",
+  "server.error.txn_rollback_already_done": "该事务的本次目标变更已全部回滚，无需重复撤销。",
+  "server.error.txn_rollback_path_forbidden": "已拒绝执行事务回滚。",
+  "server.error.txn_rollback_superseded": "目标文件已被后续修订覆盖，已阻止撤销以防止误覆盖。"
 });

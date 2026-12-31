@@ -203,6 +203,9 @@ export function buildWaterfallStream(turns, rendererMap, scrollKey, activeClean,
           txnStatus: turn.txnStatus,
           stopReason: turn.stopReason || null,
           aborted: Boolean(turn.aborted),
+          versionLockRefreshWarning: turn.versionLockRefreshWarning || null,
+          versionLockValidationErrors: Array.isArray(turn.versionLockValidationErrors) ? turn.versionLockValidationErrors : [],
+          versionLockErrorCount: Number(turn.versionLockErrorCount) || 0,
           ...(Array.isArray(turn.restoredDerivedFiles) && turn.restoredDerivedFiles.length > 0 ? { restoredDerivedFiles: turn.restoredDerivedFiles } : {}),
         });
         if (diffEl) card.append(diffEl);

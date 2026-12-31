@@ -23,11 +23,13 @@ export {
   syncDraftWorktreeToOverlay,
 } from './execution-txn-manager/draft-worktree.mjs';
 export {
+  clearResolvedVersionLockWarningsForRoot,
   discardTransaction,
   executeWriteTransaction,
   isDocEditAllowedPath,
   listTransactions,
   readTransactionRecord,
+  updateTransactionConfirmMetadata,
 } from './execution-txn-manager/transaction.mjs';
 export { readTransactionFileDiff } from './execution-txn-manager/txn-diff.mjs';
 export {

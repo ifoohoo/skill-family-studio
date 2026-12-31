@@ -19,6 +19,7 @@ import {
 } from './dialogue-mod-composer-keys.mjs';
 import { applyStageObservationAttributes, deriveStageObservation } from './stage-observation.mjs';
 import { MAX_AUTO_RECONNECTS, createAuthoritativeStreamMonitor, generateClientTurnId } from './dialogue-stream-monitor.mjs';
+import { applyAuthoritativeTurnSnapshot, isAssistantTurnMissingRealText } from './state-tree-session-packs.mjs';
 export * from './dialogue-stream-monitor.mjs';
 
 export const MAX_CONCURRENT_COLD_READ_PER_REPO = 2;
@@ -363,26 +364,32 @@ export function createDialogueSendController({
                 });
               },
               turn_complete(ev) {
-                route(b => {
-                  try {
-                    const d = JSON.parse(ev.data || '{}');
-                    if (typeof d.assistantText === 'string' && d.assistantText.trim()) {
-                      assistantTurn.text = d.assistantText.trim();
-                    }
-                    if (d.stopReason) assistantTurn.stopReason = d.stopReason;
-                    if (d.txnId) assistantTurn.txnId = d.txnId;
-                    if (Array.isArray(d.changes)) assistantTurn.changes = d.changes;
-                    if (Array.isArray(d.restoredDerivedFiles) && d.restoredDerivedFiles.length > 0) assistantTurn.restoredDerivedFiles = d.restoredDerivedFiles;
-                    if (Array.isArray(d.restoredOutOfScopeFiles) && d.restoredOutOfScopeFiles.length > 0) {
-                      assistantTurn.restoredOutOfScopeFiles = d.restoredOutOfScopeFiles;
-                      assistantTurn.outOfScopeWriteAlert = true;
-                    }
-                  } catch {}
-                  b.streamingActive = false;
-                  b.activeRunId = null;
+                try {
+                  route(b => {
+                    try {
+                      const d = JSON.parse(ev.data || '{}');
+                      if (typeof d.assistantText === 'string' && d.assistantText.trim()) {
+                        assistantTurn.text = d.assistantText.trim();
+                      }
+                      if (d.stopReason) assistantTurn.stopReason = d.stopReason;
+                      if (d.txnId) assistantTurn.txnId = d.txnId;
+                      if (Array.isArray(d.changes)) assistantTurn.changes = d.changes;
+                      if (Array.isArray(d.restoredDerivedFiles) && d.restoredDerivedFiles.length > 0) assistantTurn.restoredDerivedFiles = d.restoredDerivedFiles;
+                      if (Array.isArray(d.restoredOutOfScopeFiles) && d.restoredOutOfScopeFiles.length > 0) {
+                        assistantTurn.restoredOutOfScopeFiles = d.restoredOutOfScopeFiles;
+                        assistantTurn.outOfScopeWriteAlert = true;
+                      }
+                    } catch {}
+                    b.streamingActive = false;
+                    b.activeRunId = null;
+                    assistantTurn.isStreaming = false;
+                  });
+                } finally {
+                  liveBucket.streamingActive = false;
+                  liveBucket.activeRunId = null;
                   assistantTurn.isStreaming = false;
                   clearColdStreamSlot();
-                });
+                }
               },
             },
             onStatusChange: st => {
@@ -390,20 +397,30 @@ export function createDialogueSendController({
               onConnectionStatusChange?.(st);
             },
             onTranscriptGapFill: payload => {
-              const snapText = String(payload?.snapshot?.assistantText || '').trim();
-              if (snapText) {
-                assistantTurn.text = snapText;
-                onRerender?.();
-              }
+              applyAuthoritativeTurnSnapshot(assistantTurn, payload?.snapshot || payload);
+              dlg.turnRenderers?.get?.(assistantTurn.id)?.update?.(assistantTurn.text, { isFinal: true });
+              onRerender?.();
             },
-            onTerminalRefresh: async () => {
+            onTerminalRefresh: async termPayload => {
+              try {
+                applyAuthoritativeTurnSnapshot(assistantTurn, termPayload?.snapshot || termPayload);
+                dlg.turnRenderers?.get?.(assistantTurn.id)?.update?.(assistantTurn.text, { isFinal: true });
+              } finally {
+                liveBucket.streamingActive = false;
+                liveBucket.activeRunId = null;
+                assistantTurn.isStreaming = false;
+                clearColdStreamSlot();
+              }
+              if (dlg._stage2ColdSessionsHydratedByRepo) delete dlg._stage2ColdSessionsHydratedByRepo[repoId];
+              onSessionsChanged?.();
+              await Promise.resolve(onRefreshEnvAndRail?.());
+              onRerender?.();
+            },
+            onDispose: () => {
               liveBucket.streamingActive = false;
               liveBucket.activeRunId = null;
               assistantTurn.isStreaming = false;
               clearColdStreamSlot();
-              onSessionsChanged?.();
-              await Promise.resolve(onRefreshEnvAndRail?.());
-              onRerender?.();
             },
           });
           dlg.coldReviewStreamsBySessionId = dlg.coldReviewStreamsBySessionId || Object.create(null);
@@ -631,14 +648,14 @@ export function createDialogueSendController({
             },
             onTranscriptGapFill: payload => {
               if (getDialogueEpoch(dlg) !== sendEpoch) return;
-              const snapText = String(payload?.snapshot?.assistantText || '').trim();
-              if (snapText) {
-                assistantTurn.text = snapText;
-                onRerender?.();
-              }
+              applyAuthoritativeTurnSnapshot(assistantTurn, payload?.snapshot || payload);
+              dlg.turnRenderers?.get?.(assistantTurn.id)?.update?.(assistantTurn.text, { isFinal: true });
+              onRerender?.();
             },
-            onTerminalRefresh: async () => {
+            onTerminalRefresh: async termPayload => {
               if (getDialogueEpoch(dlg) !== sendEpoch) return;
+              applyAuthoritativeTurnSnapshot(assistantTurn, termPayload?.snapshot || termPayload);
+              dlg.turnRenderers?.get?.(assistantTurn.id)?.update?.(assistantTurn.text, { isFinal: true });
               liveBucket.streamingActive = false;
               liveBucket.activeRunId = null;
               dlg.streamingActive = false;

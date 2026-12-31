@@ -12,7 +12,7 @@
 // @design design-studio-ui-architecture
 // 需求台账共享常量、数据归一化与顶部页签摘要条渲染
 
-import { t } from '../../i18n.mjs';
+import { resolveServerMessage, t } from '../../i18n.mjs';
 import {
   applyReadOnlyLockToButton,
   areModuleExitAssertionsAllPassed,
@@ -21,7 +21,7 @@ import {
   isFrontendReviewDecisionStale,
   renderCanonicalPageSummaryStrip,
 } from './shared-dom.mjs';
-import { ensureCleanShellState } from './state-and-tree.mjs';
+import { ensureCleanShellState, invalidateRepoRequirementsCache } from './state-and-tree.mjs';
 
 function requirementReaderTermReplacements() {
   return [
@@ -79,6 +79,10 @@ const REQUIREMENTS_META_I18N_KEYS = Object.freeze({
   satisfaction_partial: 'requirements.text_ui_2903',
   satisfaction_not_applicable: 'requirements.places_ui_2904',
   satisfaction_uncovered: 'requirements.text_ui_2905',
+  disposition_allocated: 'requirements.allocated_dispatched',
+  satisfaction_unallocated: 'requirements.pending_portfolio_allocation',
+  satisfaction_partially_allocated: 'requirements.partially_allocated_progress',
+  satisfaction_allocated_in_progress: 'requirements.allocated_in_progress_status',
 });
 
 function defineMetaEntry(labelKey, tone) {
@@ -89,6 +93,7 @@ function defineMetaEntry(labelKey, tone) {
 }
 
 export const DISPOSITION_META = Object.freeze({
+  allocated: defineMetaEntry('requirements.allocated_dispatched', 'indigo'),
   retained: defineMetaEntry('requirements.retained', 'indigo'),
   deferred: defineMetaEntry('requirements.deferred_execute', 'purple'),
   merged: defineMetaEntry('requirements.merged', 'amber'),
@@ -101,6 +106,9 @@ export const SATISFACTION_META = Object.freeze({
   design_linked: defineMetaEntry('requirements.link_downstream_design', 'indigo'),
   implemented_unverified: defineMetaEntry('requirements.implementation', 'indigo'),
   partial: defineMetaEntry('requirements.text_ui_2903', 'amber'),
+  partially_allocated: defineMetaEntry('requirements.partially_allocated_progress', 'indigo'),
+  allocated_in_progress: defineMetaEntry('requirements.allocated_in_progress_status', 'amber'),
+  unallocated: defineMetaEntry('requirements.pending_portfolio_allocation', 'amber'),
   not_applicable: defineMetaEntry('requirements.places_ui_2904', 'zinc'),
   uncovered: defineMetaEntry('requirements.text_ui_2905', 'zinc'),
 });
@@ -153,11 +161,26 @@ export function renderRequirementLedgerToolbarActions(doc, {
   writable,
   triggerLoadRequirements,
   remountRequirementsIfActive,
+  payload = null,
+  snap = null,
+  apiPost = null,
+  onToast = null,
+  onRefreshRepo = null,
 }) {
   const { mk, testBtn } = createDom(doc);
   const actions = mk('div', null, 'st-graph-controls st-req-ledger-toolbar-actions');
   const activeState = state || opts?.state || {};
-  const hideNaturalChange = activeState.uiPersona === 'colleague' || Boolean(activeState.consumerLocked);
+  const activePayload = payload || opts?.payload || rq?.dataByRepo?.[curRepoId] || null;
+  const activeSnap = snap || opts?.snap || activeState?.snap || null;
+  const activeApiJson = typeof opts?.apiJson === 'function' ? opts.apiJson : null;
+  const activeApiPost = typeof apiPost === 'function' ? apiPost : (typeof opts?.apiPost === 'function' ? opts.apiPost : null);
+  const activeOnToast = typeof onToast === 'function' ? onToast : (typeof opts?.onToast === 'function' ? opts.onToast : null);
+  const activeOnRefreshRepo = typeof onRefreshRepo === 'function' ? onRefreshRepo : (typeof opts?.onRefreshRepo === 'function' ? opts.onRefreshRepo : null);
+  const hideNaturalChange = activeState.uiPersona === 'colleague'
+    || Boolean(activeState.consumerLocked)
+    || activeState.navState?.entryRole === 'colleague'
+    || activeState.navState?.previewRole === 'colleague'
+    || activeState.navState?.consumerLockMode === 'locked_consumer';
   const toggleCreateForm = () => {
     rq.createFormOpen = !rq.createFormOpen;
     rq.createError = null;
@@ -175,7 +198,7 @@ export function renderRequirementLedgerToolbarActions(doc, {
   actions.append(
     createTopBtn,
     testBtn(t('requirements.refresh'), 'req-toolbar-refresh-btn', 'st-btn st-btn-xs', () => {
-      delete rq.dataByRepo[curRepoId];
+      invalidateRepoRequirementsCache(activeState, curRepoId);
       triggerLoadRequirements(true);
       remountRequirementsIfActive();
     }),
@@ -200,6 +223,65 @@ export function renderRequirementLedgerToolbarActions(doc, {
     }, !writable || typeof opts?.onOpenExecutionDrawer !== 'function');
     lockBtn.title = t('requirements.refresh_version_lock_tip');
     actions.append(lockBtn);
+    const hasAlignmentContext = Boolean(
+      activePayload?.hasPortfolioAllocations
+      || activePayload?.hasUpstreamBindings
+      || activePayload?.repoRole === 'portfolio'
+      || activeSnap?.repoRole === 'portfolio'
+      || activeSnap?.alignment?.portfolio?.present
+      || activeSnap?.alignment?.upstreamBindings?.present,
+    );
+    if (hasAlignmentContext) {
+      const syncingDigests = Boolean(rq.syncDigestsBusyByRepo?.[curRepoId]);
+      const syncDigestsBtn = testBtn(
+        syncingDigests ? t('requirements.sync_alignment_digests_busy') : t('requirements.sync_alignment_digests_btn'),
+        'stage2-sync-alignment-digests-btn',
+        'st-btn st-btn-xs',
+        async () => {
+          if (!writable || syncingDigests || typeof activeApiPost !== 'function') return;
+          let pendingToast = null;
+          rq.syncDigestsBusyByRepo = rq.syncDigestsBusyByRepo || {};
+          rq.syncDigestsBusyByRepo[curRepoId] = true;
+          remountRequirementsIfActive?.();
+          try {
+            const res = await activeApiPost('/api/studio/alignment/sync-digests', { repo: curRepoId });
+            const cnt = Number(res?.updatedCount || 0);
+            pendingToast = {
+              message: cnt > 0 ? t('requirements.sync_alignment_digests_done', { count: cnt }) : t('requirements.sync_alignment_digests_noop'),
+              options: { tone: 'emerald', durationMs: 6500 },
+            };
+            invalidateRepoRequirementsCache(activeState, curRepoId);
+            if (typeof activeApiJson === 'function') {
+              const reqRes = await Promise.resolve(
+                activeApiJson(`/api/studio/requirements?repo=${encodeURIComponent(curRepoId)}&refresh=1`, { cache: 'no-store' }),
+              ).catch(() => null);
+              if (reqRes && reqRes.ok !== false) {
+                rq.dataByRepo[curRepoId] = normalizeRequirementsPayload(reqRes, activeState.snap || activeSnap);
+              }
+              await activeOnRefreshRepo?.();
+            } else {
+              triggerLoadRequirements(true);
+              await activeOnRefreshRepo?.();
+            }
+          } catch (err) {
+            pendingToast = {
+              message: resolveServerMessage(err, 'requirements.sync_alignment_digests_failed'),
+              options: { tone: 'warn', durationMs: 6500 },
+            };
+          } finally {
+            rq.syncDigestsBusyByRepo[curRepoId] = false;
+            remountRequirementsIfActive?.();
+            if (pendingToast) {
+              activeOnToast?.(pendingToast.message, pendingToast.options);
+            }
+          }
+        },
+        !writable || syncingDigests,
+      );
+      syncDigestsBtn.title = t('requirements.sync_alignment_digests_tip');
+      if (!writable) applyReadOnlyLockToButton(syncDigestsBtn, t('requirements.readonly_locked_action_tip'));
+      actions.append(syncDigestsBtn);
+    }
   }
   return actions;
 }
@@ -216,6 +298,9 @@ export function normalizeRequirementsPayload(rawRes, snap) {
       artifactMeta: rawRes.artifactMeta || null,
       ledgerPath: rawRes.ledgerPath || rawRes.sourcePath || '',
       readonly: rawRes.writable === false || Boolean(rawRes.readonly),
+      repoRole: rawRes.repoRole || snap?.repoRole || '',
+      hasPortfolioAllocations: Boolean(rawRes.hasPortfolioAllocations || snap?.alignment?.portfolio?.present),
+      hasUpstreamBindings: Boolean(rawRes.hasUpstreamBindings || snap?.alignment?.upstreamBindings?.present),
     };
   }
   const reqNodes = (snap?.nodes || []).filter(n => n.type === 'requirement');
@@ -240,6 +325,9 @@ export function normalizeRequirementsPayload(rawRes, snap) {
     stats: null,
     ledgerPath: '',
     readonly: false,
+    repoRole: snap?.repoRole || '',
+    hasPortfolioAllocations: Boolean(snap?.alignment?.portfolio?.present),
+    hasUpstreamBindings: Boolean(snap?.alignment?.upstreamBindings?.present),
   };
 }
 
@@ -328,7 +416,7 @@ export function renderRequirementsSummaryStrip(doc, {
   }
 
   const refreshLedger = () => {
-    delete rq.dataByRepo[curRepoId];
+    invalidateRepoRequirementsCache(state, curRepoId);
     triggerLoadRequirements(true);
     remountRequirementsIfActive();
   };

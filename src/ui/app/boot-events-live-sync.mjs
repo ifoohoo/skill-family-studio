@@ -34,6 +34,7 @@ import {
   apiJsonWithSilentCsrf,
   showStudioToast,
 } from './api-and-feedback.mjs';
+import { invalidateRepoRequirementsCache } from '../clean-shell/state-and-tree.mjs';
 
 function parseSseEventPayload(ev) {
   if (!ev) return null;
@@ -73,11 +74,13 @@ export function handleRuntimeChangeSseEvent(ev, { scheduleLegacyRuntimeRefresh =
     state.dirtyRepos[eventRepoId] = true;
     const cs = state._cleanShell;
     if (cs?.tests?.statusByRepo) delete cs.tests.statusByRepo[eventRepoId];
+    invalidateRepoRequirementsCache(state, eventRepoId);
     if (cs?.requirements?.dataByRepo) delete cs.requirements.dataByRepo[eventRepoId];
     if (state.realOrchestrationByRepo) delete state.realOrchestrationByRepo[eventRepoId];
     return { handled: 'dirty_other_repo', repoId: eventRepoId };
   }
   if (appActions.isCleanShellActive?.()) {
+    invalidateRepoRequirementsCache(state, eventRepoId || state.repoId);
     if (state.repoId) void appActions.loadStudioSessionsForRepo?.(state.repoId, { force: true });
     appActions.scheduleCleanSseRefresh?.({
       refresh: true,
@@ -96,6 +99,7 @@ export function handleRuntimeChangeSseEvent(ev, { scheduleLegacyRuntimeRefresh =
 export async function handleCatalogChangeSseEvent(ev) {
   const payload = parseSseEventPayload(ev);
   const eventRepoId = typeof payload?.repoId === 'string' ? payload.repoId.trim() : '';
+  invalidateRepoRequirementsCache(state, eventRepoId || state.repoId);
   const rqState = state._cleanShell?.requirements || null;
   if (rqState) {
     rqState.inboxNeedsRefreshByRepo = rqState.inboxNeedsRefreshByRepo || {};
@@ -213,6 +217,13 @@ export function setupStudioLiveSync() {
   } catch {}
 
   let rtRefreshTimer = null;
+  const scheduleLegacyRuntimeRefresh = () => {
+    if (rtRefreshTimer) clearTimeout(rtRefreshTimer);
+    rtRefreshTimer = setTimeout(() => {
+      rtRefreshTimer = null;
+      appActions.renderRuntimePanel();
+    }, 200);
+  };
   try {
     createResilientEventSource('/api/studio/events', {
       terminalEvents: [],
@@ -235,15 +246,8 @@ export function setupStudioLiveSync() {
           appActions.updateTopbarSummary();
         },
         'catalog-change': ev => handleCatalogChangeSseEvent(ev),
-        'runtime-change': ev => handleRuntimeChangeSseEvent(ev, {
-          scheduleLegacyRuntimeRefresh: () => {
-            if (rtRefreshTimer) clearTimeout(rtRefreshTimer);
-            rtRefreshTimer = setTimeout(() => {
-              rtRefreshTimer = null;
-              appActions.renderRuntimePanel();
-            }, 200);
-          },
-        }),
+        'runtime-change': ev => handleRuntimeChangeSseEvent(ev, { scheduleLegacyRuntimeRefresh }),
+        'repo_changed': ev => handleRuntimeChangeSseEvent(ev, { scheduleLegacyRuntimeRefresh }),
         'review-run-updated': ev => handleReviewRunUpdatedSseEvent(ev),
       },
       onReconnecting: () => { state.rtSseStatus = 'reconnecting'; },

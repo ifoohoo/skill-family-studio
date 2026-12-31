@@ -26,6 +26,10 @@ import {
   ensureCleanShellState,
   hydrateSessionTurnsFromPayload,
 } from '../clean-shell-modules-ui.mjs';
+import {
+  applyAuthoritativeTurnSnapshot,
+  isAssistantTurnMissingRealText,
+} from '../clean-shell/state-and-tree.mjs';
 import { STUDIO_OBSERVATION_ATTRS } from '../clean-shell/stage-observation.mjs';
 import {
   appActions,
@@ -361,8 +365,62 @@ export async function hydrateCleanExploreSession(repoId = state.repoId, { replac
   if (sess.sessionId) dlg.activeSessionId = sess.sessionId;
   dlg.clarifyTreeDraft = sess.clarifyTreeDraft || null;
   const hydratedTurns = hydrateSessionTurnsFromPayload(sess);
-  if (hydratedTurns.length > 0 && (replaceTurns || !Array.isArray(dlg.turnsByRepo[keyRepo]) || dlg.turnsByRepo[keyRepo].length === 0)) {
+  const currentTurnsForRepo = Array.isArray(dlg.turnsByRepo?.[keyRepo]) ? dlg.turnsByRepo[keyRepo] : [];
+  if (hydratedTurns.length > 0 && (replaceTurns || currentTurnsForRepo.length === 0)) {
     dlg.turnsByRepo[keyRepo] = hydratedTurns;
+  } else if (replaceTurns === false && currentTurnsForRepo.length > 0 && hydratedTurns.length > 0) {
+    const sameSession = !sess.sessionId || !currentSidForGuard || String(sess.sessionId) === String(currentSidForGuard);
+    if (sameSession) {
+      const sourceLists = [];
+      const addTurnsList = list => {
+        if (Array.isArray(list) && list.length > 0 && !sourceLists.includes(list)) sourceLists.push(list);
+      };
+      addTurnsList(currentTurnsForRepo);
+      const repoBuckets = dlg.sessionBucketsByRepo?.[keyRepo];
+      if (repoBuckets && typeof repoBuckets === 'object') {
+        if (Array.isArray(repoBuckets.turns)) addTurnsList(repoBuckets.turns);
+        if (sess.sessionId && Array.isArray(repoBuckets[sess.sessionId]?.turns)) addTurnsList(repoBuckets[sess.sessionId].turns);
+        for (const bucket of Object.values(repoBuckets)) {
+          if (bucket && Array.isArray(bucket.turns)) addTurnsList(bucket.turns);
+        }
+      }
+      const keyBuckets = dlg.sessionBucketsByKey;
+      if (keyBuckets && typeof keyBuckets === 'object') {
+        for (const bucket of Object.values(keyBuckets)) {
+          if (!bucket || typeof bucket !== 'object' || !Array.isArray(bucket.turns)) continue;
+          const sameRepo = !bucket.repoId || String(bucket.repoId) === String(keyRepo);
+          const sameBucketSession = !sess.sessionId || !bucket.sessionId || String(bucket.sessionId) === String(sess.sessionId);
+          if (sameRepo && sameBucketSession) addTurnsList(bucket.turns);
+        }
+      }
+      const seenTurns = new Set();
+      for (const list of sourceLists) {
+        list.forEach((existingTurn, idx) => {
+          if (!existingTurn || typeof existingTurn !== 'object' || seenTurns.has(existingTurn)) return;
+          seenTurns.add(existingTurn);
+          if (!isAssistantTurnMissingRealText(existingTurn)) return;
+          const findHydrated = () => {
+            if (existingTurn.runId) {
+              const hit = hydratedTurns.find(h => h && h.role === 'assistant' && h._isEmptyFallback !== true && h.runId === existingTurn.runId);
+              if (hit) return hit;
+            }
+            if (existingTurn.turnId) {
+              const hit = hydratedTurns.find(h => h && h.role === 'assistant' && h._isEmptyFallback !== true && h.turnId === existingTurn.turnId);
+              if (hit) return hit;
+            }
+            if (!existingTurn.runId && !existingTurn.turnId && list.length === hydratedTurns.length) {
+              const hit = hydratedTurns[idx];
+              if (hit && hit.role === 'assistant' && hit._isEmptyFallback !== true) return hit;
+            }
+            return null;
+          };
+          const matchedHydrated = findHydrated();
+          if (!matchedHydrated) return;
+          const updated = applyAuthoritativeTurnSnapshot(existingTurn, matchedHydrated);
+          if (updated) dlg.turnRenderers?.get?.(existingTurn.id)?.update?.(existingTurn.text, { isFinal: true });
+        });
+      }
+    }
   }
   return sess;
 }

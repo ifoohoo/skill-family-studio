@@ -7,8 +7,8 @@
 
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, realpath } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
-import { VERSION_LOCK_PATH } from 'artifact-graph';
+import { dirname, join, relative, resolve } from 'node:path';
+import { VERSION_LOCK_PATH, loadConfig, scanArtifacts, validateGraph } from 'artifact-graph';
 import { readFileContained, resolveContained, writeFileAtomic } from 'skill-family-harness-node';
 import { applyDecisionMutation, cleanString } from '../review-state.mjs';
 import { assertSafePathWithinBase, computePathDigest, defaultVersionLockQueue } from '../runtime-store.mjs';
@@ -40,6 +40,7 @@ import {
 } from './ledger.mjs';
 import { listInteractiveRequirements } from './query.mjs';
 import { syncFoundationRelockForExplicitFiles } from './foundation-relock.mjs';
+import { clearResolvedVersionLockWarningsForRoot } from '../execution-txn-manager/transaction.mjs';
 
 export { allocateNextRequirementId, syncFoundationRelockForExplicitFiles };
 
@@ -89,6 +90,9 @@ export async function refreshRepoVersionLockIfPresent(
   {
     writtenRelPaths = [],
     onRelockWarning = null,
+    onValidationErrors = null,
+    validateGraphBeforeRefresh = false,
+    extraSecrets = [],
     homeDir = null,
     runtimeBaseDir = null,
     repoId = null,
@@ -108,9 +112,79 @@ export async function refreshRepoVersionLockIfPresent(
       skipCausalBookkeeping,
     },
     async () => {
+      const rawRoot = String(writeTargetRoot);
+      const resolvedRoot = resolve(rawRoot);
+      const sanitizeText = (value) => {
+        let text = String(value ?? '');
+        for (const base of [...new Set([rawRoot, resolvedRoot])].filter(Boolean).sort((a, b) => b.length - a.length)) {
+          text = text.split(base).join('.');
+        }
+        text = maskSensitiveLiterals(text, { extraSecrets });
+        return text.replace(/\u00b7/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 320);
+      };
+      const normalizeIssuePath = (rawPath) => {
+        const raw = String(rawPath ?? '').trim().replace(/\\/g, '/');
+        if (!raw) return '';
+        const isAbs = raw.startsWith('/') || /^[A-Za-z]:\//.test(raw);
+        const relToRoot = relative(resolvedRoot, isAbs ? resolve(raw) : resolve(resolvedRoot, raw)).replace(/\\/g, '/');
+        const rel = (relToRoot && relToRoot !== '..' && !relToRoot.startsWith('../')) ? relToRoot : raw;
+        return sanitizeText(rel.replace(/^\.\//, ''));
+      };
+      const warnings = [];
       const hasLock = await existsNonSymlink(join(writeTargetRoot, VERSION_LOCK_PATH));
+      let lockRefreshed = false;
+      let validationBlocked = false;
       if (hasLock) {
-        await defaultVersionLockQueue.refreshVersionLock(writeTargetRoot, { all: true }).catch(() => null);
+        if (validateGraphBeforeRefresh === true && await existsNonSymlink(join(writeTargetRoot, 'artifact-graph.config.yaml'))) {
+          try {
+            const schema = await loadConfig(writeTargetRoot);
+            const graph = await scanArtifacts(writeTargetRoot, schema);
+            const issues = validateGraph(graph, schema) || [];
+            const errorIssues = issues.filter((i) => (i?.severity || 'error') === 'error');
+            if (errorIssues.length > 0) {
+              validationBlocked = true;
+              const capped = errorIssues.slice(0, 20).map((i) => ({
+                code: String(i?.code || 'GRAPH_VALIDATION_ERROR'),
+                path: normalizeIssuePath(i?.path || i?.file || ''),
+                line: Number.isFinite(Number(i?.line)) ? Number(i.line) : null,
+                message: sanitizeText(i?.message || i?.msg || ''),
+              }));
+              onValidationErrors?.(capped, errorIssues.length);
+              warnings.push(`制品图谱校验发现 ${errorIssues.length} 项错误，已跳过版本锁刷新以避免污染锁文件。`);
+            }
+          } catch (err) {
+            validationBlocked = true;
+            const cleanErr = sanitizeText(err?.message || err || '图谱配置或扫描失败');
+            onValidationErrors?.([{
+              code: 'GRAPH_CONFIG_OR_SCAN_ERROR',
+              path: 'artifact-graph.config.yaml',
+              line: 1,
+              message: cleanErr,
+            }], 1);
+            warnings.push(`制品图谱配置或扫描失败，已跳过版本锁刷新：${cleanErr}`);
+          }
+        }
+        if (!validationBlocked) {
+          try {
+            await defaultVersionLockQueue.refreshVersionLock(writeTargetRoot, { all: true });
+            lockRefreshed = true;
+            await clearResolvedVersionLockWarningsForRoot({
+              rootReal: writeTargetRoot,
+              homeDir,
+              runtimeBaseDir,
+            }).catch(() => null);
+          } catch (err) {
+            lockRefreshed = false;
+            const cleanErr = sanitizeText(err?.message || err || '版本锁刷新失败');
+            onValidationErrors?.([{
+              code: 'VERSION_LOCK_REFRESH_FAILED',
+              path: VERSION_LOCK_PATH,
+              line: null,
+              message: cleanErr,
+            }], 1);
+            warnings.push(`版本锁刷新失败：${cleanErr}`);
+          }
+        }
       }
       const candidatePaths = [...new Set([
         ...(Array.isArray(writtenRelPaths) ? writtenRelPaths : []),
@@ -127,16 +201,15 @@ export async function refreshRepoVersionLockIfPresent(
       if (existingRelPaths.length > 0) {
         try {
           const relockRes = await syncFoundationRelockForExplicitFiles(writeTargetRoot, existingRelPaths);
-          if (relockRes?.warning && typeof onRelockWarning === 'function') {
-            onRelockWarning(relockRes.warning);
-          }
+          if (relockRes?.warning) warnings.push(sanitizeText(relockRes.warning));
         } catch (err) {
-          if (typeof onRelockWarning === 'function') {
-            onRelockWarning(`Foundation 文件登记自动同步失败：${err?.message || '请手动运行 relock'}。`);
-          }
+          warnings.push(sanitizeText(`Foundation 文件登记自动同步失败：${err?.message || '请手动运行 relock'}。`));
         }
       }
-      return Boolean(hasLock);
+      if (warnings.length > 0 && typeof onRelockWarning === 'function') {
+        onRelockWarning(warnings.join('；'));
+      }
+      return Boolean(hasLock && lockRefreshed);
     },
   );
 }

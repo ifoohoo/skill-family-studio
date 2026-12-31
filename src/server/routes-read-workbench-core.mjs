@@ -33,6 +33,7 @@ import {
   sendJson,
   sendXlsxBuffer,
 } from './http-security.mjs';
+import { listAlignmentCandidates } from './alignment-bindings.mjs';
 
 export async function handleReadWorkbenchCoreRoutes(ctx, req, res, url, pathname, reqMethod) {
   if (pathname === '/api/studio/ui-state' && reqMethod === 'GET') {
@@ -137,6 +138,33 @@ export async function handleReadWorkbenchCoreRoutes(ctx, req, res, url, pathname
         endpointTier: effectiveTier,
       });
       sendXlsxBuffer(res, xlsxBuf, 'studio-signoff-audit.xlsx');
+      return;
+    })();
+    return true;
+  }
+
+  if (pathname === '/api/studio/alignment/candidates') {
+    await (async () => {
+      if (reqMethod !== 'GET') {
+        sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_get_only', i18nParams: {  }, error: '仅支持 GET 请求。' });
+        return;
+      }
+      const catalog = await ctx.getCatalog(url.searchParams.get('refresh') === '1');
+      const target = ctx.resolveWorkbenchRepo(catalog, url.searchParams.get('repo') || url.searchParams.get('repoId'));
+      if (target.notFoundId) {
+        sendJson(res, 404, {
+          ok: false,
+          i18nKey: 'server.error.skill_repo_not_found',
+          i18nParams: { repo: target.notFoundId },
+          error: `未找到指定的技能族仓库：${target.notFoundId}`,
+        });
+        return;
+      }
+      const payload = await listAlignmentCandidates({
+        repoRecord: target.record || { id: 'primary', name: 'primary', realPath: target.repoReal },
+        catalog,
+      });
+      sendJson(res, 200, payload);
       return;
     })();
     return true;

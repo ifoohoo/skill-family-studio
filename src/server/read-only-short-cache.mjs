@@ -190,28 +190,40 @@ export async function resolveRepoHeadSha(repoReal) {
   }
 }
 
-async function maxRegularFileMtime(dirAbs) {
-  let max = 0;
-  const st = await lstat(dirAbs).catch(() => null);
-  if (!st || st.isSymbolicLink()) return max;
-  if (st.isFile()) return Number(st.mtimeMs) || 0;
-  if (!st.isDirectory()) return max;
-  const entries = await readdir(dirAbs, { withFileTypes: true }).catch(() => []);
-  for (const ent of entries) {
-    if (ent.isSymbolicLink()) continue;
-    const full = join(dirAbs, ent.name);
-    if (ent.isDirectory()) {
-      const childMax = await maxRegularFileMtime(full);
-      if (childMax > max) max = childMax;
-    } else if (ent.isFile()) {
-      const fileSt = await lstat(full).catch(() => null);
-      if (fileSt && fileSt.isFile() && !fileSt.isSymbolicLink()) {
-        const mt = Number(fileSt.mtimeMs) || 0;
-        if (mt > max) max = mt;
+export async function collectArtifactsTreeStamp(dirAbs) {
+  let dirMax = 0, fileMax = 0, count = 0, bytes = 0;
+  const rootSt = await lstat(dirAbs).catch(() => null);
+  if (!rootSt || rootSt.isSymbolicLink()) return { maxFileMtime: 0, treeStamp: '0:0:0:0' };
+  if (rootSt.isFile()) {
+    const mt = Number(rootSt.mtimeMs) || 0;
+    return { maxFileMtime: mt, treeStamp: `0:${Math.trunc(mt)}:1:${Number(rootSt.size) || 0}` };
+  }
+  if (!rootSt.isDirectory()) return { maxFileMtime: 0, treeStamp: '0:0:0:0' };
+  dirMax = Math.trunc(Number(rootSt.mtimeMs) || 0);
+  const walk = async curDir => {
+    const entries = await readdir(curDir, { withFileTypes: true }).catch(() => []);
+    for (const ent of entries) {
+      if (ent.isSymbolicLink()) continue;
+      const full = join(curDir, ent.name);
+      const st = await lstat(full).catch(() => null);
+      if (!st || st.isSymbolicLink()) continue;
+      const mt = Number(st.mtimeMs) || 0;
+      const mtTrunc = Math.trunc(mt);
+      if (st.isDirectory()) {
+        if (mtTrunc > dirMax) dirMax = mtTrunc;
+        await walk(full);
+      } else if (st.isFile()) {
+        count += 1;
+        bytes += Number(st.size) || 0;
+        if (mt > fileMax) fileMax = mt;
       }
     }
-  }
-  return max;
+  };
+  await walk(dirAbs);
+  return {
+    maxFileMtime: fileMax,
+    treeStamp: `${dirMax}:${Math.trunc(fileMax)}:${count}:${bytes}`,
+  };
 }
 
 async function maxTreeMtime(dirAbs) {
@@ -252,7 +264,15 @@ export async function collectReadOnlyCacheStamp({
 } = {}) {
   const repoAbs = repoReal ? resolve(String(repoReal)) : '';
   const headSha = repoAbs ? await resolveRepoHeadSha(repoAbs) : null;
-  const artifactsMaxMtime = repoAbs ? await maxRegularFileMtime(join(repoAbs, 'artifacts')) : 0;
+  const artInfo = repoAbs
+    ? await collectArtifactsTreeStamp(join(repoAbs, 'artifacts'))
+    : { maxFileMtime: 0, treeStamp: '0:0:0:0' };
+  const cfgSt = repoAbs ? await lstat(join(repoAbs, 'artifact-graph.config.yaml')).catch(() => null) : null;
+  const configStamp = cfgSt && !cfgSt.isSymbolicLink() && cfgSt.isFile()
+    ? `${Math.trunc(Number(cfgSt.mtimeMs) || 0)}:${Number(cfgSt.size) || 0}`
+    : 'none';
+  const artifactsMaxMtime = artInfo.maxFileMtime;
+  const artifactsTreeStamp = artInfo.treeStamp;
   const layout = repoAbs
     ? await resolveStudioRuntimeLayout({ workspaceRoot: repoAbs, homeDir, runtimeBaseDir }).catch(() => null)
     : null;
@@ -263,7 +283,9 @@ export async function collectReadOnlyCacheStamp({
   const reviewsAndTxnsMaxMtime = Math.max(reviewsUpdatedAt, pendingConfirmUpdatedAt, txnsMaxMtime);
   return {
     headSha,
+    configStamp,
     artifactsMaxMtime,
+    artifactsTreeStamp,
     reviewsUpdatedAt,
     pendingConfirmUpdatedAt,
     txnsMaxMtime,
@@ -288,7 +310,9 @@ export function buildReadOnlyCacheKey({
     sliceId: String(sliceId || ''),
     writable: Boolean(writable),
     headSha: stamp.headSha ?? null,
+    configStamp: stamp.configStamp ?? 'none',
     artifactsMaxMtime: Number(stamp.artifactsMaxMtime) || 0,
+    artifactsTreeStamp: stamp.artifactsTreeStamp ?? null,
     reviewsUpdatedAt: Number(stamp.reviewsUpdatedAt) || 0,
     pendingConfirmUpdatedAt: Number(stamp.pendingConfirmUpdatedAt) || 0,
     txnsMaxMtime: Number(stamp.txnsMaxMtime) || 0,

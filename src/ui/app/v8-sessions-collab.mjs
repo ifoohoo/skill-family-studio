@@ -171,6 +171,8 @@ export function isSidebarSessionPinned(sess) {
   return true;
 }
 
+import { backfillColdReviewMetaFromSession } from '../clean-shell/stage2-receipt-match.mjs';
+
 export async function loadStudioSessionsForRepo(repoId, { force = false } = {}) {
   const key = repoId || state.repoId;
   if (!key) return [];
@@ -335,6 +337,7 @@ export async function openStudioSessionById(sessionObjOrId, deps = {}) {
     turns: hydratedTurns,
     meta: nextMeta,
   });
+  if (fullSess) backfillColdReviewMetaFromSession(dlg, repoId, fullSess);
   if (activeActions.isCleanShellActive?.()) {
     if (typeof deps.onPresent === 'function') deps.onPresent();
     else presentSessionInActiveStage();

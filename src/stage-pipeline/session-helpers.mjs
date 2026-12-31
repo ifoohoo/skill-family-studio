@@ -45,6 +45,8 @@ function syncMessagesAndTurns(rawTurns, rawMessages, { defaultHostId = 'claude-c
           content: turn.prompt,
           ...(turn.sampleText ? { sampleText: String(turn.sampleText) } : {}),
           ...(turn.turnIndex !== undefined ? { turnIndex: turn.turnIndex } : {}),
+          ...(turn.runId ? { runId: turn.runId } : {}),
+          ...(turn.turnId ? { turnId: turn.turnId } : {}),
           at: turn.at || nowIso,
         });
       }
@@ -55,6 +57,8 @@ function syncMessagesAndTurns(rawTurns, rawMessages, { defaultHostId = 'claude-c
           ...(turn.thoughtText ? { thoughtText: turn.thoughtText } : {}),
           hostId: turn.hostId || safeHost,
           ...(turn.turnIndex !== undefined ? { turnIndex: turn.turnIndex } : {}),
+          ...(turn.runId ? { runId: turn.runId } : {}),
+          ...(turn.turnId ? { turnId: turn.turnId } : {}),
           at: turn.finishedAt || turn.at || nowIso,
         });
       }
@@ -72,6 +76,7 @@ function syncMessagesAndTurns(rawTurns, rawMessages, { defaultHostId = 'claude-c
         derivedTurns.push({
           turnIndex: turnIdx++,
           runId: msg.runId || `msg-turn-${turnIdx}`,
+          ...(msg.turnId ? { turnId: msg.turnId } : {}),
           hostId: msg.hostId || safeHost,
           track: safeHost === 'deepseek-harness'
             ? 'acp_native'
@@ -93,11 +98,13 @@ function syncMessagesAndTurns(rawTurns, rawMessages, { defaultHostId = 'claude-c
           lastTurn.assistantText = String(msg.content ?? '');
           if (msg.thoughtText) lastTurn.thoughtText = String(msg.thoughtText);
           if (msg.hostId && msg.hostId !== 'mock-host') lastTurn.hostId = msg.hostId;
+          if (!lastTurn.turnId && msg.turnId) lastTurn.turnId = msg.turnId;
           lastTurn.finishedAt = msg.at || nowIso;
         } else {
           derivedTurns.push({
             turnIndex: turnIdx++,
             runId: msg.runId || `msg-turn-${turnIdx}`,
+            ...(msg.turnId ? { turnId: msg.turnId } : {}),
             hostId: (msg.hostId && msg.hostId !== 'mock-host') ? msg.hostId : safeHost,
             track: safeHost === 'deepseek-harness' ? 'acp_native' : 'jsonl_stream',
             prompt: '',

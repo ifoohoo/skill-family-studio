@@ -304,8 +304,12 @@ if (pathname === '/api/studio/annotations' || pathname === '/api/studio/decision
             });
             return { ...mut, saved };
           });
-          ctx.repoCache.clear();
-          ctx.lifecycleCache.clear();
+          if (ctx.lifecycleCache instanceof Map) {
+            for (const key of [...ctx.lifecycleCache.keys()]) {
+              if (!String(key).startsWith('slices-board::')) ctx.lifecycleCache.delete(key);
+            }
+          }
+          try { ctx.readOnlyShortCache?.bumpGeneration?.(); } catch {}
           ctx.broadcast('review-change', { repoId: effectiveRepoId, updatedAt: out.saved.updatedAt });
           sendJson(res, 200, {
             ok: true,

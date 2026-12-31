@@ -120,12 +120,13 @@ async function computeContainedFileSha256(repoReal, relPath) {
   };
 }
 
-export async function snapshotReviewTargetHashes(repoReal, targetPaths = []) {
+export async function snapshotReviewTargetHashes(repoReal, targetPaths = [], { maxTargets = 20 } = {}) {
   await assertNoArtifactInboxTargets(repoReal, targetPaths);
+  const cap = Number.isInteger(maxTargets) && maxTargets > 0 ? Math.min(maxTargets, 250) : 20;
   const list = (Array.isArray(targetPaths) ? targetPaths : [])
     .map(normalizeTargetRelPath)
     .filter(Boolean);
-  const unique = [...new Set(list)].slice(0, 20);
+  const unique = [...new Set(list)].slice(0, cap);
   if (unique.length === 0) {
     throw makeArchiveErr(400, 'EMPTY_REVIEW_TARGETS', '请至少指定 1 个仓内受审目标文件路径。');
   }

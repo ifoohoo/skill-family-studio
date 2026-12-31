@@ -23,6 +23,7 @@ export {
   getClarifyDimMetaForProfile,
   getOrCreateRepoSlot,
   getRepoSlot,
+  invalidateRepoRequirementsCache,
   isForbiddenRepoKey,
   normalizeClarifyDimKey,
   normalizeCleanSliceId,
@@ -45,9 +46,11 @@ export {
 } from './state-tree-repo-tree.mjs';
 
 export {
+  applyAuthoritativeTurnSnapshot,
   buildInlineUiPackBar,
   getRequiredUiPackForPreview,
   hydrateSessionTurnsFromPayload,
+  isAssistantTurnMissingRealText,
   resolveEnvData,
   syncEnvDataOverride,
 } from './state-tree-session-packs.mjs';

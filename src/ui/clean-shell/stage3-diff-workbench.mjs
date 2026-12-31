@@ -25,9 +25,46 @@ export function buildStage3PendingDiffWorkbench(doc, {
   const items = Array.isArray(pendingConfirmItems)
     ? pendingConfirmItems.filter(it => it && it.txnId)
     : [];
-  if (items.length === 0) return null;
-
   const dlg = cleanState?.dialogue || {};
+  const versionLockClean = Boolean(
+    state?.snap?.versionLock?.present
+    && state?.snap?.versionLock?.status === 'fresh'
+    && Number(state?.snap?.versionLock?.issueCount || 0) === 0
+    && Number(state?.snap?.graphValidation?.errorCount || 0) === 0,
+  );
+  const pendingTxnIdSet = new Set(items.map(it => String(it.txnId || '')));
+  const txnBucket = curRepoId ? dlg.txnsByRepo?.[curRepoId] : null;
+  const effectiveApiJson = apiJson || opts?.apiJson || null;
+  if (!versionLockClean && curRepoId && !txnBucket && typeof effectiveApiJson === 'function') {
+    dlg._txnsLoadingByRepo = dlg._txnsLoadingByRepo || {};
+    if (!dlg._txnsLoadingByRepo[curRepoId]) {
+      dlg._txnsLoadingByRepo[curRepoId] = true;
+      void Promise.resolve(effectiveApiJson(`/api/studio/txns?repo=${encodeURIComponent(curRepoId)}&limit=10`))
+        .then(res => {
+          dlg.txnsByRepo = dlg.txnsByRepo || {};
+          if (res && typeof res === 'object') dlg.txnsByRepo[curRepoId] = res;
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (dlg._txnsLoadingByRepo) delete dlg._txnsLoadingByRepo[curRepoId];
+          rerender?.();
+        });
+    }
+  }
+  const allTxnList = Array.isArray(txnBucket?.transactions)
+    ? txnBucket.transactions
+    : (Array.isArray(txnBucket?.txns) ? txnBucket.txns : []);
+  const warningTxns = versionLockClean
+    ? []
+    : allTxnList.filter(txn => {
+        if (!txn || typeof txn !== 'object') return false;
+        const tid = String(txn.txnId || txn.id || '').trim();
+        if (!tid || pendingTxnIdSet.has(tid)) return false;
+        const st = String(txn.status || '').toLowerCase();
+        if (['discarded', 'aborted', 'rolled_back', 'no_changes'].includes(st)) return false;
+        return Boolean(String(txn.versionLockRefreshWarning || '').trim());
+      });
+  if (items.length === 0 && warningTxns.length === 0) return null;
   const section = mk('section', null, 'st-card st-wb-panel-card st-stage3-diff-workbench');
   section.setAttribute('data-testid', 'stage3-diff-workbench');
 
@@ -35,7 +72,7 @@ export function buildStage3PendingDiffWorkbench(doc, {
   const titleWrap = mk('div', null, 'st-graph-controls');
   titleWrap.append(
     mk('strong', t('orchestration.stage3_diff_workbench_title'), 'st-primary-title'),
-    badge(t('orchestration.stage3_diff_workbench_count', { count: items.length }), 'amber', { withDot: true }),
+    badge(t('orchestration.stage3_diff_workbench_count', { count: items.length + warningTxns.length }), 'amber', { withDot: true }),
   );
   head.append(titleWrap, mk('span', t('orchestration.stage3_diff_workbench_hint'), 'st-muted-xs'));
   section.append(head);
@@ -46,6 +83,7 @@ export function buildStage3PendingDiffWorkbench(doc, {
     dlg,
     opts: {
       ...opts,
+      snap: opts?.snap || state?.snap || null,
       onTxnSettled: detail => {
         opts?.onTxnSettled?.(detail);
         rerender?.();
@@ -57,7 +95,7 @@ export function buildStage3PendingDiffWorkbench(doc, {
     },
     curRepoId,
     writable,
-    apiJson: apiJson || opts?.apiJson || null,
+    apiJson: effectiveApiJson,
     apiPost: effectiveApiPost,
     onToast,
     rerenderDialogue: () => rerender?.(),
@@ -71,6 +109,27 @@ export function buildStage3PendingDiffWorkbench(doc, {
       attribution: 'attributed',
     }));
     const card = renderTxnDiffCard(doc, txnCtx, pItem.txnId, changes);
+    if (card) {
+      list.append(card);
+      mountedCount += 1;
+    }
+  }
+  for (const txn of warningTxns) {
+    const tid = txn.txnId || txn.id;
+    const changes = (Array.isArray(txn.changes) ? txn.changes : []).map(ch => ({
+      path: ch?.relPath || ch?.path || '',
+      kind: ch?.op === 'added' ? 'created' : (ch?.op === 'deleted' ? 'deleted' : 'modified'),
+      attribution: ch?.attribution || 'attributed',
+      relPath: ch?.relPath || ch?.path || '',
+    })).filter(ch => ch.path);
+    if (changes.length === 0) continue;
+    const card = renderTxnDiffCard(doc, txnCtx, tid, changes, {
+      confirmed: true,
+      txnStatus: txn.status,
+      versionLockRefreshWarning: txn.versionLockRefreshWarning,
+      versionLockValidationErrors: Array.isArray(txn.versionLockValidationErrors) ? txn.versionLockValidationErrors : [],
+      versionLockErrorCount: Number(txn.versionLockErrorCount) || 0,
+    });
     if (card) {
       list.append(card);
       mountedCount += 1;

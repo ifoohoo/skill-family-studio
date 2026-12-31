@@ -48,6 +48,7 @@ import {
   setActiveStage2Drawer,
 } from './requirements-mod-drawer-host.mjs';
 import { renderLedgerAdvancedEditMenu } from './requirements-mod-relation-picker.mjs';
+import { renderRequirementAlignmentInlineControl } from './requirements-mod-alignment.mjs';
 export function renderRequirementsLedgerSection(doc, {
   state,
   opts,
@@ -102,7 +103,7 @@ export function renderRequirementsLedgerSection(doc, {
     statusSeg.append(sb);
   }
   leftTools.append(statusSeg);
-  toolbar.append(leftTools, renderRequirementLedgerToolbarActions(doc, { opts, state, rq, curRepoId, writable, triggerLoadRequirements, remountRequirementsIfActive }));
+  toolbar.append(leftTools, renderRequirementLedgerToolbarActions(doc, { opts, state, rq, curRepoId, writable, triggerLoadRequirements, remountRequirementsIfActive, payload, snap, apiPost, onToast, onRefreshRepo }));
   const activeDrawerKind = !isUnconfRepo ? resolveActiveStage2Drawer(rq) : null;
   const advEditMenu = renderLedgerAdvancedEditMenu(doc, {
     state, rq, writable, isUnconfRepo, activeDrawerKind, hideCreateAction: true,
@@ -211,17 +212,12 @@ export function renderRequirementsLedgerSection(doc, {
         const extractAction = resolveRequirementEmptyExtractAction(snap, ensureCleanShellState(state)?.dialogue?.treeByRepo?.[curRepoId]);
         const emptyWrap = mk('div', null, 'st-req-empty-state');
         emptyWrap.setAttribute('data-testid', 'req-ledger-empty-state');
-        emptyWrap.append(
-          mk('strong', t('requirements.current_project_not_yet_requirement_item')),
-          mk('div', extractAction.emptyDesc, 'st-muted-xs'),
-        );
+        emptyWrap.append(mk('strong', t('requirements.current_project_not_yet_requirement_item')), mk('div', extractAction.emptyDesc, 'st-muted-xs'));
         const emptyBtns = mk('div', null, 'st-graph-controls');
-        emptyBtns.append(
-          testBtn(extractAction.label, 'req-empty-extract-btn', 'st-btn st-btn-xs', () => {
-            ensureCleanShellState(state).dialogue.activeToolDrawer = extractAction.drawer;
-            opts.onOpenTab?.('dialogue');
-          }),
-        );
+        emptyBtns.append(testBtn(extractAction.label, 'req-empty-extract-btn', 'st-btn st-btn-xs', () => {
+          ensureCleanShellState(state).dialogue.activeToolDrawer = extractAction.drawer;
+          opts.onOpenTab?.('dialogue');
+        }));
         emptyWrap.append(emptyBtns);
         td.append(emptyWrap);
       } else {
@@ -428,6 +424,16 @@ export function renderRequirementsLedgerSection(doc, {
           mk('div', req.quote || req.summary || t('requirements.none_quote_pass_collab_session_supplement'), 'st-muted-xs'),
         );
         appendRequirementDetailReviewFields(detBox, req, mk);
+        const isColleagueView = Boolean(
+          state?.navState?.entryRole === 'colleague'
+          || state?.navState?.previewRole === 'colleague'
+          || state?.navState?.consumerLockMode === 'locked_consumer',
+        );
+        const alignmentControl = renderRequirementAlignmentInlineControl(doc, req, {
+          state, opts, rq, curRepoId, snap, payload, writable, isColleagueView, isUnconfRepo,
+          apiJson, apiPost, onToast, onRefreshRepo, triggerLoadRequirements, remountRequirementsIfActive,
+        });
+        if (alignmentControl) detBox.append(alignmentControl);
         const detLinks = mk('div', null, 'real-repo-chip-row');
         detLinks.append(mk('span', t('requirements.downstream_link'), 'st-muted-xs'));
         if (resolvedTargetsList.length > 0) {
@@ -450,11 +456,6 @@ export function renderRequirementsLedgerSection(doc, {
         }
         detBox.append(detLinks);
 
-        const isColleagueView = Boolean(
-          state?.navState?.entryRole === 'colleague'
-          || state?.navState?.previewRole === 'colleague'
-          || state?.navState?.consumerLockMode === 'locked_consumer',
-        );
         if (!isColleagueView) {
           const allowedLifecycleStatuses = payload?.requirementMeta?.allowedStatuses || ['planned', 'active', 'accepted', 'verified', 'done', 'deprecated'];
           const curStatusVal = rq.statusValueByReqId?.[reqId] || req.status || allowedLifecycleStatuses[0];
@@ -471,10 +472,7 @@ export function renderRequirementsLedgerSection(doc, {
             if (sv === curStatusVal) opt.selected = true;
             lcSel.append(opt);
           }
-          lcSel.addEventListener('change', () => {
-            rq.statusValueByReqId = rq.statusValueByReqId || {};
-            rq.statusValueByReqId[reqId] = lcSel.value;
-          });
+          lcSel.addEventListener('change', () => { rq.statusValueByReqId = rq.statusValueByReqId || {}; rq.statusValueByReqId[reqId] = lcSel.value; });
           const statusSaving = Boolean(rq.statusSavingByReqId?.[reqId]);
           const saveStatusBtn = testBtn(statusSaving ? t('requirements.text_ui_2839') : t('requirements.update_status'), `req-status-save-btn-${reqId}`, 'st-btn st-btn-xs', async () => {
             if (typeof apiPost !== 'function' || statusSaving) return;
@@ -482,11 +480,7 @@ export function renderRequirementsLedgerSection(doc, {
             rq.statusSavingByReqId[reqId] = true;
             renderReqRowsInPlace();
             try {
-              const stRes = await apiPost('/api/studio/requirements/status', {
-                repo: curRepoId,
-                reqId,
-                status: targetStatus,
-              });
+              const stRes = await apiPost('/api/studio/requirements/status', { repo: curRepoId, reqId, status: targetStatus });
               if (stRes?.code === 'READONLY_HANDOFF_REQUIRED') {
                 onToast?.(t('requirements.current_requirement_ledger_readonly_generated_status_change'), { tone: 'amber' });
               } else {
@@ -509,10 +503,7 @@ export function renderRequirementsLedgerSection(doc, {
           } catch (err) {
             onToast?.(resolveServerMessage(err, 'requirements.update_status_failed'), { tone: 'warn' });
           } finally {
-            if (rq.statusSavingByReqId[reqId]) {
-              rq.statusSavingByReqId[reqId] = false;
-              remountRequirementsIfActive();
-            }
+            if (rq.statusSavingByReqId[reqId]) { rq.statusSavingByReqId[reqId] = false; remountRequirementsIfActive(); }
           }
           }, !writable || statusSaving);
           lockIfRo(saveStatusBtn);

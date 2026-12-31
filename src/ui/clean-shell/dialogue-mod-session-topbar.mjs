@@ -15,14 +15,24 @@
 import { t, resolveServerMessage } from '../../i18n.mjs';
 import { classifyWorkspaceFileGroup, humanizeDocumentBaseTitle } from '../../human-semantic-summary.mjs';
 import { renderTxnFileDiffDetails } from './dialogue-txn-diff-preview.mjs';
-import { resolveTopbarContextDisplay, startNewBlankDialogue } from './dialogue-topbar-helpers.mjs';
 import {
+  appendConfirmedTxnRollbackSection,
+  createPlusLineIcon,
+  recordConfirmLockWarning,
+  resolveAndMountTxnLockBanner,
+  resolveTopbarContextDisplay,
+  settleTxnCacheForTxn,
+  startNewBlankDialogue,
+} from './dialogue-topbar-helpers.mjs';
+import {
+  activateSessionBucket,
   bumpDialogueEpoch,
   clearPendingStreamOverwriteAuthorizations,
   clearSendingPendingWindow,
   getDialogueEpoch,
   isSendingPendingWindowActive,
 } from './dialogue-mod-composer-keys.mjs';
+import { backfillColdReviewMetaFromSession } from './stage2-receipt-match.mjs';
 export { startNewBlankDialogue };
 import { renderRestoredDerivedFilesBanner, renderRestoredOutOfScopeFilesBanner } from './restored-derived-banner.mjs';
 import { renderCompactAndCarryBackButtons, resolveBoundModelForTier } from './dialogue-review-and-compact.mjs';
@@ -35,29 +45,6 @@ import {
   resolveEnvData,
   writeDialogueTreePref,
 } from './state-and-tree.mjs';
-
-function createPlusLineIcon(doc) {
-  const wrap = doc.createElement('span');
-  wrap.className = 'st-btn-plus-icon';
-  wrap.setAttribute('data-icon', 'plus');
-  wrap.setAttribute('aria-hidden', 'true');
-  if (typeof doc.createElementNS === 'function') {
-    const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('viewBox', '0 0 16 16');
-    svg.setAttribute('fill', 'none');
-    svg.setAttribute('stroke', 'currentColor');
-    svg.setAttribute('stroke-width', '1.6');
-    svg.setAttribute('stroke-linecap', 'round');
-    svg.setAttribute('stroke-linejoin', 'round');
-    const path = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute('d', 'M8 3v10M3 8h10');
-    svg.append(path);
-    wrap.append(svg);
-  } else {
-    wrap.textContent = '+';
-  }
-  return wrap;
-}
 
 export function renderDialogueSessionTopbar(doc, {
   state,
@@ -403,11 +390,9 @@ export function renderDialogueSessionTopbar(doc, {
               if (getDialogueEpoch(dlg) !== jumpEpoch) return;
               const sessObj = detail?.session || detail;
               if (sessObj) {
-                dlg.activeSessionId = sid;
-                dlg.activeSessionByRepo[curRepoId] = sid;
-                dlg.activeSessionMetaByRepo[curRepoId] = sessObj;
-                const hydrated = hydrateSessionTurnsFromPayload(sessObj);
-                dlg.turnsByRepo[curRepoId] = hydrated;
+                const hydrated = hydrateSessionTurnsFromPayload({ ...sessObj, sessionId: sid });
+                activateSessionBucket(dlg, curRepoId, sid, { turns: hydrated, meta: { ...sessObj, sessionId: sid } });
+                backfillColdReviewMetaFromSession(dlg, curRepoId, { ...sessObj, sessionId: sid });
                 const stillRunning = Boolean(sessObj.turns?.some?.(t => t && t.stopReason === 'running'));
                 dlg.streamingBySessionId = dlg.streamingBySessionId || {};
                 dlg.streamingBySessionId[sid] = stillRunning;
@@ -531,6 +516,20 @@ export function renderTxnDiffCard(doc, {
       || (pendingConfirmListLoaded && recStatus === 'committed')
     )),
   );
+  const feedbackPartiallyDiscarded = Boolean(
+    actionFeedback && !actionFeedback.isError && actionFeedback.outcome === 'partially_discarded',
+  );
+  const isPartiallyDiscarded = !isDiscarded && (
+    recStatus === 'partially_discarded'
+    || feedbackPartiallyDiscarded
+    || String(extraMeta.txnStatus || '').toLowerCase() === 'partially_discarded'
+  );
+  const { hasActiveLockWarning } = resolveAndMountTxnLockBanner(doc, diffCard, {
+    actionFeedback,
+    extraMeta,
+    txnRec,
+    opts,
+  });
   const isBusy = Boolean(txnId && dlg?.txnInFlightById?.[txnId]);
   const stopReasonRaw = String(extraMeta.stopReason || txnRec?.stopReason || '').toLowerCase();
   const isRiskStopped = Boolean(
@@ -576,7 +575,13 @@ export function renderTxnDiffCard(doc, {
   const dHead = mk('div', null, 'st-focus-card-head');
   dHead.append(
     mk('strong', t('dialogue.revision_change_diff_safechanges_length_change_count_file_suffix', { length: safeChanges.length })),
-    badge(isConfirmed ? t('dialogue.confirmed_accept') : (isDiscarded ? t('dialogue.discard_ui_1843') : t('dialogue.pending_confirm')), isConfirmed ? 'emerald' : (isDiscarded ? 'zinc' : 'amber'), { withDot: true }),
+    badge(
+      isPartiallyDiscarded
+        ? t('dialogue.partially_discarded_badge')
+        : (isConfirmed ? t('dialogue.confirmed_accept') : (isDiscarded ? t('dialogue.discard_ui_1843') : t('dialogue.pending_confirm'))),
+      isPartiallyDiscarded ? 'amber' : (isConfirmed ? 'emerald' : (isDiscarded ? 'zinc' : 'amber')),
+      { withDot: true },
+    ),
   );
   diffCard.append(dHead);
 
@@ -639,38 +644,15 @@ export function renderTxnDiffCard(doc, {
     diffCard.append(mk('div', actionFeedback.message, actionFeedback.isError ? 'st-wb-inline-error' : 'st-muted-xs'));
   }
 
-  const settleTxnCache = outcome => {
-    dlg.txnActionMsgById = dlg.txnActionMsgById || {};
-    dlg.txnActionMsgById[txnId] = {
-      message: outcome === 'confirmed' ? t('dialogue.confirmed_accept_revision_pending_confirm') : t('dialogue.discard_revision_restore_original_file'),
-      isError: false,
-      outcome,
-    };
-    dlg.txnsByRepo = dlg.txnsByRepo || {};
-    const curBucket = dlg.txnsByRepo[curRepoId];
-    const settledRec = Array.isArray(curBucket?.pendingConfirmItems)
-      ? curBucket.pendingConfirmItems.find(p => p && p.txnId === txnId)
-      : null;
-    if (curBucket && Array.isArray(curBucket.pendingConfirmItems)) {
-      curBucket.pendingConfirmItems = curBucket.pendingConfirmItems.filter(p => p && p.txnId !== txnId);
-      curBucket.pendingConfirmCount = curBucket.pendingConfirmItems.length;
-    }
-    const targetSid = String(txnRec?.sessionId || settledRec?.sessionId || dlg.activeSessionByRepo?.[curRepoId] || dlg.activeSessionId || '').trim();
-    const remainForSid = Boolean(targetSid && Array.isArray(curBucket?.pendingConfirmItems) && curBucket.pendingConfirmItems.some(p => p && String(p.sessionId || '').trim() === targetSid));
-    const activeMetaRec = dlg.activeSessionMetaByRepo?.[curRepoId];
-    if (activeMetaRec && !remainForSid && (!targetSid || !activeMetaRec.sessionId || activeMetaRec.sessionId === targetSid)) {
-      activeMetaRec.pendingConfirmCount = 0;
-      activeMetaRec.pendingTxnCount = 0;
-      activeMetaRec.hasPendingConfirm = false;
-      if (['pending_confirm', 'waiting_confirm'].includes(String(activeMetaRec.status || '').toLowerCase())) activeMetaRec.status = 'completed';
-      if (['pending_confirm', 'waiting_confirm'].includes(String(activeMetaRec.runStatus || '').toLowerCase())) activeMetaRec.runStatus = 'completed';
-    }
-    const settledDetail = { repoId: curRepoId, txnId, sessionId: targetSid, outcome, pendingConfirmItems: curBucket?.pendingConfirmItems || [] };
-    opts.onTxnSettled?.(settledDetail);
-    return settledDetail;
-  };
+  const settleTxnCache = outcome => settleTxnCacheForTxn(dlg, {
+    curRepoId,
+    txnId,
+    txnRec,
+    outcome,
+    opts,
+  });
 
-  if (txnId && !isConfirmed && !isDiscarded) {
+  if (txnId && !isConfirmed && !isDiscarded && !isPartiallyDiscarded) {
     const dActs = mk('div', null, 'st-graph-controls');
     dActs.append(
       testBtn(isBusy ? t('dialogue.confirm') : t('dialogue.confirm_accept'), `txn-confirm-btn-${txnId}`, 'st-btn st-btn-emerald st-btn-xs', async () => {
@@ -686,12 +668,13 @@ export function renderTxnDiffCard(doc, {
           || isSendingPendingWindowActive(dlg, { repoId: curRepoId });
         let toastSpec = null;
         try {
-          await apiPost('/api/studio/txn/confirm', {
+          const confirmRes = await apiPost('/api/studio/txn/confirm', {
             repo: curRepoId,
             txnId,
             approveReviews: true,
           });
           const settledDetail = settleTxnCache('confirmed');
+          const confirmLockWarning = recordConfirmLockWarning(dlg, txnId, confirmRes);
           let staleAfterConfirm = isConfirmStaleNow();
           if (!staleAfterConfirm && typeof apiJson === 'function') {
             dlg.txnsByRepo[curRepoId] = await apiJson(`/api/studio/txns?repo=${encodeURIComponent(curRepoId)}&limit=10`).catch(() => dlg.txnsByRepo[curRepoId]);
@@ -704,7 +687,9 @@ export function renderTxnDiffCard(doc, {
             ]);
           }
           // 过期/被新对话或发送打断时仅保留 settleTxnCache 已同步的左栏待确认状态，绝不二次触发全量 hydrate。
-          toastSpec = { message: t('dialogue.confirmed_accept_revision_txn'), opts: { tone: 'emerald' } };
+          toastSpec = confirmLockWarning
+            ? { message: confirmLockWarning, opts: { tone: 'warn' } }
+            : { message: t('dialogue.confirmed_accept_revision_txn'), opts: { tone: 'emerald' } };
         } catch (err) {
           dlg.txnActionMsgById = dlg.txnActionMsgById || {};
           dlg.txnActionMsgById[txnId] = { message: resolveServerMessage(err, 'dialogue.confirm_accept_failed'), isError: true };
@@ -762,6 +747,12 @@ export function renderTxnDiffCard(doc, {
       }, !writable || isBusy),
     );
     diffCard.append(dActs);
+  }
+  if (txnId && (isConfirmed || isPartiallyDiscarded) && !isDiscarded) {
+    appendConfirmedTxnRollbackSection(doc, diffCard, {
+      dlg, opts, curRepoId, txnId, txnRec, safeChanges, hasActiveLockWarning,
+      writable, isBusy, apiJson, apiPost, onToast, rerenderDialogue, settleTxnCache,
+    });
   }
   if (hasVersionLockRestored && !txnAbandoned && !isDiscarded) {
     const lockHint = mk('div', null, 'st-notice-banner is-info st-txn-version-lock-hint');

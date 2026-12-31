@@ -35,7 +35,10 @@ import {
   renderColdReviewLauncherPanel,
   renderStage2PanelReceiptArchiveCards,
 } from '../clean-shell/dialogue-review-and-compact.mjs';
-import { refreshStage2GateAfterReceiptChange } from '../clean-shell/stage2-receipt-archive.mjs';
+import {
+  hydrateCompletedColdReviewSessionsForStage2,
+  refreshStage2GateAfterReceiptChange,
+} from '../clean-shell/stage2-receipt-archive.mjs';
 import {
   createIndependentReviewPill,
   renderIndependentReviewSummaryBanner,
@@ -127,6 +130,7 @@ export function renderStage2InlineColdReviewLauncher(host, stateArg = state, doc
       curRepoId,
       writable,
       treeEntries,
+      apiJson: apiJsonFn,
       apiPost: apiPostFn,
       onToast: onToastFn,
       rerenderDialogue: rerenderAll,
@@ -147,6 +151,16 @@ export function renderStage2InlineColdReviewLauncher(host, stateArg = state, doc
   };
 
   if (!mountInlineContent()) return null;
+  void hydrateCompletedColdReviewSessionsForStage2({
+    state: stateArg,
+    dlg: cleanDlg,
+    repoId: curRepoId,
+    writable,
+    apiJson: apiJsonFn,
+    onHydrated: () => {
+      if (inlineColdHost.isConnected !== false) mountInlineContent();
+    },
+  });
   host.append(inlineColdHost);
   return inlineColdHost;
 }

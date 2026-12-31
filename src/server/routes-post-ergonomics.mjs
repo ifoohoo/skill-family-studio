@@ -18,6 +18,7 @@ import {
 import { sendJson } from './http-security.mjs';
 import { preflightUiAndServerBundle } from './ui-bundle-snapshot.mjs';
 import { syncVerifiedReceiptDigest, syncAlignmentBindingDigests } from './runtime-freshness.mjs';
+import { upsertAlignmentBinding } from './alignment-bindings.mjs';
 
 export async function handlePostErgonomicsRoutes(ctx, mut, req, res, url, pathname, reqMethod) {
   if (pathname === '/api/studio/tests/sync-receipt-digest') {
@@ -108,6 +109,7 @@ export async function handlePostErgonomicsRoutes(ctx, mut, req, res, url, pathna
     if (!record) return true;
     const result = await syncAlignmentBindingDigests({
       repoReal: record.realPath,
+      catalog: await ctx.getCatalog(false).catch(() => null),
       enqueueWrite: typeof ctx.enqueueWrite === 'function'
         ? fn => ctx.enqueueWrite(fn, { rootReal: record.realPath, owner: 'sync-alignment-digests' })
         : null,
@@ -125,11 +127,89 @@ export async function handlePostErgonomicsRoutes(ctx, mut, req, res, url, pathna
     }
     ctx.repoCache?.delete(record.id);
     ctx.lifecycleCache?.clear?.();
+    try { ctx.readOnlyShortCache?.bumpGeneration?.(); } catch {}
     ctx.broadcast?.('repo_changed', {
       repoId: record.id,
       reason: 'alignment_digests_synced',
       updatedCount: result.updatedCount,
       updatedFiles: result.updatedFiles,
+    });
+    ctx.broadcast?.('runtime-change', {
+      repoId: record.id,
+      action: 'sync-alignment-digests',
+      updatedCount: result.updatedCount,
+      at: new Date().toISOString(),
+    });
+    sendJson(res, 200, {
+      ...result,
+      repoId: record.id,
+      ...mut.issueNextCsrfFields(),
+    });
+    return true;
+  }
+
+  if (pathname === '/api/studio/alignment/upsert-binding') {
+    if (reqMethod !== 'POST') {
+      sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' });
+      return true;
+    }
+    if (await mut.rejectIfConsumerLocked('登记跨仓对齐绑定')) return true;
+    if (!ctx.activeWritable) {
+      sendJson(res, 403, {
+        ok: false,
+        i18nKey: 'server.error.dynamic_detail',
+        i18nParams: { detail: '当前控制台处于只读模式，禁止登记跨仓对齐绑定。' },
+        error: '当前控制台处于只读模式，禁止登记跨仓对齐绑定。',
+      });
+      return true;
+    }
+    if (!mut.requireV1Csrf('登记跨仓对齐绑定')) return true;
+    if (mut.body?.hitlConfirmed !== true) {
+      sendJson(res, 400, {
+        ok: false,
+        code: 'HITL_CONFIRMATION_REQUIRED',
+        i18nKey: 'server.error.dynamic_detail',
+        i18nParams: { detail: '登记跨仓对齐绑定需要显式传入 hitlConfirmed: true。' },
+        error: '登记跨仓对齐绑定需要显式传入 hitlConfirmed: true。',
+        ...mut.issueNextCsrfFields(),
+      });
+      return true;
+    }
+    const { record } = await mut.resolveExplicitRepoRecord();
+    if (!record) return true;
+    const catalog = await ctx.getCatalog(false).catch(() => null);
+    const result = await upsertAlignmentBinding({
+      repoRecord: record,
+      catalog,
+      payload: mut.body || {},
+      enqueueWrite: typeof ctx.enqueueWrite === 'function'
+        ? fn => ctx.enqueueWrite(fn, { rootReal: record.realPath, owner: 'alignment-upsert-binding' })
+        : null,
+    });
+    if (!result.ok) {
+      sendJson(res, result.statusCode || 400, {
+        ok: false,
+        code: result.code || 'ALIGNMENT_UPSERT_FAILED',
+        i18nKey: 'server.error.dynamic_detail',
+        i18nParams: { detail: result.error || '登记跨仓对齐绑定失败。' },
+        error: result.error || '登记跨仓对齐绑定失败。',
+        ...mut.issueNextCsrfFields(),
+      });
+      return true;
+    }
+    ctx.repoCache?.delete(record.id);
+    ctx.lifecycleCache?.clear?.();
+    try { ctx.readOnlyShortCache?.bumpGeneration?.(); } catch {}
+    ctx.broadcast?.('repo_changed', {
+      repoId: record.id,
+      reason: 'alignment_binding_upserted',
+    });
+    ctx.broadcast?.('runtime-change', {
+      repoId: record.id,
+      action: 'alignment-upsert-binding',
+      mode: result.mode,
+      file: result.file,
+      at: new Date().toISOString(),
     });
     sendJson(res, 200, {
       ...result,

@@ -66,6 +66,7 @@ const RUNTIME_WATCH_IGNORED_LEAVES = new Set([
   'turn-dedup.json',
   'pending-confirm.json',
   'ui-state.json',
+  'reviews.json',
   'review-runs.json',
   'cold-review-rounds.json',
 ]);
@@ -89,6 +90,7 @@ export function isRuntimeWatcherIgnoredPath(rawFilename = '') {
     || leaf.startsWith('turn-dedup.json.')
     || leaf.startsWith('pending-confirm.json.')
     || leaf.startsWith('ui-state.json.')
+    || leaf.startsWith('reviews.json.')
     || leaf.startsWith('review-runs.json.')
     || leaf.startsWith('cold-review-rounds.json.')
   ) {

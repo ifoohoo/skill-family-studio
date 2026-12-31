@@ -66,19 +66,10 @@ export function computeActiveReviewGateState(state, snap, repoId = null) {
   const prefix = curRepoId ? `repo:${curRepoId}:` : '';
   const isSupportTier = resolveFrontendRepoTier(state, snap, curRepoId) === 'support';
   const allItems = Array.isArray(snap?.reviewItems) ? snap.reviewItems : [];
-  let activeTotal = 0;
-  let activeApproved = 0;
-  let activeDeferred = 0;
-  let activePending = 0;
-  let activeReviewing = 0;
-  let changesCount = 0;
-  let missingIndependentReceiptCount = 0;
-  let humanApproved = 0;
-  let humanChanges = 0;
-  let humanDeferred = 0;
-  const missingIndependentReceiptPathSet = new Set();
-  let baselineTotal = 0;
-  let referenceTotal = 0;
+  let activeTotal = 0, activeApproved = 0, activeDeferred = 0, activePending = 0, activeReviewing = 0;
+  let changesCount = 0, missingIndependentReceiptCount = 0, approvedButMissingReceiptCount = 0;
+  let humanApproved = 0, humanChanges = 0, humanDeferred = 0, baselineTotal = 0, referenceTotal = 0;
+  const missingIndependentReceiptPathSet = new Set(), missingIndependentReceiptKeySet = new Set();
 
   const flatAnns = Array.isArray(state?.annotations)
     ? state.annotations
@@ -125,15 +116,15 @@ export function computeActiveReviewGateState(state, snap, repoId = null) {
     else if (eff === 'deferred') humanDeferred += 1;
     if (isSupportTier) {
       const hasStrictPass = hasValidReceiptForGate(it, true);
+      if (!hasStrictPass) {
+        const relPath = String(it.path || it.relPath || '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
+        if (relPath) missingIndependentReceiptPathSet.add(relPath);
+        missingIndependentReceiptKeySet.add(relPath ? `path:${relPath}` : `uid:${rawTarget || activeTotal}`);
+      }
       if (eff === 'changes_requested') changesCount += 1;
       else if (eff === 'approved') {
-        if (hasStrictPass) {
-          activeApproved += 1;
-        } else {
-          missingIndependentReceiptCount += 1;
-          const relPath = String(it.path || it.relPath || '').trim().replace(/\\/g, '/');
-          if (relPath) missingIndependentReceiptPathSet.add(relPath);
-        }
+        if (hasStrictPass) activeApproved += 1;
+        else approvedButMissingReceiptCount += 1;
       } else if (eff === 'deferred') activeDeferred += 1;
       else if (eff === 'reviewing') activeReviewing += 1;
       else activePending += 1;
@@ -147,9 +138,11 @@ export function computeActiveReviewGateState(state, snap, repoId = null) {
     }
   }
 
+  missingIndependentReceiptCount = missingIndependentReceiptKeySet.size;
   const humanDecided = humanApproved + humanChanges + humanDeferred;
   const humanPending = Math.max(0, activeTotal - humanDecided);
-  const blockingCount = activePending + activeReviewing + changesCount + activeDeferred + missingIndependentReceiptCount;
+  const humanUnapproved = Math.max(0, activeTotal - humanApproved);
+  const blockingCount = activePending + activeReviewing + changesCount + activeDeferred + approvedButMissingReceiptCount;
   const blocked = blockingCount > 0 || unresolvedAnnotations > 0;
   return {
     blocked,
@@ -161,6 +154,7 @@ export function computeActiveReviewGateState(state, snap, repoId = null) {
     activeReviewing,
     changesCount,
     humanApproved,
+    humanUnapproved,
     humanDecided,
     humanPending,
     missingIndependentReceiptCount,
@@ -177,7 +171,11 @@ export function renderReviewGateBlockerBanner(doc, reviewGate, { onGoReview = nu
   const banner = mk('div', null, 'st-notice-banner is-warn st-graph-controls');
   banner.setAttribute('role', 'alert');
   banner.setAttribute('data-testid', 'stage-review-gate-blocker');
-  const otherBlocking = Math.max(0, (reviewGate.blockingCount || 0) - (reviewGate.missingIndependentReceiptCount || 0));
+  const otherBlocking = typeof reviewGate.humanUnapproved === 'number'
+    ? Math.max(0, reviewGate.humanUnapproved)
+    : (typeof reviewGate.humanApproved === 'number' && typeof reviewGate.activeTotal === 'number'
+      ? Math.max(0, Number(reviewGate.activeTotal || 0) - Number(reviewGate.humanApproved || 0))
+      : Math.max(0, (reviewGate.blockingCount || 0) - (reviewGate.missingIndependentReceiptCount || 0)));
   const parts = [];
   if ((reviewGate.missingIndependentReceiptCount || 0) > 0) {
     parts.push(t('common.missing_reviewgate_missingindependentreceiptcount_docs_heterogeneous_independent_review_receipt', { missing_independent_receipt_count: reviewGate.missingIndependentReceiptCount }));

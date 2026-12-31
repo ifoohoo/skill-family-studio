@@ -350,7 +350,7 @@ export async function handleReadReviewsAndModelsRoutes(ctx, req, res, url, pathn
         return;
       }
       try {
-        const snapshots = await snapshotReviewTargetHashes(targetRepoReal, rawPaths);
+        const snapshots = await snapshotReviewTargetHashes(targetRepoReal, rawPaths, { maxTargets: 100 });
         const roundStates = await inspectColdReviewRoundStates({
           repoReal: targetRepoReal,
           targetSnapshots: snapshots,

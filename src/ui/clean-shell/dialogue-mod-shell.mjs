@@ -627,6 +627,7 @@ export function renderDialogueModuleHost(host, opts = {}, { rerenderDialogue }) 
       curRepoId,
       writable,
       treeEntries,
+      apiJson,
       apiPost,
       onToast,
       rerenderDialogue,

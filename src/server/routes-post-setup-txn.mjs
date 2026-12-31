@@ -9,8 +9,8 @@
  * 引导安装与智能体修订事务确认/回退 POST 路由处理。
  */
 
-import { defaultWriteLeaseManager, readTransactionRecord } from '../execution-txn-manager.mjs';
-import { discardTransactionAndCleanup } from '../execution-txn-manager/txn-cli.mjs';
+import { defaultWriteLeaseManager, readTransactionRecord, updateTransactionConfirmMetadata } from '../execution-txn-manager.mjs';
+import { assertTxnRollbackPathsSafe, discardTransactionAndCleanup } from '../execution-txn-manager/txn-cli.mjs';
 import { buildSetupInstallPlan } from '../setup-installer.mjs';
 import { probeHostsIsolated } from '../setup-advisor.mjs';
 import {
@@ -237,10 +237,12 @@ export async function handlePostSetupTxnRoutes(ctx, mut, req, res, url, pathname
           }
           for (const qKey of keysToApprove) {
             try {
+              const prevDec = revStore.decisions?.[qKey];
+              const priorDecisionStatus = prevDec?.priorDecisionStatus || prevDec?.status || 'pending';
               const mutated = applyDecisionMutation(
                 revStore,
                 { target: qKey, status: 'approved', pendingRevisionRunId: null, pendingRevisionTxnId: null },
-                { repoId: null },
+                { repoId: null, priorDecisionStatus },
               );
               approvedTargets.push(mutated.decision.target);
             } catch {}
@@ -263,6 +265,8 @@ export async function handlePostSetupTxnRoutes(ctx, mut, req, res, url, pathname
       );
       let versionLockRefreshed = false;
       let versionLockRefreshWarning = null;
+      let versionLockValidationErrors = [];
+      let versionLockErrorCount = 0;
       if (confirmRes?.found === true && hasManagedTxnChanges) {
         try {
           const writtenRelPaths = [
@@ -276,7 +280,13 @@ export async function handlePostSetupTxnRoutes(ctx, mut, req, res, url, pathname
               runtimeBaseDir: ctx.runtimeBaseDir,
               repoId: target.targetRecord?.id || null,
               skipCausalBookkeeping: Boolean(txnRec?.outOfScopeWriteAlert || txnRec?.sourceMutationAlert),
+              validateGraphBeforeRefresh: true,
+              extraSecrets: await ctx.getExtraSecrets().catch(() => []),
               onRelockWarning: (warning) => { versionLockRefreshWarning = String(warning || ''); },
+              onValidationErrors: (errors, count) => {
+                versionLockValidationErrors = Array.isArray(errors) ? errors : [];
+                versionLockErrorCount = Number(count) || versionLockValidationErrors.length;
+              },
             });
             versionLockRefreshed = Boolean(refreshed);
           }, { rootReal: storageRoot, owner: 'txn-confirm-refresh-lock' });
@@ -285,16 +295,123 @@ export async function handlePostSetupTxnRoutes(ctx, mut, req, res, url, pathname
           versionLockRefreshWarning = String(err?.message || err || 'version_lock_refresh_failed');
         }
       }
+      if (confirmRes?.found === true && mut.body.txnId) {
+        await updateTransactionConfirmMetadata({
+          rootReal: storageRoot,
+          homeDir: ctx.effectiveHomeDir,
+          runtimeBaseDir: ctx.runtimeBaseDir,
+          txnId: mut.body.txnId,
+          reviewTargets: Array.isArray(confirmRes.item?.reviewTargets) ? confirmRes.item.reviewTargets : [],
+          confirmApprovedTargets: approvedTargets,
+          versionLockRefreshed,
+          versionLockRefreshWarning,
+          versionLockValidationErrors,
+          versionLockErrorCount,
+        });
+      }
       ctx.repoCache.clear();
       ctx.lifecycleCache.clear();
-      ctx.broadcast('runtime-change', { action: 'txn-confirm', txnId: mut.body.txnId || null, at: new Date().toISOString() });
+      ctx.broadcast('runtime-change', { action: 'txn-confirm', txnId: mut.body.txnId || null, repoId: target.targetRecord?.id || null, at: new Date().toISOString() });
       sendJson(res, 200, {
         ...confirmRes,
         approvedTargets,
         versionLockRefreshed,
-        ...(versionLockRefreshWarning ? { versionLockRefreshWarning } : {}),
+        ...(versionLockRefreshWarning ? {
+          versionLockRefreshWarning,
+          versionLockValidationErrors,
+          versionLockErrorCount,
+        } : {}),
         ...mut.issueNextCsrfFields(),
       });
+      return;
+    })();
+    return true;
+  }
+
+  if (pathname === '/api/studio/txn/rollback') {
+    await (async () => {
+      if (reqMethod !== 'POST') { sendJson(res, 405, { ok: false, i18nKey: 'server.error.method_post_only', i18nParams: {  }, error: '仅支持 POST 请求。' }); return; }
+      if (ctx.readonlyLocked || !ctx.activeWritable) {
+        sendJson(res, 403, { ok: false, code: 'READONLY_LOCKED', i18nKey: 'server.error.txn_rollback_readonly_locked', i18nParams: {}, error: '当前处于只读锁定模式，禁止撤销已确认修订事务。' });
+        return;
+      }
+      const uiRoleRes = await readUiState({ workspaceRoot: ctx.activeRootReal, homeDir: ctx.effectiveHomeDir, runtimeBaseDir: ctx.runtimeBaseDir }).catch(() => null);
+      const uiRoleState = uiRoleRes?.state || {};
+      if (uiRoleState.consumerLockMode === 'locked_consumer' || uiRoleState.entryRole === 'colleague' || uiRoleState.previewRole === 'colleague') {
+        sendJson(res, 403, { ok: false, code: 'CONSUMER_LOCKED_READONLY', i18nKey: 'server.error.txn_rollback_consumer_locked', i18nParams: {}, error: '当前为只读消费或同事视角，禁止撤销已确认修订事务。' });
+        return;
+      }
+      if (!mut.requireV1Csrf()) return;
+      if (await mut.rejectIfConsumerLocked('撤销已确认修订事务')) return;
+      if (rejectClientReviewBypassFlags(mut, res)) return;
+      if (mut.body?.hitlConfirmed !== true) {
+        sendJson(res, 400, { ok: false, code: 'HITL_CONFIRM_REQUIRED', i18nKey: 'server.error.txn_rollback_hitl_required', i18nParams: {  }, error: '缺少人工显式确认（hitlConfirmed: true），已拒绝撤销已确认修订事务。', ...mut.issueNextCsrfFields() });
+        return;
+      }
+      const target = await ctx.resolveTargetRepoFromRequest({ queryRepo: url.searchParams.get('repo') ?? url.searchParams.get('repoId'), bodyRepo: mut.body.repo ?? mut.body.repoId });
+      if (target.notFoundRepo) {
+        sendJson(res, 404, { ok: false, i18nKey: 'server.error.skill_repo_not_found', i18nParams: { repo: target.notFoundRepo }, error: `未找到指定的技能族仓库：${target.notFoundRepo}`, ...mut.issueNextCsrfFields() });
+        return;
+      }
+      const storageRoot = target.storageRoot || ctx.activeRootReal;
+      const txnId = cleanString(mut.body?.txnId || '', 120);
+      if (!txnId) { sendJson(res, 400, { ok: false, code: 'INVALID_TXN_ID', i18nKey: 'server.error.txn_rollback_invalid_txn_id', i18nParams: {  }, error: '缺少合法的事务编号 txnId。', ...mut.issueNextCsrfFields() }); return; }
+      const txnRecord = await readTransactionRecord({ rootReal: storageRoot, homeDir: ctx.effectiveHomeDir, runtimeBaseDir: ctx.runtimeBaseDir, txnId });
+      if (!txnRecord) { sendJson(res, 404, { ok: false, code: 'TXN_NOT_FOUND', i18nKey: 'server.error.txn_rollback_txn_not_found', i18nParams: { txnId }, error: `未找到事务记录：${txnId}`, ...mut.issueNextCsrfFields() }); return; }
+      const includeUnattributed = Boolean(mut.body?.includeUnattributed);
+      const reqPaths = Array.isArray(mut.body?.paths) && mut.body.paths.length > 0
+        ? new Set(mut.body.paths.map(p => String(p || '').replace(/\\/g, '/').replace(/^\/+/, '')))
+        : null;
+      const alreadyDiscarded = new Set(Array.isArray(txnRecord.discardedPaths) ? txnRecord.discardedPaths : []);
+      const pendingRollbackCount = (Array.isArray(txnRecord.changes) ? txnRecord.changes : []).filter(ch => {
+        const rel = String(ch?.relPath || '').replace(/\\/g, '/').replace(/^\/+/, '');
+        if (alreadyDiscarded.has(rel)) return false;
+        if (reqPaths && !reqPaths.has(rel)) return false;
+        if (!includeUnattributed && !reqPaths && ch?.attribution === 'unattributed') return false;
+        return true;
+      }).length;
+      if (txnRecord.status === 'discarded' || pendingRollbackCount === 0) {
+        sendJson(res, 409, { ok: false, code: 'TXN_ALREADY_ROLLED_BACK', i18nKey: 'server.error.txn_rollback_already_done', i18nParams: {  }, error: '该事务的本次目标变更已全部回滚，无需重复撤销。', ...mut.issueNextCsrfFields() });
+        return;
+      }
+      try { await assertTxnRollbackPathsSafe(storageRoot, txnRecord); } catch (pathErr) {
+        sendJson(res, pathErr?.statusCode || 403, { ok: false, code: pathErr?.code || 'FORBIDDEN_ROLLBACK_PATH', i18nKey: 'server.error.txn_rollback_path_forbidden', i18nParams: {  }, error: String(pathErr?.message || pathErr), ...mut.issueNextCsrfFields() });
+        return;
+      }
+      const cat = await ctx.getCatalog(false).catch(() => null);
+      const fb = cat ? ctx.getLegacyFallback(cat) : { legacyFallbackRoot: null, defaultPrimaryRepoId: null };
+      const discardRes = await discardTransactionAndCleanup({
+        rootReal: storageRoot, activeRoot: ctx.activeRoot, reviewsPath: ctx.reviewsPath,
+        runtimeBaseDir: ctx.runtimeBaseDir, homeDir: ctx.effectiveHomeDir, txnId,
+        paths: Array.isArray(mut.body.paths) ? mut.body.paths : null, includeUnattributed,
+        repoId: target.targetRecord?.id || cat?.primaryRepoId || null,
+        legacyFallbackRoot: fb.legacyFallbackRoot, defaultPrimaryRepoId: fb.defaultPrimaryRepoId,
+        enqueueWrite: (fn) => ctx.enqueueWrite(fn),
+      });
+      if (!discardRes.ok) {
+        sendJson(res, discardRes.statusCode || 409, {
+          ...discardRes,
+          ...(discardRes.code === 'ROLLBACK_SUPERSEDED' ? { i18nKey: 'server.error.txn_rollback_superseded', i18nParams: {} } : {}),
+          error: discardRes.error || discardRes.message,
+          ...mut.issueNextCsrfFields(),
+        });
+        return;
+      }
+      let versionLockRefreshed = false;
+      let versionLockRefreshWarning = null;
+      await ctx.enqueueWrite(async () => {
+        versionLockRefreshed = await refreshRepoVersionLockIfPresent(storageRoot, {
+          writtenRelPaths: [...(discardRes.restoredPaths || []), ...(discardRes.removedPaths || [])],
+          homeDir: ctx.effectiveHomeDir, runtimeBaseDir: ctx.runtimeBaseDir,
+          repoId: target.targetRecord?.id || null, validateGraphBeforeRefresh: true,
+          extraSecrets: await ctx.getExtraSecrets().catch(() => []),
+          onRelockWarning: (warning) => { versionLockRefreshWarning = String(warning || ''); },
+        });
+      }, { rootReal: storageRoot, owner: 'txn-rollback-refresh-lock' });
+      ctx.repoCache.clear();
+      ctx.lifecycleCache.clear();
+      ctx.broadcast('runtime-change', { action: 'txn-rollback', txnId, repoId: target.targetRecord?.id || null, at: new Date().toISOString() });
+      sendJson(res, 200, { ...discardRes, versionLockRefreshed, ...(versionLockRefreshWarning ? { versionLockRefreshWarning } : {}), ...mut.issueNextCsrfFields() });
       return;
     })();
     return true;
@@ -334,7 +451,7 @@ export async function handlePostSetupTxnRoutes(ctx, mut, req, res, url, pathname
       if (discardRes.ok) {
         ctx.repoCache.clear();
         ctx.lifecycleCache.clear();
-        ctx.broadcast('runtime-change', { action: 'txn-discard', txnId: mut.body.txnId || null, at: new Date().toISOString() });
+        ctx.broadcast('runtime-change', { action: 'txn-discard', txnId: mut.body.txnId || null, repoId: target.targetRecord?.id || null, at: new Date().toISOString() });
       }
       const statusCode = discardRes.statusCode || (discardRes.ok ? 200 : 409);
       sendJson(res, statusCode, {

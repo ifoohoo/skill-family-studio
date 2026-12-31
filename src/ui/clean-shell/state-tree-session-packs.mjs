@@ -118,6 +118,61 @@ export function resolveEmptyTurnFallback(turn) {
   return t('common.current_engine_exited_back_body_retry_switch_engine');
 }
 
+export function isAssistantTurnMissingRealText(turn) {
+  return !turn || turn.role === 'user' ? false : (!String(turn.text || '').trim() || turn._isEmptyFallback === true);
+}
+
+export function applyAuthoritativeTurnSnapshot(turn, snapshotOrTurn) {
+  if (!turn || typeof turn !== 'object' || turn.role === 'user') return false;
+  const snapshot = snapshotOrTurn && typeof snapshotOrTurn === 'object' ? snapshotOrTurn : null;
+  if (!snapshot) return false;
+  let matched = null;
+  if (Array.isArray(snapshot.turns)) {
+    const runId = String(turn.runId || '').trim();
+    if (runId) matched = snapshot.turns.find(t => t && String(t.runId || '').trim() === runId) || null;
+    if (!matched) {
+      const turnId = String(turn.turnId || '').trim();
+      if (turnId) matched = snapshot.turns.find(t => t && String(t.turnId || '').trim() === turnId) || null;
+    }
+  }
+  let rawText = '';
+  if (matched) {
+    if (matched._isEmptyFallback === true) {
+      rawText = snapshot._isEmptyFallback === true ? '' : (snapshot.assistantText ?? '');
+    } else {
+      rawText = matched.assistantText ?? matched.text ?? matched.reply ?? snapshot.assistantText ?? '';
+    }
+  } else if (snapshot._isEmptyFallback !== true) {
+    rawText = snapshot.assistantText ?? snapshot.text ?? snapshot.reply ?? '';
+  }
+  const realText = String(rawText || '').trim();
+  let updated = false;
+  const curText = String(turn.text || '').trim();
+  if (realText && (isAssistantTurnMissingRealText(turn) || (realText.startsWith(curText) && realText.length > curText.length))) {
+    turn.text = realText;
+    delete turn._isEmptyFallback;
+    updated = true;
+  }
+  const source = matched || snapshot;
+  if (source && typeof source === 'object') {
+    for (const field of ['txnId', 'txnStatus', 'stopReason']) {
+      if (!turn[field] && source[field]) {
+        turn[field] = source[field];
+        updated = true;
+      }
+    }
+    for (const field of ['restoredDerivedFiles', 'restoredOutOfScopeFiles', 'changes']) {
+      const src = Array.isArray(source[field]) ? source[field] : null;
+      const cur = Array.isArray(turn[field]) ? turn[field] : null;
+      if (src && src.length > 0 && (!cur || cur.length === 0)) {
+        turn[field] = [...src];
+        updated = true;
+      }
+    }
+  }
+  return updated;
+}
+
 export function hydrateSessionTurnsFromPayload(sess) {
   const rawMsgs = Array.isArray(sess?.messages) ? sess.messages : [];
   const rawTurns = Array.isArray(sess?.turns) ? sess.turns : [];
@@ -143,7 +198,9 @@ export function hydrateSessionTurnsFromPayload(sess) {
   });
   const fillEmptyAssistantFallback = item => {
     if (item.role !== 'user' && item.text === '') {
-      item.text = resolveEmptyTurnFallback(item);
+      const fallbackText = resolveEmptyTurnFallback(item);
+      item.text = fallbackText;
+      if (fallbackText) item._isEmptyFallback = true;
     }
     return item;
   };

@@ -40,13 +40,7 @@
 
 import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
-import {
-  lstat,
-  mkdir,
-  mkdtemp,
-  realpath,
-  writeFile,
-} from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { probeAvailableHosts } from 'skill-family-execution-driver';
@@ -102,6 +96,7 @@ import { createServerTeardown } from './server/server-teardown.mjs';
 import { createRunsWaitController } from './server/runs-wait-controller.mjs';
 import { createStudioRequestHandler } from './server/server-dispatch.mjs';
 import { createRuntimeFreshnessTracker } from './server/runtime-freshness.mjs';
+import { collectArtifactsTreeStamp } from './server/read-only-short-cache.mjs';
 import { captureUiBundleSnapshot } from './server/ui-bundle-snapshot.mjs';
 
 export {
@@ -498,17 +493,25 @@ export async function createStudioServer({
     if (err.name === 'YAMLParseError' || err.name === 'SyntaxError') return true;
     return /yaml|frontmatter|unexpected (?:end|token)|parse|解析|半写/.test(String(err.message || '').toLowerCase());
   };
-  const getRepoConfigStamp = async recordReal => {
-    try {
-      const st = await lstat(join(recordReal, 'artifact-graph.config.yaml'));
-      return `${st.mtimeMs}:${st.size}`;
-    } catch {
-      return 'none';
-    }
+  const getRepoDiskStamp = async recordReal => {
+    const statStamp = async p => {
+      const st = await lstat(p).catch(() => null);
+      return st && !st.isSymbolicLink() ? `${Math.trunc(Number(st.mtimeMs) || 0)}:${st.size}` : 'none';
+    };
+    const [cfgStamp, artInfo, headRaw, idxStamp] = await Promise.all([
+      statStamp(join(recordReal, 'artifact-graph.config.yaml')),
+      collectArtifactsTreeStamp(join(recordReal, 'artifacts')),
+      readFile(join(recordReal, '.git', 'HEAD'), 'utf8').catch(() => ''),
+      statStamp(join(recordReal, '.git', 'index')),
+    ]);
+    const headTrim = headRaw.trim();
+    const refMatch = /^ref:\s*(\S+)$/.exec(headTrim);
+    const refStamp = refMatch ? await statStamp(join(recordReal, '.git', ...refMatch[1].split('/'))) : 'detached';
+    return `${cfgStamp}|${artInfo.treeStamp}|${headTrim}|${refStamp}|${idxStamp}`;
   };
   const getRepoEntry = async (record, force = false, opts = {}) => {
     const allowStaleOnTransientError = opts?.allowStaleOnTransientError === true;
-    const configStamp = await getRepoConfigStamp(record.realPath);
+    const configStamp = await getRepoDiskStamp(record.realPath);
     const hit = repoCache.get(record.id);
     if (!force && hit && Date.now() - hit.at < 20000 && hit.configStamp === configStamp) return hit.entry;
     const inflightKey = `${record.id}:${allowStaleOnTransientError ? 'stale' : 'strict'}`;
@@ -616,7 +619,7 @@ export async function createStudioServer({
     repoCache, lifecycleCache,
     getExtraSecrets, getCliHostsCached, getFastEnvReadiness, getCatalog, readServerPreferences,
     get lastValidPreferences() { return lastValidPreferences; },
-    getLifecyclePayload, getRepoEntry, getLegacyFallback,
+    getLifecyclePayload, getRepoEntry, getRepoDiskStamp, getLegacyFallback,
     sseClients: realtime.sseClients,
     globalSseBuffer: realtime.globalSseBuffer,
     broadcast: realtime.broadcast,

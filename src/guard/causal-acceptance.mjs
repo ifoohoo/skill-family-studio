@@ -3,8 +3,8 @@
 // @spec SPEC-STUDIO-20261224-2
 // @spec SPEC-STUDIO-20261225
 // CHG-V018-03 闭环因果时序核收共享解析模块：check-gates CLI 与 Studio 阶段⑤门禁 API 共用。
-import { lstat, readdir, readFile } from 'node:fs/promises';
-import { basename, join, resolve } from 'node:path';
+import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
+import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { captureDirtyHash, captureRunsSnapshot } from '../runtime-store/run-snapshot.mjs';
 import { resolveStudioRuntimeLayout } from '../runtime-store/core.mjs';
 import {
@@ -50,6 +50,29 @@ function normalizeRelPath(raw) {
 function normalizeRealPath(raw) {
   if (!raw) return '';
   return resolve(String(raw)).replace(/\\/g, '/').replace(/\/+$/, '');
+}
+async function isVerifiedNonSymlinkInboxRelPath(repoRealNorm, rawRelPath) {
+  const p = normalizeRelPath(rawRelPath);
+  if (!p || p.includes('\0') || p.startsWith('/')) return false;
+  const segs = p.split('/');
+  if (segs[0] !== '.artifact-inbox' || segs.some(s => !s || s === '.' || s === '..')) return false;
+  if (!repoRealNorm) return true;
+  const absRepo = await realpath(resolve(repoRealNorm)).catch(() => resolve(repoRealNorm));
+  let cur = absRepo, deepestExisting = null;
+  for (const seg of segs) {
+    cur = join(cur, seg);
+    const st = await lstat(cur).catch(err => (err?.code === 'ENOENT' ? null : 'ERR'));
+    if (st === 'ERR') return false;
+    if (!st) break;
+    if (st.isSymbolicLink()) return false;
+    deepestExisting = cur;
+  }
+  if (!deepestExisting) return true;
+  const realTarget = await realpath(deepestExisting).catch(() => null);
+  const inboxBase = join(absRepo, '.artifact-inbox');
+  if (!realTarget) return false;
+  const relToInbox = relative(inboxBase, realTarget);
+  return relToInbox === '' || (!relToInbox.startsWith('..') && !isAbsolute(relToInbox));
 }
 function toIsoOrNull(raw) {
   return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
@@ -524,15 +547,7 @@ export async function buildCausalAcceptance({
     const changeKind = inferChangeKind(change.entry, change.previous, change.entry);
     const lower = p.toLowerCase();
     const isRootAgents = lower === 'agents.md';
-    const isAllowedScope = p.startsWith('.artifact-inbox/');
-    if (change.stage === 'after') {
-      if (isRootAgents && authorizedAgentsAudit) {
-        allowedChangedPaths.push(p);
-        continue;
-      }
-      pushUnmanaged(p, changeKind, 'OUTSIDE_CONTROLLED_SESSION', rangeAffectedHead);
-      continue;
-    }
+    const isAllowedScope = await isVerifiedNonSymlinkInboxRelPath(repoRealNorm, p);
     if (observedTargetSet.has(p)) {
       pushUnmanaged(p, changeKind, 'OBSERVED_OUT_OF_SCOPE_WRITE', rangeAffectedHead);
       continue;
@@ -541,22 +556,18 @@ export async function buildCausalAcceptance({
       pushUnmanaged(p, changeKind, 'RESCUE_WINDOW_EDIT', rangeAffectedHead);
       continue;
     }
-    if (isRootAgents) {
-      if (authorizedAgentsAudit || cliAgentsAuthorizedTargets.has(p) || controlledAuditTargets.has(p) || allowedAuditTargets.has(p)) {
-        allowedChangedPaths.push(p);
-        continue;
-      }
-      if (primary && startSnap && endSnap) {
-        allowedChangedPaths.push(p);
-        continue;
-      }
+    if (change.stage === 'after') {
+      if (isRootAgents && authorizedAgentsAudit) { allowedChangedPaths.push(p); continue; }
+      if (isAllowedScope) continue;
+      pushUnmanaged(p, changeKind, 'OUTSIDE_CONTROLLED_SESSION', rangeAffectedHead);
+      continue;
     }
-    if (isAllowedScope || controlledAuditTargets.has(p) || allowedAuditTargets.has(p)) {
+    if (isRootAgents && (authorizedAgentsAudit || cliAgentsAuthorizedTargets.has(p) || controlledAuditTargets.has(p) || allowedAuditTargets.has(p) || (primary && startSnap && endSnap))) {
       allowedChangedPaths.push(p);
       continue;
     }
-    if (guardClosedOrUnreadable) {
-      pushUnmanaged(p, changeKind, 'OUTSIDE_CONTROLLED_SESSION', rangeAffectedHead);
+    if (isAllowedScope || controlledAuditTargets.has(p) || allowedAuditTargets.has(p)) {
+      allowedChangedPaths.push(p);
       continue;
     }
     pushUnmanaged(p, changeKind, 'OUTSIDE_CONTROLLED_SESSION', rangeAffectedHead);
@@ -733,28 +744,8 @@ export async function buildCausalAcceptance({
     }));
   }
   const snapshotRange = primary
-    ? {
-        startedAt,
-        endedAt,
-        startHead: startSnap?.head ?? null,
-        endHead: endSnap?.head ?? null,
-        startDirtyHash: startSnap?.dirtyHash ?? null,
-        endDirtyHash: endSnap?.dirtyHash ?? null,
-        startRunsHash: startSnap?.runsHash ?? null,
-        endRunsHash: endSnap?.runsHash ?? null,
-        affectedHead: rangeAffectedHead,
-      }
-    : {
-        startedAt: null,
-        endedAt: null,
-        startHead: null,
-        endHead: null,
-        startDirtyHash: null,
-        endDirtyHash: null,
-        startRunsHash: null,
-        endRunsHash: null,
-        affectedHead: null,
-      };
+    ? { startedAt, endedAt, startHead: startSnap?.head ?? null, endHead: endSnap?.head ?? null, startDirtyHash: startSnap?.dirtyHash ?? null, endDirtyHash: endSnap?.dirtyHash ?? null, startRunsHash: startSnap?.runsHash ?? null, endRunsHash: endSnap?.runsHash ?? null, affectedHead: rangeAffectedHead }
+    : { startedAt: null, endedAt: null, startHead: null, endHead: null, startDirtyHash: null, endDirtyHash: null, startRunsHash: null, endRunsHash: null, affectedHead: null };
   return {
     schemaVersion: CAUSAL_ACCEPTANCE_SCHEMA_VERSION,
     rows,

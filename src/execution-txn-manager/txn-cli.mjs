@@ -96,7 +96,11 @@ export async function discardTransactionAndCleanup({
         });
         const reverted = revertReviewRevisionToChangesRequested(revStore, {
           repoId,
-          targets: Array.isArray(cleared?.item?.reviewTargets) ? cleared.item.reviewTargets : [],
+          targets: [...new Set([
+            ...(Array.isArray(cleared?.item?.reviewTargets) ? cleared.item.reviewTargets : []),
+            ...(Array.isArray(discardRes.txn?.reviewTargets) ? discardRes.txn.reviewTargets : []),
+            ...(Array.isArray(discardRes.txn?.confirmApprovedTargets) ? discardRes.txn.confirmApprovedTargets : []),
+          ])],
           txnId,
           repoReal: rootReal,
           revertedPaths: [
@@ -203,23 +207,56 @@ async function detectLiveDaemonWriteLeaseBusy(layout) {
   return { busy: false, port: null, lease: null };
 }
 
-async function assertTxnRollbackPathsSafe(rootReal, txnRecord) {
+export async function assertTxnRollbackPathsSafe(rootReal, txnRecord) {
   const changes = Array.isArray(txnRecord?.changes) ? txnRecord.changes : [];
+  const makeSymlinkError = label => {
+    const err = new Error(`检测到符号链接${label}，已拒绝执行事务回滚。`);
+    err.statusCode = 403;
+    err.code = 'SYMLINK_FORBIDDEN_IN_ROLLBACK';
+    return err;
+  };
+  const rawRoots = [resolve(String(rootReal))];
+  if (txnRecord?.execRoot) {
+    const execRaw = resolve(String(txnRecord.execRoot));
+    if (execRaw !== rawRoots[0]) rawRoots.push(execRaw);
+  }
+  const rootsToCheck = [];
+  for (const rawRoot of rawRoots) {
+    try {
+      const st = await lstat(rawRoot);
+      if (st.isSymbolicLink()) throw makeSymlinkError(`仓库根目录 "${rawRoot}"`);
+    } catch (statErr) {
+      if (statErr?.code !== 'ENOENT') throw statErr;
+    }
+    const absRoot = await realpath(rawRoot).catch(() => rawRoot);
+    try {
+      await assertSafePathWithinBase(absRoot, absRoot);
+    } catch (safeErr) {
+      if (safeErr?.code === 'SYMLINK_FORBIDDEN') throw makeSymlinkError(`仓库根目录 "${rawRoot}"`);
+      throw safeErr;
+    }
+    if (!rootsToCheck.includes(absRoot)) rootsToCheck.push(absRoot);
+  }
+  const rootRealAbs = rootsToCheck[0];
+  const targetBase = rootsToCheck[rootsToCheck.length - 1];
   for (const ch of changes) {
     const rel = String(ch?.relPath || '').replace(/\\/g, '/').replace(/^\/+/, '');
     if (!rel || rel.split('/').includes('..') || rel === '.agents' || rel.startsWith('.agents/')) {
-      const err = new Error(`检测到受禁或越界回滚路径 "${rel}"，已拒绝执行 CLI 回滚。`);
+      const err = new Error(`检测到受禁或越界回滚路径 "${rel}"，已拒绝执行事务回滚。`);
+      err.statusCode = 403;
       err.code = 'FORBIDDEN_ROLLBACK_PATH';
       throw err;
     }
-    const targetAbs = await assertSafePathWithinBase(rootReal, join(rootReal, rel));
+    let targetAbs;
+    try {
+      targetAbs = await assertSafePathWithinBase(targetBase || rootRealAbs, join(targetBase || rootRealAbs, rel));
+    } catch (safeErr) {
+      if (safeErr?.code === 'SYMLINK_FORBIDDEN') throw makeSymlinkError(`目标路径 "${rel}"`);
+      throw safeErr;
+    }
     try {
       const st = await lstat(targetAbs);
-      if (st.isSymbolicLink()) {
-        const err = new Error(`检测到符号链接目标路径 "${rel}"，已拒绝执行 CLI 回滚。`);
-        err.code = 'SYMLINK_FORBIDDEN_IN_ROLLBACK';
-        throw err;
-      }
+      if (st.isSymbolicLink()) throw makeSymlinkError(`目标路径 "${rel}"`);
     } catch (statErr) {
       if (statErr?.code !== 'ENOENT') throw statErr;
     }

@@ -7,6 +7,7 @@ import {
   deriveHostToolCapabilities,
   readBoundedRepoGlossary,
 } from '../server/bounded-workspace-tree.mjs';
+import { buildStage2RegisterCardSections } from '../prose-guard/register-card-reader.mjs';
 
 function buildWorkspaceSafetySections({ repoReal = null, workspaceRoot = null, targetSnapshots = [], hostId = null, toolProfile = 'readonly' }) {
   const sections = [];
@@ -69,12 +70,18 @@ export function buildColdReadReviewPrompt({
     : '';
   const effectiveRepo = repoReal || workspaceRoot;
   const glossary = effectiveRepo ? readBoundedRepoGlossary(effectiveRepo) : { ok: false, text: '' };
-  const glossaryReviewSection = glossary.ok
-    ? [
-        glossary.text,
-        '术语与中文自然表达核查要求：对照上方术语表检查受审文档，如出现禁用别名/旧称、生造压缩黑话或明显 AI 套话，请归入具体 finding 指出位置与替换建议。',
-      ].join('\n')
-    : '';
+  const registerSections = effectiveRepo
+    ? buildStage2RegisterCardSections({ repoReal: effectiveRepo, targetSnapshots })
+    : [];
+  const reviewParts = [];
+  if (glossary.ok && glossary.text) reviewParts.push(glossary.text);
+  if (registerSections.length > 0) reviewParts.push(...registerSections);
+  if (reviewParts.length > 0) {
+    reviewParts.push(
+      '术语、体裁与中文自然表达核查要求：对照上方术语表与体裁写作规范卡检查受审文档，如出现禁用别名/旧称、不符合体裁结构与语域要求、生造压缩黑话或明显 AI 套话，请归入具体 finding 指出位置与替换建议。',
+    );
+  }
+  const glossaryReviewSection = reviewParts.join('\n\n');
   return [
     '你正在执行一次【零聊天历史冷读独立只读审阅】，严禁修改任何仓库文件或执行写命令。',
     '受审目标文件（已锁定审阅起始快照摘要）：',

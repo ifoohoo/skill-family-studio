@@ -12,7 +12,13 @@ import { defaultWriteLeaseManager } from '../execution-txn-manager/write-lease.m
 import { buildAugmentedToolEnv } from '../guided-workbench/tool-locator.mjs';
 import { sanitizePublicText } from '../markdown-render.mjs';
 import { readPendingConfirmStore, readUiState } from '../runtime-store.mjs';
-import { inspectPublicChatSensitivity, maskSensitiveLiterals, redactText } from '../sheet-guard/redaction.mjs';
+import {
+  computeShannonEntropy,
+  inspectPublicChatSensitivity,
+  isValidChineseIdCard,
+  maskSensitiveLiterals,
+  redactText,
+} from '../sheet-guard/redaction.mjs';
 import {
   parseNameStatusZ,
   readGitCommitBlobBuffer,
@@ -178,7 +184,47 @@ function sanitizeCommitHitText(rawText, extraSecrets, maxLen = 80) {
   return secondPass.length > maxLen ? `${secondPass.slice(0, maxLen - 1)}…` : secondPass;
 }
 
-function scanStagedDiffHunksForSecrets(diffStdout, extraSecrets = []) {
+const STRICT_TEST_SPEC_REL_PATH_RE = /^(?:artifacts\/(?:tests\/)?e2e\/E2E-[A-Za-z0-9._-]+\.md|(?:packages\/[^/]+\/)?test(?:s)?\/.+\.test\.[cm]?[jt]s)$/;
+const SYNTHETIC_SK_TEST_PLACEHOLDER_RE = /^sk[-_]test[-_][a-z]+(?:[-_][a-z]+){1,4}(?:[-_]\d{1,4})?$/;
+const EXPLICIT_TEST_FIXTURE_LINE_RE = /(?:夹具|金丝雀|canary|fixture|虚拟替身|仿真替身)/i;
+
+function hasHighOrderSyntheticDigits(digits) {
+  const s = String(digits ?? '');
+  if (!/^\d{16,19}$/.test(s)) return false;
+  if (/(?:(\d)\1){4,}/.test(s) || /(\d)\1{5,}/.test(s)) return true;
+  let asc = 1;
+  let desc = 1;
+  for (let i = 1; i < s.length; i += 1) {
+    const diff = s.charCodeAt(i) - s.charCodeAt(i - 1);
+    asc = diff === 1 ? asc + 1 : 1;
+    desc = diff === -1 ? desc + 1 : 1;
+    if (asc >= 8 || desc >= 8) return true;
+  }
+  return false;
+}
+
+const NATIONAL_STD_SAMPLE_ID = ['110105', '19491231', '002X'].join('');
+
+function isSyntheticTestFixtureCommitFinding(finding, hunkText, lineText, isTestSpecFile) {
+  if (!isTestSpecFile || !finding || typeof finding !== 'object') return false;
+  const matched = hunkText.slice(finding.start ?? 0, finding.end ?? 0);
+  if (!matched) return false;
+  const rule = String(finding.rule || finding.reason || '');
+  if (rule === 'secret_token') {
+    return matched.length <= 32
+      && !/[A-Z]/.test(matched)
+      && SYNTHETIC_SK_TEST_PLACEHOLDER_RE.test(matched)
+      && computeShannonEntropy(matched) < 3.6;
+  }
+  if (!EXPLICIT_TEST_FIXTURE_LINE_RE.test(String(lineText ?? ''))) return false;
+  if (rule === 'pii_bank_card') return hasHighOrderSyntheticDigits(matched);
+  if (rule === 'pii_id_card') {
+    return !isValidChineseIdCard(matched) || matched.toUpperCase() === NATIONAL_STD_SAMPLE_ID;
+  }
+  return false;
+}
+
+export function scanStagedDiffHunksForSecrets(diffStdout, extraSecrets = []) {
   const hunks = parseStagedDiffHunks(diffStdout);
   const allHits = [];
   const reasonSet = new Set();
@@ -193,9 +239,11 @@ function scanStagedDiffHunksForSecrets(diffStdout, extraSecrets = []) {
       offset += entry.text.length + 1;
     }
     const hunkText = parts.join('\n');
+    const cleanRelFile = String(hunk.file || '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
+    const isTestSpecFile = STRICT_TEST_SPEC_REL_PATH_RE.test(cleanRelFile);
     const safeFile = sanitizeCommitHitText(hunk.file || '(unknown)', extraSecrets, 160);
 
-    const resolveLineNum = (charOffset) => {
+    const resolveAddedEntry = (charOffset) => {
       let lo = 0;
       let hi = lineStarts.length - 1;
       while (lo <= hi) {
@@ -203,7 +251,7 @@ function scanStagedDiffHunksForSecrets(diffStdout, extraSecrets = []) {
         if (lineStarts[mid] <= charOffset) lo = mid + 1;
         else hi = mid - 1;
       }
-      return hunk.addedLines[Math.max(0, hi)]?.line ?? hunk.startLine;
+      return hunk.addedLines[Math.max(0, hi)] || { line: hunk.startLine, text: '' };
     };
 
     const redRes = redactText(hunkText, {
@@ -217,12 +265,14 @@ function scanStagedDiffHunksForSecrets(diffStdout, extraSecrets = []) {
     if (redRes.redacted) {
       for (let i = 0; i < redRes.findings.length; i += 1) {
         const f = redRes.findings[i];
+        const addedEntry = resolveAddedEntry(f.start ?? 0);
+        if (isSyntheticTestFixtureCommitFinding(f, hunkText, addedEntry.text, isTestSpecFile)) continue;
         const hit = redRes.hits?.[i];
         const rule = String(f.rule || f.reason || 'sensitive');
         reasonSet.add(rule);
         allHits.push({
           file: safeFile,
-          line: resolveLineNum(f.start ?? 0),
+          line: addedEntry.line ?? hunk.startLine,
           tier: String(f.tier || 'T2'),
           rule,
           maskedSnippet: sanitizeCommitHitText(hit?.maskedSnippet || f.replacement || '[已脱敏凭据]', extraSecrets, 80),

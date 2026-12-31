@@ -410,6 +410,7 @@ export async function finalizeAndPersistTurn({
           hostId: resolvedHostId,
           turnIndex,
           runId,
+          ...(finalizedTurn.turnId || run.clientTurnId ? { turnId: finalizedTurn.turnId || run.clientTurnId } : {}),
           stopReason,
           ...(txnIdOut ? { txnId: txnIdOut } : {}),
           ...(txnStatusOut ? { txnStatus: txnStatusOut } : {}),

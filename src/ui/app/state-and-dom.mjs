@@ -353,7 +353,7 @@ export function countRepoProgress(repo) {
   const isSupportTier = String(rawTier).trim().toLowerCase() === 'support';
   let approved = 0, reviewing = 0, changes = 0, deferred = 0, unresolvedAnnotations = 0;
   let activeTotal = 0, baselineTotal = 0, referenceTotal = 0, activePending = 0, missingIndependentReceiptCount = 0;
-  let humanApproved = 0, humanChanges = 0, humanDeferred = 0;
+  let approvedButMissingReceiptCount = 0, humanApproved = 0, humanChanges = 0, humanDeferred = 0;
 
   for (const a of state.annotations) {
     if (a?.target?.startsWith(prefix) && !a.resolved) {
@@ -370,7 +370,7 @@ export function countRepoProgress(repo) {
     };
   }
   if (hasSnapItems) {
-    const seen = new Set();
+    const seen = new Set(), missingReceiptKeys = new Set();
     for (const item of state.snap.reviewItems) {
       if (!item || typeof item !== 'object') continue;
       if (item.isMachineContract || item.reviewScope === 'reference' || item.isTestSpec) {
@@ -397,10 +397,14 @@ export function countRepoProgress(repo) {
       else if (s === 'deferred') humanDeferred++;
       if (isSupportTier) {
         const hasStrictPass = hasValidIndependentReceiptLocal(item, true);
+        if (!hasStrictPass) {
+          const relPath = String(item.path || item.relPath || '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
+          missingReceiptKeys.add(relPath ? `path:${relPath}` : `uid:${raw || activeTotal}`);
+        }
         if (s === 'changes_requested') changes++;
         else if (s === 'approved') {
           if (hasStrictPass) approved++;
-          else missingIndependentReceiptCount++;
+          else approvedButMissingReceiptCount++;
         } else if (s === 'reviewing') reviewing++;
         else if (s === 'deferred') deferred++;
         else activePending++;
@@ -421,10 +425,11 @@ export function countRepoProgress(repo) {
       if (s === 'changes_requested') changes++;
       else if (s === 'reviewing') reviewing++;
     }
+    missingIndependentReceiptCount = missingReceiptKeys.size;
     const humanDecided = humanApproved + humanChanges + humanDeferred;
     const humanPending = Math.max(0, activeTotal - humanDecided);
     const decided = Math.max(approved + changes + deferred, humanDecided);
-    const blockingCount = activePending + reviewing + changes + deferred + missingIndependentReceiptCount;
+    const blockingCount = activePending + reviewing + changes + deferred + approvedButMissingReceiptCount;
     const progressResult = {
       approved,
       reviewing,
@@ -520,9 +525,10 @@ export function sanitizeSidebarLabel(text) {
 
 export function normalizeUiTab(raw) {
   const tabKey = String(raw ?? '').trim().toLowerCase();
-  if (tabKey === 'overview') return 'guide';
-  if (tabKey === 'monitor') return 'runtime';
-  if (tabKey === 'wizard' || tabKey === 'guided') return 'workbench';
+  if (tabKey === 'overview' || tabKey === 'release') return 'guide';
+  if (tabKey === 'monitor' || tabKey === 'orchestration' || tabKey === 'tests') return 'runtime';
+  if (tabKey === 'wizard' || tabKey === 'guided' || tabKey === 'dialogue') return 'workbench';
+  if (tabKey === 'requirements') return 'review';
   return ['workbench', 'lifecycle', 'guide', 'graph', 'review', 'runtime'].includes(tabKey) ? tabKey : 'graph';
 }
 

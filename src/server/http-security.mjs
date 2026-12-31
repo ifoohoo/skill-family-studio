@@ -452,16 +452,10 @@ export function buildRepoSlicedReviewSummary({
     repoReal,
   });
 
-  let changesRequestedCount = 0;
-  let approvedCount = 0;
-  let reviewingCount = 0;
-  let deferredCount = 0;
-  let pendingCount = 0;
-  let missingIndependentReceiptCount = 0;
-  const missingIndependentReceiptPathSet = new Set();
-  let baselineCount = 0;
-  let referenceCount = 0;
-  let activeTotal = 0;
+  let changesRequestedCount = 0, approvedCount = 0, reviewingCount = 0, deferredCount = 0, pendingCount = 0;
+  let humanApprovedCount = 0, missingIndependentReceiptCount = 0;
+  const missingIndependentReceiptPathSet = new Set(), missingIndependentReceiptKeySet = new Set();
+  let baselineCount = 0, referenceCount = 0, activeTotal = 0;
 
   if (Array.isArray(reviewItems)) {
     const seenQualified = new Set();
@@ -480,27 +474,23 @@ export function buildRepoSlicedReviewSummary({
         continue;
       }
       activeTotal += 1;
+      if (eff === 'approved') humanApprovedCount += 1;
       if (isSupportTier) {
-        // support 仓严格双满足（AND）：人工阶段② approved 且存在 matched + PASS + independent === true（非同族自审）的独立收据
+        // support 仓严格双满足（AND）：人工阶段② approved 且存在 matched + PASS + independent === true（非同族自审）的独立收据；收据缺口与人工状态正交统计
         const hasStrictIndependentPassReceipt = hasValidIndependentReviewReceipt(item, { strictIndependent: true });
-        if (eff === 'changes_requested') {
-          changesRequestedCount += 1;
-        } else if (eff === 'approved') {
-          if (hasStrictIndependentPassReceipt) {
-            approvedCount += 1;
-          } else {
-            pendingCount += 1;
-            missingIndependentReceiptCount += 1;
-            const relPath = String(item.path || item.relPath || '').trim().replace(/\\/g, '/');
-            if (relPath) missingIndependentReceiptPathSet.add(relPath);
-          }
-        } else if (eff === 'reviewing') {
-          reviewingCount += 1;
-        } else if (eff === 'deferred') {
-          deferredCount += 1;
-        } else {
-          pendingCount += 1;
+        if (!hasStrictIndependentPassReceipt) {
+          const relPath = String(item.path || item.relPath || '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
+          if (relPath) missingIndependentReceiptPathSet.add(relPath);
+          const rawTarget = String(item.target || item.uid || '').trim();
+          missingIndependentReceiptKeySet.add(relPath ? `path:${relPath}` : `uid:${rawTarget || activeTotal}`);
         }
+        if (eff === 'changes_requested') changesRequestedCount += 1;
+        else if (eff === 'approved') {
+          if (hasStrictIndependentPassReceipt) approvedCount += 1;
+          else pendingCount += 1;
+        } else if (eff === 'reviewing') reviewingCount += 1;
+        else if (eff === 'deferred') deferredCount += 1;
+        else pendingCount += 1;
       } else {
         // 非 support 仓保留原有兼容逻辑，仅认可非同族自审且未显式标为 non-independent 的 matched PASS 收据
         const hasMatchedPassReceipt = hasValidIndependentReviewReceipt(item, { strictIndependent: false });
@@ -517,6 +507,7 @@ export function buildRepoSlicedReviewSummary({
       if (eff === 'changes_requested') changesRequestedCount += 1;
       else if (eff === 'reviewing') reviewingCount += 1;
     }
+    missingIndependentReceiptCount = missingIndependentReceiptKeySet.size;
   } else {
     const targetKeys = new Set(Object.keys(slicedDecisions));
     for (const ann of slicedAnnotations) {
@@ -531,12 +522,14 @@ export function buildRepoSlicedReviewSummary({
       else if (eff === 'pending') pendingCount += 1;
     }
     const reviewedFallback = approvedCount + changesRequestedCount + reviewingCount + deferredCount;
+    humanApprovedCount = approvedCount;
     activeTotal = Math.max(Number(totalReviewItems) || 0, reviewedFallback + pendingCount);
     pendingCount = Math.max(pendingCount, Math.max(0, activeTotal - reviewedFallback));
   }
 
   const reviewed = approvedCount + changesRequestedCount + reviewingCount + deferredCount;
   const total = activeTotal;
+  const humanUnapprovedCount = Math.max(0, activeTotal - humanApprovedCount);
   const unresolvedAnnotationsCount = slicedAnnotations.filter(a => !a.resolved).length;
   const openReturnedSampleCount = Array.isArray(uiState?.returnSamples)
     ? uiState.returnSamples.filter(item => item && !item.resolved).length
@@ -553,6 +546,8 @@ export function buildRepoSlicedReviewSummary({
     reviewingCount,
     deferredCount,
     pendingCount,
+    humanApprovedCount,
+    humanUnapprovedCount,
     missingIndependentReceiptCount,
     missingIndependentReceiptPaths: [...missingIndependentReceiptPathSet].sort(),
     reviewed,
